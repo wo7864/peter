@@ -50,7 +50,9 @@ pub enum Outcome {
     Completed {
         order_number: Option<String>,
     },
-    /// 결제 인증 등 사용자가 직접 해야 하는 단계.
+    /// 결제창이 비밀번호 입력에서 기다린다. 비밀번호는 사용자가 직접 넣는다(정상 종료).
+    AwaitingPassword,
+    /// 외부 앱으로 넘어가는 등 사용자가 직접 해야 하는 단계.
     NeedsUser(String),
     /// 결제 버튼은 눌렀지만 결과를 확인하지 못했다.
     Unknown(String),
@@ -102,6 +104,9 @@ pub async fn buy(device: &AndroidDevice, order: &Order) -> Result<Receipt, StepE
             "the order sheet asks {final_total}원, more than max_total {max}원. Nothing was paid; ask the user."
         ));
     }
+    select_ranking_pay(&screen)
+        .await
+        .map_err(|e| format!("selecting 랭킹PAY: {e}"))?;
     agree_to_terms(&screen)
         .await
         .map_err(|e| format!("agreeing to the purchase terms: {e}"))?;
@@ -461,6 +466,67 @@ async fn final_total(screen: &Screen<'_>) -> Result<u32, StepError> {
     parse::won(amount).ok_or_else(|| format!("cannot read the amount in `{}`", label(button)))
 }
 
+/// 결제방법을 랭킹PAY(등록 카드로 앱 안에서 결제)로 고른다. 다른 수단은 외부 결제 앱으로 넘어간다.
+/// "랭킹PAY" 글자는 그림이라 옆의 "1초 간편결제" 배지로 줄을 찾고, 선택 여부는 라디오 버튼 색(주황 = 선택)으로 본다.
+async fn select_ranking_pay(screen: &Screen<'_>) -> Result<(), StepError> {
+    let radio = ranking_pay_radio(screen).await?;
+    let color = screen
+        .device
+        .sample_color(radio, 3)
+        .await
+        .map_err(|e| e.to_string())?;
+    if parse::is_selected_radio_color(color) {
+        return Ok(());
+    }
+    screen.tap_point(radio).await?;
+    screen.sleep(1000).await;
+    let color = screen
+        .device
+        .sample_color(radio, 3)
+        .await
+        .map_err(|e| e.to_string())?;
+    if !parse::is_selected_radio_color(color) {
+        return Err("the 랭킹PAY option did not get selected".into());
+    }
+    Ok(())
+}
+
+/// 랭킹PAY 줄이 결제 버튼에 가리지 않게 스크롤한 뒤, 줄 왼쪽 라디오 버튼 위치를 돌려준다.
+async fn ranking_pay_radio(screen: &Screen<'_>) -> Result<Point, StepError> {
+    for _ in 0..8 {
+        let snapshot = screen.snapshot().await?;
+        let pay_top = snapshot
+            .elements
+            .iter()
+            .find(|e| is_pay_button(e))
+            .map_or(BOTTOM_BAR_TOP, |e| e.bounds.top);
+        let badge = snapshot
+            .elements
+            .iter()
+            .find(|e| label_is(e, "1초 간편결제"));
+        if let Some(badge) = badge
+            && badge.bounds.bottom + 10 < pay_top
+            && badge.bounds.top > 300
+        {
+            let y = badge.bounds.center().y;
+            let left = snapshot
+                .elements
+                .iter()
+                .find(|e| {
+                    e.class.ends_with("RadioButton")
+                        && e.bounds.top <= y
+                        && e.bounds.bottom >= y
+                        && e.bounds.left < 100
+                })
+                .map_or(36, |radio| radio.bounds.left);
+            // 라디오 동그라미의 왼쪽 테두리(줄 왼쪽 끝에서 약 10px). 선택되면 테두리가 주황이고 가운데는 흰색이다.
+            return Ok(Point { x: left + 10, y });
+        }
+        screen.scroll_down(500).await?;
+    }
+    Err("the 랭킹PAY option is not visible in 결제방법".into())
+}
+
 /// "상기 필수약관을 확인하였으며, 결제에 동의합니다." 체크박스를 켠다.
 /// 체크 상태는 UI 트리에 없어서 체크박스 픽셀 색으로 판단한다(흰색 = 꺼짐).
 async fn agree_to_terms(screen: &Screen<'_>) -> Result<(), StepError> {
@@ -547,9 +613,7 @@ async fn pay(screen: &Screen<'_>) -> Result<Outcome, StepError> {
             });
         }
         if parse::needs_user_authentication(&texts) {
-            return Ok(Outcome::NeedsUser(
-                "the payment asks for a password or verification; the user must enter it on the device".into(),
-            ));
+            return Ok(Outcome::AwaitingPassword);
         }
         if texts
             .iter()

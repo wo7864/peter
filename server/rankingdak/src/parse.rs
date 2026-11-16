@@ -92,6 +92,11 @@ pub fn is_unchecked_color(rgb: [u8; 3]) -> bool {
     rgb.iter().all(|channel| *channel >= 225)
 }
 
+/// 선택된 라디오 버튼의 주황색인지(선택 안 됨은 흰색·회색).
+pub fn is_selected_radio_color([r, g, b]: [u8; 3]) -> bool {
+    r >= 200 && g <= 170 && b <= 100 && r - b >= 120
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -142,5 +147,8 @@ mod tests {
         );
         assert!(is_unchecked_color([255, 255, 255]));
         assert!(!is_unchecked_color([255, 149, 88]));
+        assert!(is_selected_radio_color([255, 96, 1]));
+        assert!(!is_selected_radio_color([245, 245, 245]));
+        assert!(!is_selected_radio_color([255, 255, 255]));
     }
 }
