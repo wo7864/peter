@@ -123,35 +123,6 @@ impl AndroidDevice {
         self.swipe(at, at, duration_ms).await
     }
 
-    /// 포커스된 입력란에 텍스트를 넣는다. 줄바꿈은 Enter 키로 보낸다.
-    /// ASCII가 아니면 ADBKeyBoard IME가 현재 키보드여야 한다.
-    pub async fn type_text(&self, text: &str) -> Result<(), DeviceError> {
-        if text.is_empty() {
-            return Err(DeviceError::InvalidInput("text is empty".into()));
-        }
-        if !text
-            .split('\n')
-            .all(|line| command::is_plain_ascii(line.trim_end_matches('\r')))
-        {
-            return self.type_with_adb_keyboard(text).await;
-        }
-        for (index, line) in text.split('\n').enumerate() {
-            if index > 0 {
-                self.press_key("enter").await?;
-            }
-            let line = line.trim_end_matches('\r');
-            if !line.is_empty() {
-                self.adb
-                    .shell(
-                        &self.serial,
-                        &format!("input text {}", command::input_text_arg(line)),
-                    )
-                    .await?;
-            }
-        }
-        Ok(())
-    }
-
     async fn type_with_adb_keyboard(&self, text: &str) -> Result<(), DeviceError> {
         let current = self
             .adb
@@ -256,6 +227,35 @@ impl Device for AndroidDevice {
         // H.264 인코더가 받는 16의 배수로 맞춘다.
         let align = |side: u32| (side / 16 * 16).max(16);
         crate::video::start(&self.adb, &self.serial, align(width), align(height)).await
+    }
+
+    /// 포커스된 입력란에 텍스트를 넣는다. 줄바꿈은 Enter 키로 보낸다.
+    /// ASCII가 아니면 ADBKeyBoard IME가 현재 키보드여야 한다.
+    async fn type_text(&self, text: &str) -> Result<(), DeviceError> {
+        if text.is_empty() {
+            return Err(DeviceError::InvalidInput("text is empty".into()));
+        }
+        if !text
+            .split('\n')
+            .all(|line| command::is_plain_ascii(line.trim_end_matches('\r')))
+        {
+            return self.type_with_adb_keyboard(text).await;
+        }
+        for (index, line) in text.split('\n').enumerate() {
+            if index > 0 {
+                self.press_key("enter").await?;
+            }
+            let line = line.trim_end_matches('\r');
+            if !line.is_empty() {
+                self.adb
+                    .shell(
+                        &self.serial,
+                        &format!("input text {}", command::input_text_arg(line)),
+                    )
+                    .await?;
+            }
+        }
+        Ok(())
     }
 
     async fn press_key(&self, key: &str) -> Result<(), DeviceError> {

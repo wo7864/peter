@@ -90,6 +90,8 @@ pub trait Device: Send + Sync {
     async fn swipe(&self, from: Point, to: Point, duration_ms: u32) -> Result<(), DeviceError>;
     /// 플랫폼별 키 이름(`back`, `home` 등).
     async fn press_key(&self, key: &str) -> Result<(), DeviceError>;
+    /// 포커스된 입력란에 텍스트를 넣는다.
+    async fn type_text(&self, text: &str) -> Result<(), DeviceError>;
 
     /// 긴 변이 `max_long_side` 이하인 실시간 영상. 지원하지 않으면 `Unsupported`.
     async fn video(&self, max_long_side: u32) -> Result<VideoStream, DeviceError> {

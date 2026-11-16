@@ -34,6 +34,9 @@ pub enum DeviceInput {
     Key {
         key: String,
     },
+    Text {
+        text: String,
+    },
 }
 
 pub async fn list(State(state): State<AppState>) -> Response {
@@ -67,6 +70,7 @@ pub async fn input(
                 .await
         }
         DeviceInput::Key { key } => device.press_key(&key).await,
+        DeviceInput::Text { text } => device.type_text(&text).await,
     };
     match result {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),

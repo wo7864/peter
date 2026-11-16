@@ -71,6 +71,25 @@
   background: var(--surface);
 }
 
+.keyboard-capture {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  border: 0;
+  opacity: 0;
+  resize: none;
+  pointer-events: none;
+}
+
+.screen-frame[data-typing='true'] img,
+.screen-frame[data-typing='true'] canvas {
+  outline: 2px solid rgb(80 140 255 / 90%);
+  outline-offset: 2px;
+}
+
 .screen-frame canvas[hidden] {
   display: none;
 }

@@ -4,4 +4,4 @@ import type { Point } from "./Point";
 /**
  * 화면 패널에서 보내는 조작. 좌표는 디바이스 픽셀이다.
  */
-export type DeviceInput = { "type": "tap", at: Point, } | { "type": "swipe", from: Point, to: Point, duration_ms?: number, } | { "type": "key", key: string, };
+export type DeviceInput = { "type": "tap", at: Point, } | { "type": "swipe", from: Point, to: Point, duration_ms?: number, } | { "type": "key", key: string, } | { "type": "text", text: string, };

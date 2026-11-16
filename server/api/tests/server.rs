@@ -51,6 +51,7 @@ impl Provider for PongProvider {
 #[derive(Default)]
 struct FakeDevice {
     taps: Mutex<Vec<Point>>,
+    typed: Mutex<String>,
 }
 
 #[async_trait]
@@ -78,6 +79,11 @@ impl Device for FakeDevice {
 
     async fn press_key(&self, key: &str) -> Result<(), DeviceError> {
         Err(DeviceError::InvalidInput(format!("unknown key `{key}`")))
+    }
+
+    async fn type_text(&self, text: &str) -> Result<(), DeviceError> {
+        self.typed.lock().unwrap().push_str(text);
+        Ok(())
     }
 }
 
@@ -326,6 +332,13 @@ async fn lists_devices_and_forwards_human_input() {
         *devices.device.taps.lock().unwrap(),
         vec![Point { x: 10, y: 20 }]
     );
+
+    let text = post(
+        "/api/devices/fake-1/input",
+        serde_json::json!({ "type": "text", "text": "hi" }),
+    );
+    assert_eq!(text.await.unwrap().status(), 204);
+    assert_eq!(*devices.device.typed.lock().unwrap(), "hi");
 
     let bad_key = post(
         "/api/devices/fake-1/input",

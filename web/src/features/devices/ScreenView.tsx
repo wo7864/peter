@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type PointerEvent } from 'react'
+import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react'
 import type { SocketStatus } from '../../shared/api/events'
 import { postJson } from '../../shared/api/http'
 import { ScreenSocket } from '../../shared/api/screen'
@@ -6,6 +6,7 @@ import type { DeviceInfo } from '../../shared/types/DeviceInfo'
 import type { DeviceInput } from '../../shared/types/DeviceInput'
 import type { Point } from '../../shared/types/Point'
 import { H264Player, canDecodeH264 } from './H264Player'
+import { InputQueue, deviceKey } from './keyboard'
 
 /** 이 거리(CSS px)보다 짧게 움직이면 탭, 길면 스와이프로 본다. */
 const TAP_SLOP = 8
@@ -49,6 +50,8 @@ export function ScreenView({ token, device }: { token: string; device: DeviceInf
   const [generation, setGeneration] = useState(0)
   const canvas = useRef<HTMLCanvasElement>(null)
   const frame = useRef<HTMLDivElement>(null)
+  const keyboard = useRef<HTMLTextAreaElement>(null)
+  const [typing, setTyping] = useState(false)
   const press = useRef<Press | null>(null)
   const nextMark = useRef(0)
 
@@ -108,10 +111,37 @@ export function ScreenView({ token, device }: { token: string; device: DeviceInf
     }
   }, [token, device.id, generation])
 
-  const send = (input: DeviceInput) => {
-    postJson(`/api/devices/${encodeURIComponent(device.id)}/input`, token, input).catch((cause: unknown) =>
-      setNotice(`조작 실패: ${String(cause)}`),
-    )
+  // 입력은 순서가 중요하므로 큐로 하나씩 보낸다.
+  const [queue] = useState(
+    () =>
+      new InputQueue(
+        (input) =>
+          postJson(`/api/devices/${encodeURIComponent(device.id)}/input`, token, input).then(() =>
+            // 이전 실패 안내는 다음 입력이 성공하면 지운다.
+            setNotice(null),
+          ),
+        (cause) => setNotice(`조작 실패: ${String(cause)}`),
+      ),
+  )
+  useEffect(() => () => queue.dispose(), [queue])
+  const send = (input: DeviceInput) => queue.send(input)
+
+  /** 화면을 누르면 숨은 입력란에 포커스를 줘서 PC 키보드 입력을 받는다. */
+  const focusKeyboard = () => keyboard.current?.focus({ preventScroll: true })
+
+  const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (event.nativeEvent.isComposing || event.ctrlKey || event.metaKey || event.altKey) return
+    const key = deviceKey(event.key)
+    if (!key) return
+    event.preventDefault()
+    send({ type: 'key', key })
+  }
+
+  /** 조합이 끝난 글자와 붙여 넣은 글자를 보낸다. 한글은 조합이 끝났을 때 보낸다. */
+  const takeTypedText = (field: HTMLTextAreaElement) => {
+    const text = field.value
+    field.value = ''
+    queue.typeText(text)
   }
 
   /** 입력이 들어갔음을 화면이 바뀌기 전에 바로 보여준다. */
@@ -141,6 +171,7 @@ export function ScreenView({ token, device }: { token: string; device: DeviceInf
   const onPointerUp = (event: PointerEvent<HTMLElement>) => {
     const start = press.current
     press.current = null
+    focusKeyboard()
     const rect = event.currentTarget.getBoundingClientRect()
     const end = toDevice(rect, event.clientX, event.clientY)
     if (!start || !end) return
@@ -170,6 +201,7 @@ export function ScreenView({ token, device }: { token: string; device: DeviceInf
         <span data-state={status}>
           {STATUS_LABEL[status]}
           {status === 'open' && (showVideo ? ' · 영상' : ' · 이미지')}
+          {typing && ' · 키보드 입력 중'}
         </span>
         {size && (
           <span>
@@ -177,7 +209,21 @@ export function ScreenView({ token, device }: { token: string; device: DeviceInf
           </span>
         )}
       </div>
-      <div className="screen-frame" ref={frame}>
+      <div className="screen-frame" ref={frame} data-typing={typing}>
+        <textarea
+          ref={keyboard}
+          className="keyboard-capture"
+          aria-label={`${device.name} 키보드 입력`}
+          autoComplete="off"
+          spellCheck={false}
+          onKeyDown={onKeyDown}
+          onInput={(event) => {
+            if (!(event.nativeEvent as InputEvent).isComposing) takeTypedText(event.currentTarget)
+          }}
+          onCompositionEnd={(event) => takeTypedText(event.currentTarget)}
+          onFocus={() => setTyping(true)}
+          onBlur={() => setTyping(false)}
+        />
         <canvas ref={canvas} hidden={!showVideo} aria-label={`${device.name} 화면`} {...pointer} />
         {!showVideo &&
           (image ? (
