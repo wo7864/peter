@@ -10,7 +10,7 @@ const DEFAULT_PORT: u16 = 7878;
 const DEFAULT_WEB_ORIGIN: &str = "http://localhost:5173";
 const DEFAULT_MAX_TOKENS: u32 = 64_000;
 const DEFAULT_MAX_ITERATIONS: u32 = 100;
-const DEFAULT_TOOLSETS: &str = "android,playbook,rankingdak";
+const DEFAULT_TOOLSETS: &str = "android,rankingdak";
 /// 저장소의 `playbooks/` 폴더(개발 실행 기준).
 const DEFAULT_PLAYBOOKS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../playbooks");
 
@@ -39,7 +39,7 @@ impl Config {
     /// - `AGENT_TOKEN`: 인증 토큰 (없으면 실행할 때마다 랜덤 생성)
     /// - `AGENT_WEB_ORIGIN`: 허용할 웹 UI Origin (기본 `http://localhost:5173`)
     /// - `AGENT_MAX_ITERATIONS`: 우리 루프의 한 턴 최대 모델 호출 횟수 (기본 100)
-    /// - `AGENT_TOOLSETS`: 켤 툴셋, 쉼표로 구분 (기본 `android,playbook,rankingdak`)
+    /// - `AGENT_TOOLSETS`: 켤 툴셋, 쉼표로 구분 (기본 `android,rankingdak`)
     /// - `AGENT_PLAYBOOKS`: 플레이북 폴더 (기본: 저장소의 `playbooks/`)
     /// - `AGENT_BACKEND`: `codex` | `anthropic` (기본 `codex`)
     /// - `AGENT_MODEL`: 모델 ID (기본: codex `gpt-6.1-terra`, anthropic `claude-opus-5-5`)

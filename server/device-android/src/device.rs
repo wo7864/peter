@@ -66,7 +66,15 @@ impl AndroidDevice {
     }
 
     /// UI 트리를 새로 읽어 저장하고 돌려준다. 이전 요소 번호는 무효가 된다.
+    /// 모델에 요소 번호를 보여줄 때만 쓴다. 다른 코드는 [`Self::read_ui_tree`]를 써서 번호를 바꾸지 않는다.
     pub async fn ui_snapshot(&self) -> Result<UiSnapshot, DeviceError> {
+        let snapshot = self.read_ui_tree().await?;
+        *self.ui.lock().unwrap_or_else(PoisonError::into_inner) = Some(snapshot.clone());
+        Ok(snapshot)
+    }
+
+    /// UI 트리를 읽기만 한다. `element_id`가 가리키는 마지막 트리는 그대로 둔다.
+    pub async fn read_ui_tree(&self) -> Result<UiSnapshot, DeviceError> {
         // 이전 덤프가 남아 있으면 실패를 성공으로 착각하므로 먼저 지운다.
         let command = format!(
             "rm -f {UI_DUMP_PATH}; uiautomator dump {UI_DUMP_PATH} >/dev/null 2>&1; cat {UI_DUMP_PATH}"
@@ -88,7 +96,6 @@ impl AndroidDevice {
         if let Some(size) = snapshot.screen {
             self.remember_size(size);
         }
-        *self.ui.lock().unwrap_or_else(PoisonError::into_inner) = Some(snapshot.clone());
         Ok(snapshot)
     }
 
@@ -181,11 +188,10 @@ impl AndroidDevice {
 
     /// `center` 주변 (2×`radius`+1)² 픽셀의 평균 색(RGB, 디바이스 좌표).
     /// 체크박스처럼 UI 트리에 상태가 드러나지 않는 요소를 확인할 때 쓴다.
+    /// PNG 인코딩·디코딩을 건너뛰려고 원시 `screencap` 출력(헤더 + RGBA)을 읽는다.
     pub async fn sample_color(&self, center: Point, radius: u32) -> Result<[u8; 3], DeviceError> {
-        let png = self.adb.exec_out(&self.serial, "screencap -p").await?;
-        tokio::task::spawn_blocking(move || average_color(&png, center, radius))
-            .await
-            .map_err(|error| DeviceError::Failed(format!("color sampling failed: {error}")))?
+        let raw = self.adb.exec_out(&self.serial, "screencap").await?;
+        average_color(&raw, center, radius)
     }
 
     pub async fn packages(&self, include_system: bool) -> Result<Vec<String>, DeviceError> {
@@ -243,8 +249,21 @@ impl Device for AndroidDevice {
             .map(drop)
     }
 
+    /// `dumpsys window displays`의 `cur=WxH`(회전 반영). 화면을 캡처하지 않아 가볍다.
+    async fn display_size(&self) -> Result<(u32, u32), DeviceError> {
+        let output = self
+            .adb
+            .shell(&self.serial, "dumpsys window displays | grep -m1 cur=")
+            .await?;
+        let size = command::parse_display_size(&output)
+            .ok_or_else(|| DeviceError::Failed("could not read the display size".into()))?;
+        self.remember_size(size);
+        Ok(size)
+    }
+
     async fn video(&self, max_long_side: u32) -> Result<VideoStream, DeviceError> {
-        let (width, height) = self.size().await?;
+        // 회전으로 해상도가 바뀌었을 수 있으니 캐시 대신 지금 크기를 쓴다.
+        let (width, height) = self.display_size().await?;
         let (width, height) = command::fit(width, height, max_long_side);
         // H.264 인코더가 받는 16의 배수로 맞춘다.
         let align = |side: u32| (side / 16 * 16).max(16);
@@ -267,13 +286,9 @@ impl Device for AndroidDevice {
             if index > 0 {
                 self.press_key("enter").await?;
             }
-            let line = line.trim_end_matches('\r');
-            if !line.is_empty() {
+            for arg in command::input_text_args(line.trim_end_matches('\r')) {
                 self.adb
-                    .shell(
-                        &self.serial,
-                        &format!("input text {}", command::input_text_arg(line)),
-                    )
+                    .shell(&self.serial, &format!("input text {arg}"))
                     .await?;
             }
         }
@@ -295,22 +310,31 @@ impl Device for AndroidDevice {
     }
 }
 
-fn average_color(png: &[u8], center: Point, radius: u32) -> Result<[u8; 3], DeviceError> {
-    let image = image::load_from_memory_with_format(png, image::ImageFormat::Png)
-        .map_err(|error| {
-            DeviceError::Failed(format!("screencap returned an invalid image: {error}"))
-        })?
-        .to_rgb8();
-    let (width, height) = image.dimensions();
+/// 원시 screencap(`width`, `height`, `format` u32 LE 헤더 뒤에 RGBA 픽셀)에서 평균 색을 구한다.
+/// 새 Android는 헤더에 색공간 4바이트가 더 붙으므로, 픽셀은 끝에서부터 잡는다.
+fn average_color(raw: &[u8], center: Point, radius: u32) -> Result<[u8; 3], DeviceError> {
+    let invalid = || DeviceError::Failed("screencap returned an invalid raw image".into());
+    let header = |index: usize| -> Option<u32> {
+        let bytes = raw.get(index * 4..index * 4 + 4)?;
+        Some(u32::from_le_bytes(bytes.try_into().ok()?))
+    };
+    let (width, height) = header(0).zip(header(1)).ok_or_else(invalid)?;
+    let pixels = usize::try_from(u64::from(width) * u64::from(height) * 4).map_err(|_| invalid())?;
+    let data = raw
+        .len()
+        .checked_sub(pixels)
+        .filter(|start| *start >= 12)
+        .map(|start| &raw[start..])
+        .ok_or_else(invalid)?;
     let range =
         |c: u32, max: u32| c.saturating_sub(radius)..=(c + radius).min(max.saturating_sub(1));
     let mut sum = [0u64; 3];
     let mut count = 0u64;
     for y in range(center.y, height) {
         for x in range(center.x, width) {
-            let pixel = image.get_pixel(x, y);
-            for (total, channel) in sum.iter_mut().zip(pixel.0) {
-                *total += u64::from(channel);
+            let offset = (y as usize * width as usize + x as usize) * 4;
+            for (total, channel) in sum.iter_mut().zip(&data[offset..offset + 3]) {
+                *total += u64::from(*channel);
             }
             count += 1;
         }
@@ -393,6 +417,26 @@ mod tests {
         assert_eq!((frame.width, frame.height), (25, 50));
         assert_eq!((frame.device_width, frame.device_height), (100, 200));
         assert_eq!(&frame.bytes[..2], &[0xFF, 0xD8]);
+    }
+
+    #[test]
+    fn averages_raw_screencap_pixels() {
+        // 2x2, 헤더 16바이트(색공간 포함). 왼쪽 위만 주황.
+        let mut raw = Vec::new();
+        for value in [2u32, 2, 1, 0] {
+            raw.extend(value.to_le_bytes());
+        }
+        raw.extend([255, 96, 1, 255, 255, 255, 255, 255]);
+        raw.extend([255, 255, 255, 255, 255, 255, 255, 255]);
+        assert_eq!(
+            average_color(&raw, Point { x: 0, y: 0 }, 0).unwrap(),
+            [255, 96, 1]
+        );
+        assert_eq!(
+            average_color(&raw, Point { x: 1, y: 1 }, 1).unwrap(),
+            [255, 215, 191]
+        );
+        assert!(average_color(&raw[..20], Point { x: 0, y: 0 }, 0).is_err());
     }
 
     #[test]

@@ -100,6 +100,17 @@ pub trait Device: Send + Sync {
             "this device does not support live video".into(),
         ))
     }
+
+    /// 지금 화면 해상도(회전 반영, 픽셀). 기본 구현은 화면을 한 번 캡처한다.
+    async fn display_size(&self) -> Result<(u32, u32), DeviceError> {
+        let frame = self
+            .capture(CaptureOptions {
+                max_long_side: Some(1),
+                format: ImageFormat::Png,
+            })
+            .await?;
+        Ok((frame.device_width, frame.device_height))
+    }
 }
 
 #[async_trait]

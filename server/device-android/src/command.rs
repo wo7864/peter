@@ -49,6 +49,13 @@ pub fn parse_avds(output: &str) -> Vec<String> {
         .collect()
 }
 
+/// `dumpsys window displays`의 `cur=1080x2400`(회전 반영한 현재 해상도).
+pub fn parse_display_size(output: &str) -> Option<(u32, u32)> {
+    let value = output.split_whitespace().find_map(|part| part.strip_prefix("cur="))?;
+    let (width, height) = value.split_once('x')?;
+    Some((width.parse().ok()?, height.parse().ok()?))
+}
+
 /// 도구가 받는 키 이름과 Android 키코드.
 pub const KEYS: &[(&str, &str)] = &[
     ("back", "KEYCODE_BACK"),
@@ -79,9 +86,34 @@ pub fn is_plain_ascii(text: &str) -> bool {
     text.chars().all(|c| c.is_ascii_graphic() || c == ' ')
 }
 
+/// 한 줄을 `input text` 인자들로 나눈다. 각 인자는 따로 `input text`로 보낸다.
+/// `input text`는 `%s`를 공백으로 바꾸고 이를 피할 방법이 없어서, 글자 그대로의 `%s`는
+/// `…%`와 `s…` 두 번으로 나눠 보낸다(인자 끝의 `%`는 그대로 입력된다).
+pub fn input_text_args(line: &str) -> Vec<String> {
+    let parts: Vec<&str> = line.split("%s").collect();
+    let last = parts.len() - 1;
+    parts
+        .iter()
+        .enumerate()
+        .map(|(index, part)| {
+            let mut text = String::new();
+            if index > 0 {
+                text.push('s');
+            }
+            text.push_str(part);
+            if index < last {
+                text.push('%');
+            }
+            text
+        })
+        .filter(|text| !text.is_empty())
+        .map(|text| input_text_arg(&text))
+        .collect()
+}
+
 /// 디바이스 셸에서 `input text`의 인자로 쓸 수 있게 만든다.
 /// 공백은 `%s`로 바꾸고(`input text` 규칙), 전체를 작은따옴표로 감싼다.
-pub fn input_text_arg(text: &str) -> String {
+fn input_text_arg(text: &str) -> String {
     let escaped = text.replace(' ', "%s").replace('\'', r"'\''");
     format!("'{escaped}'")
 }
@@ -150,9 +182,20 @@ mod tests {
     fn escapes_text_for_the_device_shell() {
         assert_eq!(input_text_arg("hi there"), "'hi%sthere'");
         assert_eq!(input_text_arg("it's"), r"'it'\''s'");
+        assert_eq!(input_text_args("hi there"), vec!["'hi%sthere'"]);
+        assert_eq!(input_text_args("100%sale"), vec!["'100%'", "'sale'"]);
+        assert_eq!(input_text_args("%s"), vec!["'%'", "'s'"]);
+        assert_eq!(input_text_args("50% off"), vec!["'50%%soff'"]);
         assert!(is_plain_ascii("a-b_c!"));
         assert!(!is_plain_ascii("안녕"));
         assert!(!is_plain_ascii("a\nb"));
+    }
+
+    #[test]
+    fn parses_the_current_display_size() {
+        let output = "    init=1080x2400 420dpi mMinSizeOfResizeableTaskDp=220 cur=2400x1080 app=2400x1008 rng=1080x1080-2400x2400\n";
+        assert_eq!(parse_display_size(output), Some((2400, 1080)));
+        assert_eq!(parse_display_size("nothing"), None);
     }
 
     #[test]

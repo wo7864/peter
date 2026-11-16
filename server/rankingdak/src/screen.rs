@@ -20,9 +20,18 @@ pub struct Screen<'a> {
 }
 
 impl Screen<'_> {
+    /// UI 트리를 읽는다. 모델이 `android_get_ui_tree`로 받은 요소 번호는 바꾸지 않는다.
     pub async fn snapshot(&self) -> Result<UiSnapshot, StepError> {
         self.device
-            .ui_snapshot()
+            .read_ui_tree()
+            .await
+            .map_err(|error| error.to_string())
+    }
+
+    /// `at` 주변 평균 색(RGB).
+    pub async fn color_at(&self, at: Point, radius: u32) -> Result<[u8; 3], StepError> {
+        self.device
+            .sample_color(at, radius)
             .await
             .map_err(|error| error.to_string())
     }

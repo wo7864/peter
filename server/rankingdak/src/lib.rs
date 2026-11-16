@@ -6,6 +6,8 @@ mod flow;
 mod parse;
 mod ranking;
 mod screen;
+#[cfg(test)]
+mod test_support;
 
 use std::sync::Arc;
 

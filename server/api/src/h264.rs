@@ -13,10 +13,17 @@ pub struct AccessUnit {
     pub codec: Option<String>,
 }
 
+/// `flush`로 내보낸 NAL이 실제로는 끝나지 않았다(이어지는 바이트가 시작 코드 없이 왔다).
+/// 디코더에 잘린 프레임이 들어갔으므로 새 키프레임부터 다시 받아야 한다.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Truncated;
+
 #[derive(Default)]
 pub struct AnnexBSplitter {
     /// 아직 끝을 모르는 바이트(마지막 시작 코드부터).
     buffer: Vec<u8>,
+    /// 직전에 `flush`로 버퍼를 비웠다. 다음 데이터는 시작 코드로 시작해야 한다.
+    flushed: bool,
     /// 다음 프레임 앞에 붙일 비-VCL NAL들.
     prefix: Vec<u8>,
     keyframe: bool,
@@ -27,8 +34,18 @@ const NAL_IDR: u8 = 5;
 const NAL_SPS: u8 = 7;
 
 impl AnnexBSplitter {
-    pub fn push(&mut self, chunk: &[u8]) -> Vec<AccessUnit> {
+    pub fn push(&mut self, chunk: &[u8]) -> Result<Vec<AccessUnit>, Truncated> {
         self.buffer.extend_from_slice(chunk);
+        if self.flushed {
+            // 시작 코드(최대 4바이트)를 판단할 만큼 모일 때까지 기다린다.
+            if self.buffer.len() < 4 {
+                return Ok(Vec::new());
+            }
+            if payload_start(&self.buffer).is_none() {
+                return Err(Truncated);
+            }
+            self.flushed = false;
+        }
         let starts = start_codes(&self.buffer);
         let mut units = Vec::new();
         // 마지막 시작 코드 이후는 아직 끝나지 않았을 수 있으니 남긴다.
@@ -41,7 +58,7 @@ impl AnnexBSplitter {
         if let Some(&last) = starts.last() {
             self.buffer.drain(..last);
         }
-        units
+        Ok(units)
     }
 
     /// 남은 NAL을 끝난 것으로 보고 내보낸다.
@@ -50,6 +67,7 @@ impl AnnexBSplitter {
             return None;
         }
         let nal = std::mem::take(&mut self.buffer);
+        self.flushed = true;
         self.add_nal(nal)
     }
 
@@ -125,7 +143,7 @@ mod tests {
         stream.extend(nal(0x41, &[0x9A])); // P
 
         let mut splitter = AnnexBSplitter::default();
-        let units = splitter.push(&stream);
+        let units = splitter.push(&stream).unwrap();
         assert_eq!(units.len(), 1, "the last NAL waits for the next start code");
         assert!(units[0].keyframe);
         assert_eq!(units[0].codec.as_deref(), Some("avc1.42C02A"));
@@ -145,11 +163,29 @@ mod tests {
         let mut splitter = AnnexBSplitter::default();
         let mut units = Vec::new();
         for byte in &stream {
-            units.extend(splitter.push(&[*byte]));
+            units.extend(splitter.push(&[*byte]).unwrap());
         }
         units.extend(splitter.flush());
         assert_eq!(units.len(), 2);
         assert_eq!(units[0].data, nal(0x65, &[1, 2, 3]));
         assert_eq!(units[1].data, nal(0x41, &[4]));
+    }
+
+    #[test]
+    fn reports_a_frame_cut_by_an_idle_flush() {
+        let frame = nal(0x65, &[1, 2, 3, 4, 5, 6]);
+        let mut splitter = AnnexBSplitter::default();
+        assert!(splitter.push(&frame[..7]).unwrap().is_empty());
+        // 데이터가 잠시 끊겨 잘린 프레임을 내보냈다.
+        assert_eq!(splitter.flush().unwrap().data, frame[..7]);
+        // 나머지가 시작 코드 없이 이어진다.
+        assert_eq!(splitter.push(&frame[7..]), Err(Truncated));
+
+        // 정상이라면 다음 데이터는 시작 코드로 시작한다.
+        let mut splitter = AnnexBSplitter::default();
+        splitter.push(&frame).unwrap();
+        splitter.flush().unwrap();
+        assert!(splitter.push(&[0, 0]).unwrap().is_empty());
+        assert!(splitter.push(&nal(0x41, &[9])[2..]).is_ok());
     }
 }

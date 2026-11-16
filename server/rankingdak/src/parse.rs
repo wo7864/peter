@@ -61,7 +61,17 @@ pub fn is_order_complete(texts: &[&str]) -> bool {
         .any(|text| DONE.iter().any(|done| contains(text, done)))
 }
 
-/// 결제 인증·외부 결제 화면 신호. 에이전트는 비밀번호나 인증을 입력하지 않는다.
+/// 랭킹페이 결제창("랭킹페이 카드결제", 비밀번호입력, 결제진행 버튼)이 떠 있는지.
+/// 주문서에도 "공동현관 비밀번호" 같은 글자가 있으므로, 결제창에만 있는 표시로 판단한다.
+pub fn is_payment_window(texts: &[&str]) -> bool {
+    const WINDOW: [&str; 3] = ["결제진행", "카드결제", "비밀번호입력"];
+    texts
+        .iter()
+        .any(|text| WINDOW.iter().any(|mark| contains(text, mark)))
+}
+
+/// 결제 인증 화면 신호. 주문서가 사라진 뒤에만 쓴다(주문서에도 "비밀번호" 글자가 있다).
+/// 에이전트는 비밀번호나 인증을 입력하지 않는다.
 pub fn needs_user_authentication(texts: &[&str]) -> bool {
     const AUTH: [&str; 7] = [
         "비밀번호",
@@ -136,6 +146,13 @@ mod tests {
         assert!(!is_order_complete(&["주문/결제"]));
         assert!(needs_user_authentication(&[
             "결제 비밀번호 6자리를 입력해주세요"
+        ]));
+        assert!(is_payment_window(&["랭킹페이 카드결제", "비밀번호입력", "결제진행"]));
+        assert!(!is_payment_window(&[
+            "주문/결제",
+            "공동현관 비밀번호 1234",
+            "랭킹페이 / 24,500원",
+            "24,500원 결제하기"
         ]));
         assert_eq!(
             order_number(&["주문번호", "2026111600012345"]).as_deref(),

@@ -469,74 +469,47 @@ async fn final_total(screen: &Screen<'_>) -> Result<u32, StepError> {
 /// 결제방법을 랭킹PAY(등록 카드로 앱 안에서 결제)로 고른다. 다른 수단은 외부 결제 앱으로 넘어간다.
 /// "랭킹PAY" 글자는 그림이라 옆의 "1초 간편결제" 배지로 줄을 찾고, 선택 여부는 라디오 버튼 색(주황 = 선택)으로 본다.
 async fn select_ranking_pay(screen: &Screen<'_>) -> Result<(), StepError> {
-    let radio = ranking_pay_radio(screen).await?;
-    let color = screen
-        .device
-        .sample_color(radio, 3)
-        .await
-        .map_err(|e| e.to_string())?;
-    if parse::is_selected_radio_color(color) {
+    let (snapshot, badge) = scroll_above_pay_bar(screen, "the 랭킹PAY option", 500, |e| {
+        label_is(e, "1초 간편결제")
+    })
+    .await?;
+    let y = badge.bounds.center().y;
+    let left = snapshot
+        .elements
+        .iter()
+        .find(|e| {
+            e.class.ends_with("RadioButton")
+                && e.bounds.top <= y
+                && e.bounds.bottom >= y
+                && e.bounds.left < 100
+        })
+        .map_or(36, |radio| radio.bounds.left);
+    // 라디오 동그라미의 왼쪽 테두리(줄 왼쪽 끝에서 약 10px). 선택되면 테두리가 주황이고 가운데는 흰색이다.
+    let radio = Point { x: left + 10, y };
+    if parse::is_selected_radio_color(screen.color_at(radio, 3).await?) {
         return Ok(());
     }
     screen.tap_point(radio).await?;
     screen.sleep(1000).await;
-    let color = screen
-        .device
-        .sample_color(radio, 3)
-        .await
-        .map_err(|e| e.to_string())?;
-    if !parse::is_selected_radio_color(color) {
+    if !parse::is_selected_radio_color(screen.color_at(radio, 3).await?) {
         return Err("the 랭킹PAY option did not get selected".into());
     }
     Ok(())
 }
 
-/// 랭킹PAY 줄이 결제 버튼에 가리지 않게 스크롤한 뒤, 줄 왼쪽 라디오 버튼 위치를 돌려준다.
-async fn ranking_pay_radio(screen: &Screen<'_>) -> Result<Point, StepError> {
-    for _ in 0..8 {
-        let snapshot = screen.snapshot().await?;
-        let pay_top = snapshot
-            .elements
-            .iter()
-            .find(|e| is_pay_button(e))
-            .map_or(BOTTOM_BAR_TOP, |e| e.bounds.top);
-        let badge = snapshot
-            .elements
-            .iter()
-            .find(|e| label_is(e, "1초 간편결제"));
-        if let Some(badge) = badge
-            && badge.bounds.bottom + 10 < pay_top
-            && badge.bounds.top > 300
-        {
-            let y = badge.bounds.center().y;
-            let left = snapshot
-                .elements
-                .iter()
-                .find(|e| {
-                    e.class.ends_with("RadioButton")
-                        && e.bounds.top <= y
-                        && e.bounds.bottom >= y
-                        && e.bounds.left < 100
-                })
-                .map_or(36, |radio| radio.bounds.left);
-            // 라디오 동그라미의 왼쪽 테두리(줄 왼쪽 끝에서 약 10px). 선택되면 테두리가 주황이고 가운데는 흰색이다.
-            return Ok(Point { x: left + 10, y });
-        }
-        screen.scroll_down(500).await?;
-    }
-    Err("the 랭킹PAY option is not visible in 결제방법".into())
-}
-
 /// "상기 필수약관을 확인하였으며, 결제에 동의합니다." 체크박스를 켠다.
 /// 체크 상태는 UI 트리에 없어서 체크박스 픽셀 색으로 판단한다(흰색 = 꺼짐).
 async fn agree_to_terms(screen: &Screen<'_>) -> Result<(), StepError> {
-    let checkbox = agreement_checkbox(screen).await?;
-    let color = screen
-        .device
-        .sample_color(checkbox, 10)
-        .await
-        .map_err(|e| e.to_string())?;
-    if !parse::is_unchecked_color(color) {
+    let (_, text) = scroll_above_pay_bar(screen, "the agreement checkbox", 700, |e| {
+        label_contains(e, "필수약관을 확인")
+    })
+    .await?;
+    // 체크박스는 문구 왼쪽에 있다.
+    let checkbox = Point {
+        x: text.bounds.left.saturating_sub(44),
+        y: text.bounds.center().y,
+    };
+    if !parse::is_unchecked_color(screen.color_at(checkbox, 10).await?) {
         return Ok(());
     }
     screen.tap_point(checkbox).await?;
@@ -550,19 +523,19 @@ async fn agree_to_terms(screen: &Screen<'_>) -> Result<(), StepError> {
     {
         return Ok(());
     }
-    let color = screen
-        .device
-        .sample_color(checkbox, 10)
-        .await
-        .map_err(|e| e.to_string())?;
-    if parse::is_unchecked_color(color) {
+    if parse::is_unchecked_color(screen.color_at(checkbox, 10).await?) {
         return Err("the agreement checkbox did not turn on".into());
     }
     Ok(())
 }
 
-/// 동의 문구가 결제 버튼에 가리지 않게 스크롤한 뒤, 문구 왼쪽 체크박스 위치를 돌려준다.
-async fn agreement_checkbox(screen: &Screen<'_>) -> Result<Point, StepError> {
+/// 주문서에서 `matches` 요소가 하단 결제 버튼에 가리지 않고 보일 때까지 `step`씩 스크롤한다.
+async fn scroll_above_pay_bar(
+    screen: &Screen<'_>,
+    what: &str,
+    step: u32,
+    matches: impl Fn(&UiElement) -> bool,
+) -> Result<(UiSnapshot, UiElement), StepError> {
     for _ in 0..8 {
         let snapshot = screen.snapshot().await?;
         let pay_top = snapshot
@@ -570,23 +543,17 @@ async fn agreement_checkbox(screen: &Screen<'_>) -> Result<Point, StepError> {
             .iter()
             .find(|e| is_pay_button(e))
             .map_or(BOTTOM_BAR_TOP, |e| e.bounds.top);
-        let agreement = snapshot
+        let found = snapshot
             .elements
             .iter()
-            .find(|e| label_contains(e, "필수약관을 확인"));
-        if let Some(text) = agreement
-            && text.bounds.bottom + 10 < pay_top
-            && text.bounds.top > 300
-        {
-            let center = text.bounds.center();
-            return Ok(Point {
-                x: text.bounds.left.saturating_sub(44),
-                y: center.y,
-            });
+            .find(|e| matches(e) && e.bounds.bottom + 10 < pay_top && e.bounds.top > 300)
+            .cloned();
+        if let Some(element) = found {
+            return Ok((snapshot, element));
         }
-        screen.scroll_down(700).await?;
+        screen.scroll_down(step).await?;
     }
-    Err("the agreement checkbox is not visible".into())
+    Err(format!("{what} is not visible"))
 }
 
 /// 결제 버튼을 한 번 누르고 결과를 기다린다.
@@ -607,13 +574,21 @@ async fn pay(screen: &Screen<'_>) -> Result<Outcome, StepError> {
             continue;
         };
         let texts = texts(&snapshot);
-        if parse::is_order_complete(&texts) {
+        // 결제창은 주문서 위에 뜨므로 결제창 표시를 먼저 본다.
+        if parse::is_payment_window(&texts) {
+            return Ok(Outcome::AwaitingPassword);
+        }
+        // 주문서의 글자("공동현관 비밀번호", 약관 안내 등)에 속지 않게, 주문서가 사라진 뒤에만 결과를 판단한다.
+        let on_order_sheet = snapshot.elements.iter().any(is_pay_button);
+        if !on_order_sheet && parse::is_order_complete(&texts) {
             return Ok(Outcome::Completed {
                 order_number: parse::order_number(&texts),
             });
         }
-        if parse::needs_user_authentication(&texts) {
-            return Ok(Outcome::AwaitingPassword);
+        if !on_order_sheet && parse::needs_user_authentication(&texts) {
+            return Ok(Outcome::NeedsUser(
+                "the payment asks for verification; the user must finish it on the device".into(),
+            ));
         }
         if texts
             .iter()
@@ -657,35 +632,10 @@ async fn tap_pay_button(screen: &Screen<'_>) -> Result<(), StepError> {
 
 #[cfg(test)]
 mod tests {
-    use device_android::{Bounds, UiElement, UiSnapshot};
+    use device_android::UiSnapshot;
 
     use super::*;
-
-    fn element(text: &str, clickable: bool, [left, top, right, bottom]: [u32; 4]) -> UiElement {
-        UiElement {
-            id: 0,
-            depth: 0,
-            class: "View".into(),
-            text: text.into(),
-            description: String::new(),
-            resource_id: String::new(),
-            bounds: Bounds {
-                left,
-                top,
-                right,
-                bottom,
-            },
-            clickable,
-            long_clickable: false,
-            scrollable: false,
-            checkable: false,
-            checked: false,
-            editable: false,
-            focused: false,
-            selected: false,
-            enabled: true,
-        }
-    }
+    use crate::test_support::element;
 
     /// 맛을 고른 뒤 수량(팩 구성) 드롭다운을 연 옵션 창. 뒤에는 상세 화면 요소가 깔려 있다.
     fn sheet() -> UiSnapshot {

@@ -167,34 +167,13 @@ fn parse_rating(text: &str) -> Option<(String, u32)> {
 
 #[cfg(test)]
 mod tests {
-    use device_android::{Bounds, UiElement, UiSnapshot};
+    use device_android::{UiElement, UiSnapshot};
 
     use super::*;
+    use crate::test_support;
 
-    fn element(text: &str, [left, top, right, bottom]: [u32; 4]) -> UiElement {
-        UiElement {
-            id: 0,
-            depth: 0,
-            class: "View".into(),
-            text: text.into(),
-            description: String::new(),
-            resource_id: String::new(),
-            bounds: Bounds {
-                left,
-                top,
-                right,
-                bottom,
-            },
-            clickable: false,
-            long_clickable: false,
-            scrollable: false,
-            checkable: false,
-            checked: false,
-            editable: false,
-            focused: false,
-            selected: false,
-            enabled: true,
-        }
+    fn element(text: &str, bounds: [u32; 4]) -> UiElement {
+        test_support::element(text, false, bounds)
     }
 
     fn snapshot(elements: Vec<UiElement>) -> UiSnapshot {

@@ -27,7 +27,7 @@ use ts_rs::TS;
 use crate::{
     AppState,
     devices::error_response,
-    h264::{AccessUnit, AnnexBSplitter},
+    h264::{AccessUnit, AnnexBSplitter, Truncated},
     ws::WS_PROTOCOL,
 };
 
@@ -38,6 +38,8 @@ const MIN_INTERVAL: Duration = Duration::from_millis(250);
 const RETRY_AFTER_ERROR: Duration = Duration::from_secs(1);
 /// 영상 데이터가 이만큼 끊기면 마지막 NAL이 끝난 것으로 본다.
 const FLUSH_AFTER: Duration = Duration::from_millis(30);
+/// 영상 중 해상도(회전) 변화를 확인하는 간격. 바뀌면 녹화를 다시 시작한다.
+const SIZE_CHECK: Duration = Duration::from_secs(2);
 const KEYFRAME_FLAG: u8 = 1;
 
 #[derive(Debug, Serialize, Deserialize, TS)]
@@ -94,7 +96,7 @@ async fn stream(mut socket: WebSocket, device: Arc<dyn Device>, video: bool) {
         {
             return;
         }
-        match stream_video(&mut socket, device.as_ref()).await {
+        match stream_video(&mut socket, device.as_ref(), &mut size).await {
             Err(Closed) => return,
             Ok(()) => {
                 if send_json(&mut socket, &ScreenMessage::Images)
@@ -109,9 +111,17 @@ async fn stream(mut socket: WebSocket, device: Arc<dyn Device>, video: bool) {
     stream_images(&mut socket, device.as_ref(), &mut size).await;
 }
 
-/// 영상을 보낸다. 녹화가 시간 제한으로 끝나면 다시 시작하고, 시작부터 실패하면 돌아온다.
-async fn stream_video(socket: &mut WebSocket, device: &dyn Device) -> Result<(), Closed> {
+/// 영상을 보낸다. 녹화가 끝나거나 다시 시작해야 하면 새로 녹화하고, 시작부터 실패하면 돌아온다.
+async fn stream_video(
+    socket: &mut WebSocket,
+    device: &dyn Device,
+    size: &mut Option<(u32, u32)>,
+) -> Result<(), Closed> {
     loop {
+        // 회전으로 해상도가 바뀌었으면 사람 조작 좌표가 맞도록 먼저 알린다.
+        if let Ok(current) = device.display_size().await {
+            send_size(socket, size, current).await?;
+        }
         let chunks = match device.video(LONG_SIDE).await {
             Ok(chunks) => chunks,
             Err(error) => {
@@ -119,17 +129,31 @@ async fn stream_video(socket: &mut WebSocket, device: &dyn Device) -> Result<(),
                 return Ok(());
             }
         };
-        let frames = relay_video(socket, chunks).await?;
-        if frames == 0 {
-            return Ok(());
+        match relay_video(socket, device, chunks, *size).await? {
+            Recording::Ended { frames: 0 } => return Ok(()),
+            Recording::Ended { .. } | Recording::Restart => {}
         }
     }
 }
 
-/// 한 번의 녹화를 프레임 단위로 나눠 보낸다. 보낸 프레임 수를 돌려준다.
-async fn relay_video(socket: &mut WebSocket, mut chunks: VideoStream) -> Result<usize, Closed> {
+enum Recording {
+    /// 녹화가 끝났다(시간 제한·오류). 보낸 프레임 수.
+    Ended { frames: usize },
+    /// 해상도가 바뀌었거나 프레임이 잘려서 새 키프레임부터 다시 녹화해야 한다.
+    Restart,
+}
+
+/// 한 번의 녹화를 프레임 단위로 나눠 보낸다.
+async fn relay_video(
+    socket: &mut WebSocket,
+    device: &dyn Device,
+    mut chunks: VideoStream,
+    size: Option<(u32, u32)>,
+) -> Result<Recording, Closed> {
     let mut splitter = AnnexBSplitter::default();
     let mut frames = 0;
+    let mut size_check = tokio::time::interval(SIZE_CHECK);
+    size_check.reset();
     loop {
         let next = tokio::select! {
             next = tokio::time::timeout(FLUSH_AFTER, chunks.next()) => next,
@@ -137,9 +161,23 @@ async fn relay_video(socket: &mut WebSocket, mut chunks: VideoStream) -> Result<
                 Some(Ok(Message::Close(_)) | Err(_)) | None => return Err(Closed),
                 Some(Ok(_)) => continue,
             },
+            _ = size_check.tick() => {
+                if let Ok(current) = device.display_size().await
+                    && Some(current) != size
+                {
+                    return Ok(Recording::Restart);
+                }
+                continue;
+            }
         };
         let (units, ended) = match next {
-            Ok(Some(Ok(chunk))) => (splitter.push(&chunk), false),
+            Ok(Some(Ok(chunk))) => match splitter.push(&chunk) {
+                Ok(units) => (units, false),
+                Err(Truncated) => {
+                    tracing::debug!("a video frame was cut by an idle flush; restarting");
+                    return Ok(Recording::Restart);
+                }
+            },
             Ok(Some(Err(error))) => {
                 tracing::debug!(%error, "live video stream failed");
                 (splitter.flush().into_iter().collect(), true)
@@ -152,7 +190,7 @@ async fn relay_video(socket: &mut WebSocket, mut chunks: VideoStream) -> Result<
             frames += 1;
         }
         if ended {
-            return Ok(frames);
+            return Ok(Recording::Ended { frames });
         }
     }
 }
@@ -209,20 +247,29 @@ async fn send_image(
             return Ok(false);
         }
     };
-    let current = (frame.device_width, frame.device_height);
-    if *size != Some(current) {
-        *size = Some(current);
-        let message = ScreenMessage::Size {
-            device_width: current.0,
-            device_height: current.1,
-        };
-        send_json(socket, &message).await?;
-    }
+    send_size(socket, size, (frame.device_width, frame.device_height)).await?;
     socket
         .send(Message::Binary(frame.bytes.into()))
         .await
         .map_err(|_| Closed)?;
     Ok(true)
+}
+
+/// 해상도가 바뀌었으면 `size` 메시지를 보낸다.
+async fn send_size(
+    socket: &mut WebSocket,
+    size: &mut Option<(u32, u32)>,
+    current: (u32, u32),
+) -> Result<(), Closed> {
+    if *size == Some(current) {
+        return Ok(());
+    }
+    *size = Some(current);
+    let message = ScreenMessage::Size {
+        device_width: current.0,
+        device_height: current.1,
+    };
+    send_json(socket, &message).await
 }
 
 async fn send_json(socket: &mut WebSocket, message: &ScreenMessage) -> Result<(), Closed> {
