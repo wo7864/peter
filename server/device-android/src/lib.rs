@@ -6,6 +6,7 @@ mod command;
 mod device;
 mod sdk;
 mod tools;
+mod ui_tree;
 
 pub use catalog::AndroidCatalog;
 pub use device::AndroidDevice;

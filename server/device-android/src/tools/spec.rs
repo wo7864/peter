@@ -20,6 +20,29 @@ pub fn spec(action: Action) -> ToolSpec {
             json!({ "device": device() }),
             &[],
         ),
+        Action::GetUiTree => (
+            "android_get_ui_tree",
+            "List the elements on screen (text, description, resource id, state, center) with numbered ids. Cheaper and more precise than a screenshot.",
+            json!({ "device": device() }),
+            &[],
+        ),
+        Action::WaitFor => (
+            "android_wait_for",
+            "Wait until an element whose text, description or resource id contains `text` appears (or disappears with `gone: true`). Returns the matching elements from a fresh UI tree.",
+            json!({
+                "device": device(),
+                "text": { "type": "string", "description": "Case-insensitive text to look for." },
+                "gone": { "type": "boolean", "description": "Wait for it to disappear instead. Default false." },
+                "timeout_ms": { "type": "integer", "minimum": 1, "maximum": 30000, "description": "Default 10000." }
+            }),
+            &["text"],
+        ),
+        Action::CurrentApp => (
+            "android_current_app",
+            "Show the foreground app as package/activity.",
+            json!({ "device": device() }),
+            &[],
+        ),
         Action::ListApps => (
             "android_list_apps",
             "List installed app package names. By default only user-installed apps.",
@@ -32,18 +55,22 @@ pub fn spec(action: Action) -> ToolSpec {
         ),
         Action::Tap => (
             "android_tap",
-            "Tap a point on the screen.",
-            json!({ "device": device(), "x": coordinate("X"), "y": coordinate("Y"), "screenshot": screenshot() }),
-            &["x", "y"],
+            "Tap an element from the latest UI tree (`element_id`) or a point (`x`, `y`).",
+            json!({
+                "device": device(), "element_id": element_id(),
+                "x": coordinate("X"), "y": coordinate("Y"), "screenshot": screenshot()
+            }),
+            &[],
         ),
         Action::LongPress => (
             "android_long_press",
-            "Touch and hold a point on the screen.",
+            "Touch and hold an element from the latest UI tree (`element_id`) or a point (`x`, `y`).",
             json!({
-                "device": device(), "x": coordinate("X"), "y": coordinate("Y"),
+                "device": device(), "element_id": element_id(),
+                "x": coordinate("X"), "y": coordinate("Y"),
                 "duration_ms": duration("Hold time. Default 800."), "screenshot": screenshot()
             }),
-            &["x", "y"],
+            &[],
         ),
         Action::Swipe => (
             "android_swipe",
@@ -99,6 +126,10 @@ fn object(properties: Value, required: &[&str]) -> Value {
 
 fn device() -> Value {
     json!({ "type": "string", "description": "Device serial. Omit when only one device is connected." })
+}
+
+fn element_id() -> Value {
+    json!({ "type": "integer", "minimum": 1, "description": "Element id from the latest android_get_ui_tree or android_wait_for result. Use instead of x/y." })
 }
 
 fn coordinate(label: &str) -> Value {

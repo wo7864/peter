@@ -15,8 +15,12 @@ use serde_json::Value;
 use crate::catalog::AndroidCatalog;
 
 const INSTRUCTIONS: &str = "\
-- Start by calling `android_screenshot` to see the current screen. Act tools return a fresh screenshot after the action; check it before the next step.
-- Coordinates (`x`, `y`) are pixels of the most recent screenshot image, not device pixels. Aim at the center of the element.
+- Observe with `android_get_ui_tree` first. It lists on-screen elements as `[id] Class \"text\" ... @x,y` and costs far fewer tokens than a screenshot.
+- Act on elements by `element_id` from the latest UI tree. Ids change with every new tree, so re-read the tree after the screen changes.
+- When you verify with the UI tree, pass `screenshot: false` to act tools. Use `android_screenshot` only when the tree is not enough: images, maps, games, canvas views, or an empty or failing tree.
+- After an action that loads something, use `android_wait_for` with text you expect instead of polling with screenshots.
+- `android_current_app` tells you which app and screen is in front.
+- Coordinates (`x`, `y`) are pixels of the screenshot image (the same space as `@x,y` in the UI tree), not device pixels.
 - Prefer `android_launch_app` over tapping through the launcher. Use `android_list_apps` to find package names.
 - Scroll with `android_swipe`: to scroll down, swipe from the lower part of the screen to the upper part.
 - `android_type_text` types into the focused field; tap the field first.
@@ -43,6 +47,9 @@ pub fn toolset(catalog: Arc<AndroidCatalog>) -> Toolset {
 enum Action {
     ListDevices,
     Screenshot,
+    GetUiTree,
+    WaitFor,
+    CurrentApp,
     ListApps,
     Tap,
     LongPress,
@@ -53,9 +60,12 @@ enum Action {
 }
 
 impl Action {
-    const ALL: [Self; 9] = [
+    const ALL: [Self; 12] = [
         Self::ListDevices,
         Self::Screenshot,
+        Self::GetUiTree,
+        Self::WaitFor,
+        Self::CurrentApp,
         Self::ListApps,
         Self::Tap,
         Self::LongPress,
@@ -67,7 +77,12 @@ impl Action {
 
     fn kind(self) -> ToolKind {
         match self {
-            Self::ListDevices | Self::Screenshot | Self::ListApps => ToolKind::Observe,
+            Self::ListDevices
+            | Self::Screenshot
+            | Self::GetUiTree
+            | Self::WaitFor
+            | Self::CurrentApp
+            | Self::ListApps => ToolKind::Observe,
             Self::Tap
             | Self::LongPress
             | Self::Swipe

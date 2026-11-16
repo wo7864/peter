@@ -15,10 +15,15 @@ use domain::{
 };
 use image::{DynamicImage, codecs::jpeg::JpegEncoder, imageops::FilterType};
 
-use crate::{adb::Adb, command};
+use crate::{
+    adb::Adb,
+    command,
+    ui_tree::{self, UiElement, UiSnapshot},
+};
 
 const JPEG_QUALITY: u8 = 80;
 const ADB_KEYBOARD: &str = "com.android.adbkeyboard/.AdbIME";
+const UI_DUMP_PATH: &str = "/sdcard/agent_ui_dump.xml";
 
 pub struct AndroidDevice {
     adb: Adb,
@@ -26,6 +31,8 @@ pub struct AndroidDevice {
     name: String,
     /// 마지막으로 캡처한 원본 해상도. 이미지 좌표를 디바이스 좌표로 바꿀 때 쓴다.
     size: Mutex<Option<(u32, u32)>>,
+    /// 마지막 UI 트리. 요소 번호(`element_id`)는 이 스냅샷 기준으로 해석한다.
+    ui: Mutex<Option<UiSnapshot>>,
 }
 
 impl AndroidDevice {
@@ -35,6 +42,7 @@ impl AndroidDevice {
             serial,
             name,
             size: Mutex::new(None),
+            ui: Mutex::new(None),
         }
     }
 
@@ -54,6 +62,60 @@ impl AndroidDevice {
             })
             .await?;
         Ok((frame.device_width, frame.device_height))
+    }
+
+    /// UI 트리를 새로 읽어 저장하고 돌려준다. 이전 요소 번호는 무효가 된다.
+    pub async fn ui_snapshot(&self) -> Result<UiSnapshot, DeviceError> {
+        // 이전 덤프가 남아 있으면 실패를 성공으로 착각하므로 먼저 지운다.
+        let command = format!(
+            "rm -f {UI_DUMP_PATH}; uiautomator dump {UI_DUMP_PATH} >/dev/null 2>&1; cat {UI_DUMP_PATH}"
+        );
+        let unreadable = |detail: String| {
+            DeviceError::Failed(format!(
+                "Could not read the UI tree ({detail}). The screen may be animating or protected; use android_screenshot instead."
+            ))
+        };
+        let xml = self
+            .adb
+            .shell(&self.serial, &command)
+            .await
+            .map_err(|error| unreadable(error.to_string()))?;
+        if !xml.contains("<hierarchy") {
+            return Err(unreadable("uiautomator produced no dump".into()));
+        }
+        let snapshot = ui_tree::parse(&xml).map_err(unreadable)?;
+        if let Some(size) = snapshot.screen {
+            self.remember_size(size);
+        }
+        *self.ui.lock().unwrap_or_else(PoisonError::into_inner) = Some(snapshot.clone());
+        Ok(snapshot)
+    }
+
+    /// 마지막 UI 트리의 요소.
+    pub fn element(&self, id: usize) -> Result<UiElement, DeviceError> {
+        let ui = self.ui.lock().unwrap_or_else(PoisonError::into_inner);
+        let snapshot = ui.as_ref().ok_or_else(|| {
+            DeviceError::InvalidInput("No UI tree yet; call android_get_ui_tree first.".into())
+        })?;
+        snapshot.element(id).cloned().ok_or_else(|| {
+            DeviceError::InvalidInput(format!(
+                "Element [{id}] is not in the latest UI tree ({} elements); call android_get_ui_tree again.",
+                snapshot.elements.len()
+            ))
+        })
+    }
+
+    /// 앞에 떠 있는 `패키지/액티비티`.
+    pub async fn current_app(&self) -> Result<String, DeviceError> {
+        let output = self
+            .adb
+            .shell(
+                &self.serial,
+                "dumpsys window | grep -E 'mCurrentFocus|mFocusedApp'",
+            )
+            .await?;
+        ui_tree::parse_focus(&output)
+            .ok_or_else(|| DeviceError::Failed("could not find the focused app".into()))
     }
 
     pub async fn long_press(&self, at: Point, duration_ms: u32) -> Result<(), DeviceError> {
