@@ -1,0 +1,27 @@
+[package]
+name = "app"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "agent-server"
+path = "src/main.rs"
+
+[dependencies]
+domain.workspace = true
+agent.workspace = true
+llm.workspace = true
+device-android.workspace = true
+device-windows.workspace = true
+store-sqlite.workspace = true
+api.workspace = true
+
+anyhow.workspace = true
+getrandom.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[lints]
+workspace = true

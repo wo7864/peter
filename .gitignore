@@ -1,0 +1,9 @@
+# Rust
+server/target/
+
+# Claude Code 개인 설정
+.claude/settings.local.json
+
+# 환경 변수
+.env
+.env.*

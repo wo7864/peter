@@ -1,0 +1,42 @@
+.app {
+  max-width: 720px;
+  margin: 0 auto;
+  padding: 24px 16px;
+}
+
+.hint {
+  color: var(--muted);
+}
+
+.connection {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 8px 24px;
+  padding: 16px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.connection dt {
+  color: var(--muted);
+}
+
+.connection dd {
+  margin: 0;
+}
+
+.connection [data-state='ok'],
+.connection [data-state='open'] {
+  color: var(--ok);
+}
+
+.connection [data-state='checking'],
+.connection [data-state='connecting'] {
+  color: var(--warn);
+}
+
+.connection [data-state='unauthorized'],
+.connection [data-state='unreachable'],
+.connection [data-state='closed'] {
+  color: var(--error);
+}

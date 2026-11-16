@@ -1,0 +1,28 @@
+:root {
+  --text: #1f1d24;
+  --muted: #6b6375;
+  --bg: #fff;
+  --border: #e5e4e7;
+  --ok: #1a7f37;
+  --warn: #9a6700;
+  --error: #cf222e;
+  font: 15px/1.5 system-ui, 'Segoe UI', 'Malgun Gothic', sans-serif;
+  color: var(--text);
+  background: var(--bg);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --text: #e6e4ea;
+    --muted: #a49cae;
+    --bg: #16151a;
+    --border: #2e2c34;
+    --ok: #3fb950;
+    --warn: #d29922;
+    --error: #f85149;
+  }
+}
+
+body {
+  margin: 0;
+}
