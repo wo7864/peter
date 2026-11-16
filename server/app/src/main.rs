@@ -64,7 +64,7 @@ async fn main() -> anyhow::Result<()> {
 }
 
 fn build_sessions(config: Config, android: &Arc<AndroidCatalog>) -> anyhow::Result<SessionManager> {
-    let tools = build_tools(&config.toolsets, android)?;
+    let tools = build_tools(&config, android)?;
     let instructions = system_prompt(&tools);
     Ok(match config.backend {
         Backend::Codex(codex) => {
@@ -85,13 +85,17 @@ fn build_sessions(config: Config, android: &Arc<AndroidCatalog>) -> anyhow::Resu
 }
 
 /// 설정에서 켠 툴셋만 등록한다.
-fn build_tools(enabled: &[String], android: &Arc<AndroidCatalog>) -> anyhow::Result<ToolRegistry> {
+fn build_tools(config: &Config, android: &Arc<AndroidCatalog>) -> anyhow::Result<ToolRegistry> {
+    let playbooks = playbooks::load(&config.playbooks)
+        .with_context(|| format!("failed to read playbooks in {}", config.playbooks.display()))?;
+    tracing::info!(dir = %config.playbooks.display(), count = playbooks.len(), "playbooks");
     let available = [
         device_android::toolset(Arc::clone(android)),
+        playbooks::toolset(config.playbooks.clone(), &playbooks),
         tools::debug_toolset(),
     ];
     let mut registry = ToolRegistry::new();
-    for id in enabled {
+    for id in &config.toolsets {
         let toolset = available
             .iter()
             .find(|toolset| &toolset.id == id)
