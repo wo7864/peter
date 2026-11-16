@@ -8,13 +8,18 @@ const RETRY_MAX_MS = 10_000
 
 export type SocketStatus = 'connecting' | 'open' | 'closed'
 
-export interface EventSocketHandlers {
+export interface EventSocketOptions {
+  token: string
+  /** 구독할 세션. 없으면 연결 확인용 `hello`만 받는다. */
+  session?: string
+  /** 다시 연결할 때 이 번호 이후의 이벤트부터 받는다. */
+  lastSeq?: () => number
   onStatus: (status: SocketStatus) => void
   onMessage: (message: ServerMessage) => void
 }
 
 /**
- * 이벤트 WebSocket 연결. 끊기면 지수 백오프로 다시 연결한다.
+ * 이벤트 WebSocket 연결. 끊기면 지수 백오프로 다시 연결하고, 마지막으로 받은 seq 이후부터 이어 받는다.
  * 토큰은 URL이 아니라 `Sec-WebSocket-Protocol`(`bearer.<토큰>`)로 보낸다.
  */
 export class EventSocket {
@@ -22,12 +27,10 @@ export class EventSocket {
   private retryMs = RETRY_MIN_MS
   private retryTimer: number | undefined
   private disposed = false
-  private readonly token: string
-  private readonly handlers: EventSocketHandlers
+  private readonly options: EventSocketOptions
 
-  constructor(token: string, handlers: EventSocketHandlers) {
-    this.token = token
-    this.handlers = handlers
+  constructor(options: EventSocketOptions) {
+    this.options = options
     this.connect()
   }
 
@@ -43,25 +46,32 @@ export class EventSocket {
     this.socket?.close()
   }
 
-  private connect(): void {
+  private url(): string {
     const scheme = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
-    const socket = new WebSocket(`${scheme}//${window.location.host}/ws/events`, [
-      PROTOCOL,
-      `bearer.${this.token}`,
-    ])
+    const params = new URLSearchParams()
+    if (this.options.session) {
+      params.set('session', this.options.session)
+      params.set('last_seq', String(this.options.lastSeq?.() ?? 0))
+    }
+    const query = params.size > 0 ? `?${params}` : ''
+    return `${scheme}//${window.location.host}/ws/events${query}`
+  }
+
+  private connect(): void {
+    const socket = new WebSocket(this.url(), [PROTOCOL, `bearer.${this.options.token}`])
     this.socket = socket
-    this.handlers.onStatus('connecting')
+    this.options.onStatus('connecting')
 
     socket.onopen = () => {
       this.retryMs = RETRY_MIN_MS
-      this.handlers.onStatus('open')
+      this.options.onStatus('open')
     }
     socket.onmessage = (event: MessageEvent<string>) => {
-      this.handlers.onMessage(JSON.parse(event.data) as ServerMessage)
+      this.options.onMessage(JSON.parse(event.data) as ServerMessage)
     }
     socket.onclose = () => {
       if (this.disposed) return
-      this.handlers.onStatus('closed')
+      this.options.onStatus('closed')
       this.retryTimer = window.setTimeout(() => this.connect(), this.retryMs)
       this.retryMs = Math.min(this.retryMs * 2, RETRY_MAX_MS)
     }

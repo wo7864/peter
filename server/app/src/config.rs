@@ -1,35 +1,54 @@
-//! 실행 설정. M0에서는 환경 변수로 받는다.
+//! 실행 설정. 지금은 환경 변수로 받는다.
 
-use anyhow::Context;
+use std::{path::PathBuf, str::FromStr};
+
+use anyhow::{Context, bail};
+use codex::CodexConfig;
+use llm::anthropic::AnthropicConfig;
 
 const DEFAULT_PORT: u16 = 7878;
 const DEFAULT_WEB_ORIGIN: &str = "http://localhost:5173";
+const DEFAULT_MAX_TOKENS: u32 = 64_000;
+const DEFAULT_MAX_ITERATIONS: u32 = 100;
 
 pub struct Config {
     pub port: u16,
     pub token: String,
     pub web_origin: String,
+    pub max_iterations: u32,
+    pub backend: Backend,
+}
+
+/// 에이전트 루프를 누가 돌리는지.
+pub enum Backend {
+    /// Codex app-server가 루프를 돌리고, 도구는 우리가 실행한다.
+    Codex(CodexConfig),
+    /// 우리 루프가 Anthropic Messages API를 호출한다.
+    Anthropic(AnthropicConfig),
 }
 
 impl Config {
     /// - `AGENT_PORT`: 서버 포트 (기본 7878)
     /// - `AGENT_TOKEN`: 인증 토큰 (없으면 실행할 때마다 랜덤 생성)
     /// - `AGENT_WEB_ORIGIN`: 허용할 웹 UI Origin (기본 `http://localhost:5173`)
+    /// - `AGENT_MAX_ITERATIONS`: 우리 루프의 한 턴 최대 모델 호출 횟수 (기본 100)
+    /// - `AGENT_BACKEND`: `codex` | `anthropic` (기본 `codex`)
+    /// - `AGENT_MODEL`: 모델 ID (기본: codex `gpt-6.1-terra`, anthropic `claude-opus-5-5`)
+    /// - `AGENT_EFFORT`: 추론 강도 (기본: codex `medium`, anthropic `high`)
+    /// - `CODEX_BIN`: codex 실행 파일 (기본 `codex`)
+    /// - `AGENT_CODEX_HOME`: 에이전트 전용 CODEX_HOME (기본 `~/.agent/codex-home`)
+    /// - `ANTHROPIC_API_KEY`: Anthropic API 키
     pub fn from_env() -> anyhow::Result<Self> {
-        let port = match std::env::var("AGENT_PORT") {
-            Ok(value) => value.parse().context("AGENT_PORT must be a port number")?,
-            Err(_) => DEFAULT_PORT,
+        let token = match env("AGENT_TOKEN") {
+            Some(value) => value,
+            None => random_token()?,
         };
-        let token = match std::env::var("AGENT_TOKEN") {
-            Ok(value) if !value.is_empty() => value,
-            _ => random_token()?,
-        };
-        let web_origin =
-            std::env::var("AGENT_WEB_ORIGIN").unwrap_or_else(|_| DEFAULT_WEB_ORIGIN.to_owned());
         Ok(Self {
-            port,
+            port: parse_env("AGENT_PORT", DEFAULT_PORT)?,
             token,
-            web_origin,
+            web_origin: env("AGENT_WEB_ORIGIN").unwrap_or_else(|| DEFAULT_WEB_ORIGIN.to_owned()),
+            max_iterations: parse_env("AGENT_MAX_ITERATIONS", DEFAULT_MAX_ITERATIONS)?,
+            backend: backend_from_env()?,
         })
     }
 
@@ -42,6 +61,56 @@ impl Config {
             ],
             allowed_origins: vec![self.web_origin.clone()],
         }
+    }
+}
+
+fn backend_from_env() -> anyhow::Result<Backend> {
+    let model = env("AGENT_MODEL");
+    let effort = env("AGENT_EFFORT");
+    match env("AGENT_BACKEND").as_deref().unwrap_or("codex") {
+        "codex" => Ok(Backend::Codex(CodexConfig {
+            program: env("CODEX_BIN").map_or_else(|| PathBuf::from("codex"), PathBuf::from),
+            home: match env("AGENT_CODEX_HOME") {
+                Some(home) => PathBuf::from(home),
+                None => default_codex_home()?,
+            },
+            model: model.unwrap_or_else(|| CodexConfig::DEFAULT_MODEL.to_owned()),
+            effort: effort.unwrap_or_else(|| "medium".to_owned()),
+        })),
+        "anthropic" => Ok(Backend::Anthropic(AnthropicConfig {
+            api_key: env("ANTHROPIC_API_KEY"),
+            base_url: AnthropicConfig::DEFAULT_BASE_URL.to_owned(),
+            model: model.unwrap_or_else(|| AnthropicConfig::DEFAULT_MODEL.to_owned()),
+            effort: effort.unwrap_or_else(|| "high".to_owned()),
+            max_tokens: DEFAULT_MAX_TOKENS,
+        })),
+        other => bail!("AGENT_BACKEND must be `codex` or `anthropic`, got `{other}`"),
+    }
+}
+
+/// 사용자의 `~/.codex`와 분리된 에이전트 전용 CODEX_HOME (`~/.agent/codex-home`).
+/// Windows에서 `AppData`는 패키지 앱마다 가상화되어 다르게 보일 수 있어서 쓰지 않는다.
+fn default_codex_home() -> anyhow::Result<PathBuf> {
+    let home = env("USERPROFILE")
+        .or_else(|| env("HOME"))
+        .context("cannot find the home directory; set AGENT_CODEX_HOME")?;
+    Ok(PathBuf::from(home).join(".agent").join("codex-home"))
+}
+
+/// 설정되어 있고 비어 있지 않은 환경 변수 값.
+fn env(name: &str) -> Option<String> {
+    std::env::var(name).ok().filter(|value| !value.is_empty())
+}
+
+fn parse_env<T: FromStr>(name: &str, default: T) -> anyhow::Result<T>
+where
+    T::Err: std::error::Error + Send + Sync + 'static,
+{
+    match env(name) {
+        Some(value) => value
+            .parse()
+            .with_context(|| format!("{name} has an invalid value: {value}")),
+        None => Ok(default),
     }
 }
 

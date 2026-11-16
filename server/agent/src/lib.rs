@@ -1,1 +1,20 @@
 //! 에이전트 유스케이스: 루프, 정책, 승인, 컨텍스트 관리. `domain`에만 의존한다.
+
+mod conversation;
+mod event_log;
+mod prompt;
+mod registry;
+mod session;
+mod turn;
+
+pub mod tools;
+
+#[cfg(test)]
+mod testing;
+
+pub use conversation::{AgentRuntime, Conversation, ConversationFactory, TurnContext};
+pub use event_log::EventLog;
+pub use prompt::SYSTEM_PROMPT;
+pub use registry::ToolRegistry;
+pub use session::{Session, SessionManager, SessionSummary};
+pub use turn::{AgentConfig, Inbox};

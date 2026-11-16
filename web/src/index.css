@@ -3,6 +3,7 @@
   --muted: #6b6375;
   --bg: #fff;
   --border: #e5e4e7;
+  --surface: #f4f3f6;
   --ok: #1a7f37;
   --warn: #9a6700;
   --error: #cf222e;
@@ -17,6 +18,7 @@
     --muted: #a49cae;
     --bg: #16151a;
     --border: #2e2c34;
+    --surface: #222127;
     --ok: #3fb950;
     --warn: #d29922;
     --error: #f85149;

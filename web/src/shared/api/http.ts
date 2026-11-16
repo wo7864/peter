@@ -7,12 +7,30 @@ export class HttpError extends Error {
   }
 }
 
-export async function getJson<T>(path: string, token: string): Promise<T> {
+async function request(path: string, token: string, init: RequestInit = {}): Promise<Response> {
   const response = await fetch(path, {
-    headers: { Authorization: `Bearer ${token}` },
+    ...init,
+    headers: {
+      Authorization: `Bearer ${token}`,
+      ...(init.body ? { 'Content-Type': 'application/json' } : {}),
+    },
   })
   if (!response.ok) {
     throw new HttpError(response.status, await response.text())
   }
-  return (await response.json()) as T
+  return response
+}
+
+export async function getJson<T>(path: string, token: string): Promise<T> {
+  return (await (await request(path, token)).json()) as T
+}
+
+/** 본문이 없는 응답(202 등)이면 `null`을 돌려준다. */
+export async function postJson<T>(path: string, token: string, body?: unknown): Promise<T | null> {
+  const response = await request(path, token, {
+    method: 'POST',
+    body: body === undefined ? undefined : JSON.stringify(body),
+  })
+  const text = await response.text()
+  return text ? (JSON.parse(text) as T) : null
 }

@@ -1,0 +1,41 @@
+//! 문자열 ID를 서로 섞어 쓰지 않도록 newtype으로 감싼다.
+
+use std::fmt;
+
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+macro_rules! string_id {
+    ($(#[$meta:meta])* $name:ident) => {
+        $(#[$meta])*
+        // serde는 newtype 구조체를 안쪽 값(문자열)으로 직렬화한다.
+        #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
+        #[ts(export, type = "string")]
+        pub struct $name(String);
+
+        impl $name {
+            pub fn new(value: impl Into<String>) -> Self {
+                Self(value.into())
+            }
+
+            pub fn as_str(&self) -> &str {
+                &self.0
+            }
+        }
+
+        impl fmt::Display for $name {
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str(&self.0)
+            }
+        }
+    };
+}
+
+string_id!(
+    /// 대화 세션 ID.
+    SessionId
+);
+string_id!(
+    /// 모델이 낸 도구 호출 ID. `tool_use`와 `tool_result`를 짝짓는 데 쓴다.
+    ToolCallId
+);

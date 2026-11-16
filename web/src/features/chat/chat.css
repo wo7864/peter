@@ -1,0 +1,160 @@
+.chat {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
+  flex: 1;
+}
+
+.status-bar {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.status-bar [data-state='open'] {
+  color: var(--ok);
+}
+
+.status-bar [data-state='connecting'] {
+  color: var(--warn);
+}
+
+.status-bar [data-state='closed'] {
+  color: var(--error);
+}
+
+.messages {
+  flex: 1;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 4px 2px;
+}
+
+.item {
+  margin: 0;
+  max-width: 100%;
+}
+
+.item p {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.item.user {
+  align-self: flex-end;
+  max-width: 85%;
+  padding: 8px 12px;
+  border-radius: 12px;
+  background: var(--surface);
+}
+
+.item.thinking,
+.item.tool {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 6px 10px;
+  font-size: 13px;
+}
+
+.item.thinking {
+  color: var(--muted);
+}
+
+.item summary {
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.item pre {
+  margin: 6px 0 0;
+  padding: 8px;
+  border-radius: 6px;
+  background: var(--surface);
+  overflow-x: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.tag {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.item.tool[data-status='running'] .tag,
+.item.tool[data-status='pending'] .tag {
+  color: var(--warn);
+}
+
+.item.tool[data-status='done'] .tag {
+  color: var(--ok);
+}
+
+.item.tool[data-status='error'] .tag {
+  color: var(--error);
+}
+
+.item.notice {
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.item.notice.error,
+.hint.error {
+  color: var(--error);
+}
+
+.hint.working {
+  color: var(--warn);
+}
+
+.composer {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.composer textarea {
+  width: 100%;
+  box-sizing: border-box;
+  resize: vertical;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+}
+
+.composer .actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+button {
+  padding: 6px 14px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+
+button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+button.stop {
+  border-color: var(--error);
+  color: var(--error);
+}

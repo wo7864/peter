@@ -7,6 +7,7 @@ members = [
     "device-android",
     "device-windows",
     "store-sqlite",
+    "codex",
     "api",
     "app",
 ]
@@ -23,21 +24,27 @@ llm = { path = "llm" }
 device-android = { path = "device-android" }
 device-windows = { path = "device-windows" }
 store-sqlite = { path = "store-sqlite" }
+codex = { path = "codex" }
 api = { path = "api" }
 
 anyhow = "1"
+async-stream = "0.3"
+async-trait = "0.1"
 axum = { version = "0.8", features = ["ws"] }
+eventsource-stream = "0.2"
 futures-util = "0.3"
 getrandom = "0.3"
+reqwest = { version = "0.12", features = ["json", "stream"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
-tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "signal"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "signal", "sync", "time", "process", "io-util"] }
 tokio-tungstenite = "0.26"
-tower = { version = "0.5", features = ["util"] }
+tokio-util = "0.7"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
-ts-rs = "11"
+ts-rs = { version = "11", features = ["serde-json-impl"] }
+uuid = { version = "1", features = ["v4"] }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
