@@ -7,9 +7,11 @@ const RETRY_MAX_MS = 10_000
 export interface ScreenSocketOptions {
   token: string
   device: string
+  /** 디코딩할 수 있으면 `h264`. 서버가 영상을 지원하지 않으면 JPEG로 보낸다. */
+  codec?: 'h264'
   onStatus: (status: SocketStatus) => void
-  /** JPEG 프레임. */
-  onFrame: (frame: Blob) => void
+  /** 바이너리 프레임. 마지막 모드 메시지(`video`/`images`)에 따라 H.264 패킷이거나 JPEG다. */
+  onBinary: (data: ArrayBuffer) => void
   onMessage: (message: ScreenMessage) => void
 }
 
@@ -35,11 +37,12 @@ export class ScreenSocket {
   private connect(): void {
     const scheme = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
     const query = new URLSearchParams({ device: this.options.device })
+    if (this.options.codec) query.set('codec', this.options.codec)
     const socket = new WebSocket(`${scheme}//${window.location.host}/ws/screen?${query}`, [
       PROTOCOL,
       `bearer.${this.options.token}`,
     ])
-    socket.binaryType = 'blob'
+    socket.binaryType = 'arraybuffer'
     this.socket = socket
     this.options.onStatus('connecting')
 
@@ -47,11 +50,11 @@ export class ScreenSocket {
       this.retryMs = RETRY_MIN_MS
       this.options.onStatus('open')
     }
-    socket.onmessage = (event: MessageEvent<Blob | string>) => {
+    socket.onmessage = (event: MessageEvent<ArrayBuffer | string>) => {
       if (typeof event.data === 'string') {
         this.options.onMessage(JSON.parse(event.data) as ScreenMessage)
       } else {
-        this.options.onFrame(event.data)
+        this.options.onBinary(event.data)
       }
     }
     socket.onclose = () => {

@@ -10,6 +10,7 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use domain::{
     device::{
         CaptureOptions, Device, DeviceError, DeviceInfo, Frame, ImageFormat, Platform, Point,
+        VideoStream,
     },
     ids::DeviceId,
 };
@@ -247,6 +248,14 @@ impl Device for AndroidDevice {
             )
             .await
             .map(drop)
+    }
+
+    async fn video(&self, max_long_side: u32) -> Result<VideoStream, DeviceError> {
+        let (width, height) = self.size().await?;
+        let (width, height) = command::fit(width, height, max_long_side);
+        // H.264 인코더가 받는 16의 배수로 맞춘다.
+        let align = |side: u32| (side / 16 * 16).max(16);
+        crate::video::start(&self.adb, &self.serial, align(width), align(height)).await
     }
 
     async fn press_key(&self, key: &str) -> Result<(), DeviceError> {

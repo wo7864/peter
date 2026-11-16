@@ -51,6 +51,7 @@
 }
 
 .screen-frame {
+  position: relative;
   flex: 1;
   min-height: 0;
   display: flex;
@@ -58,7 +59,8 @@
   justify-content: center;
 }
 
-.screen-frame img {
+.screen-frame img,
+.screen-frame canvas {
   max-width: 100%;
   max-height: 100%;
   border: 1px solid var(--border);
@@ -67,6 +69,34 @@
   touch-action: none;
   user-select: none;
   background: var(--surface);
+}
+
+.screen-frame canvas[hidden] {
+  display: none;
+}
+
+.touch-mark {
+  position: absolute;
+  width: 32px;
+  height: 32px;
+  margin: -16px 0 0 -16px;
+  border-radius: 50%;
+  background: rgb(80 140 255 / 45%);
+  border: 2px solid rgb(80 140 255 / 90%);
+  box-sizing: border-box;
+  pointer-events: none;
+  animation: touch-mark 600ms ease-out forwards;
+}
+
+@keyframes touch-mark {
+  from {
+    transform: scale(0.5);
+    opacity: 1;
+  }
+  to {
+    transform: scale(1.4);
+    opacity: 0;
+  }
 }
 
 .screen-keys {

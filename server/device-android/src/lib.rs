@@ -7,6 +7,7 @@ mod device;
 mod sdk;
 mod tools;
 mod ui_tree;
+mod video;
 
 pub use catalog::AndroidCatalog;
 pub use device::AndroidDevice;

@@ -5,10 +5,13 @@ import { ScreenSocket } from '../../shared/api/screen'
 import type { DeviceInfo } from '../../shared/types/DeviceInfo'
 import type { DeviceInput } from '../../shared/types/DeviceInput'
 import type { Point } from '../../shared/types/Point'
+import { H264Player, canDecodeH264 } from './H264Player'
 
 /** 이 거리(CSS px)보다 짧게 움직이면 탭, 길면 스와이프로 본다. */
 const TAP_SLOP = 8
 const SWIPE_MS = { min: 100, max: 2_000 }
+/** 터치 표시가 남아 있는 시간. CSS 애니메이션 길이와 같다. */
+const MARK_MS = 600
 
 const KEYS = [
   { key: 'back', label: '뒤로' },
@@ -28,44 +31,96 @@ interface Press {
   at: number
 }
 
+/** 화면 영역 기준 터치 표시 위치(CSS px). */
+interface Mark {
+  id: number
+  x: number
+  y: number
+}
+
 export function ScreenView({ token, device }: { token: string; device: DeviceInfo }) {
-  const [frame, setFrame] = useState<string | null>(null)
+  const [image, setImage] = useState<string | null>(null)
+  const [showVideo, setShowVideo] = useState(false)
   const [size, setSize] = useState<{ width: number; height: number } | null>(null)
   const [status, setStatus] = useState<SocketStatus>('connecting')
   const [notice, setNotice] = useState<string | null>(null)
+  const [marks, setMarks] = useState<Mark[]>([])
+  /** 디코더가 망가지면 값을 바꿔 연결을 새로 맺는다(서버가 키프레임부터 다시 보낸다). */
+  const [generation, setGeneration] = useState(0)
+  const canvas = useRef<HTMLCanvasElement>(null)
+  const frame = useRef<HTMLDivElement>(null)
   const press = useRef<Press | null>(null)
+  const nextMark = useRef(0)
 
   useEffect(() => {
-    let current: string | null = null
+    const target = canvas.current
+    if (!target) return
+    let imageUrl: string | null = null
+    let video = false
+    const player = canDecodeH264()
+      ? new H264Player(
+          target,
+          () => setShowVideo(true),
+          (message) => {
+            setNotice(message)
+            setGeneration((value) => value + 1)
+          },
+        )
+      : null
+
+    const showImage = (data: ArrayBuffer) => {
+      const next = URL.createObjectURL(new Blob([data], { type: 'image/jpeg' }))
+      if (imageUrl) URL.revokeObjectURL(imageUrl)
+      imageUrl = next
+      setImage(next)
+      setNotice(null)
+    }
+
     const socket = new ScreenSocket({
       token,
       device: device.id,
+      codec: player ? 'h264' : undefined,
       onStatus: setStatus,
-      onFrame: (blob) => {
-        const next = URL.createObjectURL(blob)
-        if (current) URL.revokeObjectURL(current)
-        current = next
-        setFrame(next)
-        setNotice(null)
-      },
+      onBinary: (data) => (video ? player?.decode(data) : showImage(data)),
       onMessage: (message) => {
-        if (message.type === 'size') {
-          setSize({ width: message.device_width, height: message.device_height })
-        } else {
-          setNotice(message.message)
+        switch (message.type) {
+          case 'size':
+            setSize({ width: message.device_width, height: message.device_height })
+            break
+          case 'video':
+            video = true
+            player?.configure(message.codec)
+            break
+          case 'images':
+            video = false
+            setShowVideo(false)
+            break
+          case 'error':
+            setNotice(message.message)
+            break
         }
       },
     })
     return () => {
       socket.dispose()
-      if (current) URL.revokeObjectURL(current)
+      player?.close()
+      if (imageUrl) URL.revokeObjectURL(imageUrl)
     }
-  }, [token, device.id])
+  }, [token, device.id, generation])
 
   const send = (input: DeviceInput) => {
     postJson(`/api/devices/${encodeURIComponent(device.id)}/input`, token, input).catch((cause: unknown) =>
       setNotice(`조작 실패: ${String(cause)}`),
     )
+  }
+
+  /** 입력이 들어갔음을 화면이 바뀌기 전에 바로 보여준다. */
+  const mark = (clientX: number, clientY: number) => {
+    const area = frame.current?.getBoundingClientRect()
+    if (!area) return
+    const id = nextMark.current++
+    setMarks((current) => [...current, { id, x: clientX - area.left, y: clientY - area.top }])
+    window.setTimeout(() => setMarks((current) => current.filter((item) => item.id !== id)), MARK_MS)
   }
 
   /** 화면 위 위치(CSS px)를 디바이스 픽셀로 바꾼다. */
@@ -78,12 +133,12 @@ export function ScreenView({ token, device }: { token: string; device: DeviceInf
     }
   }
 
-  const onPointerDown = (event: PointerEvent<HTMLImageElement>) => {
+  const onPointerDown = (event: PointerEvent<HTMLElement>) => {
     event.currentTarget.setPointerCapture(event.pointerId)
     press.current = { x: event.clientX, y: event.clientY, at: performance.now() }
   }
 
-  const onPointerUp = (event: PointerEvent<HTMLImageElement>) => {
+  const onPointerUp = (event: PointerEvent<HTMLElement>) => {
     const start = press.current
     press.current = null
     const rect = event.currentTarget.getBoundingClientRect()
@@ -91,38 +146,48 @@ export function ScreenView({ token, device }: { token: string; device: DeviceInf
     if (!start || !end) return
     const moved = Math.hypot(event.clientX - start.x, event.clientY - start.y)
     if (moved < TAP_SLOP) {
+      mark(event.clientX, event.clientY)
       send({ type: 'tap', at: end })
       return
     }
     const from = toDevice(rect, start.x, start.y)
     if (!from) return
+    mark(start.x, start.y)
+    mark(event.clientX, event.clientY)
     const duration = Math.min(Math.max(performance.now() - start.at, SWIPE_MS.min), SWIPE_MS.max)
     send({ type: 'swipe', from, to: end, duration_ms: Math.round(duration) })
+  }
+
+  const pointer = {
+    onPointerDown,
+    onPointerUp,
+    onPointerCancel: () => (press.current = null),
   }
 
   return (
     <div className="screen">
       <div className="screen-status">
-        <span data-state={status}>{STATUS_LABEL[status]}</span>
+        <span data-state={status}>
+          {STATUS_LABEL[status]}
+          {status === 'open' && (showVideo ? ' · 영상' : ' · 이미지')}
+        </span>
         {size && (
           <span>
             {size.width}×{size.height}
           </span>
         )}
       </div>
-      <div className="screen-frame">
-        {frame ? (
-          <img
-            src={frame}
-            alt={`${device.name} 화면`}
-            draggable={false}
-            onPointerDown={onPointerDown}
-            onPointerUp={onPointerUp}
-            onPointerCancel={() => (press.current = null)}
-          />
-        ) : (
-          <p className="hint">화면을 기다리는 중…</p>
-        )}
+      <div className="screen-frame" ref={frame}>
+        <canvas ref={canvas} hidden={!showVideo} aria-label={`${device.name} 화면`} {...pointer} />
+        {!showVideo &&
+          (image ? (
+            <img src={image} alt={`${device.name} 화면`} draggable={false} {...pointer} />
+          ) : (
+            <p className="hint">화면을 기다리는 중…</p>
+          ))}
+        {marks.map((item) => (
+          <span key={item.id} className="touch-mark" style={{ left: item.x, top: item.y }} />
+        ))}
       </div>
       {notice && <p className="hint error">{notice}</p>}
       <div className="screen-keys">

@@ -50,7 +50,8 @@
     min-height: 70dvh;
   }
 
-  .screen-frame img {
+  .screen-frame img,
+  .screen-frame canvas {
     max-height: 80dvh;
   }
 }

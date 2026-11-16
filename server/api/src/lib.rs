@@ -2,6 +2,7 @@
 
 mod devices;
 mod guard;
+mod h264;
 mod screen;
 mod sessions;
 mod ws;

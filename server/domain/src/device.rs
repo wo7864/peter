@@ -4,6 +4,7 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use futures_util::stream::BoxStream;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -74,7 +75,12 @@ pub enum DeviceError {
     InvalidInput(String),
     #[error("{0}")]
     Failed(String),
+    #[error("{0}")]
+    Unsupported(String),
 }
+
+/// 실시간 화면 영상. H.264 Annex-B 바이트를 받은 대로 흘려보낸다(경계는 NAL 단위와 무관하다).
+pub type VideoStream = BoxStream<'static, Result<Vec<u8>, DeviceError>>;
 
 #[async_trait]
 pub trait Device: Send + Sync {
@@ -84,6 +90,14 @@ pub trait Device: Send + Sync {
     async fn swipe(&self, from: Point, to: Point, duration_ms: u32) -> Result<(), DeviceError>;
     /// 플랫폼별 키 이름(`back`, `home` 등).
     async fn press_key(&self, key: &str) -> Result<(), DeviceError>;
+
+    /// 긴 변이 `max_long_side` 이하인 실시간 영상. 지원하지 않으면 `Unsupported`.
+    async fn video(&self, max_long_side: u32) -> Result<VideoStream, DeviceError> {
+        let _ = max_long_side;
+        Err(DeviceError::Unsupported(
+            "this device does not support live video".into(),
+        ))
+    }
 }
 
 #[async_trait]

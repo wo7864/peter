@@ -93,6 +93,7 @@ pub fn error_response(error: &DeviceError) -> Response {
         DeviceError::NotFound(_) => StatusCode::NOT_FOUND,
         DeviceError::InvalidInput(_) => StatusCode::BAD_REQUEST,
         DeviceError::Failed(_) => StatusCode::BAD_GATEWAY,
+        DeviceError::Unsupported(_) => StatusCode::NOT_IMPLEMENTED,
     };
     (status, error.to_string()).into_response()
 }
