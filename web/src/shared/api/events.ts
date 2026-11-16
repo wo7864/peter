@@ -2,7 +2,7 @@ import type { ClientMessage } from '../types/ClientMessage'
 import type { ServerMessage } from '../types/ServerMessage'
 
 /** 서버가 선택하는 서브프로토콜. 서버의 `api::WS_PROTOCOL`과 같아야 한다. */
-const PROTOCOL = 'agent.v1'
+export const PROTOCOL = 'agent.v1'
 const RETRY_MIN_MS = 1_000
 const RETRY_MAX_MS = 10_000
 

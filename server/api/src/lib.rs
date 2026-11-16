@@ -1,6 +1,8 @@
 //! 인바운드 어댑터: REST, WebSocket (이후 MCP).
 
+mod devices;
 mod guard;
+mod screen;
 mod sessions;
 mod ws;
 
@@ -11,40 +13,52 @@ use axum::{
     Json, Router, middleware,
     routing::{get, post},
 };
+use domain::device::{DeviceCatalog, EmulatorControl};
 use serde::Serialize;
 use tokio::net::TcpListener;
 
+pub use devices::DeviceInput;
 pub use guard::GuardConfig;
+pub use screen::ScreenMessage;
 pub use sessions::{SendMessageRequest, SessionInfo};
 pub use ws::{ClientMessage, ServerMessage, WS_PROTOCOL};
 
-/// 핸들러가 공유하는 상태.
+/// 서버가 쓰는 유스케이스와 포트. 핸들러가 공유하는 상태이기도 하다.
 #[derive(Clone)]
-struct AppState {
-    sessions: Arc<SessionManager>,
+pub struct Services {
+    pub sessions: Arc<SessionManager>,
+    pub devices: Arc<dyn DeviceCatalog>,
+    pub emulators: Arc<dyn EmulatorControl>,
 }
+
+type AppState = Services;
 
 /// `shutdown`이 끝날 때까지 요청을 처리한다.
 pub async fn serve(
     listener: TcpListener,
     guard: GuardConfig,
-    sessions: Arc<SessionManager>,
+    services: Services,
     shutdown: impl Future<Output = ()> + Send + 'static,
 ) -> std::io::Result<()> {
-    axum::serve(listener, router(guard, sessions))
+    axum::serve(listener, router(guard, services))
         .with_graceful_shutdown(shutdown)
         .await
 }
 
 /// 서버 전체 라우터. 모든 경로는 Host/Origin 검증과 토큰 인증을 거친다.
-pub fn router(guard: GuardConfig, sessions: Arc<SessionManager>) -> Router {
+pub fn router(guard: GuardConfig, services: Services) -> Router {
     Router::new()
         .route("/api/health", get(health))
         .route("/api/sessions", get(sessions::list).post(sessions::create))
         .route("/api/sessions/{id}/messages", post(sessions::send_message))
         .route("/api/sessions/{id}/cancel", post(sessions::cancel))
+        .route("/api/devices", get(devices::list))
+        .route("/api/devices/{id}/input", post(devices::input))
+        .route("/api/emulators", get(devices::emulators))
+        .route("/api/emulators/{name}/start", post(devices::start_emulator))
         .route("/ws/events", get(ws::events))
-        .with_state(AppState { sessions })
+        .route("/ws/screen", get(screen::screen))
+        .with_state(services)
         .layer(middleware::from_fn_with_state(
             Arc::new(guard),
             guard::check,

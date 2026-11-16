@@ -3,7 +3,10 @@
 use std::{path::PathBuf, sync::Mutex};
 
 use agent::{Inbox, ToolRegistry, TurnContext, tools::EchoTool};
-use domain::event::{AgentEvent, EventSink};
+use domain::{
+    event::{AgentEvent, EventSink},
+    tool::Toolset,
+};
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, DuplexStream, ReadHalf, WriteHalf};
 use tokio_util::sync::CancellationToken;
@@ -75,7 +78,13 @@ fn setup() -> (CodexConversation, FakeServer) {
         model: "gpt-6.1-terra".into(),
         effort: "medium".into(),
     };
-    let shared = Shared::with_client(config, ToolRegistry::new().with(EchoTool), client);
+    let shared = Shared::with_client(
+        config,
+        ToolRegistry::new()
+            .with_toolset(Toolset::new("test", "Test", "").with(EchoTool))
+            .unwrap(),
+        client,
+    );
     let server = FakeServer {
         lines: BufReader::new(server_read).lines(),
         writer: server_write,

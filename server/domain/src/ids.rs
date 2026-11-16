@@ -39,3 +39,7 @@ string_id!(
     /// 모델이 낸 도구 호출 ID. `tool_use`와 `tool_result`를 짝짓는 데 쓴다.
     ToolCallId
 );
+string_id!(
+    /// 디바이스 ID. Android는 adb 시리얼(`emulator-5554` 등)이다.
+    DeviceId
+);

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { AuthGate } from '../features/auth/AuthGate'
 import { ChatView } from '../features/chat/ChatView'
+import { DevicePanel } from '../features/devices/DevicePanel'
 import { useSessionId } from '../features/sessions/useSessionId'
 import { loadToken } from '../shared/api/token'
 import './App.css'
@@ -38,7 +39,7 @@ function Workspace({ token }: { token: string }) {
   const { sessionId, error, reset } = useSessionId(token)
 
   return (
-    <main className="app">
+    <main className="app wide">
       <header className="app-header">
         <h1>Agent</h1>
         <button type="button" onClick={() => void reset()}>
@@ -46,7 +47,14 @@ function Workspace({ token }: { token: string }) {
         </button>
       </header>
       {error && <p className="hint error">{error}</p>}
-      {sessionId && <ChatView key={sessionId} token={token} sessionId={sessionId} onSessionLost={reset} />}
+      <div className="workspace">
+        {sessionId ? (
+          <ChatView key={sessionId} token={token} sessionId={sessionId} onSessionLost={reset} />
+        ) : (
+          <div />
+        )}
+        <DevicePanel token={token} />
+      </div>
     </main>
   )
 }

@@ -1,0 +1,290 @@
+//! adb로 조작하는 Android 디바이스 하나.
+
+use std::{
+    io::Cursor,
+    sync::{Mutex, PoisonError},
+};
+
+use async_trait::async_trait;
+use base64::{Engine, engine::general_purpose::STANDARD};
+use domain::{
+    device::{
+        CaptureOptions, Device, DeviceError, DeviceInfo, Frame, ImageFormat, Platform, Point,
+    },
+    ids::DeviceId,
+};
+use image::{DynamicImage, codecs::jpeg::JpegEncoder, imageops::FilterType};
+
+use crate::{adb::Adb, command};
+
+const JPEG_QUALITY: u8 = 80;
+const ADB_KEYBOARD: &str = "com.android.adbkeyboard/.AdbIME";
+
+pub struct AndroidDevice {
+    adb: Adb,
+    serial: String,
+    name: String,
+    /// 마지막으로 캡처한 원본 해상도. 이미지 좌표를 디바이스 좌표로 바꿀 때 쓴다.
+    size: Mutex<Option<(u32, u32)>>,
+}
+
+impl AndroidDevice {
+    pub(crate) fn new(adb: Adb, serial: String, name: String) -> Self {
+        Self {
+            adb,
+            serial,
+            name,
+            size: Mutex::new(None),
+        }
+    }
+
+    pub fn serial(&self) -> &str {
+        &self.serial
+    }
+
+    /// 원본 해상도. 아직 캡처한 적이 없으면 한 번 캡처해서 알아낸다.
+    pub async fn size(&self) -> Result<(u32, u32), DeviceError> {
+        if let Some(size) = *self.size.lock().unwrap_or_else(PoisonError::into_inner) {
+            return Ok(size);
+        }
+        let frame = self
+            .capture(CaptureOptions {
+                max_long_side: Some(1),
+                format: ImageFormat::Png,
+            })
+            .await?;
+        Ok((frame.device_width, frame.device_height))
+    }
+
+    pub async fn long_press(&self, at: Point, duration_ms: u32) -> Result<(), DeviceError> {
+        self.swipe(at, at, duration_ms).await
+    }
+
+    /// 포커스된 입력란에 텍스트를 넣는다. 줄바꿈은 Enter 키로 보낸다.
+    /// ASCII가 아니면 ADBKeyBoard IME가 현재 키보드여야 한다.
+    pub async fn type_text(&self, text: &str) -> Result<(), DeviceError> {
+        if text.is_empty() {
+            return Err(DeviceError::InvalidInput("text is empty".into()));
+        }
+        if !text
+            .split('\n')
+            .all(|line| command::is_plain_ascii(line.trim_end_matches('\r')))
+        {
+            return self.type_with_adb_keyboard(text).await;
+        }
+        for (index, line) in text.split('\n').enumerate() {
+            if index > 0 {
+                self.press_key("enter").await?;
+            }
+            let line = line.trim_end_matches('\r');
+            if !line.is_empty() {
+                self.adb
+                    .shell(
+                        &self.serial,
+                        &format!("input text {}", command::input_text_arg(line)),
+                    )
+                    .await?;
+            }
+        }
+        Ok(())
+    }
+
+    async fn type_with_adb_keyboard(&self, text: &str) -> Result<(), DeviceError> {
+        let current = self
+            .adb
+            .shell(&self.serial, "settings get secure default_input_method")
+            .await?;
+        if current.trim() != ADB_KEYBOARD {
+            return Err(DeviceError::Failed(format!(
+                "Typing non-ASCII text needs the ADBKeyBoard IME ({ADB_KEYBOARD}) as the current keyboard on {}. \
+                 Ask the user to install and enable it, or type ASCII text only.",
+                self.serial
+            )));
+        }
+        let encoded = STANDARD.encode(text);
+        self.adb
+            .shell(
+                &self.serial,
+                &format!("am broadcast -a ADB_INPUT_B64 --es msg {encoded}"),
+            )
+            .await
+            .map(drop)
+    }
+
+    pub async fn launch_app(&self, package: &str) -> Result<(), DeviceError> {
+        if !command::is_package_name(package) {
+            return Err(DeviceError::InvalidInput(format!(
+                "`{package}` is not a valid package name"
+            )));
+        }
+        let output = self
+            .adb
+            .shell(
+                &self.serial,
+                &format!("monkey -p {package} -c android.intent.category.LAUNCHER 1"),
+            )
+            .await?;
+        if output.contains("No activities found") || output.contains("monkey aborted") {
+            return Err(DeviceError::Failed(format!(
+                "`{package}` has no launchable activity or is not installed"
+            )));
+        }
+        Ok(())
+    }
+
+    pub async fn packages(&self, include_system: bool) -> Result<Vec<String>, DeviceError> {
+        let command = if include_system {
+            "pm list packages"
+        } else {
+            "pm list packages -3"
+        };
+        let output = self.adb.shell(&self.serial, command).await?;
+        Ok(command::parse_packages(&output))
+    }
+
+    fn remember_size(&self, size: (u32, u32)) {
+        *self.size.lock().unwrap_or_else(PoisonError::into_inner) = Some(size);
+    }
+}
+
+#[async_trait]
+impl Device for AndroidDevice {
+    fn info(&self) -> DeviceInfo {
+        DeviceInfo {
+            id: DeviceId::new(&self.serial),
+            platform: Platform::Android,
+            name: self.name.clone(),
+        }
+    }
+
+    async fn capture(&self, options: CaptureOptions) -> Result<Frame, DeviceError> {
+        let png = self.adb.exec_out(&self.serial, "screencap -p").await?;
+        // 디코딩·축소·인코딩은 CPU 작업이라 블로킹 스레드에서 한다.
+        let frame = tokio::task::spawn_blocking(move || encode(&png, options))
+            .await
+            .map_err(|error| DeviceError::Failed(format!("screenshot task failed: {error}")))??;
+        self.remember_size((frame.device_width, frame.device_height));
+        Ok(frame)
+    }
+
+    async fn tap(&self, at: Point) -> Result<(), DeviceError> {
+        self.adb
+            .shell(&self.serial, &format!("input tap {} {}", at.x, at.y))
+            .await
+            .map(drop)
+    }
+
+    async fn swipe(&self, from: Point, to: Point, duration_ms: u32) -> Result<(), DeviceError> {
+        self.adb
+            .shell(
+                &self.serial,
+                &format!(
+                    "input swipe {} {} {} {} {duration_ms}",
+                    from.x, from.y, to.x, to.y
+                ),
+            )
+            .await
+            .map(drop)
+    }
+
+    async fn press_key(&self, key: &str) -> Result<(), DeviceError> {
+        let code = command::keycode(key).ok_or_else(|| {
+            let names: Vec<&str> = command::KEYS.iter().map(|(name, _)| *name).collect();
+            DeviceError::InvalidInput(format!(
+                "unknown key `{key}`; use one of: {}",
+                names.join(", ")
+            ))
+        })?;
+        self.adb
+            .shell(&self.serial, &format!("input keyevent {code}"))
+            .await
+            .map(drop)
+    }
+}
+
+/// screencap PNG를 원하는 크기와 형식으로 바꾼다.
+fn encode(png: &[u8], options: CaptureOptions) -> Result<Frame, DeviceError> {
+    let image =
+        image::load_from_memory_with_format(png, image::ImageFormat::Png).map_err(|error| {
+            DeviceError::Failed(format!("screencap returned an invalid image: {error}"))
+        })?;
+    let (device_width, device_height) = (image.width(), image.height());
+    let (width, height) = match options.max_long_side {
+        Some(max) => command::fit(device_width, device_height, max),
+        None => (device_width, device_height),
+    };
+    let resized = (width, height) != (device_width, device_height);
+    if !resized && options.format == ImageFormat::Png {
+        return Ok(Frame {
+            bytes: png.to_vec(),
+            format: ImageFormat::Png,
+            width,
+            height,
+            device_width,
+            device_height,
+        });
+    }
+    let image = if resized {
+        image.resize_exact(width, height, FilterType::Triangle)
+    } else {
+        image
+    };
+    Ok(Frame {
+        bytes: write(&image, options.format)?,
+        format: options.format,
+        width,
+        height,
+        device_width,
+        device_height,
+    })
+}
+
+fn write(image: &DynamicImage, format: ImageFormat) -> Result<Vec<u8>, DeviceError> {
+    let mut bytes = Vec::new();
+    let result = match format {
+        ImageFormat::Png => image.write_to(&mut Cursor::new(&mut bytes), image::ImageFormat::Png),
+        ImageFormat::Jpeg => JpegEncoder::new_with_quality(&mut bytes, JPEG_QUALITY)
+            .encode_image(&DynamicImage::ImageRgb8(image.to_rgb8())),
+    };
+    result.map_err(|error| DeviceError::Failed(format!("failed to encode screenshot: {error}")))?;
+    Ok(bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn png(width: u32, height: u32) -> Vec<u8> {
+        let image = DynamicImage::new_rgba8(width, height);
+        write(&image, ImageFormat::Png).unwrap()
+    }
+
+    #[test]
+    fn shrinks_and_reencodes_screenshots() {
+        let frame = encode(
+            &png(100, 200),
+            CaptureOptions {
+                max_long_side: Some(50),
+                format: ImageFormat::Jpeg,
+            },
+        )
+        .unwrap();
+        assert_eq!((frame.width, frame.height), (25, 50));
+        assert_eq!((frame.device_width, frame.device_height), (100, 200));
+        assert_eq!(&frame.bytes[..2], &[0xFF, 0xD8]);
+    }
+
+    #[test]
+    fn keeps_original_png_when_no_change_is_needed() {
+        let original = png(10, 20);
+        let frame = encode(
+            &original,
+            CaptureOptions {
+                max_long_side: Some(1280),
+                format: ImageFormat::Png,
+            },
+        )
+        .unwrap();
+        assert_eq!(frame.bytes, original);
+    }
+}

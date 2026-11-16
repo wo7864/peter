@@ -1,0 +1,107 @@
+//! 디바이스 포트. 화면 패널과 사람 조작에 필요한 공통 동작만 정의한다.
+//! 플랫폼마다 다른 동작(앱 실행, 창 지정 등)은 각 어댑터의 툴셋이 직접 제공한다.
+
+use std::sync::Arc;
+
+use async_trait::async_trait;
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+use crate::ids::DeviceId;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum Platform {
+    Android,
+    Windows,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct DeviceInfo {
+    pub id: DeviceId,
+    pub platform: Platform,
+    pub name: String,
+}
+
+/// 디바이스 픽셀 좌표.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct Point {
+    pub x: u32,
+    pub y: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ImageFormat {
+    Png,
+    Jpeg,
+}
+
+impl ImageFormat {
+    pub fn media_type(self) -> &'static str {
+        match self {
+            Self::Png => "image/png",
+            Self::Jpeg => "image/jpeg",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct CaptureOptions {
+    /// 긴 변을 이 크기 이하로 줄인다. `None`이면 원본 크기.
+    pub max_long_side: Option<u32>,
+    pub format: ImageFormat,
+}
+
+/// 캡처한 화면. `width`/`height`는 이미지 크기, `device_*`는 원본 해상도다.
+#[derive(Debug, Clone)]
+pub struct Frame {
+    pub bytes: Vec<u8>,
+    pub format: ImageFormat,
+    pub width: u32,
+    pub height: u32,
+    pub device_width: u32,
+    pub device_height: u32,
+}
+
+#[derive(Debug, Clone, thiserror::Error)]
+pub enum DeviceError {
+    #[error("{0}")]
+    NotFound(String),
+    #[error("{0}")]
+    InvalidInput(String),
+    #[error("{0}")]
+    Failed(String),
+}
+
+#[async_trait]
+pub trait Device: Send + Sync {
+    fn info(&self) -> DeviceInfo;
+    async fn capture(&self, options: CaptureOptions) -> Result<Frame, DeviceError>;
+    async fn tap(&self, at: Point) -> Result<(), DeviceError>;
+    async fn swipe(&self, from: Point, to: Point, duration_ms: u32) -> Result<(), DeviceError>;
+    /// 플랫폼별 키 이름(`back`, `home` 등).
+    async fn press_key(&self, key: &str) -> Result<(), DeviceError>;
+}
+
+#[async_trait]
+pub trait DeviceCatalog: Send + Sync {
+    async fn devices(&self) -> Result<Vec<Arc<dyn Device>>, DeviceError>;
+
+    async fn device(&self, id: &DeviceId) -> Result<Arc<dyn Device>, DeviceError> {
+        self.devices()
+            .await?
+            .into_iter()
+            .find(|device| &device.info().id == id)
+            .ok_or_else(|| DeviceError::NotFound(format!("device `{id}` is not connected")))
+    }
+}
+
+/// 에뮬레이터(AVD) 목록과 실행.
+#[async_trait]
+pub trait EmulatorControl: Send + Sync {
+    async fn emulators(&self) -> Result<Vec<String>, DeviceError>;
+    async fn start_emulator(&self, name: &str) -> Result<(), DeviceError>;
+}

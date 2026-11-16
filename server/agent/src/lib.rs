@@ -14,7 +14,7 @@ mod testing;
 
 pub use conversation::{AgentRuntime, Conversation, ConversationFactory, TurnContext};
 pub use event_log::EventLog;
-pub use prompt::SYSTEM_PROMPT;
-pub use registry::ToolRegistry;
+pub use prompt::{SYSTEM_PROMPT, system_prompt};
+pub use registry::{RegistryError, ToolRegistry};
 pub use session::{Session, SessionManager, SessionSummary};
 pub use turn::{AgentConfig, Inbox};

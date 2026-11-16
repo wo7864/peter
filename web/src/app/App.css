@@ -23,3 +23,34 @@
 .hint {
   color: var(--muted);
 }
+
+.app.wide {
+  max-width: 1320px;
+}
+
+.workspace {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(280px, 420px);
+  gap: 20px;
+}
+
+@media (max-width: 899px) {
+  .app {
+    height: auto;
+    min-height: 100dvh;
+  }
+
+  .workspace {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .workspace .chat {
+    min-height: 70dvh;
+  }
+
+  .screen-frame img {
+    max-height: 80dvh;
+  }
+}

@@ -4,7 +4,7 @@ use domain::{
     event::{AgentEvent, TurnEndReason},
     message::{ContentBlock, Message, Role},
     provider::StopReason,
-    tool::ToolKind,
+    tool::{ToolKind, Toolset},
 };
 use serde_json::json;
 use tokio_util::sync::CancellationToken;
@@ -88,7 +88,9 @@ async fn loops_through_tool_calls_until_end_turn() {
         tool_response(&[("t1", "echo", json!({ "text": "hi" }))]),
         text_response("done"),
     ]);
-    let tools = ToolRegistry::new().with(crate::tools::EchoTool);
+    let tools = ToolRegistry::new()
+        .with_toolset(Toolset::new("test", "Test", "").with(crate::tools::EchoTool))
+        .unwrap();
     let mut h = Harness::new(provider.clone(), tools);
 
     let reason = h.run(&mut VecInbox::default()).await;
@@ -155,7 +157,12 @@ async fn unknown_tool_and_invalid_json_become_error_results() {
         vec![completed(vec![unknown, invalid], StopReason::ToolUse)],
         text_response("ok"),
     ]);
-    let mut h = Harness::new(provider, ToolRegistry::new().with(crate::tools::EchoTool));
+    let mut h = Harness::new(
+        provider,
+        ToolRegistry::new()
+            .with_toolset(Toolset::new("test", "Test", "").with(crate::tools::EchoTool))
+            .unwrap(),
+    );
 
     h.run(&mut VecInbox::default()).await;
 
@@ -175,7 +182,12 @@ async fn cancel_during_tool_closes_every_call_and_stops() {
         ("t1", "slow", json!({})),
         ("t2", "after", json!({})),
     ])]);
-    let mut h = Harness::new(provider.clone(), ToolRegistry::new().with(slow).with(after));
+    let mut h = Harness::new(
+        provider.clone(),
+        ToolRegistry::new()
+            .with_toolset(Toolset::new("test", "Test", "").with(slow).with(after))
+            .unwrap(),
+    );
 
     let cancel = h.cancel.clone();
     tokio::spawn(async move {
@@ -221,7 +233,12 @@ async fn observe_calls_run_in_parallel() {
         tool_response(&[("t1", "a", json!({})), ("t2", "b", json!({}))]),
         text_response("ok"),
     ]);
-    let mut h = Harness::new(provider, ToolRegistry::new().with(a).with(b));
+    let mut h = Harness::new(
+        provider,
+        ToolRegistry::new()
+            .with_toolset(Toolset::new("test", "Test", "").with(a).with(b))
+            .unwrap(),
+    );
 
     let started = std::time::Instant::now();
     h.run(&mut VecInbox::default()).await;
@@ -245,7 +262,9 @@ async fn stops_at_max_iterations() {
         .collect();
     let mut h = Harness::new(
         MockProvider::new(responses),
-        ToolRegistry::new().with(crate::tools::EchoTool),
+        ToolRegistry::new()
+            .with_toolset(Toolset::new("test", "Test", "").with(crate::tools::EchoTool))
+            .unwrap(),
     );
     h.config = config(3);
 
@@ -259,7 +278,12 @@ async fn stops_at_max_iterations() {
 async fn warns_after_three_identical_calls() {
     let same = || tool_response(&[("t", "echo", json!({ "text": "x" }))]);
     let provider = MockProvider::new(vec![same(), same(), same(), text_response("ok")]);
-    let mut h = Harness::new(provider, ToolRegistry::new().with(crate::tools::EchoTool));
+    let mut h = Harness::new(
+        provider,
+        ToolRegistry::new()
+            .with_toolset(Toolset::new("test", "Test", "").with(crate::tools::EchoTool))
+            .unwrap(),
+    );
 
     h.run(&mut VecInbox::default()).await;
 
@@ -281,7 +305,9 @@ async fn queued_messages_join_the_next_request() {
     ]);
     let mut h = Harness::new(
         provider.clone(),
-        ToolRegistry::new().with(crate::tools::EchoTool),
+        ToolRegistry::new()
+            .with_toolset(Toolset::new("test", "Test", "").with(crate::tools::EchoTool))
+            .unwrap(),
     );
 
     // 첫 도구 결과와 함께 한 번, 응답이 끝난 뒤 또 한 번 사용자 메시지가 들어온다.
@@ -313,7 +339,12 @@ async fn max_tokens_closes_truncated_tool_calls() {
         &[("t1", "echo", json!({ "text": "x" }))],
         StopReason::MaxTokens,
     )]);
-    let mut h = Harness::new(provider, ToolRegistry::new().with(crate::tools::EchoTool));
+    let mut h = Harness::new(
+        provider,
+        ToolRegistry::new()
+            .with_toolset(Toolset::new("test", "Test", "").with(crate::tools::EchoTool))
+            .unwrap(),
+    );
 
     let reason = h.run(&mut VecInbox::default()).await;
 

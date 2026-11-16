@@ -1,12 +1,21 @@
 //! 실제 TCP 포트에 서버를 띄워 인증과 WebSocket 연결을 확인한다.
 #![allow(clippy::unwrap_used)]
 
-use std::{net::SocketAddr, sync::Arc};
+use std::{
+    net::SocketAddr,
+    sync::{Arc, Mutex},
+};
 
 use agent::{AgentConfig, AgentRuntime, SessionManager, ToolRegistry};
-use api::{GuardConfig, ServerMessage, SessionInfo, WS_PROTOCOL};
+use api::{GuardConfig, ServerMessage, Services, SessionInfo, WS_PROTOCOL};
+use async_trait::async_trait;
 use domain::{
+    device::{
+        CaptureOptions, Device, DeviceCatalog, DeviceError, DeviceInfo, EmulatorControl, Frame,
+        Platform, Point,
+    },
     event::{AgentEvent, SessionEvent},
+    ids::DeviceId,
     message::{ContentBlock, Message as ChatMessage, Role},
     provider::{ChatRequest, Provider, ProviderStream, StopReason, StreamEvent, Usage},
 };
@@ -38,7 +47,70 @@ impl Provider for PongProvider {
     }
 }
 
+/// 탭만 기록하는 가짜 디바이스 하나.
+#[derive(Default)]
+struct FakeDevice {
+    taps: Mutex<Vec<Point>>,
+}
+
+#[async_trait]
+impl Device for FakeDevice {
+    fn info(&self) -> DeviceInfo {
+        DeviceInfo {
+            id: DeviceId::new("fake-1"),
+            platform: Platform::Android,
+            name: "Fake".into(),
+        }
+    }
+
+    async fn capture(&self, _options: CaptureOptions) -> Result<Frame, DeviceError> {
+        Err(DeviceError::Failed("no screen".into()))
+    }
+
+    async fn tap(&self, at: Point) -> Result<(), DeviceError> {
+        self.taps.lock().unwrap().push(at);
+        Ok(())
+    }
+
+    async fn swipe(&self, _from: Point, _to: Point, _ms: u32) -> Result<(), DeviceError> {
+        Ok(())
+    }
+
+    async fn press_key(&self, key: &str) -> Result<(), DeviceError> {
+        Err(DeviceError::InvalidInput(format!("unknown key `{key}`")))
+    }
+}
+
+#[derive(Default)]
+struct FakeDevices {
+    device: Arc<FakeDevice>,
+}
+
+#[async_trait]
+impl DeviceCatalog for FakeDevices {
+    async fn devices(&self) -> Result<Vec<Arc<dyn Device>>, DeviceError> {
+        Ok(vec![Arc::clone(&self.device) as Arc<dyn Device>])
+    }
+}
+
+#[async_trait]
+impl EmulatorControl for FakeDevices {
+    async fn emulators(&self) -> Result<Vec<String>, DeviceError> {
+        Ok(vec!["Pixel".into()])
+    }
+
+    async fn start_emulator(&self, name: &str) -> Result<(), DeviceError> {
+        Err(DeviceError::NotFound(format!(
+            "AVD `{name}` does not exist"
+        )))
+    }
+}
+
 async fn spawn_server() -> SocketAddr {
+    spawn_server_with(Arc::new(FakeDevices::default())).await
+}
+
+async fn spawn_server_with(devices: Arc<FakeDevices>) -> SocketAddr {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let guard = GuardConfig {
@@ -54,10 +126,15 @@ async fn spawn_server() -> SocketAddr {
             max_iterations: 5,
         },
     }));
+    let services = Services {
+        sessions,
+        devices: Arc::clone(&devices) as _,
+        emulators: devices as _,
+    };
     tokio::spawn(api::serve(
         listener,
         guard,
-        sessions,
+        services,
         std::future::pending(),
     ));
     address
@@ -214,4 +291,54 @@ where
 {
     let message = socket.next().await.unwrap().unwrap();
     serde_json::from_str(message.to_text().unwrap()).unwrap()
+}
+
+#[tokio::test]
+async fn lists_devices_and_forwards_human_input() {
+    let devices = Arc::new(FakeDevices::default());
+    let address = spawn_server_with(Arc::clone(&devices)).await;
+    let http = reqwest::Client::new();
+    let base = format!("http://{address}");
+
+    let list: Vec<DeviceInfo> = http
+        .get(format!("{base}/api/devices"))
+        .bearer_auth(TOKEN)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(list[0].id.as_str(), "fake-1");
+
+    let post = |path: &str, body: serde_json::Value| {
+        http.post(format!("{base}{path}"))
+            .bearer_auth(TOKEN)
+            .json(&body)
+            .send()
+    };
+    let tap = post(
+        "/api/devices/fake-1/input",
+        serde_json::json!({ "type": "tap", "at": { "x": 10, "y": 20 } }),
+    );
+    assert_eq!(tap.await.unwrap().status(), 204);
+    assert_eq!(
+        *devices.device.taps.lock().unwrap(),
+        vec![Point { x: 10, y: 20 }]
+    );
+
+    let bad_key = post(
+        "/api/devices/fake-1/input",
+        serde_json::json!({ "type": "key", "key": "nope" }),
+    );
+    assert_eq!(bad_key.await.unwrap().status(), 400);
+
+    let missing = post(
+        "/api/devices/other/input",
+        serde_json::json!({ "type": "key", "key": "back" }),
+    );
+    assert_eq!(missing.await.unwrap().status(), 404);
+
+    let start = post("/api/emulators/Nope/start", serde_json::json!({}));
+    assert_eq!(start.await.unwrap().status(), 404);
 }

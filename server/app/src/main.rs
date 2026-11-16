@@ -7,9 +7,10 @@ use std::{
     sync::Arc,
 };
 
-use agent::{AgentConfig, AgentRuntime, SYSTEM_PROMPT, SessionManager, ToolRegistry, tools};
+use agent::{AgentConfig, AgentRuntime, SessionManager, ToolRegistry, system_prompt, tools};
 use anyhow::Context;
 use codex::CodexBackend;
+use device_android::{AndroidCatalog, AndroidSdk};
 use llm::anthropic::AnthropicProvider;
 use tracing_subscriber::EnvFilter;
 
@@ -46,24 +47,29 @@ async fn main() -> anyhow::Result<()> {
     tracing::info!("web UI: {}/#token={}", config.web_origin, config.token);
 
     let guard = config.guard();
-    let sessions = Arc::new(build_sessions(config)?);
+    let sdk = AndroidSdk::locate();
+    tracing::info!(adb = %sdk.adb.display(), emulator = %sdk.emulator.display(), "android sdk");
+    let android = Arc::new(AndroidCatalog::new(sdk));
+    let services = api::Services {
+        sessions: Arc::new(build_sessions(config, &android)?),
+        devices: Arc::clone(&android) as _,
+        emulators: android as _,
+    };
     let shutdown = async {
         let _ = tokio::signal::ctrl_c().await;
     };
-    api::serve(listener, guard, sessions, shutdown)
+    api::serve(listener, guard, services, shutdown)
         .await
         .context("server error")
 }
 
-fn build_sessions(config: Config) -> anyhow::Result<SessionManager> {
-    // 디바이스 어댑터 전까지는 루프를 검증하기 위한 개발용 도구만 둔다.
-    let tools = ToolRegistry::new()
-        .with(tools::EchoTool)
-        .with(tools::SleepTool);
+fn build_sessions(config: Config, android: &Arc<AndroidCatalog>) -> anyhow::Result<SessionManager> {
+    let tools = build_tools(&config.toolsets, android)?;
+    let instructions = system_prompt(&tools);
     Ok(match config.backend {
         Backend::Codex(codex) => {
             let home = codex.home.clone();
-            let backend = CodexBackend::new(codex, tools, SYSTEM_PROMPT.to_owned())
+            let backend = CodexBackend::new(codex, tools, instructions)
                 .with_context(|| format!("failed to prepare CODEX_HOME {}", home.display()))?;
             SessionManager::new(backend)
         }
@@ -71,9 +77,35 @@ fn build_sessions(config: Config) -> anyhow::Result<SessionManager> {
             provider: Arc::new(AnthropicProvider::new(anthropic)),
             tools,
             config: AgentConfig {
-                system_prompt: SYSTEM_PROMPT.to_owned(),
+                system_prompt: instructions,
                 max_iterations: config.max_iterations,
             },
         }),
     })
+}
+
+/// 설정에서 켠 툴셋만 등록한다.
+fn build_tools(enabled: &[String], android: &Arc<AndroidCatalog>) -> anyhow::Result<ToolRegistry> {
+    let available = [
+        device_android::toolset(Arc::clone(android)),
+        tools::debug_toolset(),
+    ];
+    let mut registry = ToolRegistry::new();
+    for id in enabled {
+        let toolset = available
+            .iter()
+            .find(|toolset| &toolset.id == id)
+            .with_context(|| {
+                let ids: Vec<&str> = available
+                    .iter()
+                    .map(|toolset| toolset.id.as_str())
+                    .collect();
+                format!(
+                    "unknown toolset `{id}` in AGENT_TOOLSETS (available: {})",
+                    ids.join(", ")
+                )
+            })?;
+        registry = registry.with_toolset(toolset.clone())?;
+    }
+    Ok(registry)
 }

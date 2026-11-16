@@ -1,5 +1,7 @@
 //! 도구 포트. 에이전트 루프, 서브에이전트, MCP가 같은 도구를 쓴다.
 
+use std::sync::Arc;
+
 use async_trait::async_trait;
 use serde_json::Value;
 
@@ -53,4 +55,42 @@ pub trait Tool: Send + Sync {
     fn kind(&self) -> ToolKind;
     /// 실패도 `ToolOutput::error`로 돌려준다. 모델이 결과를 보고 스스로 복구하게 하기 위해서다.
     async fn call(&self, input: Value) -> ToolOutput;
+}
+
+/// 관련 도구 묶음(카테고리). 켜고 끄는 단위이자, 시스템 프롬프트에 사용 지침을 붙이는 단위다.
+#[derive(Clone)]
+pub struct Toolset {
+    /// `android`, `windows`처럼 도구 이름 접두사로도 쓰는 식별자.
+    pub id: String,
+    pub title: String,
+    pub description: String,
+    /// 이 툴셋이 켜졌을 때 시스템 프롬프트에 붙일 사용 지침(영어).
+    pub instructions: Option<String>,
+    pub tools: Vec<Arc<dyn Tool>>,
+}
+
+impl Toolset {
+    pub fn new(
+        id: impl Into<String>,
+        title: impl Into<String>,
+        description: impl Into<String>,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            title: title.into(),
+            description: description.into(),
+            instructions: None,
+            tools: Vec::new(),
+        }
+    }
+
+    pub fn instructions(mut self, instructions: impl Into<String>) -> Self {
+        self.instructions = Some(instructions.into());
+        self
+    }
+
+    pub fn with(mut self, tool: impl Tool + 'static) -> Self {
+        self.tools.push(Arc::new(tool));
+        self
+    }
 }
