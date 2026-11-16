@@ -9,6 +9,7 @@ members = [
     "store-sqlite",
     "codex",
     "playbooks",
+    "rankingdak",
     "api",
     "app",
 ]
@@ -27,6 +28,7 @@ device-windows = { path = "device-windows" }
 store-sqlite = { path = "store-sqlite" }
 codex = { path = "codex" }
 playbooks = { path = "playbooks" }
+rankingdak = { path = "rankingdak" }
 api = { path = "api" }
 
 anyhow = "1"

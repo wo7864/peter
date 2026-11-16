@@ -166,6 +166,28 @@ impl AndroidDevice {
         Ok(())
     }
 
+    /// 앱을 강제 종료한다. 다음 실행은 처음 화면부터 시작한다.
+    pub async fn force_stop(&self, package: &str) -> Result<(), DeviceError> {
+        if !command::is_package_name(package) {
+            return Err(DeviceError::InvalidInput(format!(
+                "`{package}` is not a valid package name"
+            )));
+        }
+        self.adb
+            .shell(&self.serial, &format!("am force-stop {package}"))
+            .await
+            .map(drop)
+    }
+
+    /// `center` 주변 (2×`radius`+1)² 픽셀의 평균 색(RGB, 디바이스 좌표).
+    /// 체크박스처럼 UI 트리에 상태가 드러나지 않는 요소를 확인할 때 쓴다.
+    pub async fn sample_color(&self, center: Point, radius: u32) -> Result<[u8; 3], DeviceError> {
+        let png = self.adb.exec_out(&self.serial, "screencap -p").await?;
+        tokio::task::spawn_blocking(move || average_color(&png, center, radius))
+            .await
+            .map_err(|error| DeviceError::Failed(format!("color sampling failed: {error}")))?
+    }
+
     pub async fn packages(&self, include_system: bool) -> Result<Vec<String>, DeviceError> {
         let command = if include_system {
             "pm list packages"
@@ -271,6 +293,34 @@ impl Device for AndroidDevice {
             .await
             .map(drop)
     }
+}
+
+fn average_color(png: &[u8], center: Point, radius: u32) -> Result<[u8; 3], DeviceError> {
+    let image = image::load_from_memory_with_format(png, image::ImageFormat::Png)
+        .map_err(|error| {
+            DeviceError::Failed(format!("screencap returned an invalid image: {error}"))
+        })?
+        .to_rgb8();
+    let (width, height) = image.dimensions();
+    let range =
+        |c: u32, max: u32| c.saturating_sub(radius)..=(c + radius).min(max.saturating_sub(1));
+    let mut sum = [0u64; 3];
+    let mut count = 0u64;
+    for y in range(center.y, height) {
+        for x in range(center.x, width) {
+            let pixel = image.get_pixel(x, y);
+            for (total, channel) in sum.iter_mut().zip(pixel.0) {
+                *total += u64::from(channel);
+            }
+            count += 1;
+        }
+    }
+    if count == 0 {
+        return Err(DeviceError::InvalidInput(
+            "the point is outside the screen".into(),
+        ));
+    }
+    Ok(sum.map(|total| u8::try_from(total / count).unwrap_or(u8::MAX)))
 }
 
 /// screencap PNG를 원하는 크기와 형식으로 바꾼다.

@@ -17,6 +17,7 @@ device-windows.workspace = true
 store-sqlite.workspace = true
 codex.workspace = true
 playbooks.workspace = true
+rankingdak.workspace = true
 api.workspace = true
 
 anyhow.workspace = true
