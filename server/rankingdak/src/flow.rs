@@ -122,7 +122,7 @@ pub async fn buy(device: &AndroidDevice, order: &Order) -> Result<Receipt, StepE
 }
 
 /// 앱을 새로 띄워 닭가슴살 일간 랭킹을 연다. 앱 안의 뒤로 가기는 오류 화면이 나기 쉬워서 쓰지 않는다.
-async fn open_ranking(screen: &Screen<'_>) -> Result<(), StepError> {
+pub(crate) async fn open_ranking(screen: &Screen<'_>) -> Result<(), StepError> {
     let device = screen.device;
     device
         .force_stop(PACKAGE)
