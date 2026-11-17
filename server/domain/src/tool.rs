@@ -5,7 +5,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use serde_json::Value;
 
-use crate::{message::ToolResultContent, provider::ToolSpec};
+use crate::{event::EventSink, message::ToolResultContent, provider::ToolSpec};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ToolKind {
@@ -49,12 +49,18 @@ impl ToolOutput {
     }
 }
 
+/// 도구 실행 시 호출한 세션 쪽에서 넘겨주는 자원.
+pub struct ToolContext<'a> {
+    /// 이 세션의 이벤트 싱크. 도구가 UI로 상태를 알릴 때 쓴다.
+    pub sink: &'a dyn EventSink,
+}
+
 #[async_trait]
 pub trait Tool: Send + Sync {
     fn spec(&self) -> ToolSpec;
     fn kind(&self) -> ToolKind;
     /// 실패도 `ToolOutput::error`로 돌려준다. 모델이 결과를 보고 스스로 복구하게 하기 위해서다.
-    async fn call(&self, input: Value) -> ToolOutput;
+    async fn call(&self, input: Value, ctx: &ToolContext<'_>) -> ToolOutput;
 }
 
 /// 관련 도구 묶음(카테고리). 켜고 끄는 단위이자, 시스템 프롬프트에 사용 지침을 붙이는 단위다.

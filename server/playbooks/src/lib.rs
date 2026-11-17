@@ -17,7 +17,7 @@ use std::{
 use async_trait::async_trait;
 use domain::{
     provider::ToolSpec,
-    tool::{Tool, ToolKind, ToolOutput, Toolset},
+    tool::{Tool, ToolContext, ToolKind, ToolOutput, Toolset},
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -138,7 +138,7 @@ impl Tool for ReadPlaybook {
         ToolKind::Observe
     }
 
-    async fn call(&self, input: Value) -> ToolOutput {
+    async fn call(&self, input: Value, _ctx: &ToolContext<'_>) -> ToolOutput {
         let input: Input = match serde_json::from_value(input) {
             Ok(input) => input,
             Err(error) => return ToolOutput::error(format!("Invalid input: {error}")),
@@ -165,7 +165,15 @@ impl Tool for ReadPlaybook {
 
 #[cfg(test)]
 mod tests {
+    use domain::event::{AgentEvent, EventSink};
+
     use super::*;
+
+    struct NoSink;
+
+    impl EventSink for NoSink {
+        fn emit(&self, _event: AgentEvent) {}
+    }
 
     #[test]
     fn splits_front_matter_from_body() {
@@ -209,10 +217,15 @@ mod tests {
         let toolset = toolset(dir.clone(), &playbooks);
         assert!(toolset.instructions.unwrap().contains("- `b-task`: second"));
         let tool = &toolset.tools[0];
-        let read = tool.call(json!({ "name": "b-task" })).await;
+        let ctx = ToolContext { sink: &NoSink };
+        let read = tool.call(json!({ "name": "b-task" }), &ctx).await;
         assert_eq!(read, ToolOutput::text("B body"));
-        assert!(tool.call(json!({ "name": "../secret" })).await.is_error);
-        assert!(tool.call(json!({ "name": "missing" })).await.is_error);
+        assert!(
+            tool.call(json!({ "name": "../secret" }), &ctx)
+                .await
+                .is_error
+        );
+        assert!(tool.call(json!({ "name": "missing" }), &ctx).await.is_error);
 
         std::fs::remove_dir_all(&dir).unwrap();
     }

@@ -93,6 +93,7 @@ fn build_tools(config: &Config, android: &Arc<AndroidCatalog>) -> anyhow::Result
         device_android::toolset(Arc::clone(android)),
         playbooks::toolset(config.playbooks.clone(), &playbooks),
         rankingdak::toolset(Arc::clone(android)),
+        tools::agent_toolset(),
         tools::debug_toolset(),
     ];
     let mut registry = ToolRegistry::new();

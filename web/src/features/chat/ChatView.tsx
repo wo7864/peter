@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
+import { TodoPanel } from '../todos/TodoPanel'
 import { ChatItemView } from './ChatItemView'
+import type { ChatItem } from './model'
 import { useChatStore } from './store'
 import { useChatSession } from './useChatSession'
 import './chat.css'
@@ -18,6 +20,7 @@ export function ChatView({ token, sessionId, onSessionLost }: Props) {
   const running = useChatStore((state) => state.running)
   const socket = useChatStore((state) => state.socket)
   const usage = useChatStore((state) => state.usage)
+  const todos = useChatStore((state) => state.todos)
   const [draft, setDraft] = useState('')
   const [error, setError] = useState<string | null>(null)
   const endRef = useRef<HTMLDivElement>(null)
@@ -57,9 +60,11 @@ export function ChatView({ token, sessionId, onSessionLost }: Props) {
         </span>
       </div>
 
+      <TodoPanel todos={todos} />
+
       <div className="messages">
         {items.length === 0 && <p className="hint">무엇을 할까요?</p>}
-        {items.map((item) => (
+        {items.filter(isVisible).map((item) => (
           <ChatItemView key={item.key} item={item} />
         ))}
         {running && <p className="hint working">작업 중…</p>}
@@ -88,4 +93,9 @@ export function ChatView({ token, sessionId, onSessionLost }: Props) {
       </form>
     </section>
   )
+}
+
+/** 계획은 할 일 패널에 보이므로 `todo_write` 호출 카드는 오류일 때만 보인다. */
+function isVisible(item: ChatItem): boolean {
+  return !(item.kind === 'tool' && item.name === 'todo_write' && item.status !== 'error')
 }

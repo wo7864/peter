@@ -15,7 +15,7 @@ use async_trait::async_trait;
 use device_android::AndroidCatalog;
 use domain::{
     provider::ToolSpec,
-    tool::{Tool, ToolKind, ToolOutput, Toolset},
+    tool::{Tool, ToolContext, ToolKind, ToolOutput, Toolset},
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -78,7 +78,7 @@ impl Tool for RankingTool {
         ToolKind::Act
     }
 
-    async fn call(&self, input: Value) -> ToolOutput {
+    async fn call(&self, input: Value, _ctx: &ToolContext<'_>) -> ToolOutput {
         let input: RankingInput = match serde_json::from_value(input) {
             Ok(input) => input,
             Err(error) => return ToolOutput::error(format!("Invalid input: {error}")),
@@ -188,7 +188,7 @@ impl Tool for BuyTool {
         ToolKind::Act
     }
 
-    async fn call(&self, input: Value) -> ToolOutput {
+    async fn call(&self, input: Value, _ctx: &ToolContext<'_>) -> ToolOutput {
         let input: Input = match serde_json::from_value(input) {
             Ok(input) => input,
             Err(error) => return ToolOutput::error(format!("Invalid input: {error}")),

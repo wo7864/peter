@@ -7,7 +7,7 @@ use domain::{
     ids::ToolCallId,
     message::{ContentBlock, Message, Role, ToolUse},
     provider::{ChatRequest, Provider, StopReason, StreamEvent},
-    tool::{Tool, ToolKind, ToolOutput},
+    tool::{Tool, ToolContext, ToolKind, ToolOutput},
 };
 use futures_util::{StreamExt, future::join_all};
 use serde_json::Value;
@@ -249,7 +249,8 @@ impl Turn<'_> {
                     name: call.name.to_owned(),
                     input: call.input.clone(),
                 });
-                tool.call(call.input.clone()).await
+                tool.call(call.input.clone(), &ToolContext { sink: self.sink })
+                    .await
             }
         }
     }

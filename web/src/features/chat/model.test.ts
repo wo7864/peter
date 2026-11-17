@@ -56,4 +56,13 @@ describe('reduceChat', () => {
       { kind: 'notice', level: 'info' },
     ])
   })
+
+  it('replaces the todo list with each update', () => {
+    const state = run([
+      { type: 'todo_updated', todos: [{ content: 'a', status: 'in_progress' }, { content: 'b', status: 'pending' }] },
+      { type: 'todo_updated', todos: [{ content: 'a', status: 'completed' }] },
+    ])
+    expect(state.todos).toEqual([{ content: 'a', status: 'completed' }])
+    expect(state.items).toEqual([])
+  })
 })

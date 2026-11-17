@@ -4,6 +4,7 @@ use domain::{
     event::{AgentEvent, TurnEndReason},
     message::{ContentBlock, Message, Role},
     provider::StopReason,
+    todo::{TodoItem, TodoStatus},
     tool::{ToolKind, Toolset},
 };
 use serde_json::json;
@@ -16,6 +17,7 @@ use crate::{
         FakeTool, MockProvider, RecordingSink, completed, text_response, tool_response,
         tool_response_with_stop,
     },
+    tools::agent_toolset,
 };
 
 #[derive(Default)]
@@ -352,4 +354,45 @@ async fn max_tokens_closes_truncated_tool_calls() {
     let results = tool_results(h.history.last().unwrap());
     assert_eq!(results.len(), 1);
     assert!(results[0].1);
+}
+
+#[tokio::test]
+async fn todo_write_emits_the_plan_while_the_tool_runs() {
+    let provider = MockProvider::new(vec![
+        tool_response(&[(
+            "t1",
+            "todo_write",
+            json!({ "todos": [{ "content": "앱 열기", "status": "in_progress" }] }),
+        )]),
+        text_response("done"),
+    ]);
+    let tools = ToolRegistry::new().with_toolset(agent_toolset()).unwrap();
+    let mut harness = Harness::new(provider, tools);
+
+    let reason = harness.run(&mut VecInbox::default()).await;
+
+    assert_eq!(reason, TurnEndReason::Completed);
+    let events = harness.sink.events();
+    let position = |predicate: &dyn Fn(&AgentEvent) -> bool| events.iter().position(predicate);
+    let running = position(&|e| matches!(e, AgentEvent::ToolCallRunning { .. })).unwrap();
+    let updated = position(&|e| {
+        *e == AgentEvent::TodoUpdated {
+            todos: vec![TodoItem {
+                content: "앱 열기".into(),
+                status: TodoStatus::InProgress,
+            }],
+        }
+    })
+    .unwrap();
+    let finished = position(&|e| {
+        matches!(
+            e,
+            AgentEvent::ToolCallFinished {
+                is_error: false,
+                ..
+            }
+        )
+    })
+    .unwrap();
+    assert!(running < updated && updated < finished);
 }

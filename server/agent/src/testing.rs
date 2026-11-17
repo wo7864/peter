@@ -11,7 +11,7 @@ use domain::{
     ids::ToolCallId,
     message::{ContentBlock, Message, Role},
     provider::{ChatRequest, Provider, ProviderStream, StopReason, StreamEvent, ToolSpec, Usage},
-    tool::{Tool, ToolKind, ToolOutput},
+    tool::{Tool, ToolContext, ToolKind, ToolOutput},
 };
 use futures_util::{StreamExt, stream};
 use serde_json::{Value, json};
@@ -139,7 +139,7 @@ impl Tool for FakeTool {
         self.kind
     }
 
-    async fn call(&self, input: Value) -> ToolOutput {
+    async fn call(&self, input: Value, _ctx: &ToolContext<'_>) -> ToolOutput {
         self.calls.lock().unwrap().push(input.clone());
         if self.delay_ms > 0 {
             tokio::time::sleep(std::time::Duration::from_millis(self.delay_ms)).await;

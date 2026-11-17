@@ -7,6 +7,7 @@ use ts_rs::TS;
 use crate::{
     ids::ToolCallId,
     provider::{StopReason, Usage},
+    todo::TodoItem,
 };
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
@@ -41,6 +42,10 @@ pub enum AgentEvent {
         id: ToolCallId,
         summary: String,
         is_error: bool,
+    },
+    /// 할 일 목록이 통째로 바뀜.
+    TodoUpdated {
+        todos: Vec<TodoItem>,
     },
     /// 모델 응답 하나가 끝남.
     ResponseFinished {

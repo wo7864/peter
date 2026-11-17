@@ -8,7 +8,7 @@ use domain::{
     event::{AgentEvent, TurnEndReason},
     ids::ToolCallId,
     provider::StopReason,
-    tool::ToolOutput,
+    tool::{ToolContext, ToolOutput},
 };
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
@@ -326,10 +326,11 @@ impl TurnFollower<'_, '_> {
                     name: name.clone(),
                     input: input.clone(),
                 });
+                let ctx = ToolContext { sink };
                 tokio::select! {
                     biased;
                     () = self.context.cancel.cancelled() => ToolOutput::error(CANCELLED_RESULT),
-                    output = tool.call(input) => output,
+                    output = tool.call(input, &ctx) => output,
                 }
             }
         };

@@ -1,4 +1,5 @@
 import type { SessionEvent } from '../../shared/types/SessionEvent'
+import type { TodoItem } from '../../shared/types/TodoItem'
 
 export type ToolStatus = 'pending' | 'running' | 'done' | 'error'
 
@@ -22,6 +23,8 @@ export interface ChatState {
   /** 마지막으로 반영한 이벤트 번호. 재접속 시 이 번호 이후부터 받는다. */
   lastSeq: number
   running: boolean
+  /** 에이전트의 현재 계획. `todo_updated`가 올 때마다 통째로 바뀐다. */
+  todos: TodoItem[]
   usage: { input: number; output: number }
 }
 
@@ -29,6 +32,7 @@ export const initialChatState: ChatState = {
   items: [],
   lastSeq: 0,
   running: false,
+  todos: [],
   usage: { input: 0, output: 0 },
 }
 
@@ -73,6 +77,8 @@ export function reduceChat(state: ChatState, { seq, event }: SessionEvent): Chat
           summary: event.summary,
         })),
       }
+    case 'todo_updated':
+      return { ...next, todos: event.todos }
     case 'response_finished':
       return {
         ...next,

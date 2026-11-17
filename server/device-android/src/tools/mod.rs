@@ -8,7 +8,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use domain::{
     provider::ToolSpec,
-    tool::{Tool, ToolKind, ToolOutput, Toolset},
+    tool::{Tool, ToolContext, ToolKind, ToolOutput, Toolset},
 };
 use serde_json::Value;
 
@@ -108,7 +108,7 @@ impl Tool for AndroidTool {
         self.action.kind()
     }
 
-    async fn call(&self, input: Value) -> ToolOutput {
+    async fn call(&self, input: Value, _ctx: &ToolContext<'_>) -> ToolOutput {
         run::run(&self.catalog, self.action, input)
             .await
             .unwrap_or_else(|error| error)

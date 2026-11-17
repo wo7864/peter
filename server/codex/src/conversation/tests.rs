@@ -2,9 +2,13 @@
 
 use std::{path::PathBuf, sync::Mutex};
 
-use agent::{Inbox, ToolRegistry, TurnContext, tools::EchoTool};
+use agent::{
+    Inbox, ToolRegistry, TurnContext,
+    tools::{EchoTool, TodoWriteTool},
+};
 use domain::{
     event::{AgentEvent, EventSink},
+    todo::{TodoItem, TodoStatus},
     tool::Toolset,
 };
 use serde_json::{Value, json};
@@ -81,7 +85,11 @@ fn setup() -> (CodexConversation, FakeServer) {
     let shared = Shared::with_client(
         config,
         ToolRegistry::new()
-            .with_toolset(Toolset::new("test", "Test", "").with(EchoTool))
+            .with_toolset(
+                Toolset::new("test", "Test", "")
+                    .with(EchoTool)
+                    .with(TodoWriteTool),
+            )
             .unwrap(),
         client,
     );
@@ -268,4 +276,57 @@ async fn declines_builtin_approval_requests() {
     assert_eq!(errors.len(), 2);
     assert!(errors[0].contains("requestApproval"));
     assert_eq!(errors[1], "boom");
+}
+
+#[tokio::test]
+async fn todo_write_emits_the_plan_for_codex() {
+    let (mut conversation, mut server) = setup();
+    let sink = Sink::default();
+    let cancel = CancellationToken::new();
+
+    let script = async {
+        start_turn(&mut server).await;
+        server
+            .send(json!({
+                "id": 1,
+                "method": "item/tool/call",
+                "params": { "threadId": THREAD, "turnId": TURN, "callId": "c1", "namespace": null, "tool": "todo_write",
+                    "arguments": { "todos": [{ "content": "검색", "status": "completed" }, { "content": "구매", "status": "pending" }] } }
+            }))
+            .await;
+        let response = server.recv().await;
+        assert_eq!(response["result"]["success"], true);
+        server
+            .notify(
+                "turn/completed",
+                json!({ "threadId": THREAD, "turn": { "id": TURN, "status": "completed" } }),
+            )
+            .await;
+    };
+    let (reason, ()) = tokio::join!(run(&mut conversation, &sink, &cancel), script);
+
+    assert_eq!(reason, TurnEndReason::Completed);
+    let todos: Vec<Vec<TodoItem>> = sink
+        .0
+        .lock()
+        .unwrap()
+        .iter()
+        .filter_map(|e| match e {
+            AgentEvent::TodoUpdated { todos } => Some(todos.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        todos,
+        [vec![
+            TodoItem {
+                content: "검색".into(),
+                status: TodoStatus::Completed
+            },
+            TodoItem {
+                content: "구매".into(),
+                status: TodoStatus::Pending
+            },
+        ]]
+    );
 }

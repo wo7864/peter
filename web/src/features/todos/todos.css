@@ -1,0 +1,54 @@
+.todo-panel {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 6px 10px;
+  font-size: 13px;
+  max-height: 30vh;
+  overflow-y: auto;
+}
+
+.todo-panel summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.todo-panel ol {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.todo-panel li {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+}
+
+.todo-panel .mark {
+  flex: none;
+  width: 1em;
+  text-align: center;
+  color: var(--muted);
+}
+
+.todo-panel .content {
+  overflow-wrap: anywhere;
+}
+
+.todo-panel li[data-status='in_progress'] .mark,
+.todo-panel li[data-status='in_progress'] .content {
+  color: var(--warn);
+  font-weight: 600;
+}
+
+.todo-panel li[data-status='completed'] .mark {
+  color: var(--ok);
+}
+
+.todo-panel li[data-status='completed'] .content {
+  color: var(--muted);
+  text-decoration: line-through;
+}

@@ -3,7 +3,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use domain::{
     provider::ToolSpec,
-    tool::{Tool, ToolKind, ToolOutput},
+    tool::{Tool, ToolContext, ToolKind, ToolOutput},
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -39,7 +39,7 @@ impl Tool for SleepTool {
         ToolKind::Act
     }
 
-    async fn call(&self, input: Value) -> ToolOutput {
+    async fn call(&self, input: Value, _ctx: &ToolContext<'_>) -> ToolOutput {
         let input = match super::parse_input::<Input>(input) {
             Ok(input) => input,
             Err(error) => return error,
