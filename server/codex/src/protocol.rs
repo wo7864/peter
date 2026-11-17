@@ -5,6 +5,7 @@ use domain::{
     message::ToolResultContent,
     provider::{ToolSpec, Usage},
     tool::ToolOutput,
+    usage::{AccountUsage, UsageWindow},
 };
 use serde_json::{Value, json};
 
@@ -21,10 +22,25 @@ pub fn thread_start_params(options: &ThreadOptions<'_>) -> Value {
         "cwd": options.cwd,
         "approvalPolicy": "on-request",
         "sandbox": "read-only",
-        "ephemeral": true,
+        // 디스크에 남겨야 서버를 재시작한 뒤 `thread/resume`으로 이어 갈 수 있다.
+        "ephemeral": false,
         // Codex 기본 코딩 에이전트 지침 대신 우리 시스템 프롬프트를 쓴다.
         "baseInstructions": options.instructions,
         "dynamicTools": options.tools.iter().map(dynamic_tool).collect::<Vec<_>>(),
+    })
+}
+
+/// 저장된 스레드를 다시 연다. dynamic tool은 스레드에 저장되어 있어 다시 보내지 않는다.
+pub fn thread_resume_params(thread_id: &str, options: &ThreadOptions<'_>) -> Value {
+    json!({
+        "threadId": thread_id,
+        "model": options.model,
+        "cwd": options.cwd,
+        "approvalPolicy": "on-request",
+        "sandbox": "read-only",
+        "baseInstructions": options.instructions,
+        // 지난 대화는 우리 이벤트 로그로 보여 주므로 턴 목록은 받지 않는다.
+        "excludeTurns": true,
     })
 }
 
@@ -99,6 +115,37 @@ pub fn last_usage(params: &Value) -> Usage {
     }
 }
 
+/// `account/rateLimits/read` 응답의 `rateLimits`, 또는 `account/rateLimits/updated`의 `rateLimits`.
+pub fn account_usage(snapshot: &Value) -> AccountUsage {
+    AccountUsage {
+        plan: snapshot["planType"].as_str().map(str::to_owned),
+        primary: usage_window(&snapshot["primary"]),
+        secondary: usage_window(&snapshot["secondary"]),
+        limit_reached: snapshot["rateLimitReachedType"].as_str().map(str::to_owned),
+    }
+}
+
+/// `account/rateLimits/updated`는 일부 값만 담을 수 있다. 빠진 플랜·창 정보는 이전 값을 유지한다.
+pub fn merge_usage(current: &AccountUsage, update: &Value) -> AccountUsage {
+    let next = account_usage(update);
+    AccountUsage {
+        plan: next.plan.or_else(|| current.plan.clone()),
+        primary: next.primary.or_else(|| current.primary.clone()),
+        secondary: next.secondary.or_else(|| current.secondary.clone()),
+        limit_reached: next.limit_reached,
+    }
+}
+
+fn usage_window(window: &Value) -> Option<UsageWindow> {
+    Some(UsageWindow {
+        used_percent: window["usedPercent"].as_f64()?,
+        window_minutes: window["windowDurationMins"]
+            .as_u64()
+            .and_then(|n| u32::try_from(n).ok()),
+        resets_at: window["resetsAt"].as_u64(),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -117,6 +164,7 @@ mod tests {
             tools: &tools,
         });
         assert_eq!(params["sandbox"], "read-only");
+        assert_eq!(params["ephemeral"], false);
         assert_eq!(params["baseInstructions"], "sys");
         assert_eq!(
             params["dynamicTools"][0],
@@ -170,5 +218,37 @@ mod tests {
             ),
             (10, 2, 8)
         );
+    }
+
+    #[test]
+    fn reads_rate_limits_and_keeps_missing_values_on_update() {
+        let read = json!({
+            "planType": "plus",
+            "primary": { "usedPercent": 12.5, "windowDurationMins": 300, "resetsAt": 1_795_429_287 },
+            "secondary": { "usedPercent": 40, "windowDurationMins": 10080, "resetsAt": null },
+            "rateLimitReachedType": null
+        });
+        let usage = account_usage(&read);
+        assert_eq!(usage.plan.as_deref(), Some("plus"));
+        assert_eq!(
+            usage.primary,
+            Some(UsageWindow {
+                used_percent: 12.5,
+                window_minutes: Some(300),
+                resets_at: Some(1_795_429_287)
+            })
+        );
+
+        let update = json!({
+            "planType": null,
+            "primary": { "usedPercent": 100, "windowDurationMins": 300, "resetsAt": 1_795_429_999 },
+            "secondary": null,
+            "rateLimitReachedType": "rate_limit_reached"
+        });
+        let merged = merge_usage(&usage, &update);
+        assert_eq!(merged.plan.as_deref(), Some("plus"));
+        assert_eq!(merged.primary.as_ref().map(|w| w.used_percent), Some(100.0));
+        assert_eq!(merged.secondary, usage.secondary);
+        assert_eq!(merged.limit_reached.as_deref(), Some("rate_limit_reached"));
     }
 }

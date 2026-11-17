@@ -16,8 +16,10 @@
 
 .app-header {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
+  gap: 8px 16px;
 }
 
 .hint {
@@ -32,7 +34,7 @@
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(280px, 420px);
+  grid-template-columns: minmax(160px, 220px) minmax(0, 1fr) minmax(280px, 420px);
   gap: 20px;
 }
 

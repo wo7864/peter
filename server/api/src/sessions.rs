@@ -1,5 +1,6 @@
 //! 세션 REST API.
 
+use agent::SessionSummary;
 use axum::{
     Json,
     extract::{Path, State},
@@ -16,7 +17,27 @@ use crate::AppState;
 #[ts(export)]
 pub struct SessionInfo {
     pub id: SessionId,
+    pub title: Option<String>,
+    /// 생성 시각(Unix 밀리초).
+    #[ts(type = "number")]
+    pub created_at: u64,
+    pub backend: String,
+    pub model: String,
     pub running: bool,
+}
+
+impl From<SessionSummary> for SessionInfo {
+    fn from(summary: SessionSummary) -> Self {
+        let meta = summary.meta;
+        Self {
+            id: meta.id,
+            title: meta.title,
+            created_at: meta.created_at,
+            backend: meta.backend,
+            model: meta.model,
+            running: summary.running,
+        }
+    }
 }
 
 #[derive(Debug, Serialize, Deserialize, TS)]
@@ -25,29 +46,34 @@ pub struct SendMessageRequest {
     pub text: String,
 }
 
-pub async fn list(State(state): State<AppState>) -> Json<Vec<SessionInfo>> {
-    Json(
-        state
-            .sessions
-            .list()
-            .into_iter()
-            .map(|summary| SessionInfo {
-                id: summary.id,
-                running: summary.running,
-            })
-            .collect(),
-    )
+pub async fn list(State(state): State<AppState>) -> Response {
+    match state.sessions.list() {
+        Ok(list) => {
+            Json(list.into_iter().map(SessionInfo::from).collect::<Vec<_>>()).into_response()
+        }
+        Err(error) => store_failed(&error),
+    }
 }
 
-pub async fn create(State(state): State<AppState>) -> (StatusCode, Json<SessionInfo>) {
-    let session = state.sessions.create();
-    (
-        StatusCode::CREATED,
-        Json(SessionInfo {
-            id: session.id().clone(),
-            running: false,
-        }),
-    )
+pub async fn create(State(state): State<AppState>) -> Response {
+    match state.sessions.create() {
+        Ok(session) => {
+            let info = SessionInfo::from(SessionSummary {
+                meta: session.meta(),
+                running: false,
+            });
+            (StatusCode::CREATED, Json(info)).into_response()
+        }
+        Err(error) => store_failed(&error),
+    }
+}
+
+pub async fn delete(State(state): State<AppState>, Path(id): Path<String>) -> Response {
+    match state.sessions.delete(&SessionId::new(id)) {
+        Ok(true) => StatusCode::NO_CONTENT.into_response(),
+        Ok(false) => not_found(),
+        Err(error) => store_failed(&error),
+    }
 }
 
 pub async fn send_message(
@@ -75,6 +101,11 @@ pub async fn cancel(State(state): State<AppState>, Path(id): Path<String>) -> Re
         }
         None => not_found(),
     }
+}
+
+fn store_failed(error: &domain::session::StoreError) -> Response {
+    tracing::error!(%error, "session store failed");
+    (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()).into_response()
 }
 
 fn not_found() -> Response {

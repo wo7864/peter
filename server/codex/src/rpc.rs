@@ -1,6 +1,7 @@
 //! app-server JSON-RPC 클라이언트. 한 줄에 JSON 메시지 하나씩 주고받는다.
 //!
 //! 서버가 보내는 알림과 요청은 `params.threadId`로 해당 스레드 구독자에게 보낸다.
+//! 스레드에 속하지 않는 알림(예: 계정 사용량)은 `subscribe_unrouted` 구독자에게 보낸다.
 
 use std::{
     collections::HashMap,
@@ -49,6 +50,7 @@ struct Inner {
     writer: mpsc::UnboundedSender<String>,
     pending: Pending,
     routes: Routes,
+    unrouted: Mutex<Option<mpsc::UnboundedSender<Incoming>>>,
     alive: AtomicBool,
 }
 
@@ -102,6 +104,7 @@ impl RpcClient {
             writer: tx,
             pending: Mutex::default(),
             routes: Mutex::default(),
+            unrouted: Mutex::default(),
             alive: AtomicBool::new(true),
         });
         tokio::spawn(write_loop(writer, rx));
@@ -152,6 +155,13 @@ impl RpcClient {
         lock(&self.inner.routes).remove(thread_id);
     }
 
+    /// 구독한 스레드가 없는 알림을 받을 수신기. 한 번에 하나만 둔다(새로 부르면 바뀐다).
+    pub fn subscribe_unrouted(&self) -> mpsc::UnboundedReceiver<Incoming> {
+        let (tx, rx) = mpsc::unbounded_channel();
+        *lock(&self.inner.unrouted) = Some(tx);
+        rx
+    }
+
     fn send(&self, message: Value) {
         // 쓰기 작업이 끝났다면 연결이 끊긴 것이고, 대기 중인 요청은 read_loop가 정리한다.
         let _ = self.inner.writer.send(message.to_string());
@@ -185,6 +195,7 @@ async fn read_loop<R: AsyncRead + Unpin>(reader: R, inner: Arc<Inner>) {
     }
     // 구독자 채널을 닫아 진행 중인 턴이 연결 끊김을 알게 한다.
     lock(&inner.routes).clear();
+    lock(&inner.unrouted).take();
 }
 
 fn dispatch(inner: &Inner, mut message: Value) {
@@ -227,7 +238,11 @@ fn dispatch(inner: &Inner, mut message: Value) {
             let reply = json!({ "id": id, "error": { "code": -32601, "message": format!("unhandled request: {method}") } });
             let _ = inner.writer.send(reply.to_string());
         }
-        (None, Incoming::Notification { .. }) => {}
+        (None, notification @ Incoming::Notification { .. }) => {
+            if let Some(unrouted) = lock(&inner.unrouted).as_ref() {
+                let _ = unrouted.send(notification);
+            }
+        }
     }
 }
 

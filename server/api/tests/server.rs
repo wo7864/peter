@@ -6,7 +6,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use agent::{AgentConfig, AgentRuntime, SessionManager, ToolRegistry};
+use agent::{AgentConfig, AgentRuntime, BackendInfo, SessionManager, ToolRegistry};
 use api::{GuardConfig, ServerMessage, Services, SessionInfo, WS_PROTOCOL};
 use async_trait::async_trait;
 use domain::{
@@ -20,6 +20,7 @@ use domain::{
     provider::{ChatRequest, Provider, ProviderStream, StopReason, StreamEvent, Usage},
 };
 use futures_util::{SinkExt, StreamExt, stream};
+use store_sqlite::SqliteStore;
 use tokio::net::TcpListener;
 use tokio_tungstenite::tungstenite::{Message, client::IntoClientRequest, http::HeaderValue};
 
@@ -124,18 +125,26 @@ async fn spawn_server_with(devices: Arc<FakeDevices>) -> SocketAddr {
         allowed_hosts: vec![address.to_string()],
         allowed_origins: vec!["http://localhost:5173".into()],
     };
-    let sessions = Arc::new(SessionManager::new(AgentRuntime {
-        provider: Arc::new(PongProvider),
-        tools: ToolRegistry::new(),
-        config: AgentConfig {
-            system_prompt: "test".into(),
-            max_iterations: 5,
+    let sessions = Arc::new(SessionManager::new(
+        AgentRuntime {
+            provider: Arc::new(PongProvider),
+            tools: ToolRegistry::new(),
+            config: AgentConfig {
+                system_prompt: "test".into(),
+                max_iterations: 5,
+            },
+            info: BackendInfo {
+                backend: "test".into(),
+                model: "pong".into(),
+            },
         },
-    }));
+        Arc::new(SqliteStore::open_in_memory().unwrap()),
+    ));
     let services = Services {
         sessions,
         devices: Arc::clone(&devices) as _,
         emulators: devices as _,
+        usage: None,
     };
     tokio::spawn(api::serve(
         listener,
@@ -229,6 +238,55 @@ async fn chat_round_trip_and_replay_from_last_seq() {
         panic!("expected event");
     };
     assert_eq!(event.seq, last);
+}
+
+#[tokio::test]
+async fn sessions_are_listed_and_deleted() {
+    let address = spawn_server().await;
+    let http = reqwest::Client::new();
+    let base = format!("http://{address}");
+    let created: SessionInfo = http
+        .post(format!("{base}/api/sessions"))
+        .bearer_auth(TOKEN)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(
+        (created.backend.as_str(), created.model.as_str()),
+        ("test", "pong")
+    );
+    assert_eq!(created.title, None);
+
+    let list: Vec<SessionInfo> = http
+        .get(format!("{base}/api/sessions"))
+        .bearer_auth(TOKEN)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(list.len(), 1);
+    assert_eq!(list[0].id, created.id);
+
+    let url = format!("{base}/api/sessions/{}", created.id);
+    let delete = |url: String| http.delete(url).bearer_auth(TOKEN).send();
+    assert_eq!(delete(url.clone()).await.unwrap().status(), 204);
+    assert_eq!(delete(url).await.unwrap().status(), 404);
+
+    let usage = http
+        .get(format!("{base}/api/usage"))
+        .bearer_auth(TOKEN)
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert_eq!(usage, "null");
 }
 
 #[tokio::test]

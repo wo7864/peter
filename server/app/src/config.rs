@@ -23,6 +23,8 @@ pub struct Config {
     pub toolsets: Vec<String>,
     /// 플레이북 폴더.
     pub playbooks: PathBuf,
+    /// 세션 DB(SQLite) 파일.
+    pub db: PathBuf,
     pub backend: Backend,
 }
 
@@ -41,6 +43,7 @@ impl Config {
     /// - `AGENT_MAX_ITERATIONS`: 우리 루프의 한 턴 최대 모델 호출 횟수 (기본 100)
     /// - `AGENT_TOOLSETS`: 켤 툴셋, 쉼표로 구분 (기본 `agent,android,rankingdak`)
     /// - `AGENT_PLAYBOOKS`: 플레이북 폴더 (기본: 저장소의 `playbooks/`)
+    /// - `AGENT_DB`: 세션 DB 파일 (기본 `~/.agent/agent.db`)
     /// - `AGENT_BACKEND`: `codex` | `anthropic` (기본 `codex`)
     /// - `AGENT_MODEL`: 모델 ID (기본: codex `gpt-6.1-terra`, anthropic `claude-opus-5-5`)
     /// - `AGENT_EFFORT`: 추론 강도 (기본: codex `medium`, anthropic `high`)
@@ -66,6 +69,10 @@ impl Config {
                 .filter(|id| !id.is_empty())
                 .map(str::to_owned)
                 .collect(),
+            db: match env("AGENT_DB") {
+                Some(path) => PathBuf::from(path),
+                None => agent_home()?.join("agent.db"),
+            },
             backend: backend_from_env()?,
         })
     }
@@ -90,7 +97,7 @@ fn backend_from_env() -> anyhow::Result<Backend> {
             program: env("CODEX_BIN").map_or_else(|| PathBuf::from("codex"), PathBuf::from),
             home: match env("AGENT_CODEX_HOME") {
                 Some(home) => PathBuf::from(home),
-                None => default_codex_home()?,
+                None => agent_home()?.join("codex-home"),
             },
             model: model.unwrap_or_else(|| CodexConfig::DEFAULT_MODEL.to_owned()),
             effort: effort.unwrap_or_else(|| "medium".to_owned()),
@@ -106,13 +113,13 @@ fn backend_from_env() -> anyhow::Result<Backend> {
     }
 }
 
-/// 사용자의 `~/.codex`와 분리된 에이전트 전용 CODEX_HOME (`~/.agent/codex-home`).
+/// 에이전트 데이터 폴더 `~/.agent`. 전용 CODEX_HOME(사용자의 `~/.codex`와 분리)과 세션 DB를 둔다.
 /// Windows에서 `AppData`는 패키지 앱마다 가상화되어 다르게 보일 수 있어서 쓰지 않는다.
-fn default_codex_home() -> anyhow::Result<PathBuf> {
+fn agent_home() -> anyhow::Result<PathBuf> {
     let home = env("USERPROFILE")
         .or_else(|| env("HOME"))
-        .context("cannot find the home directory; set AGENT_CODEX_HOME")?;
-    Ok(PathBuf::from(home).join(".agent").join("codex-home"))
+        .context("cannot find the home directory; set AGENT_CODEX_HOME and AGENT_DB")?;
+    Ok(PathBuf::from(home).join(".agent"))
 }
 
 /// 설정되어 있고 비어 있지 않은 환경 변수 값.

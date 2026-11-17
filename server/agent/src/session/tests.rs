@@ -1,0 +1,185 @@
+//! 세션 액터와 저장·재개. 저장소는 SQLite 메모리 DB를 두 매니저가 함께 쓴다(서버 재시작 흉내).
+
+use std::time::Duration;
+
+use domain::{
+    event::{SessionEvent, TurnEndReason},
+    message::Role,
+};
+use store_sqlite::SqliteStore;
+
+use super::*;
+use crate::{
+    conversation::{AgentRuntime, BackendInfo},
+    registry::ToolRegistry,
+    testing::{MockProvider, text_response},
+    turn::AgentConfig,
+};
+
+fn store() -> Arc<dyn SessionStore> {
+    Arc::new(SqliteStore::open_in_memory().unwrap())
+}
+
+fn manager(provider: MockProvider, store: &Arc<dyn SessionStore>) -> SessionManager {
+    SessionManager::new(
+        AgentRuntime {
+            provider: Arc::new(provider),
+            tools: ToolRegistry::new(),
+            config: AgentConfig {
+                system_prompt: "test".into(),
+                max_iterations: 5,
+            },
+            info: BackendInfo {
+                backend: "test".into(),
+                model: "mock".into(),
+            },
+        },
+        Arc::clone(store),
+    )
+}
+
+fn finished_turns(events: &[SessionEvent]) -> usize {
+    events
+        .iter()
+        .filter(|e| matches!(e.event, AgentEvent::TurnFinished { .. }))
+        .count()
+}
+
+/// `turns`번째 턴이 끝나고 대화 상태까지 저장될 때까지 기다린다.
+async fn wait_for_turns(session: &Session, turns: usize) -> Vec<SessionEvent> {
+    for _ in 0..200 {
+        let (events, _) = session.log().subscribe(0);
+        if finished_turns(&events) >= turns && !session.is_running() {
+            return events;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("turn did not finish");
+}
+
+#[tokio::test]
+async fn send_runs_a_turn_and_logs_numbered_events() {
+    let store = store();
+    let manager = manager(MockProvider::new(vec![text_response("hello")]), &store);
+    let session = manager.create().unwrap();
+
+    session.send("hi".into());
+    let events = wait_for_turns(&session, 1).await;
+
+    let seqs: Vec<u64> = events.iter().map(|e| e.seq).collect();
+    assert_eq!(seqs, (1..=events.len() as u64).collect::<Vec<_>>());
+    assert!(matches!(
+        events[0].event,
+        AgentEvent::UserMessage { queued: false, .. }
+    ));
+    assert!(matches!(
+        events.last().unwrap().event,
+        AgentEvent::TurnFinished {
+            reason: TurnEndReason::Completed
+        }
+    ));
+    let list = manager.list().unwrap();
+    assert_eq!(list.len(), 1);
+    assert_eq!(list[0].meta.title.as_deref(), Some("hi"));
+    assert_eq!(list[0].meta.backend, "test");
+}
+
+#[tokio::test]
+async fn a_new_manager_restores_events_and_history() {
+    let store = store();
+    let first = manager(MockProvider::new(vec![text_response("hello")]), &store);
+    let session = first.create().unwrap();
+    let id = session.id().clone();
+    session.send("hi".into());
+    let before = wait_for_turns(&session, 1).await;
+    drop(session);
+    drop(first);
+
+    let provider = MockProvider::new(vec![text_response("again")]);
+    let second = manager(provider.clone(), &store);
+    let restored = second.get(&id).expect("restored session");
+    let (events, _) = restored.log().subscribe(0);
+    assert_eq!(events, before);
+
+    restored.send("next".into());
+    let after = wait_for_turns(&restored, 2).await;
+    assert_eq!(after[before.len()].seq, before.len() as u64 + 1);
+
+    let request = &provider.requests.lock().unwrap()[0];
+    let roles: Vec<Role> = request.messages.iter().map(|m| m.role).collect();
+    assert_eq!(roles, [Role::User, Role::Assistant, Role::User]);
+    assert_eq!(store.events(&id).unwrap(), after);
+}
+
+#[tokio::test]
+async fn restoring_closes_a_turn_cut_off_by_a_restart() {
+    let store = store();
+    let id = SessionId::new("s");
+    store
+        .create(&SessionMeta {
+            id: id.clone(),
+            created_at: 1,
+            title: Some("hi".into()),
+            backend: "test".into(),
+            model: "mock".into(),
+        })
+        .unwrap();
+    for (seq, event) in [
+        AgentEvent::UserMessage {
+            text: "hi".into(),
+            queued: false,
+        },
+        AgentEvent::TurnStarted,
+        AgentEvent::TextDelta { text: "he".into() },
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        store.append_event(
+            &id,
+            &SessionEvent {
+                seq: seq as u64 + 1,
+                event,
+            },
+        );
+    }
+
+    let manager = manager(MockProvider::default(), &store);
+    let session = manager.get(&id).unwrap();
+    let (events, _) = session.log().subscribe(0);
+    let tail: Vec<&AgentEvent> = events[3..].iter().map(|e| &e.event).collect();
+    assert!(matches!(tail[0], AgentEvent::Error { .. }));
+    assert_eq!(
+        tail[1],
+        &AgentEvent::TurnFinished {
+            reason: TurnEndReason::Cancelled
+        }
+    );
+    assert_eq!(store.events(&id).unwrap().len(), 5);
+
+    // 한 번 닫은 턴은 다시 열어도 또 닫지 않는다.
+    drop(session);
+    drop(manager);
+    let again = self::manager(MockProvider::default(), &store);
+    let (events, _) = again.get(&id).unwrap().log().subscribe(0);
+    assert_eq!(events.len(), 5);
+}
+
+#[tokio::test]
+async fn delete_removes_the_session() {
+    let store = store();
+    let manager = manager(MockProvider::default(), &store);
+    let id = manager.create().unwrap().id().clone();
+
+    assert!(manager.delete(&id).unwrap());
+    assert!(manager.get(&id).is_none());
+    assert!(manager.list().unwrap().is_empty());
+    assert!(!manager.delete(&id).unwrap());
+}
+
+#[test]
+fn title_collapses_whitespace_and_truncates() {
+    assert_eq!(make_title("  hello\n  world "), "hello world");
+    let long = "가".repeat(50);
+    assert_eq!(make_title(&long), format!("{}…", "가".repeat(40)));
+}

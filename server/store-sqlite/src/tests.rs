@@ -1,0 +1,125 @@
+//! 임시 파일 DB로 저장 → 다시 열기 왕복을 확인한다.
+
+use std::{
+    path::PathBuf,
+    sync::atomic::{AtomicU32, Ordering},
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+use domain::event::{AgentEvent, TurnEndReason};
+use serde_json::json;
+
+use super::*;
+
+/// 테스트가 끝나면 DB 파일(WAL 포함)을 지운다.
+struct TempDb(PathBuf);
+
+impl TempDb {
+    fn new() -> Self {
+        static NEXT: AtomicU32 = AtomicU32::new(0);
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let name = format!(
+            "store-sqlite-test-{}-{nanos}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::SeqCst)
+        );
+        Self(std::env::temp_dir().join(name).join("agent.db"))
+    }
+}
+
+impl Drop for TempDb {
+    fn drop(&mut self) {
+        if let Some(dir) = self.0.parent() {
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
+}
+
+fn meta(id: &str, created_at: u64) -> SessionMeta {
+    SessionMeta {
+        id: SessionId::new(id),
+        created_at,
+        title: None,
+        backend: "codex".into(),
+        model: "gpt-6.1-terra".into(),
+    }
+}
+
+fn event(seq: u64, event: AgentEvent) -> SessionEvent {
+    SessionEvent { seq, event }
+}
+
+#[test]
+fn round_trips_sessions_events_and_state_across_reopen() {
+    let db = TempDb::new();
+    let a = SessionId::new("a");
+    let events = vec![
+        event(
+            1,
+            AgentEvent::UserMessage {
+                text: "hi".into(),
+                queued: false,
+            },
+        ),
+        event(2, AgentEvent::TurnStarted),
+        event(3, AgentEvent::TextDelta { text: "he".into() }),
+        event(4, AgentEvent::TextDelta { text: "llo".into() }),
+        event(
+            5,
+            AgentEvent::TurnFinished {
+                reason: TurnEndReason::Completed,
+            },
+        ),
+    ];
+    {
+        let store = SqliteStore::open(&db.0).unwrap();
+        store.create(&meta("a", 10)).unwrap();
+        store.create(&meta("b", 20)).unwrap();
+        for e in &events {
+            store.append_event(&a, e);
+        }
+        store.set_title(&a, "hi").unwrap();
+        store.save_state(&a, &json!({ "thread_id": "th" })).unwrap();
+        store.flush();
+    }
+
+    let store = SqliteStore::open(&db.0).unwrap();
+    let list = store.list().unwrap();
+    assert_eq!(
+        list.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),
+        ["b", "a"]
+    );
+    assert_eq!(list[1].title.as_deref(), Some("hi"));
+    assert_eq!(list[1].created_at, 10);
+    assert_eq!(store.events(&a).unwrap(), events);
+    assert_eq!(
+        store.load_state(&a).unwrap(),
+        Some(json!({ "thread_id": "th" }))
+    );
+    assert_eq!(store.load_state(&SessionId::new("b")).unwrap(), None);
+}
+
+#[test]
+fn reads_see_events_appended_just_before() {
+    let store = SqliteStore::open_in_memory().unwrap();
+    let id = SessionId::new("s");
+    store.create(&meta("s", 1)).unwrap();
+    store.append_event(&id, &event(1, AgentEvent::TurnStarted));
+    assert_eq!(store.events(&id).unwrap().len(), 1);
+}
+
+#[test]
+fn delete_removes_session_and_its_events() {
+    let store = SqliteStore::open_in_memory().unwrap();
+    let id = SessionId::new("s");
+    store.create(&meta("s", 1)).unwrap();
+    store.append_event(&id, &event(1, AgentEvent::TurnStarted));
+    store.delete(&id).unwrap();
+
+    assert_eq!(store.get(&id).unwrap(), None);
+    assert!(store.events(&id).unwrap().is_empty());
+    assert!(store.list().unwrap().is_empty());
+}

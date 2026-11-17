@@ -97,7 +97,7 @@ fn setup() -> (CodexConversation, FakeServer) {
         lines: BufReader::new(server_read).lines(),
         writer: server_write,
     };
-    (CodexConversation::new(Arc::new(shared)), server)
+    (CodexConversation::new(Arc::new(shared), None), server)
 }
 
 async fn run(
@@ -329,4 +329,120 @@ async fn todo_write_emits_the_plan_for_codex() {
             },
         ]]
     );
+}
+
+async fn finish_turn(server: &mut FakeServer, thread: &str) {
+    server
+        .notify(
+            "turn/completed",
+            json!({ "threadId": thread, "turn": { "id": TURN, "status": "completed" } }),
+        )
+        .await;
+}
+
+#[tokio::test]
+async fn resumes_a_saved_thread_instead_of_starting_one() {
+    let (conversation, mut server) = setup();
+    let mut conversation =
+        CodexConversation::new(Arc::clone(&conversation.shared), Some("saved".into()));
+    let sink = Sink::default();
+    let cancel = CancellationToken::new();
+
+    let script = async {
+        let resume = server
+            .expect("thread/resume", json!({ "thread": { "id": "saved" } }))
+            .await;
+        assert_eq!(resume["params"]["threadId"], "saved");
+        assert_eq!(resume["params"]["excludeTurns"], true);
+        assert!(resume["params"].get("dynamicTools").is_none());
+        let turn = server
+            .expect("turn/start", json!({ "turn": { "id": TURN } }))
+            .await;
+        assert_eq!(turn["params"]["threadId"], "saved");
+        finish_turn(&mut server, "saved").await;
+    };
+    let (reason, ()) = tokio::join!(run(&mut conversation, &sink, &cancel), script);
+
+    assert_eq!(reason, TurnEndReason::Completed);
+    assert_eq!(conversation.state(), json!({ "thread_id": "saved" }));
+}
+
+#[tokio::test]
+async fn starts_a_new_thread_when_the_saved_one_cannot_be_resumed() {
+    let (conversation, mut server) = setup();
+    let mut conversation =
+        CodexConversation::new(Arc::clone(&conversation.shared), Some("gone".into()));
+    let sink = Sink::default();
+    let cancel = CancellationToken::new();
+
+    let script = async {
+        let resume = server.recv().await;
+        assert_eq!(resume["method"], "thread/resume");
+        server
+            .send(json!({ "id": resume["id"], "error": { "code": -32600, "message": "no rollout found" } }))
+            .await;
+        start_turn(&mut server).await;
+        finish_turn(&mut server, THREAD).await;
+    };
+    let (reason, ()) = tokio::join!(run(&mut conversation, &sink, &cancel), script);
+
+    assert_eq!(reason, TurnEndReason::Completed);
+    assert_eq!(conversation.state(), json!({ "thread_id": THREAD }));
+    let events = sink.0.lock().unwrap().clone();
+    assert!(events.iter().any(
+        |e| matches!(e, AgentEvent::Error { message } if message.contains("no rollout found"))
+    ));
+}
+
+#[tokio::test]
+async fn reads_account_usage_and_merges_rate_limit_notifications() {
+    let (conversation, mut server) = setup();
+    let shared = Arc::clone(&conversation.shared);
+
+    let script = async {
+        let read = server
+            .expect(
+                "account/rateLimits/read",
+                json!({ "rateLimits": {
+                    "planType": "plus",
+                    "primary": { "usedPercent": 10, "windowDurationMins": 300, "resetsAt": 100 },
+                    "secondary": { "usedPercent": 20, "windowDurationMins": 10080, "resetsAt": 200 },
+                    "rateLimitReachedType": null
+                } }),
+            )
+            .await;
+        assert_eq!(read["params"]["excludeResetCreditDetails"], true);
+    };
+    let (usage, ()) = tokio::join!(shared.account_usage(), script);
+    let usage = usage.unwrap();
+    assert_eq!(usage.plan.as_deref(), Some("plus"));
+    assert_eq!(usage.primary.as_ref().map(|w| w.used_percent), Some(10.0));
+
+    // 스레드에 속하지 않는 일부 갱신 알림. 빠진 값(플랜, 보조 창)은 유지한다.
+    server
+        .notify(
+            "account/rateLimits/updated",
+            json!({ "rateLimits": {
+                "planType": null,
+                "primary": { "usedPercent": 55, "windowDurationMins": 300, "resetsAt": 100 },
+                "secondary": null
+            } }),
+        )
+        .await;
+    let mut merged = None;
+    for _ in 0..100 {
+        merged = shared
+            .cached_usage()
+            .filter(|u| u.primary.as_ref().map(|w| w.used_percent) == Some(55.0));
+        if merged.is_some() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    let merged = merged.expect("notification merged");
+    assert_eq!(merged.plan.as_deref(), Some("plus"));
+    assert_eq!(merged.secondary, usage.secondary);
+
+    // 최근에 읽었으므로 다시 묻지 않고 병합된 값을 돌려준다.
+    assert_eq!(shared.account_usage().await, Some(merged));
 }

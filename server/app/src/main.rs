@@ -7,11 +7,15 @@ use std::{
     sync::Arc,
 };
 
-use agent::{AgentConfig, AgentRuntime, SessionManager, ToolRegistry, system_prompt, tools};
+use agent::{
+    AgentConfig, AgentRuntime, BackendInfo, SessionManager, ToolRegistry, system_prompt, tools,
+};
 use anyhow::Context;
 use codex::CodexBackend;
 use device_android::{AndroidCatalog, AndroidSdk};
+use domain::{session::SessionStore, usage::UsageSource};
 use llm::anthropic::AnthropicProvider;
+use store_sqlite::SqliteStore;
 use tracing_subscriber::EnvFilter;
 
 use crate::config::{Backend, Config};
@@ -50,20 +54,33 @@ async fn main() -> anyhow::Result<()> {
     let sdk = AndroidSdk::locate();
     tracing::info!(adb = %sdk.adb.display(), emulator = %sdk.emulator.display(), "android sdk");
     let android = Arc::new(AndroidCatalog::new(sdk));
+    let store: Arc<dyn SessionStore> = Arc::new(
+        SqliteStore::open(&config.db)
+            .with_context(|| format!("failed to open the session DB {}", config.db.display()))?,
+    );
+    tracing::info!(path = %config.db.display(), "session db");
+    let (sessions, usage) = build_sessions(config, &android, Arc::clone(&store))?;
     let services = api::Services {
-        sessions: Arc::new(build_sessions(config, &android)?),
+        sessions: Arc::new(sessions),
         devices: Arc::clone(&android) as _,
         emulators: android as _,
+        usage,
     };
     let shutdown = async {
         let _ = tokio::signal::ctrl_c().await;
     };
-    api::serve(listener, guard, services, shutdown)
+    let result = api::serve(listener, guard, services, shutdown)
         .await
-        .context("server error")
+        .context("server error");
+    store.flush();
+    result
 }
 
-fn build_sessions(config: Config, android: &Arc<AndroidCatalog>) -> anyhow::Result<SessionManager> {
+fn build_sessions(
+    config: Config,
+    android: &Arc<AndroidCatalog>,
+    store: Arc<dyn SessionStore>,
+) -> anyhow::Result<(SessionManager, Option<Arc<dyn UsageSource>>)> {
     let tools = build_tools(&config, android)?;
     let instructions = system_prompt(&tools);
     Ok(match config.backend {
@@ -71,16 +88,25 @@ fn build_sessions(config: Config, android: &Arc<AndroidCatalog>) -> anyhow::Resu
             let home = codex.home.clone();
             let backend = CodexBackend::new(codex, tools, instructions)
                 .with_context(|| format!("failed to prepare CODEX_HOME {}", home.display()))?;
-            SessionManager::new(backend)
+            let usage = backend.usage_source();
+            (SessionManager::new(backend, store), Some(usage))
         }
-        Backend::Anthropic(anthropic) => SessionManager::new(AgentRuntime {
-            provider: Arc::new(AnthropicProvider::new(anthropic)),
-            tools,
-            config: AgentConfig {
-                system_prompt: instructions,
-                max_iterations: config.max_iterations,
-            },
-        }),
+        Backend::Anthropic(anthropic) => {
+            let info = BackendInfo {
+                backend: "anthropic".into(),
+                model: anthropic.model.clone(),
+            };
+            let runtime = AgentRuntime {
+                provider: Arc::new(AnthropicProvider::new(anthropic)),
+                tools,
+                config: AgentConfig {
+                    system_prompt: instructions,
+                    max_iterations: config.max_iterations,
+                },
+                info,
+            };
+            (SessionManager::new(runtime, store), None)
+        }
     })
 }
 

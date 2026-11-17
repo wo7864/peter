@@ -1,8 +1,12 @@
 import { useEffect, useState } from 'react'
 import { AuthGate } from '../features/auth/AuthGate'
 import { ChatView } from '../features/chat/ChatView'
+import { useChatStore } from '../features/chat/store'
 import { DevicePanel } from '../features/devices/DevicePanel'
-import { useSessionId } from '../features/sessions/useSessionId'
+import { SessionList } from '../features/sessions/SessionList'
+import { useSessions } from '../features/sessions/useSessions'
+import { UsageBadge } from '../features/usage/UsageBadge'
+import { useAccountUsage } from '../features/usage/useAccountUsage'
 import { loadToken } from '../shared/api/token'
 import './App.css'
 
@@ -36,20 +40,38 @@ export function App() {
 }
 
 function Workspace({ token }: { token: string }) {
-  const { sessionId, error, reset } = useSessionId(token)
+  const sessions = useSessions(token)
+  const running = useChatStore((state) => state.running)
+  const usage = useAccountUsage(token, running)
+  const { refresh } = sessions
+
+  // 턴이 시작·끝날 때 목록(제목, 진행 상태)을 다시 읽는다.
+  useEffect(() => {
+    void refresh()
+  }, [running, refresh])
 
   return (
     <main className="app wide">
       <header className="app-header">
         <h1>Agent</h1>
-        <button type="button" onClick={() => void reset()}>
-          새 대화
-        </button>
+        <UsageBadge usage={usage} />
       </header>
-      {error && <p className="hint error">{error}</p>}
+      {sessions.error && <p className="hint error">{sessions.error}</p>}
       <div className="workspace">
-        {sessionId ? (
-          <ChatView key={sessionId} token={token} sessionId={sessionId} onSessionLost={reset} />
+        <SessionList
+          list={sessions.list}
+          current={sessions.current}
+          onOpen={sessions.open}
+          onCreate={() => void sessions.create()}
+          onDelete={(id) => void sessions.remove(id)}
+        />
+        {sessions.current ? (
+          <ChatView
+            key={sessions.current}
+            token={token}
+            sessionId={sessions.current}
+            onSessionLost={() => void sessions.recover()}
+          />
         ) : (
           <div />
         )}

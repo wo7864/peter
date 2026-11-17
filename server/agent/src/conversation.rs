@@ -6,9 +6,10 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use domain::{
     event::{EventSink, TurnEndReason},
-    message::{ContentBlock, Message, Role},
+    message::{ContentBlock, Message, Role, ToolResultContent},
     provider::Provider,
 };
+use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
 use crate::{
@@ -29,11 +30,29 @@ pub struct TurnContext<'a> {
 pub trait Conversation: Send {
     /// `texts`로 턴을 시작해 끝까지 실행한다. `TurnStarted`/`TurnFinished` 이벤트도 여기서 낸다.
     async fn run_turn(&mut self, texts: Vec<String>, context: TurnContext<'_>) -> TurnEndReason;
+
+    /// 서버를 재시작한 뒤 대화를 이어 가는 데 필요한 상태. `ConversationFactory::restore`가 받는다.
+    fn state(&self) -> Value;
 }
 
-/// 세션마다 새 대화를 만든다.
+/// 세션 목록에 보여 줄 백엔드 정보.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BackendInfo {
+    pub backend: String,
+    pub model: String,
+}
+
+/// 세션마다 대화를 만든다.
 pub trait ConversationFactory: Send + Sync {
     fn create(&self) -> Box<dyn Conversation>;
+
+    /// 저장해 둔 상태로 대화를 되살린다.
+    fn restore(&self, state: Value) -> Result<Box<dyn Conversation>, String>;
+
+    fn info(&self) -> BackendInfo;
+
+    /// 세션을 지울 때 백엔드 쪽 자원(예: Codex 스레드)을 정리한다.
+    fn discard(&self, _state: &Value) {}
 }
 
 /// 우리 에이전트 루프의 실행 환경. 모든 세션이 공유한다.
@@ -41,18 +60,38 @@ pub struct AgentRuntime {
     pub provider: Arc<dyn Provider>,
     pub tools: ToolRegistry,
     pub config: AgentConfig,
+    pub info: BackendInfo,
+}
+
+impl AgentRuntime {
+    fn conversation(&self, history: Vec<Message>) -> NativeConversation {
+        NativeConversation {
+            provider: Arc::clone(&self.provider),
+            tools: self.tools.clone(),
+            config: self.config.clone(),
+            history,
+        }
+    }
 }
 
 impl ConversationFactory for AgentRuntime {
     fn create(&self) -> Box<dyn Conversation> {
-        Box::new(NativeConversation {
-            provider: Arc::clone(&self.provider),
-            tools: self.tools.clone(),
-            config: self.config.clone(),
-            history: Vec::new(),
-        })
+        Box::new(self.conversation(Vec::new()))
+    }
+
+    fn restore(&self, mut state: Value) -> Result<Box<dyn Conversation>, String> {
+        let history = serde_json::from_value(state["history"].take())
+            .map_err(|error| format!("saved history cannot be read: {error}"))?;
+        Ok(Box::new(self.conversation(history)))
+    }
+
+    fn info(&self) -> BackendInfo {
+        self.info.clone()
     }
 }
+
+/// 저장한 이력에서 이미지를 대신하는 글. 복원한 뒤 모델은 필요하면 새로 스크린샷을 찍는다.
+const OMITTED_IMAGE: &str = "[이전 스크린샷 생략]";
 
 /// 우리 루프로 동작하는 대화. 이력을 직접 들고 Provider를 호출한다.
 pub struct NativeConversation {
@@ -74,6 +113,43 @@ impl Conversation for NativeConversation {
             cancel: context.cancel,
         };
         turn.run(&mut self.history, context.inbox).await
+    }
+
+    /// 이미지를 자리표시 글로 바꾼 이력. DB가 스크린샷으로 커지지 않게 한다.
+    fn state(&self) -> Value {
+        let history: Vec<Message> = self.history.iter().map(without_images).collect();
+        json!({ "history": history })
+    }
+}
+
+fn without_images(message: &Message) -> Message {
+    let content = message
+        .content
+        .iter()
+        .map(|block| match block {
+            ContentBlock::ToolResult {
+                tool_use_id,
+                content,
+                is_error,
+            } => ContentBlock::ToolResult {
+                tool_use_id: tool_use_id.clone(),
+                content: content
+                    .iter()
+                    .map(|part| match part {
+                        ToolResultContent::Image { .. } => ToolResultContent::Text {
+                            text: OMITTED_IMAGE.into(),
+                        },
+                        text @ ToolResultContent::Text { .. } => text.clone(),
+                    })
+                    .collect(),
+                is_error: *is_error,
+            },
+            other => other.clone(),
+        })
+        .collect();
+    Message {
+        role: message.role,
+        content,
     }
 }
 
@@ -99,5 +175,35 @@ mod tests {
         append_user_texts(&mut history, vec!["second".into()]);
         assert_eq!(history.len(), 1);
         assert_eq!(history[0].content.len(), 2);
+    }
+
+    #[test]
+    fn state_replaces_images_with_a_placeholder() {
+        let message = Message {
+            role: Role::User,
+            content: vec![ContentBlock::ToolResult {
+                tool_use_id: domain::ids::ToolCallId::new("t"),
+                content: vec![
+                    ToolResultContent::Text { text: "ok".into() },
+                    ToolResultContent::Image {
+                        media_type: "image/png".into(),
+                        data: "AAA".into(),
+                    },
+                ],
+                is_error: false,
+            }],
+        };
+        let ContentBlock::ToolResult { content, .. } = &without_images(&message).content[0] else {
+            panic!("not a tool result");
+        };
+        assert_eq!(
+            content,
+            &vec![
+                ToolResultContent::Text { text: "ok".into() },
+                ToolResultContent::Text {
+                    text: OMITTED_IMAGE.into()
+                },
+            ]
+        );
     }
 }

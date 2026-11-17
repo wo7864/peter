@@ -27,7 +27,7 @@ export function useChatSession(token: string, sessionId: string, onSessionLost: 
       try {
         await postJson(`/api/sessions/${sessionId}/messages`, token, body)
       } catch (error) {
-        // 서버가 재시작되면 메모리의 세션이 사라진다.
+        // 다른 탭에서 세션을 삭제했으면 서버에 없다.
         if (error instanceof Error && 'status' in error && error.status === 404) onSessionLost()
         else throw error
       }
