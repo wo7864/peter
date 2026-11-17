@@ -1,4 +1,4 @@
-//! 에이전트 유스케이스: 루프, 정책, 승인, 컨텍스트 관리. `domain`에만 의존한다.
+//! 에이전트 유스케이스: 루프, 컨텍스트 관리. `domain`에만 의존한다.
 
 mod conversation;
 mod event_log;
