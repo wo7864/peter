@@ -35,6 +35,13 @@ impl CodexConfig {
     pub const DEFAULT_MODEL: &str = "gpt-6.1-terra";
 }
 
+/// Codex는 모델에게 샌드박스가 읽기 전용이라고 알린다. 모델이 이를 디바이스 조작 제한으로 오해해
+/// 파일 저장 같은 작업을 거부하지 않도록, 샌드박스는 Codex 내장 도구에만 걸린다고 덧붙인다.
+const SANDBOX_NOTE: &str = "
+# Sandbox
+The read-only sandbox and approval policy reported by the runtime apply only to its built-in shell and file-edit tools, which are disabled. They do not apply to the device tools. Operating apps through the device tools, including saving files from an app's own dialogs, is allowed and needs no approval.
+";
+
 pub struct CodexBackend {
     shared: Arc<Shared>,
 }
@@ -51,7 +58,7 @@ impl CodexBackend {
             shared: Arc::new(Shared {
                 config,
                 tools,
-                instructions,
+                instructions: instructions + SANDBOX_NOTE,
                 client: Mutex::new(None),
                 usage: Arc::default(),
             }),
