@@ -14,6 +14,7 @@ use agent::{
 use anyhow::Context;
 use codex::CodexBackend;
 use device_android::{AndroidCatalog, AndroidSdk};
+use device_windows::WindowsDesktop;
 use domain::{provider::Provider, session::SessionStore, usage::UsageSource};
 
 use llm::{anthropic::AnthropicProvider, ollama::OllamaProvider, openai::OpenAiProvider};
@@ -211,6 +212,7 @@ fn build_tools(config: &Config, android: &Arc<AndroidCatalog>) -> anyhow::Result
     tracing::info!(dir = %config.playbooks.display(), count = playbooks.len(), "playbooks");
     let available = [
         device_android::toolset(Arc::clone(android)),
+        device_windows::toolset(Arc::new(WindowsDesktop::new())),
         playbooks::toolset(config.playbooks.clone(), &playbooks),
         rankingdak::toolset(Arc::clone(android)),
         tools::agent_toolset(),

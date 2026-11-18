@@ -1,0 +1,116 @@
+//! 도구 이름, 설명, 입력 스키마.
+
+use domain::provider::ToolSpec;
+use serde_json::{Map, Value, json};
+
+use super::Action;
+use crate::keys::{MODIFIERS, NAMED_KEYS};
+
+pub fn spec(action: Action) -> ToolSpec {
+    let (name, description, properties, required): (&str, &str, Value, &[&str]) = match action {
+        Action::ListWindows => (
+            "windows_list_windows",
+            "List visible top-level windows, front first, with handle, process, title, position and size.",
+            json!({}),
+            &[],
+        ),
+        Action::Screenshot => (
+            "windows_screenshot",
+            "Capture the primary monitor, or one window (brought to the front first). Coordinates for other windows tools are pixels of this image.",
+            json!({ "window": window() }),
+            &[],
+        ),
+        Action::GetUiTree => (
+            "windows_get_ui_tree",
+            "List the elements of a window (type, name, value, state, center) with numbered ids. Reads the foreground window when `window` is omitted. Cheaper and more precise than a screenshot.",
+            json!({
+                "window": window(),
+                "max_depth": { "type": "integer", "minimum": 1, "maximum": 50, "description": "How deep to walk the tree. Default 25." }
+            }),
+            &[],
+        ),
+        Action::Click => (
+            "windows_click",
+            "Click an element from the latest UI tree (`element_id`) or a point (`x`, `y`).",
+            json!({
+                "window": window(), "element_id": element_id(),
+                "x": coordinate("X"), "y": coordinate("Y"),
+                "button": { "type": "string", "enum": ["left", "right", "middle"], "description": "Default left." },
+                "double": { "type": "boolean", "description": "Double-click. Default false." },
+                "screenshot": screenshot()
+            }),
+            &[],
+        ),
+        Action::TypeText => (
+            "windows_type_text",
+            "Type text into the focused control. Any language works. Newlines press Enter.",
+            json!({ "window": window(), "text": { "type": "string" }, "screenshot": screenshot() }),
+            &["text"],
+        ),
+        Action::PressKey => (
+            "windows_press_key",
+            "Press a key, optionally with modifiers held (e.g. key `s` with modifiers [`ctrl`]).",
+            json!({
+                "window": window(),
+                "key": {
+                    "type": "string",
+                    "description": format!(
+                        "A letter, a digit, f1-f24 or one of: {}.",
+                        NAMED_KEYS.map(|(name, _)| name).join(", ")
+                    )
+                },
+                "modifiers": { "type": "array", "items": { "type": "string", "enum": MODIFIERS } },
+                "screenshot": screenshot()
+            }),
+            &["key"],
+        ),
+        Action::Scroll => (
+            "windows_scroll",
+            "Scroll the mouse wheel over a point. Positive `dy` scrolls down, positive `dx` scrolls right.",
+            json!({
+                "window": window(),
+                "x": coordinate("X"), "y": coordinate("Y"),
+                "dx": notches("Horizontal wheel notches. Default 0."),
+                "dy": notches("Vertical wheel notches. Default 0."),
+                "screenshot": screenshot()
+            }),
+            &["x", "y"],
+        ),
+    };
+    ToolSpec {
+        name: name.into(),
+        description: description.into(),
+        input_schema: object(properties, required),
+    }
+}
+
+fn object(properties: Value, required: &[&str]) -> Value {
+    let mut schema = Map::new();
+    schema.insert("type".into(), "object".into());
+    schema.insert("properties".into(), properties);
+    if !required.is_empty() {
+        schema.insert("required".into(), json!(required));
+    }
+    schema.insert("additionalProperties".into(), false.into());
+    Value::Object(schema)
+}
+
+fn window() -> Value {
+    json!({ "type": "string", "description": "Window title substring or handle (e.g. 0x1a2b) from windows_list_windows. The window is brought to the front and coordinates are relative to its screenshot. Omit for the primary monitor." })
+}
+
+fn element_id() -> Value {
+    json!({ "type": "integer", "minimum": 1, "description": "Element id from the latest windows_get_ui_tree result. Use instead of x/y." })
+}
+
+fn coordinate(label: &str) -> Value {
+    json!({ "type": "integer", "minimum": 0, "description": format!("{label} in screenshot image pixels.") })
+}
+
+fn notches(description: &str) -> Value {
+    json!({ "type": "integer", "minimum": -50, "maximum": 50, "description": description })
+}
+
+fn screenshot() -> Value {
+    json!({ "type": "boolean", "description": "Return a screenshot after the action. Default true." })
+}

@@ -1,0 +1,118 @@
+//! `windows` 툴셋. 동작 하나에 도구 하나를 둔다.
+
+mod run;
+mod spec;
+
+use std::sync::Arc;
+
+use async_trait::async_trait;
+use domain::{
+    provider::ToolSpec,
+    tool::{Tool, ToolContext, ToolKind, ToolOutput, Toolset},
+};
+use serde_json::Value;
+
+use crate::desktop::WindowsDesktop;
+
+const INSTRUCTIONS: &str = "\
+- These tools drive the user's real Windows mouse and keyboard. Only touch windows and files the task needs.
+- Observe with `windows_get_ui_tree` first. It lists the elements of a window as `[id] Type \"name\" ... @x,y` and costs far fewer tokens than a screenshot. Without `window` it reads the foreground window.
+- Act on elements by `element_id` from the latest UI tree. Ids change with every new tree, so re-read the tree after the screen changes.
+- `window` takes a title substring or a handle from `windows_list_windows`. Passing `window` brings that window to the front, and `x`, `y` and `@x,y` are pixels of that window's screenshot. Without `window` they are pixels of the primary monitor's screenshot, so pass `window` for windows on other monitors. Use the same `window` value for observing and acting so coordinates match.
+- When you verify with the UI tree, pass `screenshot: false` to act tools. Use `windows_screenshot` when the tree is not enough: images, canvas, games, or an empty or failing tree.
+- Start apps from the Run dialog: `windows_press_key` with `key: \"r\"`, `modifiers: [\"win\"]`, then `windows_type_text` with the program name (e.g. `notepad`) and `windows_press_key` `enter`.
+- Keyboard input goes to whatever window is in front, and the user's own apps can take focus at any time. Pass `window` to `windows_type_text` and `windows_press_key` whenever you target a specific app, so it is brought to the front first.
+- `windows_type_text` types into the focused control and supports any language. Click the field first. Use `windows_press_key` with `modifiers` for shortcuts such as ctrl+s.
+- `windows_scroll` scrolls by wheel notches: positive `dy` scrolls down, positive `dx` scrolls right.
+- If a UAC prompt, the lock screen or a window run as administrator blocks input, stop and ask the user to handle it.";
+
+/// `windows` 툴셋을 만든다.
+pub fn toolset(desktop: Arc<WindowsDesktop>) -> Toolset {
+    let mut toolset = Toolset::new(
+        "windows",
+        "Windows",
+        "Observe and operate Windows desktop apps with UI Automation and simulated input.",
+    )
+    .instructions(INSTRUCTIONS);
+    for action in Action::ALL {
+        toolset = toolset.with(WindowsTool {
+            desktop: Arc::clone(&desktop),
+            action,
+        });
+    }
+    toolset
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Action {
+    ListWindows,
+    Screenshot,
+    GetUiTree,
+    Click,
+    TypeText,
+    PressKey,
+    Scroll,
+}
+
+impl Action {
+    const ALL: [Self; 7] = [
+        Self::ListWindows,
+        Self::Screenshot,
+        Self::GetUiTree,
+        Self::Click,
+        Self::TypeText,
+        Self::PressKey,
+        Self::Scroll,
+    ];
+
+    fn kind(self) -> ToolKind {
+        match self {
+            Self::ListWindows | Self::Screenshot | Self::GetUiTree => ToolKind::Observe,
+            Self::Click | Self::TypeText | Self::PressKey | Self::Scroll => ToolKind::Act,
+        }
+    }
+}
+
+struct WindowsTool {
+    desktop: Arc<WindowsDesktop>,
+    action: Action,
+}
+
+#[async_trait]
+impl Tool for WindowsTool {
+    fn spec(&self) -> ToolSpec {
+        spec::spec(self.action)
+    }
+
+    fn kind(&self) -> ToolKind {
+        self.action.kind()
+    }
+
+    async fn call(&self, input: Value, _ctx: &ToolContext<'_>) -> ToolOutput {
+        run::run(&self.desktop, self.action, input)
+            .await
+            .unwrap_or_else(|error| error)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_tool_is_prefixed_unique_and_has_a_closed_schema() {
+        let toolset = toolset(Arc::new(WindowsDesktop::new()));
+        let specs: Vec<ToolSpec> = toolset.tools.iter().map(|tool| tool.spec()).collect();
+        assert_eq!(specs.len(), Action::ALL.len());
+        assert!(specs.iter().all(|spec| spec.name.starts_with("windows_")));
+        assert!(
+            specs
+                .iter()
+                .all(|spec| spec.input_schema["additionalProperties"] == false)
+        );
+        let mut names: Vec<&str> = specs.iter().map(|spec| spec.name.as_str()).collect();
+        names.sort_unstable();
+        names.dedup();
+        assert_eq!(names.len(), specs.len());
+    }
+}
