@@ -54,40 +54,46 @@ export function ChatView({ token, sessionId, onSessionLost }: Props) {
   return (
     <section className="chat">
       <div className="status-bar">
-        <span data-state={socket}>{SOCKET_LABEL[socket]}</span>
+        <span className="socket" data-state={socket}>
+          {SOCKET_LABEL[socket]}
+        </span>
         <span>
           토큰 입력 {usage.input.toLocaleString()} · 출력 {usage.output.toLocaleString()}
         </span>
+        <span className="spacer" />
+        {running && <span className="working">작업 중</span>}
       </div>
 
-      <TodoPanel todos={todos} />
-
       <div className="messages">
+        <TodoPanel todos={todos} />
         {items.length === 0 && <p className="hint">무엇을 할까요?</p>}
         {items.filter(isVisible).map((item) => (
           <ChatItemView key={item.key} item={item} />
         ))}
-        {running && <p className="hint working">작업 중…</p>}
         <div ref={endRef} />
       </div>
 
-      {error && <p className="hint error">{error}</p>}
+      {error && <p className="hint error composer-error">{error}</p>}
       <form className="composer" onSubmit={(event) => void submit(event)}>
         <textarea
           value={draft}
           onChange={(event) => setDraft(event.target.value)}
           onKeyDown={onKeyDown}
-          placeholder={running ? '진행 중에도 보낼 수 있습니다' : '메시지 입력 (Shift+Enter 줄바꿈)'}
-          rows={3}
+          placeholder={running ? '진행 중에도 이어서 지시할 수 있어요' : '무엇을 할까요?'}
+          aria-label="메시지"
+          rows={2}
         />
         <div className="actions">
+          <span className="hint">Enter 보내기 · Shift+Enter 줄바꿈</span>
           {running && (
             <button type="button" className="stop" onClick={() => void cancel()}>
               중단
             </button>
           )}
-          <button type="submit" disabled={!draft.trim()}>
-            보내기
+          <button type="submit" className="send" aria-label="보내기" disabled={!draft.trim()}>
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true">
+              <path d="M12 19V5M5 12l7-7 7 7" />
+            </svg>
           </button>
         </div>
       </form>

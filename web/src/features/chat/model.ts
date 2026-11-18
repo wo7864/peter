@@ -126,3 +126,74 @@ function upsertTool(
   }
   return items.map((item, i) => (i === index ? update(item as ToolItem) : item))
 }
+
+/** 도구 호출을 사람이 읽는 문장으로. 모르는 도구거나 입력이 아직 없으면 `null`. */
+export function toolLabel(name: string, input: unknown): string | null {
+  const field = (key: string): unknown =>
+    typeof input === 'object' && input !== null ? (input as Record<string, unknown>)[key] : undefined
+  const text = (key: string): string | null => {
+    const value = field(key)
+    return typeof value === 'string' ? value : null
+  }
+  const quoted = (value: string | null) => (value === null ? '' : `“${clip(value)}” `)
+  const point = (x = 'x', y = 'y') => {
+    const element = field('element_id')
+    if (typeof element === 'number') return `요소 #${element}`
+    const px = field(x)
+    const py = field(y)
+    return typeof px === 'number' && typeof py === 'number' ? `(${px}, ${py})` : null
+  }
+
+  switch (name) {
+    case 'android_launch_app':
+      return `앱 실행${text('package') ? ` · ${text('package')}` : ''}`
+    case 'android_tap':
+      return `${point() ?? '화면'} 누름`
+    case 'android_long_press':
+      return `${point() ?? '화면'} 길게 누름`
+    case 'android_swipe': {
+      const from = point('x1', 'y1')
+      const to = point('x2', 'y2')
+      return from && to ? `${from} → ${to} 스와이프` : '스와이프'
+    }
+    case 'android_type_text':
+    case 'windows_type_text':
+      return `${quoted(text('text'))}입력`
+    case 'android_press_key':
+    case 'windows_press_key': {
+      const modifiers = field('modifiers')
+      const keys = [...(Array.isArray(modifiers) ? modifiers : []), text('key')].filter(Boolean)
+      return keys.length > 0 ? `${keys.join('+')} 키 누름` : '키 누름'
+    }
+    case 'android_screenshot':
+    case 'windows_screenshot':
+      return '화면 캡처'
+    case 'android_get_ui_tree':
+    case 'windows_get_ui_tree':
+      return '화면 요소 읽기'
+    case 'android_current_app':
+      return '현재 앱 확인'
+    case 'android_list_apps':
+      return '앱 목록 확인'
+    case 'android_list_devices':
+      return '디바이스 목록 확인'
+    case 'android_wait_for':
+      return `${quoted(text('text'))}${field('gone') === true ? '사라질' : '나타날'} 때까지 대기`
+    case 'windows_click':
+      return `${point() ?? '화면'} ${field('double') === true ? '더블클릭' : '클릭'}`
+    case 'windows_list_windows':
+      return '창 목록 확인'
+    case 'windows_scroll':
+      return `${point() ?? '화면'} 스크롤`
+    case 'playbook_read':
+      return '플레이북 읽기'
+    case 'todo_write':
+      return '할 일 갱신'
+    default:
+      return null
+  }
+}
+
+function clip(value: string, max = 30): string {
+  return value.length > max ? `${value.slice(0, max)}…` : value
+}

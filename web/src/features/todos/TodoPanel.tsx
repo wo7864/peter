@@ -22,7 +22,11 @@ export function TodoPanel({ todos }: { todos: TodoItem[] }) {
   return (
     <details className="todo-panel" open>
       <summary>
-        할 일 <span className="tag">{`${done}/${todos.length}`}</span>
+        <span className="todo-title">할 일</span>
+        <span className="todo-progress" aria-hidden="true">
+          <span style={{ width: `${(done / todos.length) * 100}%` }} />
+        </span>
+        <span className="todo-count">{`${done} / ${todos.length}`}</span>
       </summary>
       <ol>
         {todos.map((todo, index) => (

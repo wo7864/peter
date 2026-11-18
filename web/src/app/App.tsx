@@ -53,7 +53,16 @@ function Workspace({ token }: { token: string }) {
   return (
     <main className="app wide">
       <header className="app-header">
-        <h1>Agent</h1>
+        <div className="brand">
+          <span className="brand-mark" aria-hidden="true">
+            {/* 탭 링: 에이전트가 화면을 누를 때 뜨는 터치 표시와 같은 모양. */}
+            <svg width="26" height="26" viewBox="0 0 32 32">
+              <circle cx="16" cy="16" r="8" fill="none" stroke="var(--accent)" strokeWidth="2" />
+              <circle cx="16" cy="16" r="3.5" fill="#ffffff" />
+            </svg>
+          </span>
+          <h1>Agent</h1>
+        </div>
         <UsageBadge usage={usage} />
       </header>
       {sessions.error && <p className="hint error">{sessions.error}</p>}
