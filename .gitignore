@@ -7,3 +7,8 @@ server/target/
 # 환경 변수
 .env
 .env.*
+
+# 세션 DB (기본 위치는 ~/.agent/agent.db)
+*.db
+*.db-shm
+*.db-wal

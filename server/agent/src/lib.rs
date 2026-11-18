@@ -12,7 +12,7 @@ pub mod tools;
 #[cfg(test)]
 mod testing;
 
-pub use conversation::{AgentRuntime, Conversation, ConversationFactory, TurnContext};
+pub use conversation::{AgentRuntime, BackendInfo, Conversation, ConversationFactory, TurnContext};
 pub use event_log::EventLog;
 pub use prompt::{SYSTEM_PROMPT, system_prompt};
 pub use registry::{RegistryError, ToolRegistry};

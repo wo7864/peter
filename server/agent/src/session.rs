@@ -1,4 +1,5 @@
 //! 세션: 대화 이력을 가진 액터. 사용자 메시지를 받아 턴을 실행하고, 이벤트를 로그에 남긴다.
+//! 세션 메타데이터, 이벤트, 대화 상태는 `SessionStore`에 저장해 서버를 재시작해도 이어 간다.
 
 use std::{
     collections::HashMap,
@@ -6,11 +7,13 @@ use std::{
         Arc, Mutex, MutexGuard, PoisonError,
         atomic::{AtomicBool, Ordering},
     },
+    time::{SystemTime, UNIX_EPOCH},
 };
 
 use domain::{
-    event::{AgentEvent, EventSink},
+    event::{AgentEvent, EventSink, SessionEvent, TurnEndReason},
     ids::SessionId,
+    session::{SessionMeta, SessionStore, StoreError},
 };
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
@@ -21,30 +24,47 @@ use crate::{
     turn::Inbox,
 };
 
+/// 제목으로 쓸 첫 사용자 메시지의 최대 글자 수.
+const TITLE_CHARS: usize = 40;
+const INTERRUPTED_MESSAGE: &str = "서버가 재시작되어 진행 중이던 턴이 중단되었습니다.";
+
 pub struct Session {
     id: SessionId,
     log: Arc<EventLog>,
     inbox: mpsc::UnboundedSender<String>,
     cancel: Arc<Mutex<CancellationToken>>,
     running: Arc<AtomicBool>,
+    meta: Mutex<SessionMeta>,
+    store: Arc<dyn SessionStore>,
 }
 
 impl Session {
-    fn spawn(id: SessionId, conversation: Box<dyn Conversation>) -> Self {
+    fn spawn(
+        meta: SessionMeta,
+        conversation: Box<dyn Conversation>,
+        log: Arc<EventLog>,
+        store: Arc<dyn SessionStore>,
+    ) -> Self {
         let (inbox, receiver) = mpsc::unbounded_channel();
         let session = Self {
-            id,
-            log: Arc::new(EventLog::new()),
+            id: meta.id.clone(),
+            log,
             inbox,
             cancel: Arc::new(Mutex::new(CancellationToken::new())),
             running: Arc::new(AtomicBool::new(false)),
+            meta: Mutex::new(meta),
+            store,
         };
         tokio::spawn(run_actor(
-            conversation,
-            Arc::clone(&session.log),
+            Actor {
+                id: session.id.clone(),
+                conversation,
+                log: Arc::clone(&session.log),
+                store: Arc::clone(&session.store),
+                cancel_slot: Arc::clone(&session.cancel),
+                running: Arc::clone(&session.running),
+            },
             receiver,
-            Arc::clone(&session.cancel),
-            Arc::clone(&session.running),
         ));
         session
     }
@@ -61,8 +81,13 @@ impl Session {
         self.running.load(Ordering::SeqCst)
     }
 
+    pub fn meta(&self) -> SessionMeta {
+        lock(&self.meta).clone()
+    }
+
     /// 사용자 메시지를 보낸다. 턴이 진행 중이면 다음 모델 요청에 함께 들어간다.
     pub fn send(&self, text: String) {
+        self.ensure_title(&text);
         self.log.emit(AgentEvent::UserMessage {
             text: text.clone(),
             queued: self.is_running(),
@@ -75,32 +100,65 @@ impl Session {
     pub fn cancel(&self) {
         lock(&self.cancel).cancel();
     }
+
+    /// 제목이 아직 없으면 첫 사용자 메시지로 만든다.
+    fn ensure_title(&self, text: &str) {
+        let mut meta = lock(&self.meta);
+        if meta.title.is_some() {
+            return;
+        }
+        let title = make_title(text);
+        if let Err(error) = self.store.set_title(&self.id, &title) {
+            tracing::error!(%error, session = %self.id, "failed to save the session title");
+        }
+        meta.title = Some(title);
+    }
 }
 
-async fn run_actor(
-    mut conversation: Box<dyn Conversation>,
+/// 공백을 하나로 줄이고 앞부분만 남긴다.
+fn make_title(text: &str) -> String {
+    let words = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut chars = words.chars();
+    let mut title: String = chars.by_ref().take(TITLE_CHARS).collect();
+    if chars.next().is_some() {
+        title.push('…');
+    }
+    title
+}
+
+struct Actor {
+    id: SessionId,
+    conversation: Box<dyn Conversation>,
     log: Arc<EventLog>,
-    mut inbox: mpsc::UnboundedReceiver<String>,
+    store: Arc<dyn SessionStore>,
     cancel_slot: Arc<Mutex<CancellationToken>>,
     running: Arc<AtomicBool>,
-) {
+}
+
+async fn run_actor(mut actor: Actor, mut inbox: mpsc::UnboundedReceiver<String>) {
     while let Some(first) = inbox.recv().await {
         let mut texts = vec![first];
         texts.extend(inbox.drain());
 
         let cancel = CancellationToken::new();
-        *lock(&cancel_slot) = cancel.clone();
-        running.store(true, Ordering::SeqCst);
+        *lock(&actor.cancel_slot) = cancel.clone();
+        actor.running.store(true, Ordering::SeqCst);
 
         let context = TurnContext {
             inbox: &mut inbox,
-            sink: log.as_ref(),
+            sink: actor.log.as_ref(),
             cancel: &cancel,
         };
-        let reason = conversation.run_turn(texts, context).await;
+        let reason = actor.conversation.run_turn(texts, context).await;
         tracing::debug!(?reason, "turn finished");
 
-        running.store(false, Ordering::SeqCst);
+        if let Err(error) = actor
+            .store
+            .save_state(&actor.id, &actor.conversation.state())
+        {
+            tracing::error!(%error, session = %actor.id, "failed to save the conversation state");
+        }
+        actor.running.store(false, Ordering::SeqCst);
     }
 }
 
@@ -110,53 +168,159 @@ impl Inbox for mpsc::UnboundedReceiver<String> {
     }
 }
 
-#[derive(Debug, Clone, serde::Serialize)]
+#[derive(Debug, Clone)]
 pub struct SessionSummary {
-    pub id: SessionId,
+    pub meta: SessionMeta,
     pub running: bool,
 }
 
-/// 세션 생성·조회. 지금은 메모리에만 보관한다.
+/// 세션 생성·조회·삭제. 저장된 세션은 처음 조회할 때 되살린다.
 pub struct SessionManager {
     factory: Box<dyn ConversationFactory>,
-    sessions: Mutex<HashMap<SessionId, Arc<Session>>>,
-    order: Mutex<Vec<SessionId>>,
+    store: Arc<dyn SessionStore>,
+    live: Mutex<HashMap<SessionId, Arc<Session>>>,
 }
 
 impl SessionManager {
-    pub fn new(factory: impl ConversationFactory + 'static) -> Self {
+    pub fn new(factory: impl ConversationFactory + 'static, store: Arc<dyn SessionStore>) -> Self {
         Self {
             factory: Box::new(factory),
-            sessions: Mutex::new(HashMap::new()),
-            order: Mutex::new(Vec::new()),
+            store,
+            live: Mutex::new(HashMap::new()),
         }
     }
 
-    pub fn create(&self) -> Arc<Session> {
-        let id = SessionId::new(uuid::Uuid::new_v4().to_string());
-        let session = Arc::new(Session::spawn(id.clone(), self.factory.create()));
-        lock(&self.sessions).insert(id.clone(), Arc::clone(&session));
-        lock(&self.order).push(id);
-        session
+    pub fn create(&self) -> Result<Arc<Session>, StoreError> {
+        let info = self.factory.info();
+        let meta = SessionMeta {
+            id: SessionId::new(uuid::Uuid::new_v4().to_string()),
+            created_at: now_millis(),
+            title: None,
+            backend: info.backend,
+            model: info.model,
+        };
+        self.store.create(&meta)?;
+        let log = Arc::new(EventLog::persistent(
+            meta.id.clone(),
+            Arc::clone(&self.store),
+            Vec::new(),
+        ));
+        let id = meta.id.clone();
+        let session = Arc::new(Session::spawn(
+            meta,
+            self.factory.create(),
+            log,
+            Arc::clone(&self.store),
+        ));
+        lock(&self.live).insert(id, Arc::clone(&session));
+        Ok(session)
     }
 
+    /// 실행 중인 세션, 또는 저장소에서 되살린 세션.
     pub fn get(&self, id: &SessionId) -> Option<Arc<Session>> {
-        lock(&self.sessions).get(id).cloned()
+        let mut live = lock(&self.live);
+        if let Some(session) = live.get(id) {
+            return Some(Arc::clone(session));
+        }
+        match self.restore(id) {
+            Ok(Some(session)) => {
+                let session = Arc::new(session);
+                live.insert(id.clone(), Arc::clone(&session));
+                Some(session)
+            }
+            Ok(None) => None,
+            Err(error) => {
+                tracing::error!(%error, session = %id, "failed to restore the session");
+                None
+            }
+        }
+    }
+
+    fn restore(&self, id: &SessionId) -> Result<Option<Session>, StoreError> {
+        let Some(meta) = self.store.get(id)? else {
+            return Ok(None);
+        };
+        let saved = self.store.events(id)?;
+        let interrupted = has_unfinished_turn(&saved);
+        let conversation = match self.store.load_state(id)? {
+            Some(state) => self.factory.restore(state).unwrap_or_else(|error| {
+                tracing::warn!(%error, session = %id, "cannot restore the conversation; starting fresh");
+                self.factory.create()
+            }),
+            None => self.factory.create(),
+        };
+        let log = Arc::new(EventLog::persistent(
+            id.clone(),
+            Arc::clone(&self.store),
+            saved,
+        ));
+        if interrupted {
+            log.emit(AgentEvent::Error {
+                message: INTERRUPTED_MESSAGE.into(),
+            });
+            log.emit(AgentEvent::TurnFinished {
+                reason: TurnEndReason::Cancelled,
+            });
+        }
+        Ok(Some(Session::spawn(
+            meta,
+            conversation,
+            log,
+            Arc::clone(&self.store),
+        )))
     }
 
     /// 최근에 만든 세션이 먼저 온다.
-    pub fn list(&self) -> Vec<SessionSummary> {
-        let sessions = lock(&self.sessions);
-        lock(&self.order)
-            .iter()
-            .rev()
-            .filter_map(|id| sessions.get(id))
-            .map(|session| SessionSummary {
-                id: session.id.clone(),
-                running: session.is_running(),
+    pub fn list(&self) -> Result<Vec<SessionSummary>, StoreError> {
+        let live = lock(&self.live);
+        Ok(self
+            .store
+            .list()?
+            .into_iter()
+            .map(|meta| SessionSummary {
+                running: live
+                    .get(&meta.id)
+                    .is_some_and(|session| session.is_running()),
+                meta,
             })
-            .collect()
+            .collect())
     }
+
+    /// 세션을 지운다. 진행 중인 턴은 중단한다. 없는 세션이면 `false`.
+    pub fn delete(&self, id: &SessionId) -> Result<bool, StoreError> {
+        if let Some(session) = lock(&self.live).remove(id) {
+            session.cancel();
+        }
+        if self.store.get(id)?.is_none() {
+            return Ok(false);
+        }
+        if let Some(state) = self.store.load_state(id)? {
+            self.factory.discard(&state);
+        }
+        self.store.delete(id)?;
+        Ok(true)
+    }
+}
+
+/// 마지막 턴이 `TurnStarted` 뒤에 `TurnFinished` 없이 끝났는지.
+fn has_unfinished_turn(events: &[SessionEvent]) -> bool {
+    events
+        .iter()
+        .rev()
+        .find_map(|entry| match entry.event {
+            AgentEvent::TurnStarted => Some(true),
+            AgentEvent::TurnFinished { .. } => Some(false),
+            _ => None,
+        })
+        .unwrap_or(false)
+}
+
+fn now_millis() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |elapsed| {
+            u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX)
+        })
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -164,65 +328,4 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 #[cfg(test)]
-mod tests {
-    use std::time::Duration;
-
-    use domain::event::{SessionEvent, TurnEndReason};
-
-    use super::*;
-    use crate::{
-        conversation::AgentRuntime,
-        registry::ToolRegistry,
-        testing::{MockProvider, text_response},
-        turn::AgentConfig,
-    };
-
-    fn manager(provider: MockProvider) -> SessionManager {
-        SessionManager::new(AgentRuntime {
-            provider: Arc::new(provider),
-            tools: ToolRegistry::new(),
-            config: AgentConfig {
-                system_prompt: "test".into(),
-                max_iterations: 5,
-            },
-        })
-    }
-
-    async fn wait_for_turn_end(session: &Session) -> Vec<SessionEvent> {
-        for _ in 0..100 {
-            let (events, _) = session.log().subscribe(0);
-            if events
-                .iter()
-                .any(|e| matches!(e.event, AgentEvent::TurnFinished { .. }))
-            {
-                return events;
-            }
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-        panic!("turn did not finish");
-    }
-
-    #[tokio::test]
-    async fn send_runs_a_turn_and_logs_numbered_events() {
-        let provider = MockProvider::new(vec![text_response("hello")]);
-        let manager = manager(provider);
-        let session = manager.create();
-
-        session.send("hi".into());
-        let events = wait_for_turn_end(&session).await;
-
-        let seqs: Vec<u64> = events.iter().map(|e| e.seq).collect();
-        assert_eq!(seqs, (1..=events.len() as u64).collect::<Vec<_>>());
-        assert!(matches!(
-            events[0].event,
-            AgentEvent::UserMessage { queued: false, .. }
-        ));
-        assert!(matches!(
-            events.last().unwrap().event,
-            AgentEvent::TurnFinished {
-                reason: TurnEndReason::Completed
-            }
-        ));
-        assert_eq!(manager.list().len(), 1);
-    }
-}
+mod tests;

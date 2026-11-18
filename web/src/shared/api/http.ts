@@ -34,3 +34,7 @@ export async function postJson<T>(path: string, token: string, body?: unknown): 
   const text = await response.text()
   return text ? (JSON.parse(text) as T) : null
 }
+
+export async function deleteRequest(path: string, token: string): Promise<void> {
+  await request(path, token, { method: 'DELETE' })
+}

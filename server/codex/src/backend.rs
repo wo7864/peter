@@ -1,12 +1,25 @@
 //! Codex 대화 팩토리. app-server 프로세스 하나를 모든 세션이 공유하고, 죽으면 다음 턴에 다시 띄운다.
 
-use std::{path::PathBuf, sync::Arc};
+use std::{
+    path::PathBuf,
+    sync::{Arc, Mutex as StdMutex, MutexGuard, PoisonError},
+    time::{Duration, Instant},
+};
 
-use agent::{Conversation, ConversationFactory, ToolRegistry};
-use serde_json::json;
+use agent::{BackendInfo, Conversation, ConversationFactory, ToolRegistry};
+use async_trait::async_trait;
+use domain::usage::{AccountUsage, UsageSource};
+use serde_json::{Value, json};
 use tokio::sync::Mutex;
 
-use crate::{conversation::CodexConversation, home, rpc::RpcClient};
+use crate::{
+    conversation::CodexConversation,
+    home, protocol,
+    rpc::{Incoming, RpcClient},
+};
+
+/// 계정 사용량을 app-server에서 다시 읽는 최소 간격. 그 사이에는 알림으로 갱신한 값을 쓴다.
+const USAGE_REFRESH: Duration = Duration::from_secs(30);
 
 #[derive(Debug, Clone)]
 pub struct CodexConfig {
@@ -40,15 +53,96 @@ impl CodexBackend {
                 tools,
                 instructions,
                 client: Mutex::new(None),
+                usage: Arc::default(),
             }),
         })
+    }
+
+    /// Codex 계정의 플랜 한도 사용량.
+    pub fn usage_source(&self) -> Arc<dyn UsageSource> {
+        Arc::new(CodexUsage(Arc::clone(&self.shared)))
     }
 }
 
 impl ConversationFactory for CodexBackend {
     fn create(&self) -> Box<dyn Conversation> {
-        Box::new(CodexConversation::new(Arc::clone(&self.shared)))
+        Box::new(CodexConversation::new(Arc::clone(&self.shared), None))
     }
+
+    fn restore(&self, state: Value) -> Result<Box<dyn Conversation>, String> {
+        Ok(Box::new(CodexConversation::new(
+            Arc::clone(&self.shared),
+            thread_id(&state),
+        )))
+    }
+
+    fn info(&self) -> BackendInfo {
+        BackendInfo {
+            backend: "codex".into(),
+            model: self.shared.config.model.clone(),
+        }
+    }
+
+    /// Codex가 디스크에 남긴 스레드도 지운다. 실패해도 세션 삭제는 진행한다.
+    fn discard(&self, state: &Value) {
+        let Some(thread_id) = thread_id(state) else {
+            return;
+        };
+        let shared = Arc::clone(&self.shared);
+        tokio::spawn(async move {
+            let result = match shared.client().await {
+                Ok(client) => client
+                    .request("thread/delete", json!({ "threadId": thread_id }))
+                    .await
+                    .map_err(|error| error.to_string()),
+                Err(error) => Err(error),
+            };
+            if let Err(error) = result {
+                tracing::warn!(%error, thread = %thread_id, "failed to delete the codex thread");
+            }
+        });
+    }
+}
+
+fn thread_id(state: &Value) -> Option<String> {
+    state["thread_id"].as_str().map(str::to_owned)
+}
+
+struct CodexUsage(Arc<Shared>);
+
+#[async_trait]
+impl UsageSource for CodexUsage {
+    async fn usage(&self) -> Option<AccountUsage> {
+        self.0.account_usage().await
+    }
+}
+
+#[derive(Default)]
+struct UsageCache {
+    value: Option<AccountUsage>,
+    /// 마지막으로 app-server에 물어본 시각(실패 포함).
+    read_at: Option<Instant>,
+}
+
+/// 스레드에 속하지 않는 `account/rateLimits/updated` 알림을 캐시에 병합한다.
+fn listen_usage(client: &RpcClient, cache: Arc<StdMutex<UsageCache>>) {
+    let mut incoming = client.subscribe_unrouted();
+    tokio::spawn(async move {
+        while let Some(message) = incoming.recv().await {
+            let Incoming::Notification { method, params } = message else {
+                continue;
+            };
+            if method == "account/rateLimits/updated" {
+                let mut cache = lock(&cache);
+                let current = cache.value.clone().unwrap_or_default();
+                cache.value = Some(protocol::merge_usage(&current, &params["rateLimits"]));
+            }
+        }
+    });
+}
+
+fn lock<T>(mutex: &StdMutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 pub(crate) struct Shared {
@@ -56,17 +150,57 @@ pub(crate) struct Shared {
     pub tools: ToolRegistry,
     pub instructions: String,
     client: Mutex<Option<Arc<RpcClient>>>,
+    usage: Arc<StdMutex<UsageCache>>,
 }
 
 impl Shared {
     #[cfg(test)]
     pub fn with_client(config: CodexConfig, tools: ToolRegistry, client: RpcClient) -> Self {
+        let usage = Arc::default();
+        listen_usage(&client, Arc::clone(&usage));
         Self {
             config,
             tools,
             instructions: "test".into(),
             client: Mutex::new(Some(Arc::new(client))),
+            usage,
         }
+    }
+
+    /// 알림으로 갱신된 캐시 값만 본다(app-server에 묻지 않는다).
+    #[cfg(test)]
+    pub fn cached_usage(&self) -> Option<AccountUsage> {
+        lock(&self.usage).value.clone()
+    }
+
+    /// 계정 사용량. 최근에 읽었으면 캐시를, 아니면 app-server에서 다시 읽는다.
+    pub async fn account_usage(&self) -> Option<AccountUsage> {
+        {
+            let cache = lock(&self.usage);
+            if cache.read_at.is_some_and(|at| at.elapsed() < USAGE_REFRESH) {
+                return cache.value.clone();
+            }
+        }
+        let read = self.read_usage().await;
+        let mut cache = lock(&self.usage);
+        cache.read_at = Some(Instant::now());
+        match read {
+            Ok(usage) => cache.value = Some(usage),
+            Err(error) => tracing::debug!(%error, "account/rateLimits/read failed"),
+        }
+        cache.value.clone()
+    }
+
+    async fn read_usage(&self) -> Result<AccountUsage, String> {
+        let client = self.client().await?;
+        let response = client
+            .request(
+                "account/rateLimits/read",
+                json!({ "excludeResetCreditDetails": true }),
+            )
+            .await
+            .map_err(|error| error.to_string())?;
+        Ok(protocol::account_usage(&response["rateLimits"]))
     }
 
     /// 살아 있는 app-server 연결. 없거나 끊겼으면 새로 띄운다.
@@ -76,6 +210,7 @@ impl Shared {
             return Ok(Arc::clone(client));
         }
         let client = Arc::new(self.start().await?);
+        listen_usage(&client, Arc::clone(&self.usage));
         *slot = Some(Arc::clone(&client));
         Ok(client)
     }

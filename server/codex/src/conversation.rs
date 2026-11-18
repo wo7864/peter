@@ -5,9 +5,9 @@ use std::{sync::Arc, time::Duration};
 use agent::{Conversation, TurnContext};
 use async_trait::async_trait;
 use domain::{
-    event::{AgentEvent, TurnEndReason},
+    event::{AgentEvent, EventSink, TurnEndReason},
     ids::ToolCallId,
-    provider::StopReason,
+    provider::{StopReason, ToolSpec},
     tool::{ToolContext, ToolOutput},
 };
 use serde_json::{Value, json};
@@ -28,6 +28,8 @@ const CANCELLED_RESULT: &str = "The user cancelled this tool call.";
 pub struct CodexConversation {
     shared: Arc<Shared>,
     thread: Option<Thread>,
+    /// 이 대화의 Codex 스레드. 저장해 두었다가 서버를 재시작하면 `thread/resume`으로 다시 연다.
+    thread_id: Option<String>,
 }
 
 struct Thread {
@@ -43,39 +45,59 @@ impl Drop for Thread {
 }
 
 impl CodexConversation {
-    pub(crate) fn new(shared: Arc<Shared>) -> Self {
+    pub(crate) fn new(shared: Arc<Shared>, thread_id: Option<String>) -> Self {
         Self {
             shared,
             thread: None,
+            thread_id,
         }
     }
 
-    /// 스레드가 없거나 연결이 끊겼으면 새 스레드를 연다.
-    async fn thread(&mut self) -> Result<&mut Thread, String> {
+    /// 스레드가 없거나 app-server가 다시 떴으면 스레드를 연다. 저장된 스레드가 있으면 그것을 다시 연다.
+    async fn thread(&mut self, sink: &dyn EventSink) -> Result<&mut Thread, String> {
         let client = self.shared.client().await?;
         let reusable = self
             .thread
             .as_ref()
             .is_some_and(|thread| Arc::ptr_eq(&thread.client, &client));
         if !reusable {
-            if self.thread.is_some() {
-                tracing::warn!("codex app-server restarted; starting a new thread");
-            }
-            self.thread = Some(self.start_thread(client).await?);
+            self.thread = None;
+            let thread = match self.thread_id.clone() {
+                Some(id) => match self.resume_thread(Arc::clone(&client), &id).await {
+                    Ok(thread) => thread,
+                    Err(error) => {
+                        tracing::warn!(%error, thread = %id, "thread/resume failed; starting a new thread");
+                        sink.emit(AgentEvent::Error {
+                            message: format!(
+                                "이전 Codex 스레드를 다시 열지 못해 새 스레드로 시작합니다(지난 대화 맥락 없음): {error}"
+                            ),
+                        });
+                        self.start_thread(client).await?
+                    }
+                },
+                None => self.start_thread(client).await?,
+            };
+            self.thread_id = Some(thread.id.clone());
+            self.thread = Some(thread);
         }
         self.thread
             .as_mut()
             .ok_or_else(|| "thread missing".to_owned())
     }
 
-    async fn start_thread(&self, client: Arc<RpcClient>) -> Result<Thread, String> {
-        let workspace = self.shared.workspace();
-        let params = protocol::thread_start_params(&ThreadOptions {
+    fn options<'a>(&'a self, workspace: &'a str, tools: &'a [ToolSpec]) -> ThreadOptions<'a> {
+        ThreadOptions {
             model: &self.shared.config.model,
-            cwd: &workspace.to_string_lossy(),
+            cwd: workspace,
             instructions: &self.shared.instructions,
-            tools: &self.shared.tools.specs(),
-        });
+            tools,
+        }
+    }
+
+    async fn start_thread(&self, client: Arc<RpcClient>) -> Result<Thread, String> {
+        let workspace = self.shared.workspace().to_string_lossy().into_owned();
+        let tools = self.shared.tools.specs();
+        let params = protocol::thread_start_params(&self.options(&workspace, &tools));
         let response = client
             .request("thread/start", params)
             .await
@@ -88,13 +110,25 @@ impl CodexConversation {
         Ok(Thread { id, client, events })
     }
 
+    async fn resume_thread(&self, client: Arc<RpcClient>, id: &str) -> Result<Thread, String> {
+        let workspace = self.shared.workspace().to_string_lossy().into_owned();
+        let params = protocol::thread_resume_params(id, &self.options(&workspace, &[]));
+        let response = client
+            .request("thread/resume", params)
+            .await
+            .map_err(|error| error.to_string())?;
+        let id = response["thread"]["id"].as_str().unwrap_or(id).to_owned();
+        let events = client.subscribe(&id);
+        Ok(Thread { id, client, events })
+    }
+
     async fn drive(
         &mut self,
         texts: Vec<String>,
         context: &mut TurnContext<'_>,
     ) -> Result<TurnEndReason, String> {
         let shared = Arc::clone(&self.shared);
-        let thread = self.thread().await?;
+        let thread = self.thread(context.sink).await?;
         let mut input = texts;
         loop {
             let response = thread
@@ -161,6 +195,10 @@ impl Conversation for CodexConversation {
             reason: reason.clone(),
         });
         reason
+    }
+
+    fn state(&self) -> Value {
+        json!({ "thread_id": self.thread_id })
     }
 }
 

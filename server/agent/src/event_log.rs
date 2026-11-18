@@ -1,8 +1,13 @@
 //! 세션 이벤트 로그. 모든 이벤트에 순번을 붙여 보관하고, 구독자에게 실시간으로 보낸다.
+//! 저장소를 붙이면 이벤트를 저장소에도 남긴다.
 
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use domain::event::{AgentEvent, EventSink, SessionEvent};
+use domain::{
+    event::{AgentEvent, EventSink, SessionEvent},
+    ids::SessionId,
+    session::SessionStore,
+};
 use tokio::sync::broadcast;
 
 const LIVE_BUFFER: usize = 1024;
@@ -10,6 +15,7 @@ const LIVE_BUFFER: usize = 1024;
 pub struct EventLog {
     events: Mutex<Vec<SessionEvent>>,
     live: broadcast::Sender<SessionEvent>,
+    store: Option<(SessionId, Arc<dyn SessionStore>)>,
 }
 
 impl EventLog {
@@ -17,6 +23,20 @@ impl EventLog {
         Self {
             events: Mutex::new(Vec::new()),
             live: broadcast::channel(LIVE_BUFFER).0,
+            store: None,
+        }
+    }
+
+    /// 저장된 이벤트(`seq`가 1부터 빈틈없이 이어진다)에서 시작하고, 새 이벤트를 저장소에도 남긴다.
+    pub fn persistent(
+        id: SessionId,
+        store: Arc<dyn SessionStore>,
+        saved: Vec<SessionEvent>,
+    ) -> Self {
+        Self {
+            events: Mutex::new(saved),
+            live: broadcast::channel(LIVE_BUFFER).0,
+            store: Some((id, store)),
         }
     }
 
@@ -49,6 +69,9 @@ impl EventSink for EventLog {
             seq: events.len() as u64 + 1,
             event,
         };
+        if let Some((id, store)) = &self.store {
+            store.append_event(id, &entry);
+        }
         events.push(entry.clone());
         // 구독자가 없으면 실패하지만, 로그에는 남았으므로 무시한다.
         let _ = self.live.send(entry);

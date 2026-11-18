@@ -1,0 +1,43 @@
+//! 세션 저장 포트. 서버를 재시작해도 세션 목록, 이벤트 로그, 대화 상태가 남게 한다.
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::{event::SessionEvent, ids::SessionId};
+
+/// 세션 메타데이터.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionMeta {
+    pub id: SessionId,
+    /// 생성 시각(Unix 밀리초).
+    pub created_at: u64,
+    /// 첫 사용자 메시지에서 만든 제목. 메시지를 보내기 전에는 없다.
+    pub title: Option<String>,
+    /// 에이전트 루프를 돌리는 쪽(`codex`, `anthropic` 등).
+    pub backend: String,
+    pub model: String,
+}
+
+#[derive(Debug, thiserror::Error)]
+#[error("session store error: {0}")]
+pub struct StoreError(pub String);
+
+/// 세션 저장소. 호출 순서대로 반영되며, 앞선 쓰기는 뒤따르는 읽기에 보인다.
+pub trait SessionStore: Send + Sync {
+    fn create(&self, meta: &SessionMeta) -> Result<(), StoreError>;
+    fn get(&self, id: &SessionId) -> Result<Option<SessionMeta>, StoreError>;
+    /// 최근에 만든 세션이 먼저 온다.
+    fn list(&self) -> Result<Vec<SessionMeta>, StoreError>;
+    fn set_title(&self, id: &SessionId, title: &str) -> Result<(), StoreError>;
+    /// 이벤트를 덧붙인다. 이벤트마다 불리므로 호출자를 막지 않아야 하고, 실패는 구현이 기록한다.
+    fn append_event(&self, id: &SessionId, event: &SessionEvent);
+    /// `seq` 순서의 전체 이벤트.
+    fn events(&self, id: &SessionId) -> Result<Vec<SessionEvent>, StoreError>;
+    /// 대화를 이어 가는 데 필요한 상태(백엔드마다 형식이 다르다). 덮어쓴다.
+    fn save_state(&self, id: &SessionId, state: &Value) -> Result<(), StoreError>;
+    fn load_state(&self, id: &SessionId) -> Result<Option<Value>, StoreError>;
+    /// 세션과 그 이벤트·상태를 지운다. 없는 세션이면 아무 일도 하지 않는다.
+    fn delete(&self, id: &SessionId) -> Result<(), StoreError>;
+    /// 모아 둔 쓰기를 모두 반영할 때까지 기다린다.
+    fn flush(&self);
+}

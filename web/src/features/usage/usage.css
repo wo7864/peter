@@ -1,0 +1,22 @@
+.usage-badge {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.usage-badge .plan {
+  padding: 1px 6px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+}
+
+.usage-badge [data-level='warn'] {
+  color: var(--warn);
+}
+
+.usage-badge [data-level='full'] {
+  color: var(--error);
+}

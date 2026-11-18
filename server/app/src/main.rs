@@ -7,11 +7,16 @@ use std::{
     sync::Arc,
 };
 
-use agent::{AgentConfig, AgentRuntime, SessionManager, ToolRegistry, system_prompt, tools};
+use agent::{
+    AgentConfig, AgentRuntime, BackendInfo, SessionManager, ToolRegistry, system_prompt, tools,
+};
 use anyhow::Context;
 use codex::CodexBackend;
 use device_android::{AndroidCatalog, AndroidSdk};
-use llm::anthropic::AnthropicProvider;
+use domain::{provider::Provider, session::SessionStore, usage::UsageSource};
+
+use llm::{anthropic::AnthropicProvider, ollama::OllamaProvider, openai::OpenAiProvider};
+use store_sqlite::SqliteStore;
 use tracing_subscriber::EnvFilter;
 
 use crate::config::{Backend, Config};
@@ -42,6 +47,15 @@ async fn main() -> anyhow::Result<()> {
             }
             tracing::info!(model = %anthropic.model, effort = %anthropic.effort, "agent backend: anthropic");
         }
+        Backend::OpenAi(openai) => {
+            if openai.api_key.is_none() {
+                tracing::warn!("OPENAI_API_KEY is not set; chat requests will fail until it is");
+            }
+            tracing::info!(model = %openai.model, base_url = %openai.base_url, vision = openai.vision, "agent backend: openai");
+        }
+        Backend::Ollama(ollama) => {
+            tracing::info!(model = %ollama.model, base_url = %ollama.base_url, "agent backend: ollama");
+        }
     }
     tracing::info!("listening on http://{address}");
     tracing::info!("web UI: {}/#token={}", config.web_origin, config.token);
@@ -50,20 +64,39 @@ async fn main() -> anyhow::Result<()> {
     let sdk = AndroidSdk::locate();
     tracing::info!(adb = %sdk.adb.display(), emulator = %sdk.emulator.display(), "android sdk");
     let android = Arc::new(AndroidCatalog::new(sdk));
+    let store: Arc<dyn SessionStore> = Arc::new(
+        SqliteStore::open(&config.db)
+            .with_context(|| format!("failed to open the session DB {}", config.db.display()))?,
+    );
+    tracing::info!(path = %config.db.display(), "session db");
+    let (sessions, usage) = build_sessions(config, &android, Arc::clone(&store)).await?;
     let services = api::Services {
-        sessions: Arc::new(build_sessions(config, &android)?),
+        sessions: Arc::new(sessions),
         devices: Arc::clone(&android) as _,
         emulators: android as _,
+        usage,
     };
     let shutdown = async {
         let _ = tokio::signal::ctrl_c().await;
     };
-    api::serve(listener, guard, services, shutdown)
+    let result = api::serve(listener, guard, services, shutdown)
         .await
-        .context("server error")
+        .context("server error");
+    store.flush();
+    result
 }
 
-fn build_sessions(config: Config, android: &Arc<AndroidCatalog>) -> anyhow::Result<SessionManager> {
+/// 비전 미지원 모델에 알리는 글(기획서 부록 A.2). 도구가 돌려준 이미지는 어댑터가 안내 글로 바꾼다.
+const NO_VISION_PROMPT: &str = "
+# Environment
+Your model cannot see images. Screenshots come back as a placeholder; rely on the UI tree tools to observe the screen, and pass `screenshot: false` to action tools.
+";
+
+async fn build_sessions(
+    config: Config,
+    android: &Arc<AndroidCatalog>,
+    store: Arc<dyn SessionStore>,
+) -> anyhow::Result<(SessionManager, Option<Arc<dyn UsageSource>>)> {
     let tools = build_tools(&config, android)?;
     let instructions = system_prompt(&tools);
     Ok(match config.backend {
@@ -71,17 +104,88 @@ fn build_sessions(config: Config, android: &Arc<AndroidCatalog>) -> anyhow::Resu
             let home = codex.home.clone();
             let backend = CodexBackend::new(codex, tools, instructions)
                 .with_context(|| format!("failed to prepare CODEX_HOME {}", home.display()))?;
-            SessionManager::new(backend)
+            let usage = backend.usage_source();
+            (SessionManager::new(backend, store), Some(usage))
         }
-        Backend::Anthropic(anthropic) => SessionManager::new(AgentRuntime {
-            provider: Arc::new(AnthropicProvider::new(anthropic)),
-            tools,
-            config: AgentConfig {
-                system_prompt: instructions,
-                max_iterations: config.max_iterations,
-            },
-        }),
+        Backend::Anthropic(anthropic) => {
+            let info = BackendInfo {
+                backend: "anthropic".into(),
+                model: anthropic.model.clone(),
+            };
+            let provider = Arc::new(AnthropicProvider::new(anthropic));
+            native(
+                provider,
+                tools,
+                instructions,
+                config.max_iterations,
+                info,
+                store,
+            )
+        }
+        Backend::OpenAi(openai) => {
+            let info = BackendInfo {
+                backend: "openai".into(),
+                model: openai.model.clone(),
+            };
+            let provider = OpenAiProvider::new(openai);
+            let instructions = with_vision_note(instructions, provider.vision());
+            let provider = Arc::new(provider);
+            native(
+                provider,
+                tools,
+                instructions,
+                config.max_iterations,
+                info,
+                store,
+            )
+        }
+        Backend::Ollama(ollama) => {
+            let info = BackendInfo {
+                backend: "ollama".into(),
+                model: ollama.model.clone(),
+            };
+            let provider = OllamaProvider::new(ollama).await;
+            tracing::info!(vision = provider.vision(), "ollama model capabilities");
+            let instructions = with_vision_note(instructions, provider.vision());
+            let provider = Arc::new(provider);
+            native(
+                provider,
+                tools,
+                instructions,
+                config.max_iterations,
+                info,
+                store,
+            )
+        }
     })
+}
+
+/// 우리 루프로 도는 세션 관리자.
+fn native(
+    provider: Arc<dyn Provider>,
+    tools: ToolRegistry,
+    system_prompt: String,
+    max_iterations: u32,
+    info: BackendInfo,
+    store: Arc<dyn SessionStore>,
+) -> (SessionManager, Option<Arc<dyn UsageSource>>) {
+    let runtime = AgentRuntime {
+        provider,
+        tools,
+        config: AgentConfig {
+            system_prompt,
+            max_iterations,
+        },
+        info,
+    };
+    (SessionManager::new(runtime, store), None)
+}
+
+fn with_vision_note(mut instructions: String, vision: bool) -> String {
+    if !vision {
+        instructions.push_str(NO_VISION_PROMPT);
+    }
+    instructions
 }
 
 /// 설정에서 켠 툴셋만 등록한다.

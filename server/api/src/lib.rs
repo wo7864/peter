@@ -11,10 +11,15 @@ use std::{future::Future, sync::Arc};
 
 use agent::SessionManager;
 use axum::{
-    Json, Router, middleware,
+    Json, Router,
+    extract::State,
+    middleware,
     routing::{get, post},
 };
-use domain::device::{DeviceCatalog, EmulatorControl};
+use domain::{
+    device::{DeviceCatalog, EmulatorControl},
+    usage::{AccountUsage, UsageSource},
+};
 use serde::Serialize;
 use tokio::net::TcpListener;
 
@@ -30,6 +35,8 @@ pub struct Services {
     pub sessions: Arc<SessionManager>,
     pub devices: Arc<dyn DeviceCatalog>,
     pub emulators: Arc<dyn EmulatorControl>,
+    /// 계정 사용량(예: Codex 플랜 한도). 없는 백엔드면 `None`.
+    pub usage: Option<Arc<dyn UsageSource>>,
 }
 
 type AppState = Services;
@@ -51,8 +58,13 @@ pub fn router(guard: GuardConfig, services: Services) -> Router {
     Router::new()
         .route("/api/health", get(health))
         .route("/api/sessions", get(sessions::list).post(sessions::create))
+        .route(
+            "/api/sessions/{id}",
+            axum::routing::delete(sessions::delete),
+        )
         .route("/api/sessions/{id}/messages", post(sessions::send_message))
         .route("/api/sessions/{id}/cancel", post(sessions::cancel))
+        .route("/api/usage", get(usage))
         .route("/api/devices", get(devices::list))
         .route("/api/devices/{id}/input", post(devices::input))
         .route("/api/emulators", get(devices::emulators))
@@ -76,5 +88,13 @@ async fn health() -> Json<Health> {
     Json(Health {
         status: "ok",
         version: env!("CARGO_PKG_VERSION"),
+    })
+}
+
+/// 계정 사용량. 알 수 없으면 `null`.
+async fn usage(State(state): State<AppState>) -> Json<Option<AccountUsage>> {
+    Json(match &state.usage {
+        Some(source) => source.usage().await,
+        None => None,
     })
 }
