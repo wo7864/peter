@@ -6,6 +6,7 @@ use ts_rs::TS;
 
 use crate::{
     ids::ToolCallId,
+    message::Message,
     provider::{StopReason, Usage},
     todo::TodoItem,
 };
@@ -46,6 +47,12 @@ pub enum AgentEvent {
     /// 할 일 목록이 통째로 바뀜.
     TodoUpdated {
         todos: Vec<TodoItem>,
+    },
+    /// 오래된 대화를 요약 하나로 바꿈(압축 지점). `replaced`는 바뀌기 전 원본(이미지 제외)으로,
+    /// 이벤트 로그에 남아 DB에 보존된다.
+    Compacted {
+        summary: String,
+        replaced: Vec<Message>,
     },
     /// 모델 응답 하나가 끝남.
     ResponseFinished {

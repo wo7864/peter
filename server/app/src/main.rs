@@ -8,7 +8,8 @@ use std::{
 };
 
 use agent::{
-    AgentConfig, AgentRuntime, BackendInfo, SessionManager, ToolRegistry, system_prompt, tools,
+    AgentConfig, AgentRuntime, BackendInfo, CompactionConfig, SessionManager, ToolRegistry,
+    system_prompt, tools,
 };
 use anyhow::Context;
 use codex::CodexBackend;
@@ -175,6 +176,7 @@ fn native(
         config: AgentConfig {
             system_prompt,
             max_iterations,
+            compaction: CompactionConfig::default(),
         },
         info,
     };

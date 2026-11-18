@@ -6,13 +6,14 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use domain::{
     event::{EventSink, TurnEndReason},
-    message::{ContentBlock, Message, Role, ToolResultContent},
+    message::{ContentBlock, Message, Role},
     provider::Provider,
 };
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
 use crate::{
+    compaction::without_images,
     registry::ToolRegistry,
     turn::{AgentConfig, Inbox, Turn},
 };
@@ -90,9 +91,6 @@ impl ConversationFactory for AgentRuntime {
     }
 }
 
-/// 저장한 이력에서 이미지를 대신하는 글. 복원한 뒤 모델은 필요하면 새로 스크린샷을 찍는다.
-const OMITTED_IMAGE: &str = "[이전 스크린샷 생략]";
-
 /// 우리 루프로 동작하는 대화. 이력을 직접 들고 Provider를 호출한다.
 pub struct NativeConversation {
     provider: Arc<dyn Provider>,
@@ -122,37 +120,6 @@ impl Conversation for NativeConversation {
     }
 }
 
-fn without_images(message: &Message) -> Message {
-    let content = message
-        .content
-        .iter()
-        .map(|block| match block {
-            ContentBlock::ToolResult {
-                tool_use_id,
-                content,
-                is_error,
-            } => ContentBlock::ToolResult {
-                tool_use_id: tool_use_id.clone(),
-                content: content
-                    .iter()
-                    .map(|part| match part {
-                        ToolResultContent::Image { .. } => ToolResultContent::Text {
-                            text: OMITTED_IMAGE.into(),
-                        },
-                        text @ ToolResultContent::Text { .. } => text.clone(),
-                    })
-                    .collect(),
-                is_error: *is_error,
-            },
-            other => other.clone(),
-        })
-        .collect();
-    Message {
-        role: message.role,
-        content,
-    }
-}
-
 /// 이력 끝에 사용자 텍스트를 붙인다. 응답 전에 중단되어 마지막이 이미 사용자 메시지면 그 메시지에 합친다.
 fn append_user_texts(history: &mut Vec<Message>, texts: Vec<String>) {
     let blocks = texts.into_iter().map(|text| ContentBlock::Text { text });
@@ -167,7 +134,10 @@ fn append_user_texts(history: &mut Vec<Message>, texts: Vec<String>) {
 
 #[cfg(test)]
 mod tests {
+    use domain::message::ToolResultContent;
+
     use super::*;
+    use crate::compaction::OMITTED_IMAGE;
 
     #[test]
     fn user_texts_merge_into_trailing_user_message() {
