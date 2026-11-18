@@ -10,22 +10,38 @@ use domain::{
     event::{AgentEvent, EventSink},
     ids::ToolCallId,
     message::{ContentBlock, Message, Role},
-    provider::{ChatRequest, Provider, ProviderStream, StopReason, StreamEvent, ToolSpec, Usage},
+    provider::{
+        ChatRequest, Provider, ProviderError, ProviderStream, StopReason, StreamEvent, ToolSpec,
+        Usage,
+    },
     tool::{Tool, ToolContext, ToolKind, ToolOutput},
 };
 use futures_util::{StreamExt, stream};
 use serde_json::{Value, json};
 
+/// 응답 하나를 이루는 스트림 항목들.
+type Response = Vec<Result<StreamEvent, ProviderError>>;
+
 /// 미리 정해둔 응답을 순서대로 돌려주고, 받은 요청을 기록한다.
 /// 응답이 바닥나면 끝나지 않는 스트림을 돌려준다(중단 테스트용).
 #[derive(Clone, Default)]
 pub struct MockProvider {
-    responses: Arc<Mutex<VecDeque<Vec<StreamEvent>>>>,
+    responses: Arc<Mutex<VecDeque<Response>>>,
     pub requests: Arc<Mutex<Vec<ChatRequest>>>,
 }
 
 impl MockProvider {
     pub fn new(responses: Vec<Vec<StreamEvent>>) -> Self {
+        Self::from_results(
+            responses
+                .into_iter()
+                .map(|events| events.into_iter().map(Ok).collect())
+                .collect(),
+        )
+    }
+
+    /// 스트림 중간에 에러를 낼 수 있는 응답들.
+    pub fn from_results(responses: Vec<Response>) -> Self {
         Self {
             responses: Arc::new(Mutex::new(responses.into())),
             requests: Arc::default(),
@@ -41,7 +57,7 @@ impl Provider for MockProvider {
     fn stream(&self, request: ChatRequest) -> ProviderStream {
         self.requests.lock().unwrap().push(request);
         match self.responses.lock().unwrap().pop_front() {
-            Some(events) => stream::iter(events.into_iter().map(Ok)).boxed(),
+            Some(events) => stream::iter(events).boxed(),
             None => stream::pending().boxed(),
         }
     }

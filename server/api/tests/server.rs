@@ -6,7 +6,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use agent::{AgentConfig, AgentRuntime, BackendInfo, SessionManager, ToolRegistry};
+use agent::{AgentConfig, AgentRuntime, BackendInfo, CompactionConfig, SessionManager, ToolRegistry};
 use api::{GuardConfig, ServerMessage, Services, SessionInfo, WS_PROTOCOL};
 use async_trait::async_trait;
 use domain::{
@@ -132,6 +132,7 @@ async fn spawn_server_with(devices: Arc<FakeDevices>) -> SocketAddr {
             config: AgentConfig {
                 system_prompt: "test".into(),
                 max_iterations: 5,
+                compaction: CompactionConfig::default(),
             },
             info: BackendInfo {
                 backend: "test".into(),

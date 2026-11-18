@@ -79,6 +79,14 @@ export function reduceChat(state: ChatState, { seq, event }: SessionEvent): Chat
       }
     case 'todo_updated':
       return { ...next, todos: event.todos }
+    case 'compacted':
+      return {
+        ...next,
+        items: [
+          ...state.items,
+          { kind: 'notice', key, level: 'info', text: `이전 대화 ${event.replaced.length}개 메시지를 요약해 압축했습니다.` },
+        ],
+      }
     case 'response_finished':
       return {
         ...next,

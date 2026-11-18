@@ -8,7 +8,8 @@ use std::{
 };
 
 use agent::{
-    AgentConfig, AgentRuntime, BackendInfo, SessionManager, ToolRegistry, system_prompt, tools,
+    AgentConfig, AgentRuntime, BackendInfo, CompactionConfig, SessionManager, ToolRegistry,
+    system_prompt, tools,
 };
 use anyhow::Context;
 use codex::CodexBackend;
@@ -102,6 +103,7 @@ fn build_sessions(
                 config: AgentConfig {
                     system_prompt: instructions,
                     max_iterations: config.max_iterations,
+                    compaction: CompactionConfig::default(),
                 },
                 info,
             };

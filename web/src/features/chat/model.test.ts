@@ -65,4 +65,9 @@ describe('reduceChat', () => {
     expect(state.todos).toEqual([{ content: 'a', status: 'completed' }])
     expect(state.items).toEqual([])
   })
+
+  it('marks the compaction point with a notice', () => {
+    const state = run([{ type: 'compacted', summary: 's', replaced: [{ role: 'user', content: [] }] }])
+    expect(state.items).toMatchObject([{ kind: 'notice', level: 'info', text: '이전 대화 1개 메시지를 요약해 압축했습니다.' }])
+  })
 })
