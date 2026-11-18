@@ -3,19 +3,16 @@
 mod assemble;
 mod wire;
 
-use std::time::Duration;
-
 use domain::provider::{ChatRequest, Provider, ProviderError, ProviderStream};
 use eventsource_stream::Eventsource;
 use futures_util::StreamExt;
-use reqwest::{Response, StatusCode, header::HeaderMap};
+use reqwest::Response;
 
 use self::assemble::Assembler;
+use crate::http::{MAX_ATTEMPTS, backoff, error_message, is_retryable, retry_after};
 
 const API_VERSION: &str = "2026-10-21";
 const FALLBACK_BETA: &str = "server-side-fallback-2026-07-01";
-const MAX_ATTEMPTS: u32 = 5;
-const MAX_BACKOFF: Duration = Duration::from_secs(30);
 
 #[derive(Debug, Clone)]
 pub struct AnthropicConfig {
@@ -140,29 +137,4 @@ async fn send_with_retry(
         tracing::warn!(%error, attempt, ?delay, "retrying Anthropic request");
         tokio::time::sleep(delay).await;
     }
-}
-
-fn is_retryable(status: StatusCode) -> bool {
-    matches!(status.as_u16(), 408 | 409 | 429) || status.is_server_error()
-}
-
-fn retry_after(headers: &HeaderMap) -> Option<Duration> {
-    let seconds: f64 = headers.get("retry-after")?.to_str().ok()?.parse().ok()?;
-    Some(Duration::from_secs_f64(
-        seconds.clamp(0.0, MAX_BACKOFF.as_secs_f64()),
-    ))
-}
-
-fn backoff(attempt: u32) -> Duration {
-    let millis = 500u64.saturating_mul(1 << attempt.min(6));
-    Duration::from_millis(millis).min(MAX_BACKOFF)
-}
-
-/// API 오류 본문 `{"error": {"message": ...}}`에서 메시지를 꺼낸다.
-async fn error_message(response: Response) -> String {
-    let text = response.text().await.unwrap_or_default();
-    serde_json::from_str::<serde_json::Value>(&text)
-        .ok()
-        .and_then(|json| json["error"]["message"].as_str().map(str::to_owned))
-        .unwrap_or(text)
 }

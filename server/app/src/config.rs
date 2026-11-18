@@ -4,7 +4,7 @@ use std::{path::PathBuf, str::FromStr};
 
 use anyhow::{Context, bail};
 use codex::CodexConfig;
-use llm::anthropic::AnthropicConfig;
+use llm::{anthropic::AnthropicConfig, ollama::OllamaConfig, openai::OpenAiConfig};
 
 const DEFAULT_PORT: u16 = 7878;
 const DEFAULT_WEB_ORIGIN: &str = "http://localhost:5173";
@@ -34,6 +34,10 @@ pub enum Backend {
     Codex(CodexConfig),
     /// 우리 루프가 Anthropic Messages API를 호출한다.
     Anthropic(AnthropicConfig),
+    /// 우리 루프가 OpenAI Chat Completions API를 호출한다.
+    OpenAi(OpenAiConfig),
+    /// 우리 루프가 Ollama의 OpenAI 호환 API를 호출한다.
+    Ollama(OllamaConfig),
 }
 
 impl Config {
@@ -44,12 +48,16 @@ impl Config {
     /// - `AGENT_TOOLSETS`: 켤 툴셋, 쉼표로 구분 (기본 `agent,android,rankingdak`)
     /// - `AGENT_PLAYBOOKS`: 플레이북 폴더 (기본: 저장소의 `playbooks/`)
     /// - `AGENT_DB`: 세션 DB 파일 (기본 `~/.agent/agent.db`)
-    /// - `AGENT_BACKEND`: `codex` | `anthropic` (기본 `codex`)
-    /// - `AGENT_MODEL`: 모델 ID (기본: codex `gpt-6.1-terra`, anthropic `claude-opus-5-5`)
-    /// - `AGENT_EFFORT`: 추론 강도 (기본: codex `medium`, anthropic `high`)
+    /// - `AGENT_BACKEND`: `codex` | `anthropic` | `openai` | `ollama` (기본 `codex`)
+    /// - `AGENT_MODEL`: 모델 ID (기본: codex `gpt-6.1-terra`, anthropic `claude-opus-5-5`; openai·ollama는 필수)
+    /// - `AGENT_EFFORT`: 추론 강도 (기본: codex `medium`, anthropic `high`, openai 보내지 않음)
+    /// - `AGENT_VISION`: 모델의 비전 지원 여부 `true` | `false` (기본: openai `true`, ollama는 서버에 물어봄)
     /// - `CODEX_BIN`: codex 실행 파일 (기본 `codex`)
     /// - `AGENT_CODEX_HOME`: 에이전트 전용 CODEX_HOME (기본 `~/.agent/codex-home`)
     /// - `ANTHROPIC_API_KEY`: Anthropic API 키
+    /// - `OPENAI_API_KEY`: OpenAI API 키
+    /// - `OPENAI_BASE_URL`: OpenAI 호환 API 주소, `/v1`까지 (기본 `https://api.openai.com/v1`)
+    /// - `OLLAMA_HOST`: Ollama 서버 주소 (기본 `http://localhost:11434`)
     pub fn from_env() -> anyhow::Result<Self> {
         let token = match env("AGENT_TOKEN") {
             Some(value) => value,
@@ -109,8 +117,44 @@ fn backend_from_env() -> anyhow::Result<Backend> {
             effort: effort.unwrap_or_else(|| "high".to_owned()),
             max_tokens: DEFAULT_MAX_TOKENS,
         })),
-        other => bail!("AGENT_BACKEND must be `codex` or `anthropic`, got `{other}`"),
+        "openai" => Ok(Backend::OpenAi(OpenAiConfig {
+            api_key: env("OPENAI_API_KEY"),
+            base_url: env("OPENAI_BASE_URL")
+                .unwrap_or_else(|| OpenAiConfig::DEFAULT_BASE_URL.to_owned()),
+            model: model.context("AGENT_MODEL is required for the openai backend")?,
+            effort,
+            max_tokens: None,
+            vision: vision_env()?.unwrap_or(true),
+        })),
+        "ollama" => Ok(Backend::Ollama(OllamaConfig {
+            base_url: env("OLLAMA_HOST").map_or_else(
+                || OllamaConfig::DEFAULT_BASE_URL.to_owned(),
+                |host| {
+                    // Ollama는 `127.0.0.1:11434`처럼 스킴 없는 값도 받는다.
+                    if host.contains("://") {
+                        host
+                    } else {
+                        format!("http://{host}")
+                    }
+                },
+            ),
+            model: model.context("AGENT_MODEL is required for the ollama backend")?,
+            vision: vision_env()?,
+        })),
+        other => {
+            bail!("AGENT_BACKEND must be `codex`, `anthropic`, `openai` or `ollama`, got `{other}`")
+        }
     }
+}
+
+fn vision_env() -> anyhow::Result<Option<bool>> {
+    env("AGENT_VISION")
+        .map(|value| {
+            value
+                .parse()
+                .with_context(|| format!("AGENT_VISION must be `true` or `false`, got `{value}`"))
+        })
+        .transpose()
 }
 
 /// 에이전트 데이터 폴더 `~/.agent`. 전용 CODEX_HOME(사용자의 `~/.codex`와 분리)과 세션 DB를 둔다.
