@@ -16,7 +16,7 @@ pub fn spec(action: Action) -> ToolSpec {
         ),
         Action::Screenshot => (
             "windows_screenshot",
-            "Capture the primary monitor, or one window (brought to the front first). Coordinates for other windows tools are pixels of this image.",
+            "Capture the whole screen (all monitors), or one window (brought to the front first). Coordinates for other windows tools are pixels of this image.",
             json!({ "window": window() }),
             &[],
         ),
@@ -76,6 +76,14 @@ pub fn spec(action: Action) -> ToolSpec {
             }),
             &["x", "y"],
         ),
+        Action::ReadClipboard => (
+            "windows_read_clipboard",
+            "Read the text on the clipboard. Long text is cut and its full length reported.",
+            json!({
+                "tail": { "type": "boolean", "description": "Show the end of long text instead of the beginning. Default false." }
+            }),
+            &[],
+        ),
     };
     ToolSpec {
         name: name.into(),
@@ -96,7 +104,7 @@ fn object(properties: Value, required: &[&str]) -> Value {
 }
 
 fn window() -> Value {
-    json!({ "type": "string", "description": "Window title substring or handle (e.g. 0x1a2b) from windows_list_windows. The window is brought to the front and coordinates are relative to its screenshot. Omit for the primary monitor." })
+    json!({ "type": "string", "description": "Window title substring or handle (e.g. 0x1a2b) from windows_list_windows. The window is brought to the front and coordinates are relative to its screenshot. Omit for the whole screen (all monitors)." })
 }
 
 fn element_id() -> Value {

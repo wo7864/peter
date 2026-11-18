@@ -3,6 +3,7 @@
 #![allow(unsafe_code)]
 
 mod capture;
+mod clipboard;
 mod input;
 mod uia;
 mod window;
@@ -12,7 +13,10 @@ use std::time::Duration;
 use windows::Win32::{
     System::Com::{COINIT_MULTITHREADED, CoInitializeEx},
     UI::{
-        HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext},
+        HiDpi::{
+            AreDpiAwarenessContextsEqual, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+            GetThreadDpiAwarenessContext, SetProcessDpiAwarenessContext,
+        },
         WindowsAndMessaging::{MSG, PM_NOREMOVE, PeekMessageW},
     },
 };
@@ -29,6 +33,17 @@ pub fn set_dpi_awareness() {
     // SAFETY: 인자는 상수 컨텍스트이고 포인터를 넘기지 않는다.
     if let Err(error) = unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) } {
         tracing::debug!(%error, "DPI awareness was already set");
+    }
+    // 다른 값으로 먼저 선언됐으면 모니터마다 배율이 다를 때 좌표가 어긋난다.
+    // SAFETY: 인자 없는 조회 함수와, 두 컨텍스트 값만 비교하는 함수다.
+    let per_monitor_v2 = unsafe {
+        AreDpiAwarenessContextsEqual(
+            GetThreadDpiAwarenessContext(),
+            DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+        )
+    };
+    if !per_monitor_v2.as_bool() {
+        tracing::warn!("the process is not Per-Monitor DPI Aware v2; coordinates may be off on scaled monitors");
     }
 }
 
@@ -60,10 +75,6 @@ impl State {
         window::virtual_screen()
     }
 
-    pub fn primary_screen(&self) -> Rect {
-        window::primary_screen()
-    }
-
     pub fn windows(&self) -> Vec<WindowInfo> {
         window::list()
     }
@@ -82,6 +93,10 @@ impl State {
 
     pub fn capture(&self, rect: Rect) -> Result<Bgra, String> {
         capture::capture(rect)
+    }
+
+    pub fn read_clipboard(&self) -> Result<Option<String>, String> {
+        clipboard::read_text()
     }
 
     pub fn click(&self, x: i32, y: i32, button: Button, double: bool) -> Result<(), String> {

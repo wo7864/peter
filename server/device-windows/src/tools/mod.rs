@@ -18,12 +18,13 @@ const INSTRUCTIONS: &str = "\
 - These tools drive the user's real Windows mouse and keyboard. Only touch windows and files the task needs.
 - Observe with `windows_get_ui_tree` first. It lists the elements of a window as `[id] Type \"name\" ... @x,y` and costs far fewer tokens than a screenshot. Without `window` it reads the foreground window.
 - Act on elements by `element_id` from the latest UI tree. Ids change with every new tree, so re-read the tree after the screen changes.
-- `window` takes a title substring or a handle from `windows_list_windows`. Passing `window` brings that window to the front, and `x`, `y` and `@x,y` are pixels of that window's screenshot. Without `window` they are pixels of the primary monitor's screenshot, so pass `window` for windows on other monitors. Use the same `window` value for observing and acting so coordinates match.
+- `window` takes a title substring or a handle from `windows_list_windows`. Passing `window` brings that window to the front, and `x`, `y` and `@x,y` are pixels of that window's screenshot. Without `window` they are pixels of a screenshot of the whole screen (all monitors side by side), which is scaled down a lot, so pass `window` to see and point precisely. Use the same `window` value for observing and acting so coordinates match.
 - When you verify with the UI tree, pass `screenshot: false` to act tools. Use `windows_screenshot` when the tree is not enough: images, canvas, games, or an empty or failing tree.
 - Start apps from the Run dialog: `windows_press_key` with `key: \"r\"`, `modifiers: [\"win\"]`, then `windows_type_text` with the program name (e.g. `notepad`) and `windows_press_key` `enter`.
 - Keyboard input goes to whatever window is in front, and the user's own apps can take focus at any time. Pass `window` to `windows_type_text` and `windows_press_key` whenever you target a specific app, so it is brought to the front first.
 - `windows_type_text` types into the focused control and supports any language. Click the field first. Use `windows_press_key` with `modifiers` for shortcuts such as ctrl+s.
 - `windows_scroll` scrolls by wheel notches: positive `dy` scrolls down, positive `dx` scrolls right.
+- `windows_read_clipboard` returns the clipboard text. To read text the UI tree does not expose (e.g. a chat history drawn by a custom control), click inside it, press ctrl+a and ctrl+c, then read the clipboard. Pass `tail: true` to see the end of long text.
 - If a UAC prompt, the lock screen or a window run as administrator blocks input, stop and ask the user to handle it.";
 
 /// `windows` 툴셋을 만든다.
@@ -52,10 +53,11 @@ enum Action {
     TypeText,
     PressKey,
     Scroll,
+    ReadClipboard,
 }
 
 impl Action {
-    const ALL: [Self; 7] = [
+    const ALL: [Self; 8] = [
         Self::ListWindows,
         Self::Screenshot,
         Self::GetUiTree,
@@ -63,11 +65,14 @@ impl Action {
         Self::TypeText,
         Self::PressKey,
         Self::Scroll,
+        Self::ReadClipboard,
     ];
 
     fn kind(self) -> ToolKind {
         match self {
-            Self::ListWindows | Self::Screenshot | Self::GetUiTree => ToolKind::Observe,
+            Self::ListWindows | Self::Screenshot | Self::GetUiTree | Self::ReadClipboard => {
+                ToolKind::Observe
+            }
             Self::Click | Self::TypeText | Self::PressKey | Self::Scroll => ToolKind::Act,
         }
     }

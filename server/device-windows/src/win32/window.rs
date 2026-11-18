@@ -13,8 +13,8 @@ use windows::{
         UI::WindowsAndMessaging::{
             BringWindowToTop, EnumWindows, GWL_EXSTYLE, GetForegroundWindow, GetSystemMetrics,
             GetWindowLongPtrW, GetWindowRect, GetWindowTextLengthW, GetWindowTextW,
-            GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible, SM_CXSCREEN,
-            SM_CXVIRTUALSCREEN, SM_CYSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SW_RESTORE,
+            GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible,
+            SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SW_RESTORE,
             SetForegroundWindow, ShowWindow, WS_EX_TOOLWINDOW,
         },
     },
@@ -53,18 +53,6 @@ pub fn virtual_screen() -> Rect {
         top,
         right: left + metric(SM_CXVIRTUALSCREEN),
         bottom: top + metric(SM_CYVIRTUALSCREEN),
-    }
-}
-
-/// 주 모니터. 원점은 항상 (0, 0)이다.
-pub fn primary_screen() -> Rect {
-    // SAFETY: 인자가 상수뿐인 조회 함수다.
-    let metric = |index| unsafe { GetSystemMetrics(index) };
-    Rect {
-        left: 0,
-        top: 0,
-        right: metric(SM_CXSCREEN),
-        bottom: metric(SM_CYSCREEN),
     }
 }
 

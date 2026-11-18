@@ -143,6 +143,36 @@ mod tests {
     }
 
     #[test]
+    fn maps_a_virtual_screen_spanning_a_left_monitor() {
+        // 주 모니터 2560x1440 왼쪽에 아래로 139 내려간 보조 모니터 2560x1440.
+        let virtual_screen = Rect {
+            left: -2560,
+            top: 0,
+            right: 2560,
+            bottom: 1579,
+        };
+        assert_eq!(virtual_screen.image_size(), (1280, 395));
+        assert_eq!(virtual_screen.to_image(-2560, 0), Some((0, 0)));
+        assert_eq!(virtual_screen.to_image(-1, 700), Some((639, 175)));
+        assert_eq!(virtual_screen.to_image(0, 700), Some((640, 175)));
+        let (x, y) = virtual_screen.to_screen(320, 200).unwrap_or_default();
+        assert!((-1283..=-1277).contains(&x) && (799..=803).contains(&y), "({x}, {y})");
+
+        // 보조 모니터의 창. 창 기준 좌표는 축소 없이 그대로 이어진다.
+        let window = Rect {
+            left: -2400,
+            top: 200,
+            right: -1400,
+            bottom: 1000,
+        };
+        let window = virtual_screen.intersect(window).unwrap_or(SCREEN);
+        assert_eq!(window.image_size(), (1000, 800));
+        assert_eq!(window.to_image(-1900, 600), Some((500, 400)));
+        assert_eq!(window.to_screen(500, 400), Ok((-1900, 600)));
+        assert_eq!(window.to_image(100, 600), None);
+    }
+
+    #[test]
     fn intersects() {
         let window = Rect {
             left: -100,

@@ -22,6 +22,8 @@ const MAX_DEPTH: usize = 50;
 /// UI 트리에 보여줄 최대 요소 수.
 const MAX_ELEMENTS: usize = 300;
 const MAX_NOTCHES: i32 = 50;
+/// 클립보드 텍스트를 보여줄 최대 글자 수.
+const MAX_CLIPBOARD_CHARS: usize = 20_000;
 
 type Outcome = Result<ToolOutput, ToolOutput>;
 
@@ -69,6 +71,11 @@ pub async fn run(desktop: &WindowsDesktop, action: Action, input: Value) -> Outc
                 .collect();
             let message = format!("Pressed {}.", combo.join("+"));
             after(desktop, &target, input.screenshot, message).await
+        }
+        Action::ReadClipboard => {
+            let input: ClipboardInput = parse(input)?;
+            let text = desktop.read_clipboard().await.map_err(failed)?;
+            Ok(ToolOutput::text(clipboard_text(text, input.tail)))
         }
         Action::Scroll => {
             let input: ScrollInput = parse(input)?;
@@ -145,6 +152,13 @@ struct ScrollInput {
     screenshot: Option<bool>,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ClipboardInput {
+    #[serde(default)]
+    tail: bool,
+}
+
 fn parse<T: DeserializeOwned>(input: Value) -> Result<T, ToolOutput> {
     serde_json::from_value(input)
         .map_err(|error| ToolOutput::error(format!("Invalid input: {error}")))
@@ -169,7 +183,7 @@ async fn target(
     activate: bool,
 ) -> Result<Target, ToolOutput> {
     let Some(query) = window else {
-        return primary(desktop).await;
+        return whole(desktop).await;
     };
     let screen = desktop.virtual_screen().await.map_err(failed)?;
     let windows = desktop.windows().await.map_err(failed)?;
@@ -181,12 +195,12 @@ async fn target(
     window_target(&info, screen).map_err(failed)
 }
 
-/// 창을 지정하지 않았을 때의 기준: 주 모니터.
-async fn primary(desktop: &WindowsDesktop) -> Result<Target, ToolOutput> {
+/// 창을 지정하지 않았을 때의 기준: 모든 모니터를 합친 가상 화면.
+async fn whole(desktop: &WindowsDesktop) -> Result<Target, ToolOutput> {
     Ok(Target {
-        rect: desktop.primary_screen().await.map_err(failed)?,
+        rect: desktop.virtual_screen().await.map_err(failed)?,
         handle: None,
-        label: "the primary screen".into(),
+        label: "the whole screen (all monitors)".into(),
     })
 }
 
@@ -307,7 +321,7 @@ async fn ui_tree(desktop: &WindowsDesktop, input: &TreeInput) -> Outcome {
                 .await
                 .map_err(failed)?
                 .ok_or_else(|| failed("No window is in the foreground.".into()))?;
-            (handle, primary(desktop).await?.rect)
+            (handle, whole(desktop).await?.rect)
         }
     };
     let snapshot = desktop
@@ -318,7 +332,7 @@ async fn ui_tree(desktop: &WindowsDesktop, input: &TreeInput) -> Outcome {
     let space = if input.window.is_some() {
         "that window's screenshot"
     } else {
-        "the primary-screen screenshot"
+        "the whole-screen screenshot"
     };
     let mut text = format!(
         "UI tree of window {handle:#x} \"{}\": {} elements. `@x,y` is the element center in pixels of {space} ({width}x{height}). Pass `element_id` to windows_click.\n",
@@ -388,6 +402,33 @@ async fn click(desktop: &WindowsDesktop, target: &Target, input: &ClickInput) ->
     }
 }
 
+/// 클립보드 텍스트를 결과 문장으로. 길면 앞(또는 `tail`이면 뒤)만 남기고 전체 길이를 알린다.
+fn clipboard_text(text: Option<String>, tail: bool) -> String {
+    let Some(text) = text else {
+        return "The clipboard has no text.".into();
+    };
+    if text.is_empty() {
+        return "The clipboard text is empty.".into();
+    }
+    let total = text.chars().count();
+    if total <= MAX_CLIPBOARD_CHARS {
+        return format!("Clipboard text ({total} characters):
+{text}");
+    }
+    let (part, which) = if tail {
+        let shown: String = text.chars().skip(total - MAX_CLIPBOARD_CHARS).collect();
+        (shown, "last")
+    } else {
+        let shown: String = text.chars().take(MAX_CLIPBOARD_CHARS).collect();
+        (shown, "first")
+    };
+    format!(
+        "Clipboard text is {total} characters; showing the {which} {MAX_CLIPBOARD_CHARS}{}:
+{part}",
+        if tail { "" } else { " (pass `tail: true` for the end)" }
+    )
+}
+
 fn element_label(element: &UiElement) -> String {
     let name = [&element.name, &element.automation_id]
         .into_iter()
@@ -420,10 +461,10 @@ async fn after(
     let (target, message) = match fresh {
         Some(fresh) => (fresh, message),
         None if target.handle.is_some() => (
-            primary(desktop).await?,
-            format!("{message}\nThe window closed or was minimized, so this shows the primary screen; coordinates now refer to it (omit `window`)."),
+            whole(desktop).await?,
+            format!("{message}\nThe window closed or was minimized, so this shows the whole screen; coordinates now refer to it (omit `window`)."),
         ),
-        None => (primary(desktop).await?, message),
+        None => (whole(desktop).await?, message),
     };
     screenshot(desktop, &target, Some(message)).await
 }
@@ -523,6 +564,22 @@ mod tests {
         );
         info.minimized = true;
         assert!(window_target(&info, screen).is_err());
+    }
+
+    #[test]
+    fn cuts_long_clipboard_text() {
+        assert_eq!(clipboard_text(None, false), "The clipboard has no text.");
+        assert_eq!(
+            clipboard_text(Some("안녕".into()), false),
+            "Clipboard text (2 characters):
+안녕"
+        );
+        let long: String = "가".repeat(MAX_CLIPBOARD_CHARS) + "끝";
+        let head = clipboard_text(Some(long.clone()), false);
+        assert!(head.starts_with("Clipboard text is 20001 characters; showing the first 20000"));
+        assert!(!head.ends_with('끝'));
+        let tail = clipboard_text(Some(long), true);
+        assert!(tail.contains("showing the last 20000:") && tail.ends_with('끝'));
     }
 
     #[test]

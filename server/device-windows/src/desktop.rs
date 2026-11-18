@@ -75,10 +75,6 @@ impl WindowsDesktop {
         self.call(|state| Ok(state.virtual_screen())).await
     }
 
-    pub async fn primary_screen(&self) -> Result<Rect, String> {
-        self.call(|state| Ok(state.primary_screen())).await
-    }
-
     pub async fn windows(&self) -> Result<Vec<WindowInfo>, String> {
         self.call(|state| Ok(state.windows())).await
     }
@@ -102,6 +98,11 @@ impl WindowsDesktop {
             encode(bgra, max_long_side)
         })
         .await
+    }
+
+    /// 클립보드의 텍스트. 텍스트가 없으면 `None`.
+    pub async fn read_clipboard(&self) -> Result<Option<String>, String> {
+        self.call(|state| state.read_clipboard()).await
     }
 
     pub async fn click(&self, x: i32, y: i32, button: Button, double: bool) -> Result<(), String> {

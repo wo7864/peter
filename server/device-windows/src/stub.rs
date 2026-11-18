@@ -45,10 +45,6 @@ impl State {
         }
     }
 
-    pub fn primary_screen(&self) -> Rect {
-        self.virtual_screen()
-    }
-
     pub fn windows(&self) -> Vec<WindowInfo> {
         Vec::new()
     }
@@ -66,6 +62,10 @@ impl State {
     }
 
     pub fn capture(&self, _rect: Rect) -> Result<Bgra, String> {
+        Err(UNSUPPORTED.into())
+    }
+
+    pub fn read_clipboard(&self) -> Result<Option<String>, String> {
         Err(UNSUPPORTED.into())
     }
 
