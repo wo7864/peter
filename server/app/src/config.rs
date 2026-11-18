@@ -4,6 +4,7 @@ use std::{path::PathBuf, str::FromStr};
 
 use anyhow::{Context, bail};
 use codex::CodexConfig;
+use device_browser::BrowserConfig;
 use llm::{anthropic::AnthropicConfig, ollama::OllamaConfig, openai::OpenAiConfig};
 
 const DEFAULT_PORT: u16 = 7878;
@@ -25,6 +26,8 @@ pub struct Config {
     pub playbooks: PathBuf,
     /// 세션 DB(SQLite) 파일.
     pub db: PathBuf,
+    /// 내장 브라우저(`browser` 툴셋) 실행 설정.
+    pub browser: BrowserConfig,
     pub backend: Backend,
 }
 
@@ -48,6 +51,8 @@ impl Config {
     /// - `AGENT_TOOLSETS`: 켤 툴셋, 쉼표로 구분 (기본 `agent,android,rankingdak`)
     /// - `AGENT_PLAYBOOKS`: 플레이북 폴더 (기본: 저장소의 `playbooks/`)
     /// - `AGENT_DB`: 세션 DB 파일 (기본 `~/.agent/agent.db`)
+    /// - `AGENT_CHROME`: 내장 브라우저 실행 파일 (기본: Chrome 기본 설치 경로 → Edge)
+    /// - `AGENT_BROWSER_HEADLESS`: `false`면 내장 브라우저 창을 띄운다 (기본 `true`)
     /// - `AGENT_BACKEND`: `codex` | `anthropic` | `openai` | `ollama` (기본 `codex`)
     /// - `AGENT_MODEL`: 모델 ID (기본: codex `gpt-6.1-terra`, anthropic `claude-opus-5-5`; openai·ollama는 필수)
     /// - `AGENT_EFFORT`: 추론 강도 (기본: codex `medium`, anthropic `high`, openai 보내지 않음)
@@ -81,6 +86,7 @@ impl Config {
                 Some(path) => PathBuf::from(path),
                 None => agent_home()?.join("agent.db"),
             },
+            browser: browser_from_env()?,
             backend: backend_from_env()?,
         })
     }
@@ -145,6 +151,17 @@ fn backend_from_env() -> anyhow::Result<Backend> {
             bail!("AGENT_BACKEND must be `codex`, `anthropic`, `openai` or `ollama`, got `{other}`")
         }
     }
+}
+
+/// 프로필(`~/.agent/browser-profile`)과 다운로드 폴더(`~/.agent/downloads`)는 사용자 Chrome과 분리한다.
+fn browser_from_env() -> anyhow::Result<BrowserConfig> {
+    let home = agent_home()?;
+    Ok(BrowserConfig {
+        program: env("AGENT_CHROME").map(PathBuf::from),
+        headless: parse_env("AGENT_BROWSER_HEADLESS", true)?,
+        profile: home.join("browser-profile"),
+        downloads: home.join("downloads"),
+    })
 }
 
 fn vision_env() -> anyhow::Result<Option<bool>> {

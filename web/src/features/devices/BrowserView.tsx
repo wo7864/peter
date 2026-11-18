@@ -1,0 +1,86 @@
+import { useState, type FormEvent } from 'react'
+import type { BrowserNavigation } from '../../shared/types/BrowserNavigation'
+import type { DeviceInfo } from '../../shared/types/DeviceInfo'
+import { ScreenView } from './ScreenView'
+import { useBrowser } from './useBrowser'
+
+/** 내장 브라우저 화면. 꺼져 있으면 실행 버튼을, 켜져 있으면 이동 막대와 스크린캐스트를 보여준다. */
+export function BrowserView({ token, device }: { token: string; device: DeviceInfo }) {
+  const { status, starting, error, start, navigate } = useBrowser(token)
+
+  if (status === null) {
+    return (
+      <>
+        {error && <p className="hint error">{error}</p>}
+        {!error && <p className="hint">브라우저 상태를 확인하는 중…</p>}
+      </>
+    )
+  }
+  if (!status.running) {
+    return (
+      <div className="launcher">
+        <p className="hint">
+          브라우저가 꺼져 있습니다. 에이전트가 브라우저 도구를 처음 쓸 때 켜지고, 여기서 직접 켤 수도
+          있습니다.
+        </p>
+        {error && <p className="hint error">{error}</p>}
+        <button type="button" disabled={starting} onClick={start}>
+          {starting ? '실행 중…' : '브라우저 실행'}
+        </button>
+      </div>
+    )
+  }
+  return (
+    <>
+      <BrowserBar url={status.url ?? ''} navigate={navigate} />
+      {error && <p className="hint error">{error}</p>}
+      <ScreenView token={token} device={device} />
+    </>
+  )
+}
+
+function BrowserBar({ url, navigate }: { url: string; navigate: (to: BrowserNavigation) => void }) {
+  /** 입력 중인 주소. 입력하지 않을 때는 현재 탭 주소를 보여준다. */
+  const [draft, setDraft] = useState<string | null>(null)
+
+  const submit = (event: FormEvent) => {
+    event.preventDefault()
+    const target = (draft ?? url).trim()
+    if (target) navigate({ type: 'url', url: target })
+    setDraft(null)
+  }
+
+  return (
+    <form className="browser-bar" onSubmit={submit}>
+      <button type="button" title="뒤로" onClick={() => navigate({ type: 'back' })}>
+        ←
+      </button>
+      <button type="button" title="앞으로" onClick={() => navigate({ type: 'forward' })}>
+        →
+      </button>
+      <button type="button" title="새로고침" onClick={() => navigate({ type: 'reload' })}>
+        ⟳
+      </button>
+      <input
+        aria-label="주소"
+        value={draft ?? readable(url)}
+        spellCheck={false}
+        onChange={(event) => setDraft(event.target.value)}
+        onFocus={(event) => event.target.select()}
+        onBlur={() => setDraft(null)}
+        onKeyDown={(event) => {
+          if (event.key === 'Escape') setDraft(null)
+        }}
+      />
+    </form>
+  )
+}
+
+/** `%ED%95%9C`처럼 인코딩된 주소를 사람이 읽을 수 있게 푼다. 풀 수 없으면 그대로 둔다. */
+function readable(url: string): string {
+  try {
+    return decodeURI(url)
+  } catch {
+    return url
+  }
+}

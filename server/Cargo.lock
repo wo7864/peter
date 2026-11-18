@@ -76,8 +76,10 @@ dependencies = [
  "agent",
  "anyhow",
  "api",
+ "async-trait",
  "codex",
  "device-android",
+ "device-browser",
  "device-windows",
  "domain",
  "getrandom 0.3.4",
@@ -406,6 +408,22 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "device-browser"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "base64 0.22.1",
+ "domain",
+ "futures-util",
+ "image",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tokio-tungstenite 0.26.2",
  "tracing",
 ]
 

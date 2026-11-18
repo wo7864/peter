@@ -16,6 +16,7 @@ use crate::ids::DeviceId;
 pub enum Platform {
     Android,
     Windows,
+    Browser,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
@@ -82,6 +83,9 @@ pub enum DeviceError {
 /// 실시간 화면 영상. H.264 Annex-B 바이트를 받은 대로 흘려보낸다(경계는 NAL 단위와 무관하다).
 pub type VideoStream = BoxStream<'static, Result<Vec<u8>, DeviceError>>;
 
+/// 화면이 바뀔 때마다 오는 이미지 프레임(예: CDP 스크린캐스트).
+pub type FrameStream = BoxStream<'static, Result<Frame, DeviceError>>;
+
 #[async_trait]
 pub trait Device: Send + Sync {
     fn info(&self) -> DeviceInfo;
@@ -98,6 +102,15 @@ pub trait Device: Send + Sync {
         let _ = max_long_side;
         Err(DeviceError::Unsupported(
             "this device does not support live video".into(),
+        ))
+    }
+
+    /// 화면이 바뀔 때마다 긴 변이 `max_long_side` 이하인 JPEG 프레임을 보내는 스트림.
+    /// 지원하지 않으면 `Unsupported`이고, 화면 패널은 반복 캡처로 대신한다.
+    async fn screencast(&self, max_long_side: u32) -> Result<FrameStream, DeviceError> {
+        let _ = max_long_side;
+        Err(DeviceError::Unsupported(
+            "this device does not support screencast".into(),
         ))
     }
 
@@ -131,4 +144,37 @@ pub trait DeviceCatalog: Send + Sync {
 pub trait EmulatorControl: Send + Sync {
     async fn emulators(&self) -> Result<Vec<String>, DeviceError>;
     async fn start_emulator(&self, name: &str) -> Result<(), DeviceError>;
+}
+
+/// 내장 브라우저 상태. 화면 패널의 실행 버튼과 주소 입력란에 쓴다.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct BrowserStatus {
+    pub running: bool,
+    /// 현재 탭의 URL과 제목. 꺼져 있으면 `None`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub title: Option<String>,
+}
+
+/// 화면 패널에서 하는 브라우저 이동.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "type", rename_all = "snake_case")]
+#[ts(export)]
+pub enum BrowserNavigation {
+    Url { url: String },
+    Back,
+    Forward,
+    Reload,
+}
+
+/// 내장 브라우저 실행과 이동(사람 조작용).
+#[async_trait]
+pub trait BrowserControl: Send + Sync {
+    async fn status(&self) -> BrowserStatus;
+    async fn start(&self) -> Result<(), DeviceError>;
+    async fn navigate(&self, to: BrowserNavigation) -> Result<(), DeviceError>;
 }

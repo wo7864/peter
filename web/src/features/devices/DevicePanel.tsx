@@ -1,27 +1,42 @@
 import { useState } from 'react'
+import { BrowserView } from './BrowserView'
 import { ScreenView } from './ScreenView'
 import { useDevices, useEmulators } from './useDevices'
 import './devices.css'
 
+/** 연결된 Android 디바이스가 없을 때 목록에 넣는 에뮬레이터 실행 항목. */
+const EMULATORS = '__emulators'
+
 export function DevicePanel({ token }: { token: string }) {
   const { devices, error } = useDevices(token)
   const [selected, setSelected] = useState<string | null>(null)
-  const current = devices?.find((device) => device.id === selected) ?? devices?.[0] ?? null
+  const showEmulators = selected === EMULATORS || devices?.length === 0
+  const current = showEmulators
+    ? null
+    : (devices?.find((device) => device.id === selected) ?? devices?.[0] ?? null)
+  // 브라우저만 있어도 에뮬레이터를 켤 수 있게 한다.
+  const emulatorOption =
+    !!devices && devices.length > 0 && !devices.some((device) => device.platform === 'android')
+  const choices = (devices?.length ?? 0) + (emulatorOption ? 1 : 0)
 
   return (
     <aside className="device-panel">
       <header className="device-header">
         <h2>화면</h2>
-        {devices && devices.length > 1 && (
-          <select value={current?.id} onChange={(event) => setSelected(event.target.value)}>
+        {devices && choices > 1 && (
+          <select
+            value={current?.id ?? EMULATORS}
+            onChange={(event) => setSelected(event.target.value)}
+          >
             {devices.map((device) => (
               <option key={device.id} value={device.id}>
                 {device.name} ({device.id})
               </option>
             ))}
+            {emulatorOption && <option value={EMULATORS}>Android 에뮬레이터 실행…</option>}
           </select>
         )}
-        {devices?.length === 1 && current && (
+        {choices === 1 && current && (
           <span className="device-name">
             {current.name} · {current.id}
           </span>
@@ -29,8 +44,13 @@ export function DevicePanel({ token }: { token: string }) {
       </header>
       {error && <p className="hint error">{error}</p>}
       {devices === null && !error && <p className="hint">디바이스를 확인하는 중…</p>}
-      {current && <ScreenView key={current.id} token={token} device={current} />}
-      {devices?.length === 0 && <EmulatorLauncher token={token} />}
+      {current?.platform === 'browser' && (
+        <BrowserView key={current.id} token={token} device={current} />
+      )}
+      {current && current.platform !== 'browser' && (
+        <ScreenView key={current.id} token={token} device={current} />
+      )}
+      {devices && showEmulators && <EmulatorLauncher token={token} />}
     </aside>
   )
 }
