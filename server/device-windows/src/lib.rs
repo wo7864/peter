@@ -1,1 +1,16 @@
-//! Windows 데스크톱 Device 어댑터(UI Automation, SendInput).
+//! Windows 데스크톱 어댑터(GDI 캡처, UI Automation, SendInput)와 `windows` 툴셋.
+
+mod desktop;
+mod geometry;
+mod keys;
+mod tools;
+mod ui_tree;
+
+#[cfg(windows)]
+mod win32;
+#[cfg(not(windows))]
+#[path = "stub.rs"]
+mod win32;
+
+pub use desktop::WindowsDesktop;
+pub use tools::toolset;
