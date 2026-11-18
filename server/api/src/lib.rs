@@ -1,15 +1,16 @@
-//! 인바운드 어댑터: REST, WebSocket (이후 MCP).
+//! 인바운드 어댑터: REST, WebSocket, MCP.
 
 mod devices;
 mod guard;
 mod h264;
+mod mcp;
 mod screen;
 mod sessions;
 mod ws;
 
 use std::{future::Future, sync::Arc};
 
-use agent::SessionManager;
+use agent::{SessionManager, ToolRegistry};
 use axum::{
     Json, Router,
     extract::State,
@@ -37,6 +38,8 @@ pub struct Services {
     pub emulators: Arc<dyn EmulatorControl>,
     /// 계정 사용량(예: Codex 플랜 한도). 없는 백엔드면 `None`.
     pub usage: Option<Arc<dyn UsageSource>>,
+    /// `/mcp`로 노출할 도구. 세션에 묶인 `agent` 툴셋은 빼고 넘긴다.
+    pub mcp_tools: ToolRegistry,
 }
 
 type AppState = Services;
@@ -55,6 +58,7 @@ pub async fn serve(
 
 /// 서버 전체 라우터. 모든 경로는 Host/Origin 검증과 토큰 인증을 거친다.
 pub fn router(guard: GuardConfig, services: Services) -> Router {
+    let mcp = mcp::service(services.mcp_tools.clone(), guard.allowed_hosts.clone());
     Router::new()
         .route("/api/health", get(health))
         .route("/api/sessions", get(sessions::list).post(sessions::create))
@@ -71,6 +75,7 @@ pub fn router(guard: GuardConfig, services: Services) -> Router {
         .route("/api/emulators/{name}/start", post(devices::start_emulator))
         .route("/ws/events", get(ws::events))
         .route("/ws/screen", get(screen::screen))
+        .route_service("/mcp", mcp)
         .with_state(services)
         .layer(middleware::from_fn_with_state(
             Arc::new(guard),

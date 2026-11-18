@@ -70,12 +70,16 @@ async fn main() -> anyhow::Result<()> {
             .with_context(|| format!("failed to open the session DB {}", config.db.display()))?,
     );
     tracing::info!(path = %config.db.display(), "session db");
-    let (sessions, usage) = build_sessions(config, &android, Arc::clone(&store)).await?;
+    let tools = build_tools(&config, &android)?;
+    let mcp_tools = mcp_tools(&tools)?;
+    tracing::info!(tools = mcp_tools.specs().len(), "mcp endpoint: /mcp");
+    let (sessions, usage) = build_sessions(config, tools, Arc::clone(&store)).await?;
     let services = api::Services {
         sessions: Arc::new(sessions),
         devices: Arc::clone(&android) as _,
         emulators: android as _,
         usage,
+        mcp_tools,
     };
     let shutdown = async {
         let _ = tokio::signal::ctrl_c().await;
@@ -95,10 +99,9 @@ Your model cannot see images. Screenshots come back as a placeholder; rely on th
 
 async fn build_sessions(
     config: Config,
-    android: &Arc<AndroidCatalog>,
+    tools: ToolRegistry,
     store: Arc<dyn SessionStore>,
 ) -> anyhow::Result<(SessionManager, Option<Arc<dyn UsageSource>>)> {
-    let tools = build_tools(&config, android)?;
     let instructions = system_prompt(&tools);
     Ok(match config.backend {
         Backend::Codex(codex) => {
@@ -188,6 +191,17 @@ fn with_vision_note(mut instructions: String, vision: bool) -> String {
         instructions.push_str(NO_VISION_PROMPT);
     }
     instructions
+}
+
+/// MCP로 노출할 도구. `agent` 툴셋(할 일, 서브에이전트)은 에이전트 세션 안에서만 의미가 있어 뺀다.
+fn mcp_tools(tools: &ToolRegistry) -> anyhow::Result<ToolRegistry> {
+    let mut registry = ToolRegistry::new();
+    for toolset in tools.toolsets() {
+        if toolset.id != "agent" {
+            registry = registry.with_toolset(toolset.clone())?;
+        }
+    }
+    Ok(registry)
 }
 
 /// 설정에서 켠 툴셋만 등록한다.
