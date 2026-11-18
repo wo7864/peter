@@ -145,6 +145,9 @@ async fn spawn_server_with(devices: Arc<FakeDevices>) -> SocketAddr {
         devices: Arc::clone(&devices) as _,
         emulators: devices as _,
         usage: None,
+        mcp_tools: ToolRegistry::new()
+            .with_toolset(agent::tools::debug_toolset())
+            .unwrap(),
     };
     tokio::spawn(api::serve(
         listener,
@@ -412,4 +415,81 @@ async fn lists_devices_and_forwards_human_input() {
 
     let start = post("/api/emulators/Nope/start", serde_json::json!({}));
     assert_eq!(start.await.unwrap().status(), 404);
+}
+
+/// MCP 요청 하나를 보내고 JSON-RPC 응답을 돌려준다.
+async fn mcp_call(base: &str, token: Option<&str>, body: serde_json::Value) -> reqwest::Response {
+    let mut request = reqwest::Client::new()
+        .post(format!("{base}/mcp"))
+        .header("accept", "application/json, text/event-stream")
+        .header("mcp-protocol-version", "2025-06-18")
+        .json(&body);
+    if let Some(token) = token {
+        request = request.bearer_auth(token);
+    }
+    request.send().await.unwrap()
+}
+
+#[tokio::test]
+async fn mcp_lists_and_calls_registry_tools() {
+    let address = spawn_server().await;
+    let base = format!("http://{address}");
+
+    let unauthorized = mcp_call(
+        &base,
+        None,
+        serde_json::json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}),
+    )
+    .await;
+    assert_eq!(unauthorized.status(), 401);
+
+    let initialize: serde_json::Value = mcp_call(
+        &base,
+        Some(TOKEN),
+        serde_json::json!({
+            "jsonrpc": "2.0", "id": 1, "method": "initialize",
+            "params": {
+                "protocolVersion": "2025-06-18",
+                "capabilities": {},
+                "clientInfo": {"name": "test", "version": "0"}
+            }
+        }),
+    )
+    .await
+    .json()
+    .await
+    .unwrap();
+    assert_eq!(initialize["result"]["serverInfo"]["name"], "agent-server");
+
+    let list: serde_json::Value = mcp_call(
+        &base,
+        Some(TOKEN),
+        serde_json::json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}),
+    )
+    .await
+    .json()
+    .await
+    .unwrap();
+    let names: Vec<&str> = list["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|tool| tool["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["echo", "sleep"]);
+
+    let call: serde_json::Value = mcp_call(
+        &base,
+        Some(TOKEN),
+        serde_json::json!({
+            "jsonrpc": "2.0", "id": 3, "method": "tools/call",
+            "params": {"name": "echo", "arguments": {"text": "hi"}}
+        }),
+    )
+    .await
+    .json()
+    .await
+    .unwrap();
+    assert_eq!(call["result"]["isError"], false);
+    assert_eq!(call["result"]["content"][0]["text"], "hi");
 }
