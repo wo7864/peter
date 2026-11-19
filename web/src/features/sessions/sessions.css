@@ -1,8 +1,21 @@
 .session-list {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 12px;
   min-height: 0;
+  box-sizing: border-box;
+  padding: 16px 12px;
+  border-right: 1px solid var(--border);
+  background: var(--panel);
+}
+
+.session-list .new-session {
+  height: 40px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 12px;
+  border-radius: 10px;
 }
 
 .session-list ul {
@@ -18,7 +31,11 @@
 .session-list li {
   display: flex;
   align-items: stretch;
-  border-radius: 6px;
+  border-radius: 8px;
+}
+
+.session-list li:hover {
+  background: var(--surface);
 }
 
 .session-list li[data-active='true'] {
@@ -28,11 +45,12 @@
 .session-list .open {
   flex: 1;
   min-width: 0;
+  height: auto;
   display: flex;
   flex-direction: column;
   align-items: flex-start;
   gap: 2px;
-  padding: 6px 8px;
+  padding: 9px 10px;
   border: none;
   background: none;
   text-align: left;
@@ -43,9 +61,25 @@
 
 .session-list .title {
   max-width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 500;
+}
+
+.session-list .title-text {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.running-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
 }
 
 .session-list .meta {
@@ -54,10 +88,11 @@
 }
 
 .session-list .delete {
+  height: auto;
   border: none;
   background: none;
   color: var(--muted);
-  padding: 0 8px;
+  padding: 0 10px;
   cursor: pointer;
   visibility: hidden;
 }
@@ -69,6 +104,11 @@
 }
 
 @media (max-width: 899px) {
+  .session-list {
+    border-right: none;
+    border-bottom: 1px solid var(--border);
+  }
+
   .session-list ul {
     max-height: 30dvh;
   }

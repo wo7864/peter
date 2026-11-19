@@ -1,6 +1,6 @@
 .app {
   max-width: 820px;
-  height: 100dvh;
+  min-height: 100dvh;
   box-sizing: border-box;
   margin: 0 auto;
   padding: 16px;
@@ -11,23 +11,65 @@
 
 .app h1 {
   margin: 0;
-  font-size: 20px;
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.hint {
+  margin: 0;
+  color: var(--muted);
+}
+
+.hint.error {
+  color: var(--error);
+}
+
+.app.wide {
+  max-width: none;
+  height: 100dvh;
+  padding: 0;
+  gap: 0;
 }
 
 .app-header {
+  flex-shrink: 0;
+  min-height: 56px;
+  box-sizing: border-box;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 8px 16px;
+  padding: 8px 20px;
+  border-bottom: 1px solid var(--border);
+  background: var(--panel);
 }
 
-.hint {
-  color: var(--muted);
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
 }
 
-.app.wide {
-  max-width: 1320px;
+.brand-mark {
+  width: 26px;
+  height: 26px;
+  box-sizing: border-box;
+  border-radius: 7px;
+  background: #18181b;
+  display: flex;
+}
+
+@media (prefers-color-scheme: dark) {
+  .brand-mark {
+    background: #232328;
+    border: 1px solid var(--border-strong);
+  }
+}
+
+.app.wide > .hint.error {
+  padding: 8px 20px;
 }
 
 .workspace {
@@ -36,8 +78,8 @@
   display: grid;
   /* 화면 패널은 저장된 너비를 쓰되, 채팅이 너무 좁아지지 않게 창 너비에 맞춰 줄인다. */
   grid-template-columns:
-    minmax(160px, 220px) minmax(0, 1fr) 0
-    clamp(280px, var(--panel-width, 420px), calc(100% - 540px));
+    clamp(200px, 18vw, 256px) minmax(0, 1fr) 0
+    clamp(320px, var(--panel-width, 440px), calc(100% - 560px));
   column-gap: 10px;
 }
 
@@ -77,8 +119,12 @@
   outline: none;
 }
 
+.workspace > * {
+  min-height: 0;
+}
+
 @media (max-width: 899px) {
-  .app {
+  .app.wide {
     height: auto;
     min-height: 100dvh;
   }

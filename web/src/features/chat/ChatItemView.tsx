@@ -1,4 +1,4 @@
-import type { ChatItem } from './model'
+import { toolLabel, type ChatItem, type ToolStatus } from './model'
 
 const TOOL_STATUS_LABEL = {
   pending: '준비 중',
@@ -33,7 +33,9 @@ export function ChatItemView({ item }: { item: ChatItem }) {
       return (
         <details className="item tool" data-status={item.status}>
           <summary>
-            <code>{item.name}</code>
+            <ToolStatusIcon status={item.status} />
+            <span className="tool-label">{toolLabel(item.name, item.input) ?? item.name}</span>
+            {toolLabel(item.name, item.input) !== null && <code>{item.name}</code>}
             <span className="tag">{TOOL_STATUS_LABEL[item.status]}</span>
           </summary>
           {item.input !== undefined && <pre>{JSON.stringify(item.input, null, 2)}</pre>}
@@ -43,4 +45,13 @@ export function ChatItemView({ item }: { item: ChatItem }) {
     case 'notice':
       return <p className={`item notice ${item.level}`}>{item.text}</p>
   }
+}
+
+function ToolStatusIcon({ status }: { status: ToolStatus }) {
+  const path = { pending: 'M21 12a9 9 0 1 1-6.2-8.6', running: 'M21 12a9 9 0 1 1-6.2-8.6', done: 'M5 12l5 5 9-10', error: 'M6 6l12 12M18 6L6 18' }[status]
+  return (
+    <svg className="tool-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" aria-hidden="true">
+      <path d={path} />
+    </svg>
+  )
 }

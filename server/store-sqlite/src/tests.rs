@@ -123,3 +123,32 @@ fn delete_removes_session_and_its_events() {
     assert!(store.events(&id).unwrap().is_empty());
     assert!(store.list().unwrap().is_empty());
 }
+
+#[test]
+fn saves_updates_and_deletes_schedules() {
+    let store = SqliteStore::open_in_memory().unwrap();
+    let mut schedule = Schedule {
+        id: ScheduleId::new("g"),
+        name: "보상 수령".into(),
+        prompt: "게임 열고 보상 받기".into(),
+        interval_minutes: 240,
+        enabled: true,
+        created_at: 1,
+        next_run_at: 2,
+        last_run_at: None,
+        last_session_id: None,
+    };
+    store.save_schedule(&schedule).unwrap();
+    schedule.last_run_at = Some(3);
+    schedule.last_session_id = Some(SessionId::new("s"));
+    store.save_schedule(&schedule).unwrap();
+
+    assert_eq!(store.list_schedules().unwrap(), [schedule.clone()]);
+    assert_eq!(
+        store.get_schedule(&schedule.id).unwrap(),
+        Some(schedule.clone())
+    );
+    assert!(store.delete_schedule(&schedule.id).unwrap());
+    assert!(!store.delete_schedule(&schedule.id).unwrap());
+    assert!(store.list_schedules().unwrap().is_empty());
+}

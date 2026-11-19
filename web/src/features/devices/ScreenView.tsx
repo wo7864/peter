@@ -44,9 +44,26 @@ interface Mark {
   id: number
   x: number
   y: number
+  agent?: boolean
 }
 
-export function ScreenView({ token, device }: { token: string; device: DeviceInfo }) {
+/** 에이전트가 누른 위치(디바이스 픽셀). `key`가 바뀔 때마다 한 번 표시한다. */
+export interface AgentTap {
+  key: string
+  x: number
+  y: number
+}
+
+/** 에이전트 터치 표시가 남아 있는 시간. CSS 애니메이션 길이와 같다. */
+const AGENT_MARK_MS = 1_200
+
+interface Props {
+  token: string
+  device: DeviceInfo
+  agentTap?: AgentTap | null
+}
+
+export function ScreenView({ token, device, agentTap }: Props) {
   const [image, setImage] = useState<string | null>(null)
   const [showVideo, setShowVideo] = useState(false)
   const [size, setSize] = useState<{ width: number; height: number } | null>(null)
@@ -170,13 +187,28 @@ export function ScreenView({ token, device }: { token: string; device: DeviceInf
   }
 
   /** 입력이 들어갔음을 화면이 바뀌기 전에 바로 보여준다. */
-  const mark = (clientX: number, clientY: number) => {
+  const mark = (clientX: number, clientY: number, agent = false) => {
     const area = frame.current?.getBoundingClientRect()
     if (!area) return
     const id = nextMark.current++
-    setMarks((current) => [...current, { id, x: clientX - area.left, y: clientY - area.top }])
-    window.setTimeout(() => setMarks((current) => current.filter((item) => item.id !== id)), MARK_MS)
+    setMarks((current) => [...current, { id, x: clientX - area.left, y: clientY - area.top, agent }])
+    window.setTimeout(
+      () => setMarks((current) => current.filter((item) => item.id !== id)),
+      agent ? AGENT_MARK_MS : MARK_MS,
+    )
   }
+
+  // 에이전트의 탭 좌표(디바이스 픽셀)를 지금 보이는 화면 위치로 바꿔 표시한다.
+  // 같은 호출은 한 번만 표시한다.
+  const shownTap = useRef<string | null>(null)
+  useEffect(() => {
+    if (!agentTap || !size || shownTap.current === agentTap.key) return
+    const screen = showVideo ? canvas.current : frame.current?.querySelector('img')
+    const rect = screen?.getBoundingClientRect()
+    if (!rect || rect.width === 0) return
+    shownTap.current = agentTap.key
+    mark(rect.left + (agentTap.x / size.width) * rect.width, rect.top + (agentTap.y / size.height) * rect.height, true)
+  }, [agentTap, size, showVideo])
 
   /** 화면 위 위치(CSS px)를 디바이스 픽셀로 바꾼다. */
   const toDevice = (rect: DOMRect, clientX: number, clientY: number): Point | null => {
@@ -249,6 +281,7 @@ export function ScreenView({ token, device }: { token: string; device: DeviceInf
         className="screen-frame"
         ref={frame}
         data-typing={typing}
+        data-platform={device.platform}
         style={size ? ({ '--screen-aspect': `${size.width} / ${size.height}` } as CSSProperties) : undefined}
       >
         <textarea
@@ -273,7 +306,12 @@ export function ScreenView({ token, device }: { token: string; device: DeviceInf
             <p className="hint">화면을 기다리는 중…</p>
           ))}
         {marks.map((item) => (
-          <span key={item.id} className="touch-mark" style={{ left: item.x, top: item.y }} />
+          <span
+            key={item.id}
+            className="touch-mark"
+            data-agent={item.agent}
+            style={{ left: item.x, top: item.y }}
+          />
         ))}
       </div>
       {notice && <p className="hint error">{notice}</p>}

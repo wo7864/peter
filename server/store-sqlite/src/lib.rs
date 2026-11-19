@@ -1,4 +1,4 @@
-//! SessionStore 어댑터(SQLite).
+//! SessionStore·ScheduleStore 어댑터(SQLite).
 //!
 //! 연결 하나를 전용 스레드가 들고, 모든 작업을 채널로 받아 순서대로 처리한다.
 //! 이벤트 덧붙이기는 기다리지 않고, 한꺼번에 쌓인 것을 트랜잭션 하나로 묶어 쓴다.
@@ -11,13 +11,15 @@ use std::{
 
 use domain::{
     event::SessionEvent,
-    ids::SessionId,
+    ids::{ScheduleId, SessionId},
+    schedule::{Schedule, ScheduleStore},
     session::{SessionMeta, SessionStore, StoreError},
 };
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::Value;
 
-const SCHEMA_VERSION: i32 = 1;
+// 모든 문장이 `IF NOT EXISTS`라 이전 버전 DB에 다시 실행해도 빠진 테이블만 생긴다.
+const SCHEMA_VERSION: i32 = 2;
 
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS sessions (
@@ -34,6 +36,17 @@ CREATE TABLE IF NOT EXISTS events (
     event TEXT NOT NULL,
     PRIMARY KEY (session_id, seq)
 ) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS schedules (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    prompt TEXT NOT NULL,
+    interval_minutes INTEGER NOT NULL,
+    enabled INTEGER NOT NULL,
+    created_at INTEGER NOT NULL,
+    next_run_at INTEGER NOT NULL,
+    last_run_at INTEGER,
+    last_session_id TEXT
+);
 ";
 
 type Job = Box<dyn FnOnce(&mut Connection) + Send>;
@@ -294,6 +307,80 @@ impl SessionStore for SqliteStore {
             tracing::error!(%error, "failed to flush the session store");
         }
     }
+}
+
+const SCHEDULE_COLUMNS: &str = "id, name, prompt, interval_minutes, enabled, created_at, next_run_at, last_run_at, last_session_id";
+
+impl ScheduleStore for SqliteStore {
+    fn list_schedules(&self) -> Result<Vec<Schedule>, StoreError> {
+        self.call(|connection| {
+            let mut query = connection.prepare(&format!(
+                "SELECT {SCHEDULE_COLUMNS} FROM schedules ORDER BY created_at, rowid"
+            ))?;
+            query.query_map([], read_schedule)?.collect()
+        })
+    }
+
+    fn get_schedule(&self, id: &ScheduleId) -> Result<Option<Schedule>, StoreError> {
+        let id = id.as_str().to_owned();
+        self.call(move |connection| {
+            connection
+                .query_row(
+                    &format!("SELECT {SCHEDULE_COLUMNS} FROM schedules WHERE id = ?1"),
+                    [id],
+                    read_schedule,
+                )
+                .optional()
+        })
+    }
+
+    fn save_schedule(&self, schedule: &Schedule) -> Result<(), StoreError> {
+        let schedule = schedule.clone();
+        self.call(move |connection| {
+            connection.execute(
+                &format!(
+                    "INSERT OR REPLACE INTO schedules ({SCHEDULE_COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)"
+                ),
+                params![
+                    schedule.id.as_str(),
+                    schedule.name,
+                    schedule.prompt,
+                    schedule.interval_minutes,
+                    schedule.enabled,
+                    to_i64(schedule.created_at),
+                    to_i64(schedule.next_run_at),
+                    schedule.last_run_at.map(to_i64),
+                    schedule.last_session_id.as_ref().map(SessionId::as_str),
+                ],
+            )?;
+            Ok(())
+        })
+    }
+
+    fn delete_schedule(&self, id: &ScheduleId) -> Result<bool, StoreError> {
+        let id = id.as_str().to_owned();
+        self.call(move |connection| {
+            Ok(connection.execute("DELETE FROM schedules WHERE id = ?1", [id])? > 0)
+        })
+    }
+}
+
+fn read_schedule(row: &rusqlite::Row<'_>) -> rusqlite::Result<Schedule> {
+    Ok(Schedule {
+        id: ScheduleId::new(row.get::<_, String>(0)?),
+        name: row.get(1)?,
+        prompt: row.get(2)?,
+        interval_minutes: row.get(3)?,
+        enabled: row.get(4)?,
+        created_at: to_u64(row.get(5)?),
+        next_run_at: to_u64(row.get(6)?),
+        last_run_at: row.get::<_, Option<i64>>(7)?.map(to_u64),
+        last_session_id: row.get::<_, Option<String>>(8)?.map(SessionId::new),
+    })
+}
+
+fn to_u64(value: i64) -> u64 {
+    u64::try_from(value).unwrap_or_default()
 }
 
 fn read_meta(row: &rusqlite::Row<'_>) -> rusqlite::Result<SessionMeta> {

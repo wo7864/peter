@@ -1,17 +1,44 @@
 .chat {
+  --column: 720px;
+  --gutter: max(28px, calc((100% - var(--column)) / 2));
   display: flex;
   flex-direction: column;
-  gap: 12px;
   min-height: 0;
-  flex: 1;
+  min-width: 0;
+  background: var(--bg);
 }
 
 .status-bar {
+  flex-shrink: 0;
+  height: 48px;
+  box-sizing: border-box;
   display: flex;
-  justify-content: space-between;
+  align-items: center;
   gap: 12px;
-  font-size: 13px;
+  padding: 0 28px;
+  border-bottom: 1px solid var(--border);
+  font-size: 12px;
   color: var(--muted);
+}
+
+.status-bar .spacer {
+  flex: 1;
+}
+
+.status-bar .socket,
+.status-bar .working {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.status-bar .socket::before,
+.status-bar .working::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
 }
 
 .status-bar [data-state='open'] {
@@ -26,13 +53,28 @@
   color: var(--error);
 }
 
+.status-bar .working {
+  color: var(--accent-text);
+}
+
+.status-bar .working::before {
+  background: var(--accent);
+  animation: pulse 1.2s ease-in-out infinite;
+}
+
+@keyframes pulse {
+  50% {
+    opacity: 0.3;
+  }
+}
+
 .messages {
   flex: 1;
   overflow-y: auto;
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 4px 2px;
+  gap: 16px;
+  padding: 24px var(--gutter);
 }
 
 .item {
@@ -48,22 +90,31 @@
 
 .item.user {
   align-self: flex-end;
-  max-width: 85%;
-  padding: 8px 12px;
-  border-radius: 12px;
-  background: var(--surface);
+  max-width: 80%;
+  padding: 10px 14px;
+  border-radius: 14px 14px 4px 14px;
+  background: var(--inverse);
+  color: var(--inverse-text);
 }
 
-.item.thinking,
-.item.tool {
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  padding: 6px 10px;
+.item.user .tag {
+  display: block;
+  margin-top: 4px;
+  color: inherit;
+  opacity: 0.7;
+}
+
+.item.thinking summary {
+  color: var(--muted);
   font-size: 13px;
 }
 
-.item.thinking {
+.item.thinking p {
+  margin-top: 6px;
+  padding-left: 12px;
+  border-left: 2px solid var(--border);
   color: var(--muted);
+  font-size: 13px;
 }
 
 .item summary {
@@ -71,16 +122,132 @@
   display: flex;
   align-items: center;
   gap: 8px;
+  list-style: none;
+}
+
+.item summary::-webkit-details-marker {
+  display: none;
+}
+
+.item.thinking summary::before {
+  content: '›';
+  font-size: 15px;
+  transition: transform 150ms ease;
+}
+
+.item.thinking[open] summary::before {
+  transform: rotate(90deg);
+}
+
+/* 연속된 도구 호출은 하나의 카드처럼 붙여 보인다. */
+.item.tool {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--panel);
+  font-size: 13px;
+}
+
+.item.tool:has(+ .item.tool) {
+  border-bottom-left-radius: 0;
+  border-bottom-right-radius: 0;
+}
+
+.item.tool + .item.tool {
+  margin-top: -16px;
+  border-top-color: var(--surface);
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
+}
+
+.item.tool summary {
+  padding: 9px 12px;
+  min-width: 0;
+}
+
+.tool-label {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.item.tool summary code {
+  /* 좁을 때는 문장보다 도구 이름이 먼저 줄어든다. */
+  flex: 0 1000 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.item.tool .tag {
+  margin-left: auto;
+  flex-shrink: 0;
+}
+
+.tool-icon {
+  flex: none;
+}
+
+.item.tool[data-status='done'] .tool-icon {
+  color: var(--ok);
+}
+
+.item.tool[data-status='done'] .tag {
+  color: var(--muted);
+}
+
+.item.tool[data-status='pending'],
+.item.tool[data-status='running'] {
+  background: var(--accent-soft);
+}
+
+.item.tool[data-status='pending'] .tool-icon,
+.item.tool[data-status='running'] .tool-icon {
+  color: var(--accent);
+  animation: spin 1s linear infinite;
+}
+
+.item.tool[data-status='running'] .tool-label {
+  font-weight: 500;
+}
+
+.item.tool[data-status='pending'] .tag,
+.item.tool[data-status='running'] .tag {
+  color: var(--accent-text);
+  font-weight: 500;
+}
+
+.item.tool[data-status='error'] .tool-icon,
+.item.tool[data-status='error'] .tag {
+  color: var(--error);
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.item.tool pre {
+  margin: 0 12px 10px 34px;
 }
 
 .item pre {
-  margin: 6px 0 0;
-  padding: 8px;
+  padding: 8px 10px;
   border-radius: 6px;
   background: var(--surface);
+  font-size: 12px;
   overflow-x: auto;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+.item.tool pre + pre {
+  margin-top: -4px;
 }
 
 .tag {
@@ -88,73 +255,71 @@
   color: var(--muted);
 }
 
-.item.tool[data-status='running'] .tag,
-.item.tool[data-status='pending'] .tag {
-  color: var(--warn);
-}
-
-.item.tool[data-status='done'] .tag {
-  color: var(--ok);
-}
-
-.item.tool[data-status='error'] .tag {
-  color: var(--error);
-}
-
 .item.notice {
   font-size: 13px;
   color: var(--muted);
+  text-align: center;
 }
 
-.item.notice.error,
-.hint.error {
+.item.notice.error {
   color: var(--error);
 }
 
-.hint.working {
-  color: var(--warn);
+.composer-error {
+  padding: 0 var(--gutter) 8px;
 }
 
 .composer {
+  flex-shrink: 0;
+  margin: 0 var(--gutter) 24px;
   display: flex;
   flex-direction: column;
   gap: 8px;
+  padding: 12px 12px 10px 16px;
+  border: 1px solid var(--border-strong);
+  border-radius: 14px;
+  background: var(--panel);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 4%);
+}
+
+.composer:focus-within {
+  border-color: var(--accent);
 }
 
 .composer textarea {
   width: 100%;
   box-sizing: border-box;
-  resize: vertical;
-  padding: 10px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--bg);
+  resize: none;
+  padding: 0;
+  border: none;
+  outline: none;
+  background: transparent;
   color: var(--text);
   font: inherit;
 }
 
 .composer .actions {
   display: flex;
-  justify-content: flex-end;
+  align-items: center;
   gap: 8px;
 }
 
-button {
-  padding: 6px 14px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--surface);
-  color: var(--text);
-  font: inherit;
-  cursor: pointer;
-}
-
-button:disabled {
-  opacity: 0.5;
-  cursor: default;
+.composer .actions .hint {
+  flex: 1;
+  font-size: 12px;
 }
 
 button.stop {
-  border-color: var(--error);
   color: var(--error);
+}
+
+button.send {
+  width: 36px;
+  padding: 0;
+  border: none;
+  background: var(--inverse);
+  color: var(--inverse-text);
+  display: flex;
+  align-items: center;
+  justify-content: center;
 }

@@ -2,21 +2,57 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
-  font-size: 13px;
+  gap: 8px 14px;
+  font-size: 12px;
   color: var(--muted);
 }
 
 .usage-badge .plan {
-  padding: 1px 6px;
+  padding: 2px 8px;
   border: 1px solid var(--border);
-  border-radius: 4px;
+  border-radius: 999px;
+  font-weight: 500;
+  color: var(--text);
 }
 
-.usage-badge [data-level='warn'] {
+.usage-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.usage-bar {
+  width: 64px;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--border);
+  overflow: hidden;
+}
+
+.usage-bar > span {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+}
+
+.usage-percent {
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
+}
+
+.usage-badge [data-level='warn'] .usage-bar > span {
+  background: var(--warn);
+}
+
+.usage-badge [data-level='warn'] .usage-percent {
   color: var(--warn);
 }
 
-.usage-badge [data-level='full'] {
+.usage-badge [data-level='full'] .usage-bar > span {
+  background: var(--error);
+}
+
+.usage-badge [data-level='full'],
+.usage-badge [data-level='full'] .usage-percent {
   color: var(--error);
 }

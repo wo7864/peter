@@ -18,13 +18,19 @@ export function SessionList({ list, current, onOpen, onCreate, onDelete }: Props
   return (
     <nav className="session-list" aria-label="세션 목록">
       <button type="button" className="new-session" onClick={onCreate}>
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+          <path d="M12 5v14M5 12h14" />
+        </svg>
         새 대화
       </button>
       <ul>
         {list.map((session) => (
           <li key={session.id} data-active={session.id === current}>
             <button type="button" className="open" onClick={() => onOpen(session.id)}>
-              <span className="title">{sessionTitle(session)}</span>
+              <span className="title">
+                {session.running && <span className="running-dot" aria-hidden="true" />}
+                <span className="title-text">{sessionTitle(session)}</span>
+              </span>
               <span className="meta">
                 {sessionTime(session.created_at)} · {session.model}
                 {session.running && ' · 진행 중'}

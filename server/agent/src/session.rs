@@ -270,6 +270,13 @@ impl SessionManager {
         )))
     }
 
+    /// 메모리에 올라온 세션이 턴을 진행 중인지. 저장소에서 되살리지는 않는다.
+    pub fn is_running(&self, id: &SessionId) -> bool {
+        lock(&self.live)
+            .get(id)
+            .is_some_and(|session| session.is_running())
+    }
+
     /// 최근에 만든 세션이 먼저 온다.
     pub fn list(&self) -> Result<Vec<SessionSummary>, StoreError> {
         let live = lock(&self.live);
@@ -315,7 +322,7 @@ fn has_unfinished_turn(events: &[SessionEvent]) -> bool {
         .unwrap_or(false)
 }
 
-fn now_millis() -> u64 {
+pub(crate) fn now_millis() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |elapsed| {

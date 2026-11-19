@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { AgentEvent } from '../../shared/types/AgentEvent'
-import { initialChatState, reduceChat, type ChatState } from './model'
+import { initialChatState, reduceChat, toolLabel, type ChatState } from './model'
 
 function run(events: AgentEvent[], state: ChatState = initialChatState): ChatState {
   return events.reduce(
@@ -69,5 +69,18 @@ describe('reduceChat', () => {
   it('marks the compaction point with a notice', () => {
     const state = run([{ type: 'compacted', summary: 's', replaced: [{ role: 'user', content: [] }] }])
     expect(state.items).toMatchObject([{ kind: 'notice', level: 'info', text: '이전 대화 1개 메시지를 요약해 압축했습니다.' }])
+  })
+})
+
+describe('toolLabel', () => {
+  it('describes device actions in words', () => {
+    expect(toolLabel('android_tap', { x: 540, y: 2210 })).toBe('(540, 2210) 누름')
+    expect(toolLabel('android_tap', { element_id: 3 })).toBe('요소 #3 누름')
+    expect(toolLabel('android_wait_for', { text: '랭킹' })).toBe('“랭킹” 나타날 때까지 대기')
+    expect(toolLabel('windows_press_key', { key: 's', modifiers: ['ctrl'] })).toBe('ctrl+s 키 누름')
+  })
+
+  it('returns null for unknown tools', () => {
+    expect(toolLabel('rankingdak_ranking', {})).toBeNull()
   })
 })

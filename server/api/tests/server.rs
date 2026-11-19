@@ -6,8 +6,10 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use agent::{AgentConfig, AgentRuntime, BackendInfo, CompactionConfig, SessionManager, ToolRegistry};
-use api::{GuardConfig, ServerMessage, Services, SessionInfo, WS_PROTOCOL};
+use agent::{
+    AgentConfig, AgentRuntime, BackendInfo, CompactionConfig, Scheduler, SessionManager, ToolRegistry,
+};
+use api::{GuardConfig, ScheduleInfo, ServerMessage, Services, SessionInfo, WS_PROTOCOL};
 use async_trait::async_trait;
 use domain::{
     device::{
@@ -125,6 +127,7 @@ async fn spawn_server_with(devices: Arc<FakeDevices>) -> SocketAddr {
         allowed_hosts: vec![address.to_string()],
         allowed_origins: vec!["http://localhost:5173".into()],
     };
+    let store = Arc::new(SqliteStore::open_in_memory().unwrap());
     let sessions = Arc::new(SessionManager::new(
         AgentRuntime {
             provider: Arc::new(PongProvider),
@@ -139,9 +142,10 @@ async fn spawn_server_with(devices: Arc<FakeDevices>) -> SocketAddr {
                 model: "pong".into(),
             },
         },
-        Arc::new(SqliteStore::open_in_memory().unwrap()),
+        Arc::clone(&store) as _,
     ));
     let services = Services {
+        schedules: Arc::new(Scheduler::new(Arc::clone(&sessions), store)),
         sessions,
         devices: Arc::clone(&devices) as _,
         emulators: devices as _,
@@ -494,4 +498,86 @@ async fn mcp_lists_and_calls_registry_tools() {
     .unwrap();
     assert_eq!(call["result"]["isError"], false);
     assert_eq!(call["result"]["content"][0]["text"], "hi");
+}
+
+#[tokio::test]
+async fn schedules_are_created_run_updated_and_deleted() {
+    let address = spawn_server().await;
+    let http = reqwest::Client::new();
+    let base = format!("http://{address}");
+
+    let created: ScheduleInfo = http
+        .post(format!("{base}/api/schedules"))
+        .bearer_auth(TOKEN)
+        .json(&serde_json::json!({ "name": "보상", "prompt": "ping", "interval_minutes": 240 }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(created.schedule.enabled);
+    let id = created.schedule.id.as_str().to_owned();
+
+    let ran: ScheduleInfo = http
+        .post(format!("{base}/api/schedules/{id}/run"))
+        .bearer_auth(TOKEN)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let session = ran.schedule.last_session_id.unwrap();
+    let sessions: Vec<SessionInfo> = http
+        .get(format!("{base}/api/sessions"))
+        .bearer_auth(TOKEN)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(sessions.iter().any(|s| s.id == session));
+
+    let updated: ScheduleInfo = http
+        .patch(format!("{base}/api/schedules/{id}"))
+        .bearer_auth(TOKEN)
+        .json(&serde_json::json!({ "enabled": false }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(!updated.schedule.enabled);
+
+    let bad = http
+        .post(format!("{base}/api/schedules"))
+        .bearer_auth(TOKEN)
+        .json(&serde_json::json!({ "name": "x", "prompt": " ", "interval_minutes": 5 }))
+        .send()
+        .await
+        .unwrap()
+        .status();
+    assert_eq!(bad, 400);
+
+    let deleted = http
+        .delete(format!("{base}/api/schedules/{id}"))
+        .bearer_auth(TOKEN)
+        .send()
+        .await
+        .unwrap()
+        .status();
+    assert_eq!(deleted, 204);
+    let list: Vec<ScheduleInfo> = http
+        .get(format!("{base}/api/schedules"))
+        .bearer_auth(TOKEN)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(list.is_empty());
 }

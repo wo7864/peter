@@ -5,6 +5,7 @@ mod conversation;
 mod event_log;
 mod prompt;
 mod registry;
+mod scheduler;
 mod session;
 mod turn;
 
@@ -18,5 +19,6 @@ pub use conversation::{AgentRuntime, BackendInfo, Conversation, ConversationFact
 pub use event_log::EventLog;
 pub use prompt::{SYSTEM_PROMPT, system_prompt};
 pub use registry::{RegistryError, ToolRegistry};
+pub use scheduler::{ScheduleError, ScheduleStatus, Scheduler};
 pub use session::{Session, SessionManager, SessionSummary};
 pub use turn::{AgentConfig, Inbox};
