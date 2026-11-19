@@ -1,6 +1,7 @@
 //! 컴포지션 루트: 설정을 읽고 의존성을 조립해 서버를 띄운다.
 
 mod config;
+mod devices;
 
 use std::{
     net::{Ipv4Addr, SocketAddr},
@@ -14,6 +15,7 @@ use agent::{
 use anyhow::Context;
 use codex::CodexBackend;
 use device_android::{AndroidCatalog, AndroidSdk};
+use device_browser::Browser;
 use device_windows::WindowsDesktop;
 use domain::{provider::Provider, session::SessionStore, usage::UsageSource};
 
@@ -21,7 +23,10 @@ use llm::{anthropic::AnthropicProvider, ollama::OllamaProvider, openai::OpenAiPr
 use store_sqlite::SqliteStore;
 use tracing_subscriber::EnvFilter;
 
-use crate::config::{Backend, Config};
+use crate::{
+    config::{Backend, Config},
+    devices::Devices,
+};
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
@@ -71,14 +76,25 @@ async fn main() -> anyhow::Result<()> {
             .with_context(|| format!("failed to open the session DB {}", config.db.display()))?,
     );
     tracing::info!(path = %config.db.display(), "session db");
-    let tools = build_tools(&config, &android)?;
+    let browser = Arc::new(Browser::new(config.browser.clone()));
+    let tools = build_tools(&config, &android, &browser)?;
+    // 브라우저는 `browser` 툴셋을 켰을 때만 화면 패널에 보여준다.
+    let browser = config
+        .toolsets
+        .iter()
+        .any(|id| id == "browser")
+        .then_some(browser);
     let mcp_tools = mcp_tools(&tools)?;
     tracing::info!(tools = mcp_tools.specs().len(), "mcp endpoint: /mcp");
     let (sessions, usage) = build_sessions(config, tools, Arc::clone(&store)).await?;
     let services = api::Services {
         sessions: Arc::new(sessions),
-        devices: Arc::clone(&android) as _,
+        devices: Arc::new(Devices {
+            android: Arc::clone(&android),
+            browser: browser.clone(),
+        }),
         emulators: android as _,
+        browser: browser.map(|browser| browser as _),
         usage,
         mcp_tools,
     };
@@ -206,13 +222,18 @@ fn mcp_tools(tools: &ToolRegistry) -> anyhow::Result<ToolRegistry> {
 }
 
 /// 설정에서 켠 툴셋만 등록한다.
-fn build_tools(config: &Config, android: &Arc<AndroidCatalog>) -> anyhow::Result<ToolRegistry> {
+fn build_tools(
+    config: &Config,
+    android: &Arc<AndroidCatalog>,
+    browser: &Arc<Browser>,
+) -> anyhow::Result<ToolRegistry> {
     let playbooks = playbooks::load(&config.playbooks)
         .with_context(|| format!("failed to read playbooks in {}", config.playbooks.display()))?;
     tracing::info!(dir = %config.playbooks.display(), count = playbooks.len(), "playbooks");
     let available = [
         device_android::toolset(Arc::clone(android)),
         device_windows::toolset(Arc::new(WindowsDesktop::new(config.windows_input))),
+        device_browser::toolset(Arc::clone(browser)),
         playbooks::toolset(config.playbooks.clone(), &playbooks),
         rankingdak::toolset(Arc::clone(android)),
         tools::agent_toolset(),

@@ -5,6 +5,9 @@
 //!   이후 바이너리는 `[플래그 1바이트][Annex-B 프레임]`이다. 플래그 bit0은 키프레임이다.
 //!   영상이 실패하면 `images` 메시지를 보내고 JPEG 모드로 돌아간다.
 //!
+//! - **스크린캐스트**(디바이스가 지원할 때, 예: 브라우저): 화면이 바뀔 때마다 오는 JPEG를 그대로 보낸다.
+//!   코덱 요청과 상관없이 먼저 시도하고, 끝나면 JPEG 모드로 돌아간다.
+//!
 //! 해상도는 `size` 메시지로 알린다(첫 프레임 포함, 바뀔 때마다).
 
 use std::{sync::Arc, time::Duration};
@@ -17,7 +20,7 @@ use axum::{
     response::Response,
 };
 use domain::{
-    device::{CaptureOptions, Device, ImageFormat, VideoStream},
+    device::{CaptureOptions, Device, FrameStream, ImageFormat, VideoStream},
     ids::DeviceId,
 };
 use futures_util::StreamExt;
@@ -88,6 +91,16 @@ struct Closed;
 
 async fn stream(mut socket: WebSocket, device: Arc<dyn Device>, video: bool) {
     let mut size = None;
+    if let Ok(frames) = device.screencast(LONG_SIDE).await {
+        if relay_screencast(&mut socket, frames, &mut size)
+            .await
+            .is_err()
+        {
+            return;
+        }
+        stream_images(&mut socket, device.as_ref(), &mut size).await;
+        return;
+    }
     if video {
         // 영상은 화면이 바뀔 때만 프레임이 나오므로, 첫 화면과 해상도는 JPEG로 먼저 보낸다.
         if send_image(&mut socket, device.as_ref(), &mut size)
@@ -191,6 +204,37 @@ async fn relay_video(
         }
         if ended {
             return Ok(Recording::Ended { frames });
+        }
+    }
+}
+
+/// 스크린캐스트 프레임을 받는 대로 보낸다. 스트림이 끝나면 돌아온다.
+async fn relay_screencast(
+    socket: &mut WebSocket,
+    mut frames: FrameStream,
+    size: &mut Option<(u32, u32)>,
+) -> Result<(), Closed> {
+    loop {
+        let next = tokio::select! {
+            next = frames.next() => next,
+            incoming = socket.recv() => match incoming {
+                Some(Ok(Message::Close(_)) | Err(_)) | None => return Err(Closed),
+                Some(Ok(_)) => continue,
+            },
+        };
+        match next {
+            Some(Ok(frame)) => {
+                send_size(socket, size, (frame.device_width, frame.device_height)).await?;
+                socket
+                    .send(Message::Binary(frame.bytes.into()))
+                    .await
+                    .map_err(|_| Closed)?;
+            }
+            Some(Err(error)) => {
+                tracing::debug!(%error, "screencast failed");
+                return Ok(());
+            }
+            None => return Ok(()),
         }
     }
 }

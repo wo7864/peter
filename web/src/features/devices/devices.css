@@ -142,3 +142,14 @@
   border: 1px solid var(--border);
   border-radius: 8px;
 }
+
+.browser-bar {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.browser-bar input {
+  flex: 1;
+  min-width: 0;
+}
