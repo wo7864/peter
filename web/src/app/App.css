@@ -34,8 +34,47 @@
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-columns: minmax(160px, 220px) minmax(0, 1fr) minmax(280px, 420px);
-  gap: 20px;
+  /* 화면 패널은 저장된 너비를 쓰되, 채팅이 너무 좁아지지 않게 창 너비에 맞춰 줄인다. */
+  grid-template-columns:
+    minmax(160px, 220px) minmax(0, 1fr) 0
+    clamp(280px, var(--panel-width, 420px), calc(100% - 540px));
+  column-gap: 10px;
+}
+
+.workspace > .chat {
+  margin-left: 10px;
+}
+
+/* 0 너비 칸에 놓고 양쪽 간격 위로 잡을 영역을 넓힌다. */
+.panel-resizer {
+  position: relative;
+  width: 20px;
+  margin-left: -10px;
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.panel-resizer::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 9px;
+  width: 2px;
+  border-radius: 1px;
+}
+
+.panel-resizer:hover::after,
+.panel-resizer:focus-visible::after {
+  background: var(--border);
+}
+
+.panel-resizer:active::after {
+  background: rgb(80 140 255 / 90%);
+}
+
+.panel-resizer:focus-visible {
+  outline: none;
 }
 
 @media (max-width: 899px) {
@@ -46,14 +85,25 @@
 
   .workspace {
     grid-template-columns: minmax(0, 1fr);
+    gap: 20px;
+  }
+
+  .workspace > .chat {
+    margin-left: 0;
+  }
+
+  .panel-resizer {
+    display: none;
   }
 
   .workspace .chat {
     min-height: 70dvh;
   }
 
-  .screen-frame img,
-  .screen-frame canvas {
+  /* 높이가 정해지지 않은 세로 배치에서는 화면 비율로 높이를 정한다. */
+  .screen-frame {
+    flex: none;
+    aspect-ratio: var(--screen-aspect, 9 / 16);
     max-height: 80dvh;
   }
 }

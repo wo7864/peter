@@ -1,4 +1,11 @@
-import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react'
+import {
+  useEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type KeyboardEvent,
+  type PointerEvent,
+} from 'react'
 import type { SocketStatus } from '../../shared/api/events'
 import { postJson } from '../../shared/api/http'
 import { ScreenSocket } from '../../shared/api/screen'
@@ -54,6 +61,19 @@ export function ScreenView({ token, device }: { token: string; device: DeviceInf
   const [typing, setTyping] = useState(false)
   const press = useRef<Press | null>(null)
   const nextMark = useRef(0)
+  /** 화면을 그릴 수 있는 영역 크기(CSS px). */
+  const [area, setArea] = useState<{ width: number; height: number } | null>(null)
+
+  useEffect(() => {
+    const target = frame.current
+    if (!target) return
+    const observer = new ResizeObserver(([entry]) => {
+      const { width, height } = entry.contentRect
+      setArea({ width, height })
+    })
+    observer.observe(target)
+    return () => observer.disconnect()
+  }, [])
 
   useEffect(() => {
     const target = canvas.current
@@ -177,7 +197,15 @@ export function ScreenView({ token, device }: { token: string; device: DeviceInf
     const start = press.current
     press.current = null
     focusKeyboard()
-    const rect = event.currentTarget.getBoundingClientRect()
+    // 테두리를 뺀 실제 화면 영역 기준으로 바꾼다.
+    const element = event.currentTarget
+    const outer = element.getBoundingClientRect()
+    const rect = new DOMRect(
+      outer.left + element.clientLeft,
+      outer.top + element.clientTop,
+      element.clientWidth,
+      element.clientHeight,
+    )
     const end = toDevice(rect, event.clientX, event.clientY)
     if (!start || !end) return
     const moved = Math.hypot(event.clientX - start.x, event.clientY - start.y)
@@ -194,10 +222,13 @@ export function ScreenView({ token, device }: { token: string; device: DeviceInf
     send({ type: 'swipe', from, to: end, duration_ms: Math.round(duration) })
   }
 
+  // 비율을 지키면서 영역에 꽉 차게 그린다. 요소 크기가 곧 화면 크기이므로 좌표 변환은 그대로 맞다.
+  const fit = fitSize(size, area)
   const pointer = {
     onPointerDown,
     onPointerUp,
     onPointerCancel: () => (press.current = null),
+    style: fit,
   }
 
   return (
@@ -214,7 +245,12 @@ export function ScreenView({ token, device }: { token: string; device: DeviceInf
           </span>
         )}
       </div>
-      <div className="screen-frame" ref={frame} data-typing={typing}>
+      <div
+        className="screen-frame"
+        ref={frame}
+        data-typing={typing}
+        style={size ? ({ '--screen-aspect': `${size.width} / ${size.height}` } as CSSProperties) : undefined}
+      >
         <textarea
           ref={keyboard}
           className="keyboard-capture"
@@ -252,4 +288,15 @@ export function ScreenView({ token, device }: { token: string; device: DeviceInf
       )}
     </div>
   )
+}
+
+/** 화면 비율을 지키며 영역 안에 들어가는 가장 큰 크기. 모르면 CSS 기본값에 맡긴다. */
+function fitSize(
+  size: { width: number; height: number } | null,
+  area: { width: number; height: number } | null,
+): { width: number; height: number } | undefined {
+  if (!size || !area || size.width === 0 || size.height === 0) return undefined
+  if (area.width === 0 || area.height === 0) return undefined
+  const scale = Math.min(area.width / size.width, area.height / size.height)
+  return { width: Math.floor(size.width * scale), height: Math.floor(size.height * scale) }
 }
