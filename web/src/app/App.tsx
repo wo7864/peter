@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent } from 'react'
 import { AuthGate } from '../features/auth/AuthGate'
 import { ChatView } from '../features/chat/ChatView'
 import { useChatStore } from '../features/chat/store'
@@ -9,6 +9,34 @@ import { UsageBadge } from '../features/usage/UsageBadge'
 import { useAccountUsage } from '../features/usage/useAccountUsage'
 import { loadToken } from '../shared/api/token'
 import './App.css'
+
+/** 화면 패널 너비(px). 저장된 값은 이 범위로 맞춘다. 실제로는 CSS가 창 너비에 맞춰 한 번 더 줄인다. */
+const PANEL = { min: 280, max: 1200, initial: 420, step: 20 }
+/** 화면 패널 외 영역(목록, 채팅 최소 너비, 간격)이 차지하는 너비. App.css와 같은 값이다. */
+const PANEL_RESERVED = 540
+const PANEL_KEY = 'agent.panelWidth'
+
+function loadPanelWidth(): number {
+  try {
+    const saved = Number(localStorage.getItem(PANEL_KEY))
+    if (saved) return clampPanel(saved)
+  } catch {
+    // 저장소를 못 쓰면 기본값을 쓴다.
+  }
+  return PANEL.initial
+}
+
+function savePanelWidth(width: number) {
+  try {
+    localStorage.setItem(PANEL_KEY, String(width))
+  } catch {
+    // 저장하지 못해도 이번 화면에서는 그대로 쓴다.
+  }
+}
+
+function clampPanel(width: number): number {
+  return Math.min(Math.max(Math.round(width), PANEL.min), PANEL.max)
+}
 
 export function App() {
   const [token, setToken] = useState(loadToken)
@@ -44,6 +72,7 @@ function Workspace({ token }: { token: string }) {
   const running = useChatStore((state) => state.running)
   const usage = useAccountUsage(token, running)
   const { refresh } = sessions
+  const [panelWidth, setPanelWidth] = useState(loadPanelWidth)
 
   // 턴이 시작·끝날 때 목록(제목, 진행 상태)을 다시 읽는다.
   useEffect(() => {
@@ -57,7 +86,7 @@ function Workspace({ token }: { token: string }) {
         <UsageBadge usage={usage} />
       </header>
       {sessions.error && <p className="hint error">{sessions.error}</p>}
-      <div className="workspace">
+      <div className="workspace" style={{ '--panel-width': `${panelWidth}px` } as CSSProperties}>
         <SessionList
           list={sessions.list}
           current={sessions.current}
@@ -75,8 +104,68 @@ function Workspace({ token }: { token: string }) {
         ) : (
           <div />
         )}
+        <PanelResizer width={panelWidth} onChange={setPanelWidth} />
         <DevicePanel token={token} />
       </div>
     </main>
+  )
+}
+
+/** 채팅과 화면 패널 사이의 손잡이. 왼쪽으로 끌면 패널이 넓어진다. 끝나면 너비를 저장한다. */
+function PanelResizer({ width, onChange }: { width: number; onChange: (width: number) => void }) {
+  const drag = useRef<{ x: number; width: number; limit: number; last: number } | null>(null)
+
+  /** CSS가 창 너비에 맞춰 줄였을 수 있으므로 실제로 그려진 너비와 지금 넓힐 수 있는 한도를 잰다. */
+  const measure = (handle: HTMLDivElement) => ({
+    width: handle.nextElementSibling?.getBoundingClientRect().width ?? width,
+    limit: (handle.parentElement?.clientWidth ?? Infinity) - PANEL_RESERVED,
+  })
+
+  const onPointerDown = (event: PointerEvent<HTMLDivElement>) => {
+    event.preventDefault()
+    event.currentTarget.setPointerCapture(event.pointerId)
+    const start = measure(event.currentTarget)
+    drag.current = { x: event.clientX, ...start, last: start.width }
+  }
+
+  const onPointerMove = (event: PointerEvent<HTMLDivElement>) => {
+    const start = drag.current
+    if (!start) return
+    start.last = clampPanel(Math.min(start.width + start.x - event.clientX, start.limit))
+    onChange(start.last)
+  }
+
+  const finish = () => {
+    if (!drag.current) return
+    savePanelWidth(drag.current.last)
+    drag.current = null
+  }
+
+  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    const delta = { ArrowLeft: PANEL.step, ArrowRight: -PANEL.step }[event.key]
+    if (!delta) return
+    event.preventDefault()
+    const { width: shown, limit } = measure(event.currentTarget)
+    const next = clampPanel(Math.min(shown + delta, limit))
+    onChange(next)
+    savePanelWidth(next)
+  }
+
+  return (
+    <div
+      className="panel-resizer"
+      role="separator"
+      aria-orientation="vertical"
+      aria-label="화면 패널 너비"
+      aria-valuemin={PANEL.min}
+      aria-valuemax={PANEL.max}
+      aria-valuenow={width}
+      tabIndex={0}
+      onPointerDown={onPointerDown}
+      onPointerMove={onPointerMove}
+      onPointerUp={finish}
+      onPointerCancel={finish}
+      onKeyDown={onKeyDown}
+    />
   )
 }
