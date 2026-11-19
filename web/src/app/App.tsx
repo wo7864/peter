@@ -3,6 +3,8 @@ import { AuthGate } from '../features/auth/AuthGate'
 import { ChatView } from '../features/chat/ChatView'
 import { useChatStore } from '../features/chat/store'
 import { DevicePanel } from '../features/devices/DevicePanel'
+import { SchedulePanel } from '../features/schedules/SchedulePanel'
+import { useSchedules } from '../features/schedules/useSchedules'
 import { SessionList } from '../features/sessions/SessionList'
 import { useSessions } from '../features/sessions/useSessions'
 import { UsageBadge } from '../features/usage/UsageBadge'
@@ -41,14 +43,23 @@ export function App() {
 
 function Workspace({ token }: { token: string }) {
   const sessions = useSessions(token)
+  const schedules = useSchedules(token)
   const running = useChatStore((state) => state.running)
   const usage = useAccountUsage(token, running)
   const { refresh } = sessions
+  const { refresh: refreshSchedules } = schedules
 
   // 턴이 시작·끝날 때 목록(제목, 진행 상태)을 다시 읽는다.
   useEffect(() => {
     void refresh()
-  }, [running, refresh])
+    void refreshSchedules()
+  }, [running, refresh, refreshSchedules])
+
+  /** 예약이 만든 세션은 목록에 아직 없을 수 있어 다시 읽고 연다. */
+  const openScheduledSession = (id: string) => {
+    void refresh()
+    sessions.open(id)
+  }
 
   return (
     <main className="app wide">
@@ -67,13 +78,16 @@ function Workspace({ token }: { token: string }) {
       </header>
       {sessions.error && <p className="hint error">{sessions.error}</p>}
       <div className="workspace">
-        <SessionList
-          list={sessions.list}
-          current={sessions.current}
-          onOpen={sessions.open}
-          onCreate={() => void sessions.create()}
-          onDelete={(id) => void sessions.remove(id)}
-        />
+        <div className="sidebar">
+          <SessionList
+            list={sessions.list}
+            current={sessions.current}
+            onOpen={sessions.open}
+            onCreate={() => void sessions.create()}
+            onDelete={(id) => void sessions.remove(id)}
+          />
+          <SchedulePanel schedules={schedules} onOpenSession={openScheduledSession} />
+        </div>
         {sessions.current ? (
           <ChatView
             key={sessions.current}

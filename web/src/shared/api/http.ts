@@ -35,6 +35,11 @@ export async function postJson<T>(path: string, token: string, body?: unknown): 
   return text ? (JSON.parse(text) as T) : null
 }
 
+export async function patchJson<T>(path: string, token: string, body: unknown): Promise<T> {
+  const response = await request(path, token, { method: 'PATCH', body: JSON.stringify(body) })
+  return (await response.json()) as T
+}
+
 export async function deleteRequest(path: string, token: string): Promise<void> {
   await request(path, token, { method: 'DELETE' })
 }

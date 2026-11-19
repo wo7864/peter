@@ -43,3 +43,7 @@ string_id!(
     /// 디바이스 ID. Android는 adb 시리얼(`emulator-5554` 등)이다.
     DeviceId
 );
+string_id!(
+    /// 예약 실행 ID.
+    ScheduleId
+);

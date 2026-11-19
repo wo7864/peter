@@ -3,18 +3,19 @@
 mod devices;
 mod guard;
 mod h264;
+mod schedules;
 mod screen;
 mod sessions;
 mod ws;
 
 use std::{future::Future, sync::Arc};
 
-use agent::SessionManager;
+use agent::{Scheduler, SessionManager};
 use axum::{
     Json, Router,
     extract::State,
     middleware,
-    routing::{get, post},
+    routing::{get, patch, post},
 };
 use domain::{
     device::{DeviceCatalog, EmulatorControl},
@@ -25,6 +26,7 @@ use tokio::net::TcpListener;
 
 pub use devices::DeviceInput;
 pub use guard::GuardConfig;
+pub use schedules::ScheduleInfo;
 pub use screen::ScreenMessage;
 pub use sessions::{SendMessageRequest, SessionInfo};
 pub use ws::{ClientMessage, ServerMessage, WS_PROTOCOL};
@@ -33,6 +35,8 @@ pub use ws::{ClientMessage, ServerMessage, WS_PROTOCOL};
 #[derive(Clone)]
 pub struct Services {
     pub sessions: Arc<SessionManager>,
+    /// 예약 실행(방치형 게임 보상 수령 등).
+    pub schedules: Arc<Scheduler>,
     pub devices: Arc<dyn DeviceCatalog>,
     pub emulators: Arc<dyn EmulatorControl>,
     /// 계정 사용량(예: Codex 플랜 한도). 없는 백엔드면 `None`.
@@ -64,6 +68,15 @@ pub fn router(guard: GuardConfig, services: Services) -> Router {
         )
         .route("/api/sessions/{id}/messages", post(sessions::send_message))
         .route("/api/sessions/{id}/cancel", post(sessions::cancel))
+        .route(
+            "/api/schedules",
+            get(schedules::list).post(schedules::create),
+        )
+        .route(
+            "/api/schedules/{id}",
+            patch(schedules::update).delete(schedules::delete),
+        )
+        .route("/api/schedules/{id}/run", post(schedules::run))
         .route("/api/usage", get(usage))
         .route("/api/devices", get(devices::list))
         .route("/api/devices/{id}/input", post(devices::input))

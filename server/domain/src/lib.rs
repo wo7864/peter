@@ -5,6 +5,7 @@ pub mod event;
 pub mod ids;
 pub mod message;
 pub mod provider;
+pub mod schedule;
 pub mod session;
 pub mod todo;
 pub mod tool;

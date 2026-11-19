@@ -5,10 +5,12 @@ mod config;
 use std::{
     net::{Ipv4Addr, SocketAddr},
     sync::Arc,
+    time::Duration,
 };
 
 use agent::{
-    AgentConfig, AgentRuntime, BackendInfo, SessionManager, ToolRegistry, system_prompt, tools,
+    AgentConfig, AgentRuntime, BackendInfo, Scheduler, SessionManager, ToolRegistry, system_prompt,
+    tools,
 };
 use anyhow::Context;
 use codex::CodexBackend;
@@ -20,6 +22,9 @@ use store_sqlite::SqliteStore;
 use tracing_subscriber::EnvFilter;
 
 use crate::config::{Backend, Config};
+
+/// 예약 실행 시각이 되었는지 확인하는 주기.
+const SCHEDULE_CHECK_PERIOD: Duration = Duration::from_secs(30);
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
@@ -55,14 +60,19 @@ async fn main() -> anyhow::Result<()> {
     let sdk = AndroidSdk::locate();
     tracing::info!(adb = %sdk.adb.display(), emulator = %sdk.emulator.display(), "android sdk");
     let android = Arc::new(AndroidCatalog::new(sdk));
-    let store: Arc<dyn SessionStore> = Arc::new(
+    let db = Arc::new(
         SqliteStore::open(&config.db)
             .with_context(|| format!("failed to open the session DB {}", config.db.display()))?,
     );
+    let store: Arc<dyn SessionStore> = Arc::clone(&db) as _;
     tracing::info!(path = %config.db.display(), "session db");
     let (sessions, usage) = build_sessions(config, &android, Arc::clone(&store))?;
+    let sessions = Arc::new(sessions);
+    let schedules = Arc::new(Scheduler::new(Arc::clone(&sessions), db));
+    tokio::spawn(Arc::clone(&schedules).run(SCHEDULE_CHECK_PERIOD));
     let services = api::Services {
-        sessions: Arc::new(sessions),
+        sessions,
+        schedules,
         devices: Arc::clone(&android) as _,
         emulators: android as _,
         usage,
