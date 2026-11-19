@@ -5,7 +5,11 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use serde_json::Value;
 
-use crate::{event::EventSink, message::ToolResultContent, provider::ToolSpec};
+use crate::{
+    event::{EventSink, OutputSize},
+    message::ToolResultContent,
+    provider::ToolSpec,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ToolKind {
@@ -46,6 +50,25 @@ impl ToolOutput {
             })
             .collect::<Vec<_>>()
             .join("\n")
+    }
+
+    /// 모델에 보내는 결과의 크기.
+    pub fn size(&self) -> OutputSize {
+        let mut size = OutputSize::default();
+        for part in &self.content {
+            match part {
+                ToolResultContent::Text { text } => {
+                    let chars = u32::try_from(text.chars().count()).unwrap_or(u32::MAX);
+                    size.text_chars = size.text_chars.saturating_add(chars);
+                }
+                ToolResultContent::Image { data, .. } => {
+                    size.images += 1;
+                    // base64 4글자가 3바이트다.
+                    size.image_bytes += data.len() as u64 / 4 * 3;
+                }
+            }
+        }
+        size
     }
 }
 

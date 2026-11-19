@@ -43,6 +43,10 @@ pub enum AgentEvent {
         id: ToolCallId,
         summary: String,
         is_error: bool,
+        /// 결과 크기(측정용). 이전 버전 이벤트에는 없다.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        size: Option<OutputSize>,
     },
     /// 할 일 목록이 통째로 바뀜.
     TodoUpdated {
@@ -79,12 +83,29 @@ pub enum TurnEndReason {
     Error,
 }
 
+/// 도구 결과가 모델에 보내는 양. 관찰 비용을 재는 데 쓴다.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct OutputSize {
+    /// 텍스트 부분의 글자 수.
+    pub text_chars: u32,
+    /// 이미지 수.
+    pub images: u32,
+    /// 이미지 원본 바이트 합(base64 디코딩 기준 추정).
+    #[ts(type = "number")]
+    pub image_bytes: u64,
+}
+
 /// 세션 이벤트 로그의 한 항목. `seq`는 세션 안에서 1부터 증가한다.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct SessionEvent {
     #[ts(type = "number")]
     pub seq: u64,
+    /// 기록 시각(Unix 밀리초). 이전 버전 이벤트에는 없다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = "number")]
+    pub at_ms: Option<u64>,
     pub event: AgentEvent,
 }
 

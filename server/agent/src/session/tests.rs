@@ -204,6 +204,7 @@ async fn restoring_closes_a_turn_cut_off_by_a_restart() {
             &id,
             &SessionEvent {
                 seq: seq as u64 + 1,
+                at_ms: None,
                 event,
             },
         );

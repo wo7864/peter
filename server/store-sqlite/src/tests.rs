@@ -49,7 +49,11 @@ fn meta(id: &str, created_at: u64) -> SessionMeta {
 }
 
 fn event(seq: u64, event: AgentEvent) -> SessionEvent {
-    SessionEvent { seq, event }
+    SessionEvent {
+        seq,
+        at_ms: Some(1_000 + seq),
+        event,
+    }
 }
 
 #[test]
@@ -151,4 +155,30 @@ fn saves_updates_and_deletes_schedules() {
     assert!(store.delete_schedule(&schedule.id).unwrap());
     assert!(!store.delete_schedule(&schedule.id).unwrap());
     assert!(store.list_schedules().unwrap().is_empty());
+}
+
+#[test]
+fn upgrades_v2_events_without_timestamps() {
+    let db = TempDb::new();
+    std::fs::create_dir_all(db.0.parent().unwrap()).unwrap();
+    {
+        let connection = Connection::open(&db.0).unwrap();
+        connection
+            .execute_batch(
+                "CREATE TABLE sessions (id TEXT PRIMARY KEY, created_at INTEGER NOT NULL, title TEXT, backend TEXT NOT NULL, model TEXT NOT NULL, state TEXT);
+                 CREATE TABLE events (session_id TEXT NOT NULL, seq INTEGER NOT NULL, event TEXT NOT NULL, PRIMARY KEY (session_id, seq)) WITHOUT ROWID;
+                 INSERT INTO sessions VALUES ('a', 1, NULL, 'codex', 'm', NULL);
+                 INSERT INTO events VALUES ('a', 1, '{\"type\":\"turn_started\"}');
+                 PRAGMA user_version = 2;",
+            )
+            .unwrap();
+    }
+
+    let store = SqliteStore::open(&db.0).unwrap();
+    let a = SessionId::new("a");
+    store.append_event(&a, &event(2, AgentEvent::TurnStarted));
+    store.flush();
+    let events = store.events(&a).unwrap();
+    assert_eq!(events[0].at_ms, None);
+    assert_eq!(events[1].at_ms, Some(1_002));
 }

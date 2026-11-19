@@ -15,7 +15,8 @@ use serde_json::Value;
 use crate::catalog::AndroidCatalog;
 
 const INSTRUCTIONS: &str = "\
-- Observe with `android_get_ui_tree` first. It lists on-screen elements as `[id] Class \"text\" ... @x,y` and costs far fewer tokens than a screenshot.
+- To open a known app, call `android_launch_app` directly; do not read the current screen first.
+- Observe with `android_get_ui_tree` before acting on on-screen elements. It lists on-screen elements as `[id] Class \"text\" ... @x,y` and costs far fewer tokens than a screenshot.
 - Act on elements by `element_id` from the latest UI tree. Ids change with every new tree, so re-read the tree after the screen changes.
 - When you verify with the UI tree, pass `screenshot: false` to act tools. Use `android_screenshot` only when the tree is not enough: images, maps, games, canvas views, or an empty or failing tree.
 - After an action that loads something, use `android_wait_for` with text you expect instead of polling with screenshots.

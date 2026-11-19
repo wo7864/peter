@@ -16,7 +16,9 @@ use crate::browser::Browser;
 
 const INSTRUCTIONS: &str = "\
 - The browser is a dedicated Chrome controlled by the server; it starts on the first browser tool call. Use it for web tasks instead of driving a desktop browser window.
-- Observe with `browser_get_page_tree` first. It lists page elements as `[id] role \"name\" ... @x,y` and costs far fewer tokens than a screenshot. `@outside` means the element is outside the viewport; clicking it by `element_id` scrolls it into view.
+- To open a known site, call `browser_navigate` directly; do not read the current page first.
+- Observe with `browser_get_page_tree` before acting on page elements. It lists page elements as `[id] role \"name\" ... @x,y` and costs far fewer tokens than a screenshot. `@outside` means the element is outside the viewport; clicking it by `element_id` scrolls it into view.
+- A long page is listed in parts. To read further, pass exactly the `start` that the tree's last line gives; this does not re-send the part you already read. Do not jump to a larger `start`: the elements in between are unread and may hold what you need, such as the first paragraph.
 - Act on elements by `element_id` from the latest page tree. Ids change with every new tree, so re-read the tree after the page changes.
 - When you verify with the page tree, pass `screenshot: false` to act tools. Use `browser_screenshot` only when the tree is not enough: images, canvas, maps or visual layout.
 - After an action that loads something, use `browser_wait_for` with text you expect instead of polling with screenshots.

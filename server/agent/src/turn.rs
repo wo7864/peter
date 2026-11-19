@@ -357,6 +357,7 @@ impl Turn<'_> {
             id: id.clone(),
             summary: output.summary(),
             is_error: output.is_error,
+            size: Some(output.size()),
         });
         ContentBlock::ToolResult {
             tool_use_id: id.clone(),

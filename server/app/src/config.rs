@@ -56,6 +56,7 @@ impl Config {
     /// - `AGENT_DB`: 세션 DB 파일 (기본 `~/.agent/agent.db`)
     /// - `AGENT_WINDOWS_INPUT`: Windows 입력 방식 `auto` | `background` | `foreground` (기본 `auto`)
     /// - `AGENT_CHROME`: 내장 브라우저 실행 파일 (기본: Chrome 기본 설치 경로 → Edge)
+    /// - `AGENT_BROWSER_PROFILE`: 내장 브라우저 프로필 폴더 (기본 `~/.agent/browser-profile`). 서버를 둘 띄울 때 나눈다.
     /// - `AGENT_BROWSER_HEADLESS`: `false`면 내장 브라우저 창을 띄운다 (기본 `true`)
     /// - `AGENT_BACKEND`: `codex` | `anthropic` | `openai` | `ollama` (기본 `codex`)
     /// - `AGENT_MODEL`: 모델 ID (기본: codex `gpt-6.1-terra`, anthropic `claude-opus-5-5`; openai·ollama는 필수)
@@ -169,7 +170,8 @@ fn browser_from_env() -> anyhow::Result<BrowserConfig> {
     Ok(BrowserConfig {
         program: env("AGENT_CHROME").map(PathBuf::from),
         headless: parse_env("AGENT_BROWSER_HEADLESS", true)?,
-        profile: home.join("browser-profile"),
+        profile: env("AGENT_BROWSER_PROFILE")
+            .map_or_else(|| home.join("browser-profile"), PathBuf::from),
         downloads: home.join("downloads"),
     })
 }
