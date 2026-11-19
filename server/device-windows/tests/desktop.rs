@@ -8,7 +8,7 @@ use device_windows::WindowsDesktop;
 #[tokio::test]
 #[ignore = "needs an interactive Windows desktop"]
 async fn reads_windows_screen_and_ui_tree() {
-    let desktop = WindowsDesktop::new();
+    let desktop = WindowsDesktop::default();
 
     let screen = match desktop.virtual_screen().await {
         Ok(screen) => screen,

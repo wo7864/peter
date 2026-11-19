@@ -212,7 +212,7 @@ fn build_tools(config: &Config, android: &Arc<AndroidCatalog>) -> anyhow::Result
     tracing::info!(dir = %config.playbooks.display(), count = playbooks.len(), "playbooks");
     let available = [
         device_android::toolset(Arc::clone(android)),
-        device_windows::toolset(Arc::new(WindowsDesktop::new())),
+        device_windows::toolset(Arc::new(WindowsDesktop::new(config.windows_input))),
         playbooks::toolset(config.playbooks.clone(), &playbooks),
         rankingdak::toolset(Arc::clone(android)),
         tools::agent_toolset(),

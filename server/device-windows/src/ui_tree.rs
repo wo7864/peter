@@ -38,6 +38,8 @@ impl UiElement {
 /// 마지막으로 읽은 트리.
 #[derive(Debug, Clone, Default)]
 pub struct UiSnapshot {
+    /// 트리를 읽은 창의 핸들.
+    pub window: isize,
     pub window_title: String,
     pub elements: Vec<UiElement>,
     /// 깊이 제한이나 개수 제한으로 잘렸는지.
