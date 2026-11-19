@@ -9,7 +9,7 @@ use serde_json::Value;
 
 use super::Action;
 use crate::{
-    desktop::{Button, WindowInfo, WindowsDesktop},
+    desktop::{Button, InputMode, WindowInfo, WindowsDesktop},
     geometry::{Rect, SCREENSHOT_LONG_SIDE},
     keys::{parse_key, parse_modifier},
     ui_tree::{UiElement, format_element},
@@ -22,6 +22,8 @@ const MAX_DEPTH: usize = 50;
 /// UI 트리에 보여줄 최대 요소 수.
 const MAX_ELEMENTS: usize = 300;
 const MAX_NOTCHES: i32 = 50;
+/// 백그라운드 조작 뒤 대상 앱이 앞으로 나오는지 지켜보는 시간.
+const FOCUS_SETTLE: Duration = Duration::from_millis(200);
 /// 클립보드 텍스트를 보여줄 최대 글자 수.
 const MAX_CLIPBOARD_CHARS: usize = 20_000;
 
@@ -42,15 +44,18 @@ pub async fn run(desktop: &WindowsDesktop, action: Action, input: Value) -> Outc
         Action::Click => {
             let input: ClickInput = parse(input)?;
             let target = target(desktop, input.window.as_deref(), true).await?;
-            let message = click(desktop, &target, &input).await?;
+            let before = desktop.foreground().await.ok().flatten();
+            let (message, via) = click(desktop, &target, &input).await?;
+            let message = give_back_focus(desktop, &target, before, via, message).await;
             after(desktop, &target, input.screenshot, message).await
         }
         Action::TypeText => {
             let input: TextInput = parse(input)?;
             let target = target(desktop, input.window.as_deref(), true).await?;
-            let count = input.text.chars().count();
-            desktop.type_text(input.text).await.map_err(failed)?;
-            after(desktop, &target, input.screenshot, format!("Typed {count} characters.")).await
+            let before = desktop.foreground().await.ok().flatten();
+            let (message, via) = type_text(desktop, &target, &input).await?;
+            let message = give_back_focus(desktop, &target, before, via, message).await;
+            after(desktop, &target, input.screenshot, message).await
         }
         Action::PressKey => {
             let input: KeyInput = parse(input)?;
@@ -62,14 +67,36 @@ pub async fn run(desktop: &WindowsDesktop, action: Action, input: Value) -> Outc
                 .collect::<Result<Vec<_>, _>>()
                 .map_err(failed)?;
             let target = target(desktop, input.window.as_deref(), true).await?;
-            desktop.press_keys(modifiers, key).await.map_err(failed)?;
+            let forced = input.foreground.unwrap_or(false);
+            let real = real_input(desktop.mode(), forced).map_err(failed)?;
+            let before = desktop.foreground().await.ok().flatten();
+            let mut via = None;
+            if !real {
+                let window = typing_window(desktop, &target, input.element_id).await?;
+                match desktop.post_keys(window, modifiers.clone(), key).await {
+                    Ok(()) => via = Some(Via::Message),
+                    Err(why) => fallback(desktop.mode(), why).map_err(failed)?,
+                }
+            }
+            let via = match via {
+                Some(via) => via,
+                None => {
+                    bring_front(desktop, &target).await?;
+                    if let Some(id) = input.element_id {
+                        focus_by_click(desktop, id).await?;
+                    }
+                    desktop.press_keys(modifiers, key).await.map_err(failed)?;
+                    Via::SendInput
+                }
+            };
             let combo: Vec<&str> = input
                 .modifiers
                 .iter()
                 .map(String::as_str)
                 .chain([input.key.as_str()])
                 .collect();
-            let message = format!("Pressed {}.", combo.join("+"));
+            let message = format!("Pressed {} {}.", combo.join("+"), via.describe());
+            let message = give_back_focus(desktop, &target, before, via, message).await;
             after(desktop, &target, input.screenshot, message).await
         }
         Action::ReadClipboard => {
@@ -89,9 +116,9 @@ pub async fn run(desktop: &WindowsDesktop, action: Action, input: Value) -> Outc
                 )));
             }
             let target = target(desktop, input.window.as_deref(), true).await?;
-            let (x, y) = target.rect.to_screen(input.x, input.y).map_err(failed)?;
-            desktop.scroll(x, y, dx, dy).await.map_err(failed)?;
-            let message = format!("Scrolled dx={dx}, dy={dy} at ({}, {}).", input.x, input.y);
+            let before = desktop.foreground().await.ok().flatten();
+            let (message, via) = scroll(desktop, &target, &input, dx, dy).await?;
+            let message = give_back_focus(desktop, &target, before, via, message).await;
             after(desktop, &target, input.screenshot, message).await
         }
     }
@@ -121,35 +148,42 @@ struct ClickInput {
     #[serde(default)]
     double: bool,
     screenshot: Option<bool>,
+    foreground: Option<bool>,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct TextInput {
     window: Option<String>,
+    element_id: Option<usize>,
     text: String,
     screenshot: Option<bool>,
+    foreground: Option<bool>,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct KeyInput {
     window: Option<String>,
+    element_id: Option<usize>,
     key: String,
     #[serde(default)]
     modifiers: Vec<String>,
     screenshot: Option<bool>,
+    foreground: Option<bool>,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ScrollInput {
     window: Option<String>,
-    x: u32,
-    y: u32,
+    element_id: Option<usize>,
+    x: Option<u32>,
+    y: Option<u32>,
     dx: Option<i32>,
     dy: Option<i32>,
     screenshot: Option<bool>,
+    foreground: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -176,7 +210,7 @@ struct Target {
     label: String,
 }
 
-/// `window`를 해석해 대상 영역을 정한다. `activate`면 창을 맨 앞으로 가져온다.
+/// `window`를 해석해 대상 영역을 정한다. `activate`면 foreground 모드에서 창을 맨 앞으로 가져온다.
 async fn target(
     desktop: &WindowsDesktop,
     window: Option<&str>,
@@ -188,7 +222,8 @@ async fn target(
     let screen = desktop.virtual_screen().await.map_err(failed)?;
     let windows = desktop.windows().await.map_err(failed)?;
     let handle = find_window(&windows, query).map_err(failed)?;
-    if activate {
+    // 창을 앞으로 가져오면 사용자의 포커스를 빼앗으므로 foreground 모드에서만 한다.
+    if activate && desktop.mode() == InputMode::Foreground {
         desktop.activate(handle).await.map_err(failed)?;
     }
     let info = desktop.window(handle).await.map_err(failed)?;
@@ -353,7 +388,7 @@ async fn ui_tree(desktop: &WindowsDesktop, input: &TreeInput) -> Outcome {
     Ok(ToolOutput::text(text))
 }
 
-async fn click(desktop: &WindowsDesktop, target: &Target, input: &ClickInput) -> Result<String, ToolOutput> {
+async fn click(desktop: &WindowsDesktop, target: &Target, input: &ClickInput) -> Result<(String, Via), ToolOutput> {
     let button = match input.button.as_deref().unwrap_or("left") {
         "left" => Button::Left,
         "right" => Button::Right,
@@ -365,41 +400,292 @@ async fn click(desktop: &WindowsDesktop, target: &Target, input: &ClickInput) ->
         }
     };
     let verb = if input.double { "Double-clicked" } else { "Clicked" };
+    let forced = input.foreground.unwrap_or(false);
+    let real = real_input(desktop.mode(), forced).map_err(failed)?;
     match (input.element_id, input.x, input.y) {
         (Some(id), None, None) => {
             let element = desktop.element(id).map_err(failed)?;
             let label = element_label(&element);
-            if button == Button::Left && !input.double && element.invokable {
-                match desktop.invoke(id).await {
-                    Ok(()) => return Ok(format!("Invoked {label}.")),
-                    Err(error) => tracing::debug!(%error, "invoke failed; clicking instead"),
+            if button == Button::Left && !input.double && !forced {
+                match desktop.press(id).await {
+                    Ok(pattern) => {
+                        let via = Via::Uia(pattern);
+                        return Ok((format!("Pressed {label} {}.", via.describe()), via));
+                    }
+                    Err(error) => tracing::debug!(%error, "no UIA pattern; clicking instead"),
                 }
             }
-            let (x, y) = element
-                .bounds
-                .map(Rect::center)
-                .ok_or_else(|| failed(format!("{label} has no position on screen.")))?;
-            let screen = desktop.virtual_screen().await.map_err(failed)?;
-            if screen.to_image(x, y).is_none() {
-                return Err(failed(format!(
-                    "{label} is outside the screen. Scroll it into view first."
-                )));
-            }
-            desktop.click(x, y, button, input.double).await.map_err(failed)?;
-            Ok(format!("{verb} {label}."))
+            let (x, y) = element_center(desktop, &element).await?;
+            let root = match desktop.element_window(id).await.map_err(failed)? {
+                Some(window) => Some(window),
+                None => target.handle,
+            };
+            let via = click_point(desktop, target, root, (x, y), button, input.double, real).await?;
+            Ok((format!("{verb} {label} {}.", via.describe()), via))
         }
         (None, Some(x), Some(y)) => {
-            let (screen_x, screen_y) = target.rect.to_screen(x, y).map_err(failed)?;
-            desktop
-                .click(screen_x, screen_y, button, input.double)
-                .await
-                .map_err(failed)?;
-            Ok(format!("{verb} ({x}, {y}) in {}.", target.label))
+            let point = target.rect.to_screen(x, y).map_err(failed)?;
+            let root = match target.handle {
+                Some(handle) => Some(handle),
+                None => desktop.window_at(point.0, point.1).await.map_err(failed)?,
+            };
+            let via = click_point(desktop, target, root, point, button, input.double, real).await?;
+            Ok((format!("{verb} ({x}, {y}) in {} {}.", target.label, via.describe()), via))
         }
         _ => Err(ToolOutput::error(
             "Pass either `element_id` or both `x` and `y`.",
         )),
     }
+}
+
+/// 입력을 실제로 보낸 방식. 결과 문장에 적어 모델이 확인 방법을 고르게 한다.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Via {
+    Uia(&'static str),
+    Message,
+    SendInput,
+}
+
+impl Via {
+    fn describe(self) -> String {
+        match self {
+            Self::Uia(pattern) => format!("via UI Automation ({pattern})"),
+            Self::Message => "via window messages without moving the cursor (some apps ignore these; check the result, and retry with `foreground: true` if nothing happened)".into(),
+            Self::SendInput => "via SendInput (the real mouse and keyboard)".into(),
+        }
+    }
+}
+
+const BACKGROUND_ONLY: &str = "AGENT_WINDOWS_INPUT=background does not allow the real mouse and keyboard (SendInput)";
+
+/// 처음부터 실제 입력(SendInput)을 쓸지. `forced`는 도구 입력의 `foreground: true`다.
+fn real_input(mode: InputMode, forced: bool) -> Result<bool, String> {
+    match (mode, forced) {
+        (InputMode::Background, true) => Err(format!("`foreground: true` is not available: {BACKGROUND_ONLY}.")),
+        (InputMode::Foreground, _) | (_, true) => Ok(true),
+        _ => Ok(false),
+    }
+}
+
+/// 백그라운드 방식을 쓸 수 없을 때 실제 입력으로 넘어가도 되는지.
+fn fallback(mode: InputMode, why: String) -> Result<(), String> {
+    tracing::debug!(%why, "background input is not possible");
+    if mode == InputMode::Background {
+        return Err(format!("{why}. {BACKGROUND_ONLY}."));
+    }
+    Ok(())
+}
+
+/// 백그라운드로 조작했는데 대상 앱이 스스로 앞으로 나왔으면(UIA Invoke·SetValue 때 그러는 앱이 있다)
+/// 사용자가 쓰던 창으로 포커스를 돌려준다. 다른 앱으로 바뀐 것은 사용자가 바꾼 것으로 보고 두지 않는다.
+async fn give_back_focus(
+    desktop: &WindowsDesktop,
+    target: &Target,
+    before: Option<isize>,
+    via: Via,
+    message: String,
+) -> String {
+    if via == Via::SendInput || desktop.mode() == InputMode::Foreground {
+        return message;
+    }
+    let (Some(before), Some(handle)) = (before, target.handle) else {
+        return message;
+    };
+    // 앱이 앞으로 나오는 데 시간이 조금 걸린다.
+    tokio::time::sleep(FOCUS_SETTLE).await;
+    let Ok(Some(now)) = desktop.foreground().await else {
+        return message;
+    };
+    if now == before {
+        return message;
+    }
+    let same_app = match (desktop.window(now).await, desktop.window(handle).await) {
+        (Ok(now), Ok(target)) => !target.process.is_empty() && now.process == target.process,
+        _ => now == handle,
+    };
+    if !same_app {
+        return message;
+    }
+    match desktop.give_focus(before).await {
+        Ok(()) => format!("{message}\nThe app came to the front by itself, so focus was given back to the window the user was using."),
+        Err(error) => {
+            tracing::debug!(%error, "could not give the focus back");
+            format!("{message}\nThe app came to the front by itself and took the user's focus.")
+        }
+    }
+}
+
+/// 실제 입력 전에 대상 창을 맨 앞으로 가져온다(foreground 모드는 `target`에서 이미 했다).
+async fn bring_front(desktop: &WindowsDesktop, target: &Target) -> Result<(), ToolOutput> {
+    if let Some(handle) = target.handle
+        && desktop.mode() != InputMode::Foreground
+    {
+        desktop.activate(handle).await.map_err(failed)?;
+    }
+    Ok(())
+}
+
+/// 요소의 중심(화면 좌표). 화면 밖이면 에러.
+async fn element_center(desktop: &WindowsDesktop, element: &UiElement) -> Result<(i32, i32), ToolOutput> {
+    let label = element_label(element);
+    let (x, y) = element
+        .bounds
+        .map(Rect::center)
+        .ok_or_else(|| failed(format!("{label} has no position on screen.")))?;
+    let screen = desktop.virtual_screen().await.map_err(failed)?;
+    if screen.to_image(x, y).is_none() {
+        return Err(failed(format!(
+            "{label} is outside the screen. Scroll it into view first."
+        )));
+    }
+    Ok((x, y))
+}
+
+/// 화면 좌표를 클릭한다: 창 메시지로, 안 되면(또는 `real`이면) 실제 마우스로.
+async fn click_point(
+    desktop: &WindowsDesktop,
+    target: &Target,
+    root: Option<isize>,
+    (x, y): (i32, i32),
+    button: Button,
+    double: bool,
+    real: bool,
+) -> Result<Via, ToolOutput> {
+    if !real {
+        let posted = match root {
+            Some(root) => desktop.post_click(root, x, y, button, double).await,
+            None => Err("no window is at that point".into()),
+        };
+        match posted {
+            Ok(_) => return Ok(Via::Message),
+            Err(why) => fallback(desktop.mode(), why).map_err(failed)?,
+        }
+    }
+    bring_front(desktop, target).await?;
+    desktop.click(x, y, button, double).await.map_err(failed)?;
+    Ok(Via::SendInput)
+}
+
+/// 실제 입력 전에 요소를 실제 마우스로 눌러 포커스를 옮긴다.
+async fn focus_by_click(desktop: &WindowsDesktop, id: usize) -> Result<(), ToolOutput> {
+    let element = desktop.element(id).map_err(failed)?;
+    let (x, y) = element_center(desktop, &element).await?;
+    desktop.click(x, y, Button::Left, false).await.map_err(failed)
+}
+
+/// 글자·키 메시지를 받을 창: 요소가 있으면 그 요소의 창, 아니면 대상(또는 맨 앞) 창의 포커스 창.
+async fn typing_window(
+    desktop: &WindowsDesktop,
+    target: &Target,
+    element_id: Option<usize>,
+) -> Result<isize, ToolOutput> {
+    let window = match element_id {
+        Some(id) => desktop.element_window(id).await.map_err(failed)?,
+        None => None,
+    };
+    let window = match (window, target.handle) {
+        (Some(window), _) | (None, Some(window)) => window,
+        (None, None) => desktop
+            .foreground()
+            .await
+            .map_err(failed)?
+            .ok_or_else(|| failed("No window is in the foreground. Pass `window`.".into()))?,
+    };
+    desktop.focus_of(window).await.map_err(failed)
+}
+
+async fn type_text(desktop: &WindowsDesktop, target: &Target, input: &TextInput) -> Result<(String, Via), ToolOutput> {
+    let count = input.text.chars().count();
+    let forced = input.foreground.unwrap_or(false);
+    let real = real_input(desktop.mode(), forced).map_err(failed)?;
+    if let Some(id) = input.element_id
+        && !forced
+        && !input.text.contains('\n')
+    {
+        let label = element_label(&desktop.element(id).map_err(failed)?);
+        match desktop.set_value(id, input.text.clone()).await {
+            Ok(()) => {
+                let via = Via::Uia("ValuePattern.SetValue");
+                let message = format!(
+                    "Set the text of {label} to the {count} characters {} (this replaces its previous text).",
+                    via.describe()
+                );
+                return Ok((message, via));
+            }
+            Err(error) => tracing::debug!(%error, "SetValue failed; typing instead"),
+        }
+    }
+    if !real {
+        let window = typing_window(desktop, target, input.element_id).await?;
+        match desktop.post_text(window, input.text.clone()).await {
+            Ok(()) => {
+                return Ok((format!("Typed {count} characters {}.", Via::Message.describe()), Via::Message));
+            }
+            Err(why) => fallback(desktop.mode(), why).map_err(failed)?,
+        }
+    }
+    bring_front(desktop, target).await?;
+    if let Some(id) = input.element_id {
+        focus_by_click(desktop, id).await?;
+    }
+    desktop.type_text(input.text.clone()).await.map_err(failed)?;
+    Ok((format!("Typed {count} characters {}.", Via::SendInput.describe()), Via::SendInput))
+}
+
+async fn scroll(
+    desktop: &WindowsDesktop,
+    target: &Target,
+    input: &ScrollInput,
+    dx: i32,
+    dy: i32,
+) -> Result<(String, Via), ToolOutput> {
+    let forced = input.foreground.unwrap_or(false);
+    let real = real_input(desktop.mode(), forced).map_err(failed)?;
+    let done = |via: Via, place: String| (format!("Scrolled dx={dx}, dy={dy} {place} {}.", via.describe()), via);
+    let (point, place, root) = match (input.element_id, input.x, input.y) {
+        (Some(id), None, None) => {
+            let element = desktop.element(id).map_err(failed)?;
+            let label = element_label(&element);
+            if !forced {
+                match desktop.scroll_element(id, dx, dy).await {
+                    Ok(()) => return Ok(done(Via::Uia("ScrollPattern"), format!("in {label}"))),
+                    Err(error) => tracing::debug!(%error, "no ScrollPattern; using the wheel"),
+                }
+            }
+            let point = element_center(desktop, &element).await?;
+            let root = match desktop.element_window(id).await.map_err(failed)? {
+                Some(window) => Some(window),
+                None => target.handle,
+            };
+            (point, format!("over {label}"), root)
+        }
+        (None, Some(x), Some(y)) => {
+            let point = target.rect.to_screen(x, y).map_err(failed)?;
+            let root = match target.handle {
+                Some(handle) => Some(handle),
+                None => desktop.window_at(point.0, point.1).await.map_err(failed)?,
+            };
+            (point, format!("at ({x}, {y})"), root)
+        }
+        _ => {
+            return Err(ToolOutput::error(
+                "Pass either `element_id` or both `x` and `y`.",
+            ));
+        }
+    };
+    if !real {
+        let posted = match root {
+            Some(root) => desktop.post_scroll(root, point.0, point.1, dx, dy).await,
+            None => Err("no window is at that point".into()),
+        };
+        match posted {
+            Ok(_) => return Ok(done(Via::Message, place)),
+            Err(why) => fallback(desktop.mode(), why).map_err(failed)?,
+        }
+    }
+    bring_front(desktop, target).await?;
+    desktop.scroll(point.0, point.1, dx, dy).await.map_err(failed)?;
+    Ok(done(Via::SendInput, place))
 }
 
 /// 클립보드 텍스트를 결과 문장으로. 길면 앞(또는 `tail`이면 뒤)만 남기고 전체 길이를 알린다.
@@ -412,8 +698,7 @@ fn clipboard_text(text: Option<String>, tail: bool) -> String {
     }
     let total = text.chars().count();
     if total <= MAX_CLIPBOARD_CHARS {
-        return format!("Clipboard text ({total} characters):
-{text}");
+        return format!("Clipboard text ({total} characters):\n{text}");
     }
     let (part, which) = if tail {
         let shown: String = text.chars().skip(total - MAX_CLIPBOARD_CHARS).collect();
@@ -423,8 +708,7 @@ fn clipboard_text(text: Option<String>, tail: bool) -> String {
         (shown, "first")
     };
     format!(
-        "Clipboard text is {total} characters; showing the {which} {MAX_CLIPBOARD_CHARS}{}:
-{part}",
+        "Clipboard text is {total} characters; showing the {which} {MAX_CLIPBOARD_CHARS}{}:\n{part}",
         if tail { "" } else { " (pass `tail: true` for the end)" }
     )
 }
@@ -470,15 +754,32 @@ async fn after(
 }
 
 async fn screenshot(desktop: &WindowsDesktop, target: &Target, message: Option<String>) -> Outcome {
-    let frame = desktop
-        .capture(target.rect, SCREENSHOT_LONG_SIDE)
-        .await
-        .map_err(failed)?;
+    let (frame, source) = match target.handle {
+        Some(handle) => {
+            let (frame, printed) = desktop
+                .capture_window(handle, target.rect, SCREENSHOT_LONG_SIDE)
+                .await
+                .map_err(failed)?;
+            let source = if printed {
+                " Captured from the window itself, so it shows even when covered."
+            } else {
+                " Captured from the screen, so windows on top of it may show."
+            };
+            (frame, source)
+        }
+        None => (
+            desktop
+                .capture(target.rect, SCREENSHOT_LONG_SIDE)
+                .await
+                .map_err(failed)?,
+            "",
+        ),
+    };
     let mut text = message
         .map(|message| format!("{message}\n"))
         .unwrap_or_default();
     text.push_str(&format!(
-        "Screenshot of {}: {}x{} image (screen area {}x{} at ({}, {})). Use this image's pixel coordinates{}.",
+        "Screenshot of {}: {}x{} image (screen area {}x{} at ({}, {})). Use this image's pixel coordinates{}.{source}",
         target.label,
         frame.width,
         frame.height,
@@ -571,8 +872,7 @@ mod tests {
         assert_eq!(clipboard_text(None, false), "The clipboard has no text.");
         assert_eq!(
             clipboard_text(Some("안녕".into()), false),
-            "Clipboard text (2 characters):
-안녕"
+            "Clipboard text (2 characters):\n안녕"
         );
         let long: String = "가".repeat(MAX_CLIPBOARD_CHARS) + "끝";
         let head = clipboard_text(Some(long.clone()), false);
@@ -580,6 +880,30 @@ mod tests {
         assert!(!head.ends_with('끝'));
         let tail = clipboard_text(Some(long), true);
         assert!(tail.contains("showing the last 20000:") && tail.ends_with('끝'));
+    }
+
+    #[test]
+    fn routes_input_by_mode() {
+        assert_eq!(real_input(InputMode::Auto, false), Ok(false));
+        assert_eq!(real_input(InputMode::Auto, true), Ok(true));
+        assert_eq!(real_input(InputMode::Foreground, false), Ok(true));
+        assert_eq!(real_input(InputMode::Background, false), Ok(false));
+        assert!(real_input(InputMode::Background, true).is_err());
+        assert!(fallback(InputMode::Auto, "no window".into()).is_ok());
+        assert!(fallback(InputMode::Foreground, "no window".into()).is_ok());
+        let refused = fallback(InputMode::Background, "no window".into())
+            .err()
+            .unwrap_or_default();
+        assert!(refused.starts_with("no window.") && refused.contains("AGENT_WINDOWS_INPUT=background"));
+    }
+
+    #[test]
+    fn parses_input_modes() {
+        assert_eq!("Background".parse(), Ok(InputMode::Background));
+        assert_eq!(" auto ".parse(), Ok(InputMode::Auto));
+        assert_eq!("foreground".parse(), Ok(InputMode::Foreground));
+        assert!("silent".parse::<InputMode>().is_err());
+        assert_eq!(InputMode::default(), InputMode::Auto);
     }
 
     #[test]

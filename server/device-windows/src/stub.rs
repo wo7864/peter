@@ -94,7 +94,51 @@ impl State {
         Err(UNSUPPORTED.into())
     }
 
-    pub fn invoke(&self, _id: usize) -> Result<(), String> {
+    pub fn give_focus(&self, _handle: isize) -> Result<(), String> {
+        Err(UNSUPPORTED.into())
+    }
+
+    pub fn capture_window(&self, _handle: isize, _rect: Rect) -> Result<(Bgra, bool), String> {
+        Err(UNSUPPORTED.into())
+    }
+
+    pub fn window_at(&self, _x: i32, _y: i32) -> Option<isize> {
+        None
+    }
+
+    pub fn focus_of(&self, window: isize) -> isize {
+        window
+    }
+
+    pub fn post_click(&self, _root: isize, _x: i32, _y: i32, _button: Button, _double: bool) -> Result<isize, String> {
+        Err(UNSUPPORTED.into())
+    }
+
+    pub fn post_scroll(&self, _root: isize, _x: i32, _y: i32, _dx: i32, _dy: i32) -> Result<isize, String> {
+        Err(UNSUPPORTED.into())
+    }
+
+    pub fn post_text(&self, _window: isize, _text: &str) -> Result<(), String> {
+        Err(UNSUPPORTED.into())
+    }
+
+    pub fn post_keys(&self, _window: isize, _modifiers: &[Key], _key: Key) -> Result<(), String> {
+        Err(UNSUPPORTED.into())
+    }
+
+    pub fn press(&self, _id: usize) -> Result<&'static str, String> {
+        Err(UNSUPPORTED.into())
+    }
+
+    pub fn set_value(&self, _id: usize, _text: &str) -> Result<(), String> {
+        Err(UNSUPPORTED.into())
+    }
+
+    pub fn scroll_element(&self, _id: usize, _dx: i32, _dy: i32) -> Result<(), String> {
+        Err(UNSUPPORTED.into())
+    }
+
+    pub fn element_window(&self, _id: usize) -> Result<Option<isize>, String> {
         Err(UNSUPPORTED.into())
     }
 }

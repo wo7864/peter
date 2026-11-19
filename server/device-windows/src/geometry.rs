@@ -79,6 +79,13 @@ impl Rect {
     }
 }
 
+/// 창 메시지의 lParam에 넣는 좌표: 아래 16비트에 x, 위 16비트에 y(각각 부호 있는 16비트).
+pub fn pack_point(x: i32, y: i32) -> isize {
+    let low = u32::from(x as i16 as u16);
+    let high = u32::from(y as i16 as u16);
+    (low | (high << 16)) as i32 as isize
+}
+
 /// 크기가 다른 두 좌표계 사이의 비례 변환. 픽셀 중심을 기준으로 바꾼다.
 fn scale(value: u32, from: u32, to: u32) -> u32 {
     if from == 0 || to == 0 {
@@ -170,6 +177,14 @@ mod tests {
         assert_eq!(window.to_image(-1900, 600), Some((500, 400)));
         assert_eq!(window.to_screen(500, 400), Ok((-1900, 600)));
         assert_eq!(window.to_image(100, 600), None);
+    }
+
+    #[test]
+    fn packs_points_for_window_messages() {
+        assert_eq!(pack_point(10, 20), 0x0014_000A);
+        // 보조 모니터의 음수 화면 좌표도 16비트 부호 그대로 들어간다.
+        assert_eq!(pack_point(-2, 5), 0x0005_FFFE);
+        assert_eq!(pack_point(3, -1), 0xFFFF_0003_u32 as i32 as isize);
     }
 
     #[test]

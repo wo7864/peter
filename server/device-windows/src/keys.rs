@@ -46,6 +46,27 @@ pub const NAMED_KEYS: [(&str, Key); 22] = [
 
 pub const MODIFIERS: [&str; 4] = ["ctrl", "alt", "shift", "win"];
 
+pub const CONTROL: Key = key(0x11);
+pub const ALT: Key = key(0x12);
+pub const SHIFT: Key = key(0x10);
+pub const WIN: Key = extended(0x5B);
+
+/// `WM_KEYDOWN`/`WM_KEYUP` 등의 lParam: 반복 1회, 스캔 코드, 확장 키, Alt 눌림, 이전 상태와 뗌 비트.
+pub fn key_lparam(scan: u32, extended: bool, up: bool, alt: bool) -> isize {
+    let mut lparam: u32 = 1 | ((scan & 0xFF) << 16);
+    if extended {
+        lparam |= 1 << 24;
+    }
+    if alt {
+        lparam |= 1 << 29;
+    }
+    if up {
+        lparam |= (1 << 30) | (1 << 31);
+    }
+    // 비트 그대로 부호 있는 값으로 넘긴다(뗌 비트가 서면 음수가 된다).
+    lparam as i32 as isize
+}
+
 /// `enter`, `a`, `7`, `f5` 같은 키 이름. 대소문자와 `-`/`_`를 구분하지 않는다.
 pub fn parse_key(name: &str) -> Result<Key, String> {
     let name = normalize(name);
@@ -112,6 +133,16 @@ mod tests {
         assert_eq!(parse_key("f24"), Ok(key(0x87)));
         assert!(parse_key("f25").is_err());
         assert!(parse_key("ㄱ").is_err());
+    }
+
+    #[test]
+    fn builds_key_message_lparams() {
+        assert_eq!(key_lparam(0x1E, false, false, false), 0x001E_0001);
+        assert_eq!(key_lparam(0x1C, true, false, false), 0x011C_0001);
+        assert_eq!(key_lparam(0x1E, false, true, false), 0xC01E_0001_u32 as i32 as isize);
+        assert_eq!(key_lparam(0x21, false, false, true), 0x2021_0001);
+        assert_eq!(parse_modifier("ctrl"), Ok(CONTROL));
+        assert_eq!(parse_modifier("win"), Ok(WIN));
     }
 
     #[test]

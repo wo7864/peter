@@ -4,6 +4,7 @@ use std::{path::PathBuf, str::FromStr};
 
 use anyhow::{Context, bail};
 use codex::CodexConfig;
+use device_windows::InputMode;
 use llm::{anthropic::AnthropicConfig, ollama::OllamaConfig, openai::OpenAiConfig};
 
 const DEFAULT_PORT: u16 = 7878;
@@ -26,6 +27,8 @@ pub struct Config {
     /// 세션 DB(SQLite) 파일.
     pub db: PathBuf,
     pub backend: Backend,
+    /// Windows 툴셋의 입력 방식.
+    pub windows_input: InputMode,
 }
 
 /// 에이전트 루프를 누가 돌리는지.
@@ -48,6 +51,7 @@ impl Config {
     /// - `AGENT_TOOLSETS`: 켤 툴셋, 쉼표로 구분 (기본 `agent,android,rankingdak`)
     /// - `AGENT_PLAYBOOKS`: 플레이북 폴더 (기본: 저장소의 `playbooks/`)
     /// - `AGENT_DB`: 세션 DB 파일 (기본 `~/.agent/agent.db`)
+    /// - `AGENT_WINDOWS_INPUT`: Windows 입력 방식 `auto` | `background` | `foreground` (기본 `auto`)
     /// - `AGENT_BACKEND`: `codex` | `anthropic` | `openai` | `ollama` (기본 `codex`)
     /// - `AGENT_MODEL`: 모델 ID (기본: codex `gpt-6.1-terra`, anthropic `claude-opus-5-5`; openai·ollama는 필수)
     /// - `AGENT_EFFORT`: 추론 강도 (기본: codex `medium`, anthropic `high`, openai 보내지 않음)
@@ -82,6 +86,12 @@ impl Config {
                 None => agent_home()?.join("agent.db"),
             },
             backend: backend_from_env()?,
+            windows_input: match env("AGENT_WINDOWS_INPUT") {
+                Some(value) => value
+                    .parse()
+                    .map_err(|error: String| anyhow::anyhow!("AGENT_WINDOWS_INPUT: {error}"))?,
+                None => InputMode::default(),
+            },
         })
     }
 

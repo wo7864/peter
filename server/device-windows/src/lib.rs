@@ -12,5 +12,5 @@ mod win32;
 #[path = "stub.rs"]
 mod win32;
 
-pub use desktop::WindowsDesktop;
+pub use desktop::{InputMode, WindowsDesktop};
 pub use tools::toolset;

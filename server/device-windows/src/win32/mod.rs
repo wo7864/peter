@@ -5,6 +5,7 @@
 mod capture;
 mod clipboard;
 mod input;
+mod message;
 mod uia;
 mod window;
 
@@ -24,6 +25,8 @@ use windows::Win32::{
 pub use capture::Bgra;
 pub use input::Button;
 pub use window::WindowInfo;
+
+use window::{handle, hwnd};
 
 use crate::{geometry::Rect, keys::Key, ui_tree::UiSnapshot};
 
@@ -91,8 +94,25 @@ impl State {
         window::activate(handle)
     }
 
+    /// 포커스를 돌려준다. `activate`와 달리 제목 없는 창도 받는다.
+    pub fn give_focus(&self, handle: isize) -> Result<(), String> {
+        window::bring_to_front(handle)
+    }
+
     pub fn capture(&self, rect: Rect) -> Result<Bgra, String> {
         capture::capture(rect)
+    }
+
+    /// 창 하나를 찍는다(가려져 있어도). 두 번째 값은 PrintWindow로 찍었는지다.
+    /// PrintWindow가 실패하면 화면에서 그 영역을 찍는다.
+    pub fn capture_window(&self, handle: isize, rect: Rect) -> Result<(Bgra, bool), String> {
+        match capture::capture_window(handle, rect) {
+            Ok(image) => Ok((image, true)),
+            Err(error) => {
+                tracing::debug!(%error, "PrintWindow failed; capturing the screen instead");
+                Ok((capture::capture(rect)?, false))
+            }
+        }
     }
 
     pub fn read_clipboard(&self) -> Result<Option<String>, String> {
@@ -115,6 +135,32 @@ impl State {
         input::press_keys(modifiers, key)
     }
 
+    /// 화면 좌표 아래에 보이는 최상위 창.
+    pub fn window_at(&self, x: i32, y: i32) -> Option<isize> {
+        message::window_at(x, y)
+    }
+
+    /// 창 스레드의 포커스 창(없으면 창 자신).
+    pub fn focus_of(&self, window: isize) -> isize {
+        message::focus_of(window)
+    }
+
+    pub fn post_click(&self, root: isize, x: i32, y: i32, button: Button, double: bool) -> Result<isize, String> {
+        message::click(root, x, y, button, double)
+    }
+
+    pub fn post_scroll(&self, root: isize, x: i32, y: i32, dx: i32, dy: i32) -> Result<isize, String> {
+        message::scroll(root, x, y, dx, dy)
+    }
+
+    pub fn post_text(&self, window: isize, text: &str) -> Result<(), String> {
+        message::type_text(window, text)
+    }
+
+    pub fn post_keys(&self, window: isize, modifiers: &[Key], key: Key) -> Result<(), String> {
+        message::press_keys(window, modifiers, key)
+    }
+
     /// 창의 UI 트리를 읽고, 요소를 다음 `invoke`를 위해 남겨 둔다.
     pub fn ui_tree(
         &mut self,
@@ -134,13 +180,34 @@ impl State {
         Ok(snapshot)
     }
 
-    /// 마지막 UI 트리의 요소를 InvokePattern으로 누른다. 지원하지 않거나 실패하면 에러.
-    pub fn invoke(&self, id: usize) -> Result<(), String> {
-        let element = id
-            .checked_sub(1)
+    fn element(&self, id: usize) -> Result<&uia::Element, String> {
+        id.checked_sub(1)
             .and_then(|index| self.elements.get(index))
-            .ok_or_else(|| format!("element [{id}] is not in the latest UI tree"))?;
-        element.invoke()
+            .ok_or_else(|| format!("element [{id}] is not in the latest UI tree"))
+    }
+
+    fn automation(&self) -> Result<&uia::Automation, String> {
+        self.automation
+            .as_ref()
+            .ok_or_else(|| "UI Automation is not ready".to_owned())
+    }
+
+    /// 마지막 UI 트리의 요소를 커서 없이 누른다. 쓴 패턴 이름을 돌려준다.
+    pub fn press(&self, id: usize) -> Result<&'static str, String> {
+        self.element(id)?.press()
+    }
+
+    pub fn set_value(&self, id: usize, text: &str) -> Result<(), String> {
+        self.element(id)?.set_value(text)
+    }
+
+    pub fn scroll_element(&self, id: usize, dx: i32, dy: i32) -> Result<(), String> {
+        self.element(id)?.scroll(self.automation()?, dx, dy)
+    }
+
+    /// 요소가 속한 가장 가까운 창 핸들.
+    pub fn element_window(&self, id: usize) -> Result<Option<isize>, String> {
+        Ok(self.element(id)?.native_window(self.automation()?))
     }
 }
 
