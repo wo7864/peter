@@ -1,0 +1,4 @@
+{"event":{"queued":false,"text":"나 닭가슴살 구매 할래","type":"user_message"},"log_id":"f380ff24-74b3-4fcf-9448-e588e88875f2","seq":1,"ts_ms":1794864932351}
+{"event":{"type":"turn_started"},"log_id":"f380ff24-74b3-4fcf-9448-e588e88875f2","seq":2,"ts_ms":1794864932353}
+{"event":{"message":"codex를 실행하지 못했습니다(codex): program not found. CODEX_BIN 환경 변수로 codex 실행 파일 경로를 지정하세요.","type":"error"},"log_id":"f380ff24-74b3-4fcf-9448-e588e88875f2","seq":3,"ts_ms":1794864932357}
+{"event":{"reason":"error","type":"turn_finished"},"log_id":"f380ff24-74b3-4fcf-9448-e588e88875f2","seq":4,"ts_ms":1794864932357}
