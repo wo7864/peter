@@ -37,6 +37,7 @@ fn draft(enabled: bool) -> ScheduleDraft {
         name: " 보상 수령 ".into(),
         prompt: "게임 열고 보상 받기".into(),
         interval_minutes: 60,
+        daily_at: None,
         enabled,
     }
 }
@@ -146,4 +147,67 @@ async fn changing_the_interval_reschedules_from_the_last_run() {
         scheduler.delete(&created.id),
         Err(ScheduleError::NotFound)
     ));
+}
+
+/// 2026-11-`day` KST의 `hour`:`minute`(Unix 밀리초).
+fn kst(day: u32, hour: u32, minute: u32) -> u64 {
+    let zone = chrono::FixedOffset::east_opt(9 * 3600).unwrap();
+    let at = zone
+        .with_ymd_and_hms(2026, 11, day, hour, minute, 0)
+        .unwrap();
+    u64::try_from(at.timestamp_millis()).unwrap()
+}
+
+#[test]
+fn next_daily_picks_the_next_occurrence_after_now() {
+    let zone = chrono::FixedOffset::east_opt(9 * 3600).unwrap();
+    assert_eq!(next_daily(&zone, kst(29, 8, 0), 540), kst(29, 9, 0));
+    assert_eq!(next_daily(&zone, kst(29, 9, 0), 540), kst(30, 9, 0));
+    assert_eq!(next_daily(&zone, kst(29, 23, 30), 540), kst(30, 9, 0));
+    assert_eq!(next_daily(&zone, kst(29, 23, 30), 0), kst(30, 0, 0));
+}
+
+#[tokio::test]
+async fn daily_schedule_runs_at_the_local_time_and_can_switch_back() {
+    let (scheduler, store) = scheduler();
+    let created = scheduler
+        .create(ScheduleDraft {
+            daily_at: Some(540),
+            ..draft(true)
+        })
+        .unwrap()
+        .schedule;
+    assert_eq!(
+        created.next_run_at,
+        next_daily(&Local, created.created_at, 540)
+    );
+    assert!(created.next_run_at <= created.created_at + 24 * 60 * 60_000);
+
+    make_due(&store, &created.id);
+    scheduler.tick();
+    let ran = store.get_schedule(&created.id).unwrap().unwrap();
+    let last = ran.last_run_at.unwrap();
+    assert_eq!(ran.next_run_at, next_daily(&Local, last, 540));
+
+    let interval = scheduler
+        .update(
+            &created.id,
+            ScheduleUpdate {
+                daily_at: Some(None),
+                ..ScheduleUpdate::default()
+            },
+        )
+        .unwrap()
+        .schedule;
+    assert_eq!(interval.daily_at, None);
+    assert_eq!(interval.next_run_at, last + 60 * 60_000);
+
+    let invalid = scheduler.update(
+        &created.id,
+        ScheduleUpdate {
+            daily_at: Some(Some(MINUTES_PER_DAY)),
+            ..ScheduleUpdate::default()
+        },
+    );
+    assert!(matches!(invalid, Err(ScheduleError::Invalid(_))));
 }

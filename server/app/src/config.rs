@@ -4,6 +4,7 @@ use std::{path::PathBuf, str::FromStr};
 
 use anyhow::{Context, bail};
 use codex::CodexConfig;
+use gmail::GmailConfig;
 use llm::anthropic::AnthropicConfig;
 
 const DEFAULT_PORT: u16 = 7878;
@@ -25,6 +26,8 @@ pub struct Config {
     pub playbooks: PathBuf,
     /// 세션 DB(SQLite) 파일.
     pub db: PathBuf,
+    /// Gmail OAuth 설정. 세 값이 모두 있을 때만 있다.
+    pub gmail: Option<GmailConfig>,
     pub backend: Backend,
 }
 
@@ -50,6 +53,7 @@ impl Config {
     /// - `CODEX_BIN`: codex 실행 파일 (기본 `codex`)
     /// - `AGENT_CODEX_HOME`: 에이전트 전용 CODEX_HOME (기본 `~/.agent/codex-home`)
     /// - `ANTHROPIC_API_KEY`: Anthropic API 키
+    /// - `GMAIL_CLIENT_ID`, `GMAIL_CLIENT_SECRET`, `GMAIL_REFRESH_TOKEN`: `gmail` 툴셋의 OAuth 값
     pub fn from_env() -> anyhow::Result<Self> {
         let token = match env("AGENT_TOKEN") {
             Some(value) => value,
@@ -73,6 +77,7 @@ impl Config {
                 Some(path) => PathBuf::from(path),
                 None => agent_home()?.join("agent.db"),
             },
+            gmail: gmail_from_env()?,
             backend: backend_from_env()?,
         })
     }
@@ -86,6 +91,25 @@ impl Config {
             ],
             allowed_origins: vec![self.web_origin.clone()],
         }
+    }
+}
+
+/// 셋 다 없으면 `None`, 일부만 있으면 오류다.
+fn gmail_from_env() -> anyhow::Result<Option<GmailConfig>> {
+    match (
+        env("GMAIL_CLIENT_ID"),
+        env("GMAIL_CLIENT_SECRET"),
+        env("GMAIL_REFRESH_TOKEN"),
+    ) {
+        (Some(client_id), Some(client_secret), Some(refresh_token)) => Ok(Some(GmailConfig {
+            client_id,
+            client_secret,
+            refresh_token,
+            api_base: GmailConfig::DEFAULT_API_BASE.to_owned(),
+            token_url: GmailConfig::DEFAULT_TOKEN_URL.to_owned(),
+        })),
+        (None, None, None) => Ok(None),
+        _ => bail!("set all of GMAIL_CLIENT_ID, GMAIL_CLIENT_SECRET and GMAIL_REFRESH_TOKEN"),
     }
 }
 

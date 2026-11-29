@@ -17,6 +17,7 @@ use codex::CodexBackend;
 use device_android::{AndroidCatalog, AndroidSdk};
 use device_windows::WindowsDesktop;
 use domain::{session::SessionStore, usage::UsageSource};
+use gmail::GmailClient;
 use llm::anthropic::AnthropicProvider;
 use store_sqlite::SqliteStore;
 use tracing_subscriber::EnvFilter;
@@ -126,7 +127,7 @@ fn build_tools(config: &Config, android: &Arc<AndroidCatalog>) -> anyhow::Result
     let playbooks = playbooks::load(&config.playbooks)
         .with_context(|| format!("failed to read playbooks in {}", config.playbooks.display()))?;
     tracing::info!(dir = %config.playbooks.display(), count = playbooks.len(), "playbooks");
-    let available = [
+    let mut available = vec![
         device_android::toolset(Arc::clone(android)),
         device_windows::toolset(Arc::new(WindowsDesktop::new())),
         playbooks::toolset(config.playbooks.clone(), &playbooks),
@@ -134,6 +135,13 @@ fn build_tools(config: &Config, android: &Arc<AndroidCatalog>) -> anyhow::Result
         tools::agent_toolset(),
         tools::debug_toolset(),
     ];
+    match &config.gmail {
+        Some(gmail) => available.push(gmail::toolset(Arc::new(GmailClient::new(gmail.clone())))),
+        None if config.toolsets.iter().any(|id| id == "gmail") => anyhow::bail!(
+            "the gmail toolset needs GMAIL_CLIENT_ID, GMAIL_CLIENT_SECRET and GMAIL_REFRESH_TOKEN"
+        ),
+        None => {}
+    }
     let mut registry = ToolRegistry::new();
     for id in &config.toolsets {
         let toolset = available

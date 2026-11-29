@@ -1,14 +1,16 @@
 //! 예약 실행: 때가 된 예약마다 새 세션을 만들어 지시문을 보낸다.
-//! 방치형 게임처럼 몇 시간마다 들어가 보상을 받는 작업을 에이전트에게 맡기는 데 쓴다.
+//! 방치형 게임처럼 몇 시간마다 들어가 보상을 받는 작업이나, 매일 아침 메일 정리처럼
+//! 정해진 시각에 하는 작업을 에이전트에게 맡기는 데 쓴다.
 
 use std::{
     sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::Duration,
 };
 
+use chrono::{Local, NaiveTime, TimeZone};
 use domain::{
     ids::ScheduleId,
-    schedule::{Schedule, ScheduleDraft, ScheduleStore, ScheduleUpdate},
+    schedule::{MINUTES_PER_DAY, Schedule, ScheduleDraft, ScheduleStore, ScheduleUpdate},
     session::StoreError,
 };
 
@@ -59,20 +61,22 @@ impl Scheduler {
             .collect())
     }
 
-    /// 첫 실행은 한 간격 뒤다. 바로 돌리려면 `run_now`를 쓴다.
+    /// 첫 실행은 한 간격 뒤(매일 예약이면 다음 그 시각)다. 바로 돌리려면 `run_now`를 쓴다.
     pub fn create(&self, draft: ScheduleDraft) -> Result<ScheduleStatus, ScheduleError> {
         let name = validate_text(&draft.name, "name must not be empty")?;
         let prompt = validate_text(&draft.prompt, "prompt must not be empty")?;
         validate_interval(draft.interval_minutes)?;
+        validate_daily(draft.daily_at)?;
         let now = now_millis();
         let schedule = Schedule {
             id: ScheduleId::new(uuid::Uuid::new_v4().to_string()),
             name,
             prompt,
             interval_minutes: draft.interval_minutes,
+            daily_at: draft.daily_at,
             enabled: draft.enabled,
             created_at: now,
-            next_run_at: after(now, draft.interval_minutes),
+            next_run_at: next_run(draft.interval_minutes, draft.daily_at, now),
             last_run_at: None,
             last_session_id: None,
         };
@@ -82,6 +86,7 @@ impl Scheduler {
     }
 
     /// 간격을 바꾸면 다음 실행을 마지막 실행(없으면 지금)부터 새 간격 뒤로 다시 잡는다.
+    /// 매일 시각을 바꾸면 지금 이후 그 시각으로, 매일 시각을 지우면 간격 기준으로 다시 잡는다.
     pub fn update(
         &self,
         id: &ScheduleId,
@@ -98,13 +103,27 @@ impl Scheduler {
         if let Some(prompt) = update.prompt {
             schedule.prompt = validate_text(&prompt, "prompt must not be empty")?;
         }
+        let mut reschedule = false;
         if let Some(minutes) = update.interval_minutes {
             validate_interval(minutes)?;
             if minutes != schedule.interval_minutes {
                 schedule.interval_minutes = minutes;
-                schedule.next_run_at =
-                    after(schedule.last_run_at.unwrap_or_else(now_millis), minutes);
+                reschedule |= schedule.daily_at.is_none();
             }
+        }
+        if let Some(daily_at) = update.daily_at {
+            validate_daily(daily_at)?;
+            if daily_at != schedule.daily_at {
+                schedule.daily_at = daily_at;
+                reschedule = true;
+            }
+        }
+        if reschedule {
+            let from = match schedule.daily_at {
+                Some(_) => now_millis(),
+                None => schedule.last_run_at.unwrap_or_else(now_millis),
+            };
+            schedule.next_run_at = next_run(schedule.interval_minutes, schedule.daily_at, from);
         }
         if let Some(enabled) = update.enabled {
             schedule.enabled = enabled;
@@ -123,7 +142,7 @@ impl Scheduler {
         }
     }
 
-    /// 꺼져 있어도 지금 실행한다. 다음 실행은 지금부터 한 간격 뒤다.
+    /// 꺼져 있어도 지금 실행한다. 다음 실행은 지금부터 한 간격 뒤(매일 예약이면 다음 그 시각)다.
     pub fn run_now(&self, id: &ScheduleId) -> Result<ScheduleStatus, ScheduleError> {
         let _gate = lock(&self.gate);
         let schedule = self
@@ -183,7 +202,7 @@ impl Scheduler {
         session.send(schedule.prompt.clone());
         schedule.last_run_at = Some(now);
         schedule.last_session_id = Some(session.id().clone());
-        schedule.next_run_at = after(now, schedule.interval_minutes);
+        schedule.next_run_at = next_run(schedule.interval_minutes, schedule.daily_at, now);
         self.store.save_schedule(&schedule)?;
         Ok(schedule)
     }
@@ -220,6 +239,54 @@ fn validate_interval(minutes: u32) -> Result<(), ScheduleError> {
     } else {
         Ok(())
     }
+}
+
+fn validate_daily(daily_at: Option<u16>) -> Result<(), ScheduleError> {
+    if daily_at.is_some_and(|minute| minute >= MINUTES_PER_DAY) {
+        Err(ScheduleError::Invalid(
+            "daily_at must be between 0 and 1439",
+        ))
+    } else {
+        Ok(())
+    }
+}
+
+/// `from` 다음 실행 시각. 매일 예약은 서버 로컬 시각 기준이다.
+fn next_run(interval_minutes: u32, daily_at: Option<u16>, from: u64) -> u64 {
+    match daily_at {
+        Some(minute) => next_daily(&Local, from, minute),
+        None => after(from, interval_minutes),
+    }
+}
+
+/// `from`보다 뒤인 첫 `minute`(자정부터 분) 시각. 서머타임으로 그 시각이 없는 날은 건너뛴다.
+fn next_daily<Tz: TimeZone>(zone: &Tz, from: u64, minute: u16) -> u64 {
+    let fallback = after(from, u32::from(MINUTES_PER_DAY));
+    let Some(time) = NaiveTime::from_hms_opt(u32::from(minute / 60), u32::from(minute % 60), 0)
+    else {
+        return fallback;
+    };
+    let Some(mut date) = i64::try_from(from)
+        .ok()
+        .and_then(|millis| zone.timestamp_millis_opt(millis).single())
+        .map(|start| start.date_naive())
+    else {
+        return fallback;
+    };
+    for _ in 0..3 {
+        let at = zone
+            .from_local_datetime(&date.and_time(time))
+            .earliest()
+            .and_then(|at| u64::try_from(at.timestamp_millis()).ok());
+        if let Some(at) = at.filter(|&at| at > from) {
+            return at;
+        }
+        let Some(next) = date.succ_opt() else {
+            break;
+        };
+        date = next;
+    }
+    fallback
 }
 
 fn after(start: u64, minutes: u32) -> u64 {

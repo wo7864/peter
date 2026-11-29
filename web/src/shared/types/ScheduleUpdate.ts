@@ -3,4 +3,8 @@
 /**
  * 예약 수정 요청. 없는 필드는 그대로 둔다.
  */
-export type ScheduleUpdate = { name?: string, prompt?: string, interval_minutes?: number, enabled?: boolean, };
+export type ScheduleUpdate = { name?: string, prompt?: string, interval_minutes?: number, 
+/**
+ * 필드가 없으면 그대로, `null`이면 간격 실행으로 되돌리고, 숫자면 매일 그 시각으로 바꾼다.
+ */
+daily_at?: number | null, enabled?: boolean, };

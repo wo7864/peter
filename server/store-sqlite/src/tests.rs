@@ -132,6 +132,7 @@ fn saves_updates_and_deletes_schedules() {
         name: "보상 수령".into(),
         prompt: "게임 열고 보상 받기".into(),
         interval_minutes: 240,
+        daily_at: Some(540),
         enabled: true,
         created_at: 1,
         next_run_at: 2,
@@ -151,4 +152,32 @@ fn saves_updates_and_deletes_schedules() {
     assert!(store.delete_schedule(&schedule.id).unwrap());
     assert!(!store.delete_schedule(&schedule.id).unwrap());
     assert!(store.list_schedules().unwrap().is_empty());
+}
+
+#[test]
+fn upgrades_v2_schedules_with_daily_at() {
+    let db = TempDb::new();
+    std::fs::create_dir_all(db.0.parent().unwrap()).unwrap();
+    {
+        let connection = Connection::open(&db.0).unwrap();
+        connection
+            .execute_batch(
+                "CREATE TABLE schedules (
+                    id TEXT PRIMARY KEY, name TEXT NOT NULL, prompt TEXT NOT NULL,
+                    interval_minutes INTEGER NOT NULL, enabled INTEGER NOT NULL,
+                    created_at INTEGER NOT NULL, next_run_at INTEGER NOT NULL,
+                    last_run_at INTEGER, last_session_id TEXT
+                );
+                INSERT INTO schedules VALUES ('g', '보상', 'p', 60, 1, 1, 2, NULL, NULL);
+                PRAGMA user_version = 2;",
+            )
+            .unwrap();
+    }
+
+    let store = SqliteStore::open(&db.0).unwrap();
+    let mut schedule = store.get_schedule(&ScheduleId::new("g")).unwrap().unwrap();
+    assert_eq!(schedule.daily_at, None);
+    schedule.daily_at = Some(540);
+    store.save_schedule(&schedule).unwrap();
+    assert_eq!(store.list_schedules().unwrap(), [schedule]);
 }
