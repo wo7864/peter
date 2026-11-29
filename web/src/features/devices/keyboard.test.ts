@@ -7,6 +7,18 @@ describe('deviceKey', () => {
     expect(deviceKey('Backspace')).toBe('delete')
     expect(deviceKey('ArrowLeft')).toBe('left')
     expect(deviceKey('a')).toBeNull()
+    expect(deviceKey('Enter', 'android', { ctrl: true, alt: false, meta: false, shift: false })).toBeNull()
+  })
+
+  it('maps browser keys and shortcut combos', () => {
+    const none = { ctrl: false, alt: false, meta: false, shift: false }
+    expect(deviceKey('Backspace', 'browser')).toBe('backspace')
+    expect(deviceKey('Escape', 'browser')).toBe('escape')
+    expect(deviceKey('PageDown', 'browser')).toBe('page_down')
+    expect(deviceKey('a', 'browser')).toBeNull()
+    expect(deviceKey('a', 'browser', { ...none, ctrl: true })).toBe('ctrl+a')
+    expect(deviceKey('Tab', 'browser', { ...none, shift: true })).toBe('shift+tab')
+    expect(deviceKey('v', 'browser', { ...none, ctrl: true })).toBeNull()
   })
 })
 

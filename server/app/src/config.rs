@@ -4,6 +4,7 @@ use std::{collections::HashMap, path::PathBuf, str::FromStr, sync::OnceLock};
 
 use anyhow::{Context, bail};
 use codex::CodexConfig;
+use device_browser::BrowserConfig;
 use gmail::GmailConfig;
 use llm::anthropic::AnthropicConfig;
 
@@ -13,7 +14,7 @@ const DEFAULT_MAX_TOKENS: u32 = 64_000;
 const DEFAULT_MAX_ITERATIONS: u32 = 100;
 /// 기본으로 켜는 툴셋. Gmail 인증값이 있으면 `gmail`도 자동으로 더한다.
 /// 필요할 때만 `AGENT_TOOLSETS`로 일부만 고르거나 `debug`를 켠다.
-const DEFAULT_TOOLSETS: &str = "agent,android,windows,playbook,rankingdak,inflation_rpg";
+const DEFAULT_TOOLSETS: &str = "agent,android,windows,browser,playbook,rankingdak,inflation_rpg";
 /// 저장소의 `playbooks/` 폴더(개발 실행 기준).
 const DEFAULT_PLAYBOOKS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../playbooks");
 /// 저장소 루트의 `.env`(개발 실행 기준, git에 올리지 않는다).
@@ -32,6 +33,8 @@ pub struct Config {
     pub db: PathBuf,
     /// Gmail OAuth 설정. 세 값이 모두 있을 때만 있다.
     pub gmail: Option<GmailConfig>,
+    /// 내장 브라우저(`browser` 툴셋) 실행 설정.
+    pub browser: BrowserConfig,
     pub backend: Backend,
 }
 
@@ -51,6 +54,8 @@ impl Config {
     /// - `AGENT_TOOLSETS`: 켤 툴셋, 쉼표로 구분 (기본: `agent,android,windows,playbook,rankingdak,inflation_rpg`, Gmail 인증값이 있으면 `gmail` 포함)
     /// - `AGENT_PLAYBOOKS`: 플레이북 폴더 (기본: 저장소의 `playbooks/`)
     /// - `AGENT_DB`: 세션 DB 파일 (기본 `~/.agent/agent.db`)
+    /// - `AGENT_CHROME`: 내장 브라우저 실행 파일 (기본: Chrome 기본 설치 경로 → Edge)
+    /// - `AGENT_BROWSER_HEADLESS`: `false`면 내장 브라우저 창을 띄운다 (기본 `true`)
     /// - `AGENT_BACKEND`: `codex` | `anthropic` (기본 `codex`)
     /// - `AGENT_MODEL`: 모델 ID (기본: codex `gpt-6.1-terra`, anthropic `claude-opus-5-5`)
     /// - `AGENT_EFFORT`: 추론 강도 (기본: codex `medium`, anthropic `high`)
@@ -91,6 +96,7 @@ impl Config {
                 None => agent_home()?.join("agent.db"),
             },
             gmail,
+            browser: browser_from_env()?,
             backend: backend_from_env()?,
         })
     }
@@ -202,6 +208,17 @@ fn codex_app_cli() -> Option<PathBuf> {
         })
         .max()
         .map(|(_, path)| path)
+}
+
+/// 프로필(`~/.agent/browser-profile`)과 다운로드 폴더(`~/.agent/downloads`)는 사용자 Chrome과 분리한다.
+fn browser_from_env() -> anyhow::Result<BrowserConfig> {
+    let home = agent_home()?;
+    Ok(BrowserConfig {
+        program: env("AGENT_CHROME").map(PathBuf::from),
+        headless: parse_env("AGENT_BROWSER_HEADLESS", true)?,
+        profile: home.join("browser-profile"),
+        downloads: home.join("downloads"),
+    })
 }
 
 /// 에이전트 데이터 폴더 `~/.agent`. 전용 CODEX_HOME(사용자의 `~/.codex`와 분리)과 세션 DB를 둔다.

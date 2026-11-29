@@ -17,7 +17,9 @@ export function DevicePanel({
   initialDevice?: string | null
   embedded?: boolean
 }) {
-  const { devices, error } = useDevices(token)
+  const { devices: allDevices, error } = useDevices(token)
+  // 브라우저는 전용 브라우저 탭(`BrowserView`)이 다루므로 여기서는 에뮬레이터·기기만 보여준다.
+  const devices = allDevices?.filter((device) => device.platform !== 'browser') ?? null
   const [selected, setSelected] = useState<string | null>(initialDevice)
   const current =
     devices?.find((device) => device.id === (selected ?? initialDevice)) ?? devices?.[0] ?? null

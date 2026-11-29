@@ -5,6 +5,7 @@ import { useChatStore } from '../features/chat/store'
 import { GameZone } from '../features/games/GameZone'
 import { useRoute } from '../features/games/route'
 import { RightPanel } from '../features/panels/RightPanel'
+import { usePanelStore } from '../features/panels/store'
 import { createBrowserTab, createEmulatorTab } from '../features/panels/tabs'
 import { SchedulePanel } from '../features/schedules/SchedulePanel'
 import { useSchedules } from '../features/schedules/useSchedules'
@@ -48,8 +49,8 @@ function Workspace({ token }: { token: string }) {
   const sessions = useSessions(token)
   const schedules = useSchedules(token)
   const running = useChatStore((state) => state.running)
-  const tabsCount = useChatStore((state) => state.tabs.length)
-  const openTab = useChatStore((state) => state.openTab)
+  const tabsCount = usePanelStore((state) => state.tabs.length)
+  const openTab = usePanelStore((state) => state.openTab)
   const usage = useAccountUsage(token, running)
   const { refresh } = sessions
   const { refresh: refreshSchedules } = schedules

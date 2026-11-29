@@ -6,6 +6,7 @@ members = [
     "llm",
     "device-android",
     "device-windows",
+    "device-browser",
     "store-sqlite",
     "codex",
     "playbooks",
@@ -27,6 +28,7 @@ agent = { path = "agent" }
 llm = { path = "llm" }
 device-android = { path = "device-android" }
 device-windows = { path = "device-windows" }
+device-browser = { path = "device-browser" }
 store-sqlite = { path = "store-sqlite" }
 codex = { path = "codex" }
 playbooks = { path = "playbooks" }

@@ -1,7 +1,8 @@
 import type { DeviceInput } from '../../shared/types/DeviceInput'
+import type { Platform } from '../../shared/types/Platform'
 
-/** PC 키 이름(`KeyboardEvent.key`)과 디바이스 키 이름. 글자 키는 텍스트로 보낸다. */
-const KEY_MAP: Record<string, string> = {
+/** PC 키 이름(`KeyboardEvent.key`)과 Android 키 이름. 글자 키는 텍스트로 보낸다. */
+const ANDROID_KEYS: Record<string, string> = {
   Backspace: 'delete',
   Delete: 'forward_delete',
   Enter: 'enter',
@@ -13,8 +14,54 @@ const KEY_MAP: Record<string, string> = {
   ArrowRight: 'right',
 }
 
-export function deviceKey(key: string): string | null {
-  return KEY_MAP[key] ?? null
+/** PC 키 이름과 브라우저(CDP) 키 이름. */
+const BROWSER_KEYS: Record<string, string> = {
+  Backspace: 'backspace',
+  Delete: 'delete',
+  Enter: 'enter',
+  Tab: 'tab',
+  Escape: 'escape',
+  ArrowUp: 'up',
+  ArrowDown: 'down',
+  ArrowLeft: 'left',
+  ArrowRight: 'right',
+  PageUp: 'page_up',
+  PageDown: 'page_down',
+  Home: 'home',
+  End: 'end',
+}
+
+export interface Modifiers {
+  ctrl: boolean
+  alt: boolean
+  meta: boolean
+  shift: boolean
+}
+
+const NO_MODIFIERS: Modifiers = { ctrl: false, alt: false, meta: false, shift: false }
+
+/**
+ * 디바이스로 보낼 키 이름. 글자 키는 텍스트로 보내므로 `null`이다.
+ * 브라우저는 `ctrl+a`처럼 단축키 조합도 보낸다(붙여넣기는 PC 클립보드를 쓰려고 텍스트로 보낸다).
+ */
+export function deviceKey(
+  key: string,
+  platform: Platform = 'android',
+  modifiers: Modifiers = NO_MODIFIERS,
+): string | null {
+  const shortcut = modifiers.ctrl || modifiers.alt || modifiers.meta
+  if (platform !== 'browser') return shortcut ? null : (ANDROID_KEYS[key] ?? null)
+  const lower = key.toLowerCase()
+  const name = BROWSER_KEYS[key] ?? (shortcut && /^[a-z0-9]$/.test(lower) ? lower : null)
+  if (!name) return null
+  if (shortcut && lower === 'v') return null
+  const parts = [
+    modifiers.ctrl && 'ctrl',
+    modifiers.alt && 'alt',
+    modifiers.meta && 'meta',
+    modifiers.shift && 'shift',
+  ].filter((part): part is string => Boolean(part))
+  return [...parts, name].join('+')
 }
 
 /** 짧은 시간 안에 친 글자를 모아 보내는 간격. adb 호출 수를 줄인다. */

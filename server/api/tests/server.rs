@@ -146,6 +146,7 @@ async fn spawn_server_with(devices: Arc<FakeDevices>) -> SocketAddr {
         sessions,
         devices: Arc::clone(&devices) as _,
         emulators: devices as _,
+        browser: None,
         usage: None,
         guide: Arc::default(),
     };

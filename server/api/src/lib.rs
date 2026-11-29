@@ -1,5 +1,6 @@
 //! 인바운드 어댑터: REST, WebSocket (이후 MCP).
 
+mod browser;
 mod devices;
 mod guard;
 mod guide;
@@ -19,7 +20,7 @@ use axum::{
     routing::{get, patch, post},
 };
 use domain::{
-    device::{DeviceCatalog, EmulatorControl},
+    device::{BrowserControl, DeviceCatalog, EmulatorControl},
     usage::{AccountUsage, UsageSource},
 };
 use serde::Serialize;
@@ -41,6 +42,8 @@ pub struct Services {
     pub schedules: Arc<Scheduler>,
     pub devices: Arc<dyn DeviceCatalog>,
     pub emulators: Arc<dyn EmulatorControl>,
+    /// 내장 브라우저. `browser` 툴셋을 켜지 않았으면 `None`.
+    pub browser: Option<Arc<dyn BrowserControl>>,
     /// 계정 사용량(예: Codex 플랜 한도). 없는 백엔드면 `None`.
     pub usage: Option<Arc<dyn UsageSource>>,
     /// 게임존이 읽는 게임·툴셋·플레이북 안내.
@@ -90,6 +93,9 @@ pub fn router(guard: GuardConfig, services: Services) -> Router {
         .route("/api/devices/{id}/input", post(devices::input))
         .route("/api/emulators", get(devices::emulators))
         .route("/api/emulators/{name}/start", post(devices::start_emulator))
+        .route("/api/browser", get(browser::status))
+        .route("/api/browser/start", post(browser::start))
+        .route("/api/browser/navigate", post(browser::navigate))
         .route("/ws/events", get(ws::events))
         .route("/ws/screen", get(screen::screen))
         .with_state(services)

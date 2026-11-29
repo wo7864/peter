@@ -1,6 +1,7 @@
 //! 컴포지션 루트: 설정을 읽고 의존성을 조립해 서버를 띄운다.
 
 mod config;
+mod devices;
 
 use std::{
     net::{Ipv4Addr, SocketAddr},
@@ -15,6 +16,7 @@ use agent::{
 use anyhow::Context;
 use codex::CodexBackend;
 use device_android::{AndroidCatalog, AndroidSdk};
+use device_browser::Browser;
 use device_windows::WindowsDesktop;
 use domain::{session::SessionStore, tool::Toolset, usage::UsageSource};
 use gmail::GmailClient;
@@ -22,7 +24,10 @@ use llm::anthropic::AnthropicProvider;
 use store_sqlite::SqliteStore;
 use tracing_subscriber::EnvFilter;
 
-use crate::config::{Backend, Config};
+use crate::{
+    config::{Backend, Config},
+    devices::Devices,
+};
 
 /// 예약 실행 시각이 되었는지 확인하는 주기.
 const SCHEDULE_CHECK_PERIOD: Duration = Duration::from_secs(30);
@@ -67,7 +72,8 @@ async fn main() -> anyhow::Result<()> {
     );
     let store: Arc<dyn SessionStore> = Arc::clone(&db) as _;
     tracing::info!(path = %config.db.display(), "session db");
-    let tools = build_tools(&config, &android)?;
+    let browser = Arc::new(Browser::new(config.browser.clone()));
+    let tools = build_tools(&config, &android, &browser)?;
     let toolsets: Vec<_> = tools.toolsets().iter().map(Toolset::info).collect();
     let guide = Arc::new(api::Guide {
         playbooks: config.playbooks.clone(),
@@ -78,6 +84,12 @@ async fn main() -> anyhow::Result<()> {
             .collect(),
         toolsets,
     });
+    // 브라우저는 `browser` 툴셋을 켰을 때만 화면 패널에 보여준다.
+    let browser = config
+        .toolsets
+        .iter()
+        .any(|id| id == "browser")
+        .then_some(browser);
     let (sessions, usage) = build_sessions(config, tools, Arc::clone(&store))?;
     let sessions = Arc::new(sessions);
     let schedules = Arc::new(Scheduler::new(Arc::clone(&sessions), db));
@@ -85,8 +97,12 @@ async fn main() -> anyhow::Result<()> {
     let services = api::Services {
         sessions,
         schedules,
-        devices: Arc::clone(&android) as _,
+        devices: Arc::new(Devices {
+            android: Arc::clone(&android),
+            browser: browser.clone(),
+        }),
         emulators: android as _,
+        browser: browser.map(|browser| browser as _),
         usage,
         guide,
     };
@@ -134,7 +150,11 @@ fn build_sessions(
 }
 
 /// 설정에서 켠 툴셋만 등록한다.
-fn build_tools(config: &Config, android: &Arc<AndroidCatalog>) -> anyhow::Result<ToolRegistry> {
+fn build_tools(
+    config: &Config,
+    android: &Arc<AndroidCatalog>,
+    browser: &Arc<Browser>,
+) -> anyhow::Result<ToolRegistry> {
     let playbooks = playbooks::load(&config.playbooks)
         .with_context(|| format!("failed to read playbooks in {}", config.playbooks.display()))?;
     tracing::info!(dir = %config.playbooks.display(), count = playbooks.len(), "playbooks");
@@ -143,6 +163,7 @@ fn build_tools(config: &Config, android: &Arc<AndroidCatalog>) -> anyhow::Result
         tools::agent_toolset(),
         device_android::toolset(Arc::clone(android)),
         device_windows::toolset(Arc::new(WindowsDesktop::new())),
+        device_browser::toolset(Arc::clone(browser)),
         playbooks::toolset(config.playbooks.clone(), &playbooks),
         rankingdak::toolset(Arc::clone(android)),
         inflation_rpg::toolset(

@@ -147,8 +147,13 @@ export function ScreenView({ token, device, agentTap }: Props) {
   const focusKeyboard = () => keyboard.current?.focus({ preventScroll: true })
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (event.nativeEvent.isComposing || event.ctrlKey || event.metaKey || event.altKey) return
-    const key = deviceKey(event.key)
+    if (event.nativeEvent.isComposing) return
+    const key = deviceKey(event.key, device.platform, {
+      ctrl: event.ctrlKey,
+      alt: event.altKey,
+      meta: event.metaKey,
+      shift: event.shiftKey,
+    })
     if (!key) return
     event.preventDefault()
     send({ type: 'key', key })
@@ -273,13 +278,15 @@ export function ScreenView({ token, device, agentTap }: Props) {
         ))}
       </div>
       {notice && <p className="hint error">{notice}</p>}
-      <div className="screen-keys">
-        {KEYS.map(({ key, label }) => (
-          <button key={key} type="button" onClick={() => send({ type: 'key', key })}>
-            {label}
-          </button>
-        ))}
-      </div>
+      {device.platform === 'android' && (
+        <div className="screen-keys">
+          {KEYS.map(({ key, label }) => (
+            <button key={key} type="button" onClick={() => send({ type: 'key', key })}>
+              {label}
+            </button>
+          ))}
+        </div>
+      )}
     </div>
   )
 }

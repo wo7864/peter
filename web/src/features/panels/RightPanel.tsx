@@ -1,18 +1,18 @@
-import { useState, type FormEvent } from 'react'
-import { useChatStore } from '../chat/store'
+import { BrowserView } from '../devices/BrowserView'
 import { DevicePanel } from '../devices/DevicePanel'
+import { useDevices } from '../devices/useDevices'
+import { usePanelStore } from './store'
 import { createBrowserTab, createEmulatorTab } from './tabs'
 import './panels.css'
 
 /** 작업 공간 우측 멀티탭 패널. 에이전트가 연 탭과 사용자가 직접 연 탭을 함께 보여 준다. */
 export function RightPanel({ token }: { token: string }) {
-  const tabs = useChatStore((state) => state.tabs)
-  const activeTabId = useChatStore((state) => state.activeTabId)
-  const openTab = useChatStore((state) => state.openTab)
-  const selectTab = useChatStore((state) => state.selectTab)
-  const closeTab = useChatStore((state) => state.closeTab)
-  const closeAllTabs = useChatStore((state) => state.closeAllTabs)
-  const updateBrowserUrl = useChatStore((state) => state.updateBrowserUrl)
+  const tabs = usePanelStore((state) => state.tabs)
+  const activeTabId = usePanelStore((state) => state.activeTabId)
+  const openTab = usePanelStore((state) => state.openTab)
+  const selectTab = usePanelStore((state) => state.selectTab)
+  const closeTab = usePanelStore((state) => state.closeTab)
+  const closeAllTabs = usePanelStore((state) => state.closeAllTabs)
 
   if (tabs.length === 0) return null
 
@@ -33,7 +33,7 @@ export function RightPanel({ token }: { token: string }) {
                 role="tab"
                 className="panel-tab-btn"
                 aria-selected={tab.id === active.id}
-                title={tab.kind.type === 'browser' ? tab.kind.url : tab.title}
+                title={tab.kind.type === 'browser' && tab.kind.url ? tab.kind.url : tab.title}
                 onClick={() => selectTab(tab.id)}
               >
                 <span className="panel-tab-kind" aria-hidden="true">
@@ -64,7 +64,7 @@ export function RightPanel({ token }: { token: string }) {
           <button
             type="button"
             className="panel-add-btn"
-            title="새 브라우저 탭 열기"
+            title="브라우저 탭 열기"
             onClick={() => openTab(createBrowserTab())}
           >
             + 브라우저
@@ -90,10 +90,10 @@ export function RightPanel({ token }: { token: string }) {
             embedded
           />
         ) : (
-          <BrowserPane
+          <CdpBrowserPane
             key={active.id}
-            url={active.kind.url}
-            onNavigate={(nextUrl) => updateBrowserUrl(active.id, nextUrl)}
+            token={token}
+            initialUrl={active.kind.url || undefined}
           />
         )}
       </div>
@@ -101,74 +101,23 @@ export function RightPanel({ token }: { token: string }) {
   )
 }
 
-function BrowserPane({
-  url,
-  onNavigate,
-}: {
-  url: string
-  onNavigate: (url: string) => void
-}) {
-  const [draft, setDraft] = useState(url)
-  const [reloadKey, setReloadKey] = useState(0)
-
-  const submit = (event: FormEvent) => {
-    event.preventDefault()
-    const normalized = normalizeInputUrl(draft)
-    if (!normalized) return
-    setDraft(normalized)
-    onNavigate(normalized)
-  }
+/** 서버의 내장 CDP Chrome(`device-browser`)을 연결해 렌더링하는 브라우저 탭. */
+function CdpBrowserPane({ token, initialUrl }: { token: string; initialUrl?: string }) {
+  const { devices, error } = useDevices(token)
+  const browserDevice = devices?.find((device) => device.platform === 'browser') ?? null
 
   return (
-    <div className="browser-pane">
-      <form className="browser-toolbar" onSubmit={submit}>
-        <input
-          type="text"
-          className="browser-url"
-          value={draft}
-          aria-label="브라우저 주소"
-          placeholder="https://example.com"
-          onChange={(event) => setDraft(event.target.value)}
-        />
-        <button type="submit">이동</button>
-        <button
-          type="button"
-          title="새로고침"
-          aria-label="새로고침"
-          onClick={() => setReloadKey((k) => k + 1)}
-        >
-          ↻
-        </button>
-        <a
-          className="browser-external"
-          href={url}
-          target="_blank"
-          rel="noopener noreferrer"
-          title="새 창에서 열기"
-        >
-          새 창 ↗
-        </a>
-      </form>
-      <div className="browser-frame-wrap">
-        <iframe
-          key={`${url}#${reloadKey}`}
-          className="browser-frame"
-          src={url}
-          title={url}
-          sandbox="allow-same-origin allow-scripts allow-forms allow-popups"
-        />
-      </div>
-      <p className="browser-hint">
-        보안 정책(X-Frame-Options)으로 내장 표시가 막힌 사이트는 우측 상단 <strong>새 창 ↗</strong>으로 열어 확인하세요.
-      </p>
+    <div className="device-panel embedded">
+      {error && <p className="hint error">{error}</p>}
+      {devices === null && !error && <p className="hint">내장 브라우저를 확인하는 중…</p>}
+      {devices !== null && !browserDevice && (
+        <p className="hint">
+          내장 브라우저 툴셋(`browser`)이 켜져 있지 않습니다. 서버를 재시작해 확인하세요.
+        </p>
+      )}
+      {browserDevice && (
+        <BrowserView token={token} device={browserDevice} initialUrl={initialUrl} />
+      )}
     </div>
   )
-}
-
-function normalizeInputUrl(raw: string): string | null {
-  const trimmed = raw.trim()
-  if (!trimmed) return null
-  if (/^https?:\/\//i.test(trimmed)) return trimmed
-  if (/^[a-z]+:/i.test(trimmed)) return null
-  return `https://${trimmed}`
 }
