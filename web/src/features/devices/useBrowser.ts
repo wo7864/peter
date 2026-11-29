@@ -60,5 +60,12 @@ export function useBrowser(token: string) {
     [token],
   )
 
-  return { status, starting, error, start, navigate, resize }
+  const focus = useCallback(() => {
+    setError(null)
+    postJson('/api/browser/focus', token).then(load, (cause: unknown) =>
+      setError(`브라우저 창을 앞으로 가져오지 못했습니다: ${String(cause)}`),
+    )
+  }, [token, load])
+
+  return { status, starting, error, start, navigate, resize, focus }
 }

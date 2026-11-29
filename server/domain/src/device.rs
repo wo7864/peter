@@ -159,6 +159,8 @@ pub trait EmulatorControl: Send + Sync {
 #[ts(export)]
 pub struct BrowserStatus {
     pub running: bool,
+    /// 실제 Chrome 창으로 띄우는지(`false`면 화면 없는 헤드리스).
+    pub windowed: bool,
     /// 현재 탭의 URL과 제목. 꺼져 있으면 `None`.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -187,6 +189,10 @@ pub trait BrowserControl: Send + Sync {
     async fn navigate(&self, to: BrowserNavigation) -> Result<(), DeviceError>;
     async fn resize(&self, width: u32, height: u32) -> Result<(), DeviceError> {
         let _ = (width, height);
+        Ok(())
+    }
+    /// 실제 Chrome 창을 앞으로 가져온다.
+    async fn focus(&self) -> Result<(), DeviceError> {
         Ok(())
     }
 }

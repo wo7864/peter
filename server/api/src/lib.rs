@@ -98,6 +98,7 @@ pub fn router(guard: GuardConfig, services: Services) -> Router {
         .route("/api/browser/start", post(browser::start))
         .route("/api/browser/navigate", post(browser::navigate))
         .route("/api/browser/resize", post(browser::resize))
+        .route("/api/browser/focus", post(browser::focus))
         .route("/ws/events", get(ws::events))
         .route("/ws/screen", get(screen::screen))
         .with_state(services)

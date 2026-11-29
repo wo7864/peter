@@ -14,7 +14,7 @@ export function BrowserView({
   device: DeviceInfo
   initialUrl?: string
 }) {
-  const { status, starting, error, start, navigate, resize } = useBrowser(token)
+  const { status, starting, error, start, navigate, resize, focus } = useBrowser(token)
   const appliedUrl = useRef<string | null>(null)
   const autoStarted = useRef(false)
   const stageRef = useRef<HTMLDivElement>(null)
@@ -35,9 +35,9 @@ export function BrowserView({
     navigate({ type: 'url', url: initialUrl })
   }, [initialUrl, status?.running, navigate])
 
-  // 패널 크기에 맞춰 CDP 브라우저 뷰포트를 자동으로 조절해 빈 여백 없이 가득 채운다.
+  // 헤드리스 스트림 모드일 때만 패널 크기에 맞춰 CDP 뷰포트를 조절한다.
   useEffect(() => {
-    if (!status?.running) return
+    if (!status?.running || status.windowed) return
     const element = stageRef.current
     if (!element) return
 
@@ -64,7 +64,7 @@ export function BrowserView({
       window.clearTimeout(timer)
       observer.disconnect()
     }
-  }, [status?.running, resize])
+  }, [status?.running, status?.windowed, resize])
 
   if (status === null) {
     return (
@@ -86,6 +86,27 @@ export function BrowserView({
           {starting ? '실행 중…' : '브라우저 실행'}
         </button>
       </div>
+    )
+  }
+  if (status.windowed) {
+    return (
+      <>
+        <BrowserBar url={status.url ?? ''} navigate={navigate} />
+        {error && <p className="hint error">{error}</p>}
+        <div className="browser-window-card">
+          <div className="browser-window-badge">실제 Chrome 창 실행 중</div>
+          {status.title && <h3 className="browser-window-title">{status.title}</h3>}
+          {status.url && <p className="browser-window-url">{readable(status.url)}</p>}
+          <p className="hint">
+            스트림 대신 별도의 실제 Chrome 창이 열려 있습니다. Chrome 창에서 직접 스크롤·클릭·로그인할 수 있고, Peter도 같은 창을 제어합니다.
+          </p>
+          <div className="browser-window-actions">
+            <button type="button" onClick={focus}>
+              Chrome 창 앞으로 가져오기
+            </button>
+          </div>
+        </div>
+      </>
     )
   }
   return (

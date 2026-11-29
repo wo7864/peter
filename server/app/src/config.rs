@@ -55,7 +55,7 @@ impl Config {
     /// - `AGENT_PLAYBOOKS`: 플레이북 폴더 (기본: 저장소의 `playbooks/`)
     /// - `AGENT_DB`: 세션 DB 파일 (기본 `~/.agent/agent.db`)
     /// - `AGENT_CHROME`: 내장 브라우저 실행 파일 (기본: Chrome 기본 설치 경로 → Edge)
-    /// - `AGENT_BROWSER_HEADLESS`: `false`면 내장 브라우저 창을 띄운다 (기본 `true`)
+    /// - `AGENT_BROWSER_HEADLESS`: `true`면 창 없이(헤드리스) 띄운다 (기본 `false`: 실제 Chrome 창)
     /// - `AGENT_BACKEND`: `codex` | `anthropic` (기본 `codex`)
     /// - `AGENT_MODEL`: 모델 ID (기본: codex `gpt-6.1-terra`, anthropic `claude-opus-5-5`)
     /// - `AGENT_EFFORT`: 추론 강도 (기본: codex `medium`, anthropic `high`)
@@ -215,7 +215,7 @@ fn browser_from_env() -> anyhow::Result<BrowserConfig> {
     let home = agent_home()?;
     Ok(BrowserConfig {
         program: env("AGENT_CHROME").map(PathBuf::from),
-        headless: parse_env("AGENT_BROWSER_HEADLESS", true)?,
+        headless: parse_env("AGENT_BROWSER_HEADLESS", false)?,
         profile: home.join("browser-profile"),
         downloads: home.join("downloads"),
     })

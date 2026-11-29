@@ -159,9 +159,11 @@ impl Device for Browser {
 #[async_trait]
 impl BrowserControl for Browser {
     async fn status(&self) -> BrowserStatus {
+        let windowed = !self.config.headless;
         let Some(instance) = self.running() else {
             return BrowserStatus {
                 running: false,
+                windowed,
                 url: None,
                 title: None,
             };
@@ -169,6 +171,7 @@ impl BrowserControl for Browser {
         let tab = instance.current_tab().await.ok();
         BrowserStatus {
             running: true,
+            windowed,
             url: tab.as_ref().map(|tab| tab.url.clone()),
             title: tab.map(|tab| tab.title),
         }
@@ -195,6 +198,12 @@ impl BrowserControl for Browser {
             return Ok(());
         };
         instance.resize(width, height).await
+    }
+
+    async fn focus(&self) -> Result<(), DeviceError> {
+        let instance = self.ensure().await?;
+        let (tab, session) = instance.current_session().await?;
+        instance.bring_to_front(&tab.target, &session).await
     }
 }
 

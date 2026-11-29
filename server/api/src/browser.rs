@@ -59,6 +59,17 @@ pub struct ResizeRequest {
     pub height: u32,
 }
 
+pub async fn focus(State(state): State<AppState>) -> Response {
+    let browser = match browser(&state) {
+        Ok(browser) => browser,
+        Err(response) => return *response,
+    };
+    match browser.focus().await {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(error) => error_response(&error),
+    }
+}
+
 pub async fn resize(
     State(state): State<AppState>,
     Json(size): Json<ResizeRequest>,
