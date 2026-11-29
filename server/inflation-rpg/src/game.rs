@@ -169,8 +169,9 @@ impl View {
             None => (area_line, ""),
         };
         Hud {
+            // `LV`가 `Ⅵ`처럼 영숫자가 아닌 글자로 읽혀도 `area` 뒤 숫자를 지역 LV로 본다.
             area_level: area_key
-                .contains("arealv")
+                .starts_with("area")
                 .then(|| parse::numbers(area).last().copied())
                 .flatten(),
             bonus: bonus
@@ -179,7 +180,7 @@ impl View {
                 .trim_start_matches([':', ' ', '.'])
                 .trim()
                 .to_owned(),
-            level: self.seg(370, 1870, 540, 1945),
+            level: self.seg(160, 1870, 540, 1945),
             battle_points: self.seg(800, 1800, 1000, 1935),
             money: self
                 .lines_in(0, 1940, 560, 2020)
@@ -221,7 +222,7 @@ impl View {
     /// 능력치 화면의 값.
     pub fn stats(&self) -> StatsView {
         StatsView {
-            level: self.seg(330, 360, 500, 430),
+            level: self.seg(180, 360, 500, 430),
             values: Stat::ALL.map(|stat| {
                 let (y0, y1) = stat.value_rows();
                 self.seg(205, y0, 600, y1)

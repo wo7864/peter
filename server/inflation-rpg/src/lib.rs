@@ -353,6 +353,17 @@ async fn fight(game: &Game<'_>, battles: u32, stop_on_loss: bool, sweep: [Direct
                     continue;
                 }
                 let mut outcome = game::outcome(&view);
+                if let Err(error) = game.press(game::TEXT_BOX).await {
+                    break Some(error);
+                }
+                sleep(1000).await;
+                // 결과 글의 BP는 OCR이 잘못 읽을 수 있다. 지도로 돌아왔으면 지도 아래 BP(세그먼트 숫자)를 믿는다.
+                if let Ok(after) = game.look().await
+                    && after.screen == Screen::Map
+                    && let Some(bp) = after.hud().battle_points
+                {
+                    outcome.battle_points = Some(bp);
+                }
                 if let (Some(before), Some(after)) = (last_bp, outcome.battle_points)
                     && before > after + 1
                 {
@@ -364,10 +375,6 @@ async fn fight(game: &Game<'_>, battles: u32, stop_on_loss: bool, sweep: [Direct
                 pressed_start = None;
                 battle_started = None;
                 log.push(format!("{done}. {}", summarize(&outcome, &view)));
-                if let Err(error) = game.press(game::TEXT_BOX).await {
-                    break Some(error);
-                }
-                sleep(1000).await;
                 if outcome.game_over || outcome.battle_points == Some(0) {
                     break Some("Battle Points reached 0: game over. Use a screenshot for the results and shop.".into());
                 }

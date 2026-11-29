@@ -129,7 +129,7 @@ pub fn screen(lines: &[String]) -> Screen {
         Screen::Title
     } else if any("damage") {
         Screen::Battle
-    } else if any("currentmap") || any("encountergauge") {
+    } else if any("maplnformatlon") || any("encountergauge") || any("thehlgherthegauge") {
         Screen::Map
     } else {
         Screen::Unknown
@@ -273,6 +273,10 @@ mod tests {
             "Current map information\nAREA LV:I , Bonus:+Comb0&Crit(I)\nEncounterGauge\nBATTLE POINT",
         );
         assert_eq!(screen(&map), Screen::Map);
+        // 빛줄기가 덮어 "Current"와 게이지 제목이 안 읽히는 지역.
+        let streaked =
+            lines("AREAIV: 25\nmap information\nAREA LⅥ72\nThe higher the gauge, the more likely");
+        assert_eq!(screen(&streaked), Screen::Map);
         let battle = lines("Enemy's attack 0 Damage\nAttack 123 Damage!\nCurrent map information");
         assert_eq!(screen(&battle), Screen::Battle);
         let paused = lines("HP recovery\nReopen battle\nCurrent map information");
