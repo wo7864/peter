@@ -140,6 +140,12 @@ impl Device for Browser {
         instance.insert_text(&session, text).await
     }
 
+    async fn scroll(&self, at: Point, dx: i32, dy: i32) -> Result<(), DeviceError> {
+        let instance = self.require()?;
+        let (_, session) = instance.current_session().await?;
+        instance.wheel(&session, at, dx, dy).await
+    }
+
     async fn screencast(&self, max_long_side: u32) -> Result<FrameStream, DeviceError> {
         let instance = self.require()?;
         Ok(screencast::subscribe(&instance, max_long_side).await)
