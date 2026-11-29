@@ -1,6 +1,6 @@
 //! 실행 설정. 지금은 환경 변수로 받는다.
 
-use std::{path::PathBuf, str::FromStr};
+use std::{collections::HashMap, path::PathBuf, str::FromStr, sync::OnceLock};
 
 use anyhow::{Context, bail};
 use codex::CodexConfig;
@@ -14,6 +14,8 @@ const DEFAULT_MAX_ITERATIONS: u32 = 100;
 const DEFAULT_TOOLSETS: &str = "agent,android,rankingdak";
 /// 저장소의 `playbooks/` 폴더(개발 실행 기준).
 const DEFAULT_PLAYBOOKS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../playbooks");
+/// 저장소 루트의 `.env`(개발 실행 기준, git에 올리지 않는다).
+const DEFAULT_ENV_FILE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../.env");
 
 pub struct Config {
     pub port: u16,
@@ -54,7 +56,11 @@ impl Config {
     /// - `AGENT_CODEX_HOME`: 에이전트 전용 CODEX_HOME (기본 `~/.agent/codex-home`)
     /// - `ANTHROPIC_API_KEY`: Anthropic API 키
     /// - `GMAIL_CLIENT_ID`, `GMAIL_CLIENT_SECRET`, `GMAIL_REFRESH_TOKEN`: `gmail` 툴셋의 OAuth 값
+    ///
+    /// 저장소 루트의 `.env`(`AGENT_ENV_FILE`로 바꿀 수 있다)에 같은 이름으로 적어 둘 수도 있다.
+    /// 환경 변수가 있으면 그쪽이 우선이다.
     pub fn from_env() -> anyhow::Result<Self> {
+        load_env_file()?;
         let token = match env("AGENT_TOKEN") {
             Some(value) => value,
             None => random_token()?,
@@ -146,9 +152,61 @@ fn agent_home() -> anyhow::Result<PathBuf> {
     Ok(PathBuf::from(home).join(".agent"))
 }
 
-/// 설정되어 있고 비어 있지 않은 환경 변수 값.
+/// `.env` 파일에서 읽은 값. `Config::from_env`가 한 번 채운다.
+static ENV_FILE: OnceLock<HashMap<String, String>> = OnceLock::new();
+
+/// `AGENT_ENV_FILE`(기본: 저장소 루트의 `.env`)을 읽어 둔다. 파일이 없으면 빈 목록이다.
+fn load_env_file() -> anyhow::Result<()> {
+    let path = std::env::var_os("AGENT_ENV_FILE")
+        .map_or_else(|| PathBuf::from(DEFAULT_ENV_FILE), PathBuf::from);
+    let vars = match std::fs::read_to_string(&path) {
+        Ok(text) => parse_env_file(&text),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => HashMap::new(),
+        Err(error) => {
+            return Err(error).with_context(|| format!("failed to read {}", path.display()));
+        }
+    };
+    let _ = ENV_FILE.set(vars);
+    Ok(())
+}
+
+/// `KEY=value` 줄을 읽는다. 빈 줄과 `#` 주석은 건너뛰고, 값을 감싼 따옴표는 벗긴다.
+fn parse_env_file(text: &str) -> HashMap<String, String> {
+    text.trim_start_matches('\u{feff}')
+        .lines()
+        .filter_map(|line| {
+            let line = line.trim();
+            if line.is_empty() || line.starts_with('#') {
+                return None;
+            }
+            let (key, value) = line.split_once('=')?;
+            let value = value.trim();
+            let value = value
+                .strip_prefix('"')
+                .and_then(|rest| rest.strip_suffix('"'))
+                .or_else(|| {
+                    value
+                        .strip_prefix('\'')
+                        .and_then(|rest| rest.strip_suffix('\''))
+                })
+                .unwrap_or(value);
+            Some((key.trim().to_owned(), value.to_owned()))
+        })
+        .collect()
+}
+
+/// 설정되어 있고 비어 있지 않은 환경 변수 값. 환경 변수가 없으면 `.env` 파일 값을 쓴다.
 fn env(name: &str) -> Option<String> {
-    std::env::var(name).ok().filter(|value| !value.is_empty())
+    std::env::var(name)
+        .ok()
+        .filter(|value| !value.is_empty())
+        .or_else(|| {
+            ENV_FILE
+                .get()
+                .and_then(|vars| vars.get(name))
+                .filter(|value| !value.is_empty())
+                .cloned()
+        })
 }
 
 fn parse_env<T: FromStr>(name: &str, default: T) -> anyhow::Result<T>
@@ -168,4 +226,20 @@ fn random_token() -> anyhow::Result<String> {
     getrandom::fill(&mut bytes)
         .map_err(|error| anyhow::anyhow!("failed to generate token: {error}"))?;
     Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_env_file;
+
+    #[test]
+    fn parses_env_file_lines() {
+        let vars = parse_env_file(
+            "\u{feff}# comment\n\nGMAIL_CLIENT_ID=abc.apps\r\nAGENT_TOOLSETS = \"agent,gmail\"\nQUOTED='x=y'\nbroken line\n",
+        );
+        assert_eq!(vars.len(), 3);
+        assert_eq!(vars["GMAIL_CLIENT_ID"], "abc.apps");
+        assert_eq!(vars["AGENT_TOOLSETS"], "agent,gmail");
+        assert_eq!(vars["QUOTED"], "x=y");
+    }
 }
