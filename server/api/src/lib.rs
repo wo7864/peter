@@ -2,6 +2,7 @@
 
 mod devices;
 mod guard;
+mod guide;
 mod h264;
 mod schedules;
 mod screen;
@@ -26,6 +27,7 @@ use tokio::net::TcpListener;
 
 pub use devices::DeviceInput;
 pub use guard::GuardConfig;
+pub use guide::{Guide, Playbook, PlaybookSummary};
 pub use schedules::ScheduleInfo;
 pub use screen::ScreenMessage;
 pub use sessions::{SendMessageRequest, SessionInfo};
@@ -41,6 +43,8 @@ pub struct Services {
     pub emulators: Arc<dyn EmulatorControl>,
     /// 계정 사용량(예: Codex 플랜 한도). 없는 백엔드면 `None`.
     pub usage: Option<Arc<dyn UsageSource>>,
+    /// 게임존이 읽는 게임·툴셋·플레이북 안내.
+    pub guide: Arc<Guide>,
 }
 
 type AppState = Services;
@@ -78,6 +82,10 @@ pub fn router(guard: GuardConfig, services: Services) -> Router {
         )
         .route("/api/schedules/{id}/run", post(schedules::run))
         .route("/api/usage", get(usage))
+        .route("/api/games", get(guide::games))
+        .route("/api/toolsets", get(guide::toolsets))
+        .route("/api/playbooks", get(guide::playbooks))
+        .route("/api/playbooks/{name}", get(guide::playbook))
         .route("/api/devices", get(devices::list))
         .route("/api/devices/{id}/input", post(devices::input))
         .route("/api/emulators", get(devices::emulators))

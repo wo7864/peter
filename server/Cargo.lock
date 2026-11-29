@@ -59,6 +59,7 @@ dependencies = [
  "axum",
  "domain",
  "futures-util",
+ "playbooks",
  "reqwest",
  "serde",
  "serde_json",

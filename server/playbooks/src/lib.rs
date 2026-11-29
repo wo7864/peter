@@ -83,12 +83,42 @@ fn split_front_matter(text: &str) -> (Option<String>, &str) {
     (description, body)
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReadError {
+    /// 경로 문자 등 플레이북 이름으로 쓸 수 없는 글자가 있다.
+    InvalidName,
+    NotFound,
+}
+
+/// 플레이북 하나의 설명과 본문. 이름은 영숫자·`-`·`_`만 받는다.
+pub async fn read(dir: &Path, name: &str) -> Result<(Option<String>, String), ReadError> {
+    // 이름에 경로 문자가 있으면 폴더 밖 파일을 읽을 수 있으므로 막는다.
+    let valid = !name.is_empty()
+        && name
+            .chars()
+            .all(|c| c.is_alphanumeric() || c == '-' || c == '_');
+    if !valid {
+        return Err(ReadError::InvalidName);
+    }
+    let path = dir.join(format!("{name}.{EXTENSION}"));
+    match tokio::fs::read_to_string(&path).await {
+        Ok(text) => {
+            let (description, body) = split_front_matter(&text);
+            Ok((description, body.to_owned()))
+        }
+        Err(error) => {
+            tracing::debug!(%error, path = %path.display(), "failed to read playbook");
+            Err(ReadError::NotFound)
+        }
+    }
+}
+
 /// `playbook` 툴셋. 목록은 시스템 프롬프트 지침으로 넣는다.
 pub fn toolset(dir: PathBuf, playbooks: &[PlaybookInfo]) -> Toolset {
     Toolset::new(
         "playbook",
-        "Playbooks",
-        "Step-by-step procedures for recurring tasks, written by the user.",
+        "플레이북",
+        "사용자가 쓴, 반복하는 일의 단계별 절차.",
     )
     .instructions(instructions(playbooks))
     .with(ReadPlaybook { dir: Arc::new(dir) })
@@ -96,10 +126,10 @@ pub fn toolset(dir: PathBuf, playbooks: &[PlaybookInfo]) -> Toolset {
 
 fn instructions(playbooks: &[PlaybookInfo]) -> String {
     let mut text = String::from(
-        "Playbooks are procedures the user wrote for recurring tasks. When a request matches a playbook below, call `playbook_read` before acting and follow it. A playbook's rules about approvals and when to stop take precedence over your general defaults for that task.\n",
+        "플레이북은 사용자가 반복하는 일을 위해 쓴 절차다. 요청이 아래 플레이북에 맞으면 행동하기 전에 `playbook_read`로 읽고 따른다. 그 일에서는 승인·멈출 때에 관한 플레이북 규칙이 일반 기본값보다 우선한다.\n",
     );
     if playbooks.is_empty() {
-        text.push_str("No playbooks are available.");
+        text.push_str("쓸 수 있는 플레이북이 없습니다.");
     }
     for playbook in playbooks {
         text.push_str(&format!(
@@ -124,10 +154,10 @@ impl Tool for ReadPlaybook {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: "playbook_read".into(),
-            description: "Read a playbook's full procedure by name.".into(),
+            description: "이름으로 플레이북의 전체 절차를 읽는다.".into(),
             input_schema: json!({
                 "type": "object",
-                "properties": { "name": { "type": "string", "description": "Playbook name from the list." } },
+                "properties": { "name": { "type": "string", "description": "목록의 플레이북 이름." } },
                 "required": ["name"],
                 "additionalProperties": false
             }),
@@ -141,23 +171,15 @@ impl Tool for ReadPlaybook {
     async fn call(&self, input: Value, _ctx: &ToolContext<'_>) -> ToolOutput {
         let input: Input = match serde_json::from_value(input) {
             Ok(input) => input,
-            Err(error) => return ToolOutput::error(format!("Invalid input: {error}")),
+            Err(error) => return ToolOutput::error(format!("입력이 잘못됐습니다: {error}")),
         };
-        // 이름에 경로 문자가 있으면 폴더 밖 파일을 읽을 수 있으므로 막는다.
-        let valid = !input.name.is_empty()
-            && input
-                .name
-                .chars()
-                .all(|c| c.is_alphanumeric() || c == '-' || c == '_');
-        if !valid {
-            return ToolOutput::error(format!("`{}` is not a playbook name.", input.name));
-        }
-        let path = self.dir.join(format!("{}.{EXTENSION}", input.name));
-        match tokio::fs::read_to_string(&path).await {
-            Ok(text) => ToolOutput::text(split_front_matter(&text).1.to_owned()),
-            Err(error) => {
-                tracing::debug!(%error, path = %path.display(), "failed to read playbook");
-                ToolOutput::error(format!("Playbook `{}` was not found.", input.name))
+        match read(&self.dir, &input.name).await {
+            Ok((_, body)) => ToolOutput::text(body),
+            Err(ReadError::InvalidName) => {
+                ToolOutput::error(format!("`{}`는 플레이북 이름이 아닙니다.", input.name))
+            }
+            Err(ReadError::NotFound) => {
+                ToolOutput::error(format!("플레이북 `{}`를 찾지 못했습니다.", input.name))
             }
         }
     }

@@ -7,12 +7,14 @@ mod game;
 mod ocr;
 mod parse;
 mod seg;
+mod shop;
 
-use std::{sync::Arc, time::Duration};
+use std::{path::PathBuf, sync::Arc, time::Duration};
 
 use async_trait::async_trait;
 use device_android::{AndroidCatalog, AndroidDevice};
 use domain::{
+    game::GameInfo,
     provider::ToolSpec,
     tool::{Tool, ToolContext, ToolKind, ToolOutput, Toolset},
 };
@@ -33,20 +35,33 @@ const WALK_MS: u32 = 350;
 const BATTLE_TIMEOUT: Duration = Duration::from_secs(120);
 
 const INSTRUCTIONS: &str = "\
-- Play Inflation RPG with these tools instead of screenshots. They read the screen as text and return numbers, so take a screenshot only when a tool reports an unknown screen or you must read something they do not cover (shop, equipment, title).
-- `irpg_status` tells which screen is shown and the map info (level, BP, money, area level, area bonus, warning).
-- `irpg_fight` walks in place until an enemy appears, fights, reads the result and returns to the map, repeated `battles` times. It stops early on a loss (unless `stop_on_loss` is false), at game over, on a WARNING area, or on a screen it does not know.
-- `irpg_move` holds a direction to walk to another area and reports the new area level. Battles can start while walking; `irpg_fight` finishes one in progress.
-- `irpg_allocate` spends stat points with the Half/All buttons in order and returns the resulting stats. Example for ATK 2 : DEF 1 : HP 1: [half atk, half def, all hp].
-- Follow the inflation-rpg playbooks for rules, maps and strategy.";
+- 생각과 답은 모두 한국어로 한다. 게임도 한국어로 설정되어 있다.
+- 인플레이션 RPG는 스크린샷 대신 이 도구들로 한다. 도구가 화면 글을 읽어 숫자로 돌려주므로, 스크린샷은 도구가 '알 수 없음' 화면을 알리거나 도구가 다루지 않는 일(잠긴 슬롯 구입 등)에만 찍는다.
+- `irpg_status`: 지금 화면 종류와 지도 정보(레벨, BP, 돈, 적정 LV, 지역 보너스, 경고).
+- `irpg_fight`: 제자리에서 걸어 적을 만나고, 싸우고, 결과를 읽고, 지도로 돌아오기를 `battles`번 한다. 지면(`stop_on_loss`가 false가 아니면), 게임 오버, 경고 지역, 모르는 화면에서 일찍 멈춘다.
+- `irpg_move`: 한 방향으로 걸어 다른 지역으로 가고 새 적정 LV을 알려 준다. 걷다가 전투가 시작되면 `irpg_fight`로 끝낸다.
+- `irpg_allocate`: Half/All 버튼을 순서대로 눌러 스테이터스 포인트를 배분하고 결과 능력치를 돌려준다. ATK 2 : DEF 1 : HP 1은 [half atk, half def, all hp].
+- `irpg_shop`: 지도나 게임 오버 화면에서 쓴다. slot 없이 부르면 장비 상태, slot만 주면 그 칸의 아이템 목록(행 번호 = inflation-rpg-items 표 그 종류의 아이템 ID + 1, 가진 개수), slot과 number를 주면 그 아이템 대화창을 열고 `buy`번 사거나 `equip`으로 장비한다. 목록의 OCR 이름은 첫 글자가 자주 빠지고 대화창 이름은 정확하므로, `expect`에 아이템 이름을 넣어 맞는 행인지 확인하고 산다.
+- `irpg_new_run`: 게임 오버(또는 타이틀·캐릭터 선택)에서 고른 캐릭터로 새 판 지도까지 간다. 끝나지 않은 판이 있으면 '계속 하기'로 그 판을 이어 간다.
+- `irpg_journal`: 판과 세션을 넘는 진행 기록. 시작할 때 읽고, 판이 끝날 때(결과, 산 것, 보스, 배운 점) 짧게 남긴다.
+- 규칙·지도·전략은 inflation-rpg 플레이북을 따른다.";
 
-pub fn toolset(catalog: Arc<AndroidCatalog>) -> Toolset {
+/// `journal`: 판과 세션을 넘어 남길 진행 기록 파일.
+pub fn toolset(catalog: Arc<AndroidCatalog>, journal: PathBuf) -> Toolset {
     Toolset::new(
         "inflation_rpg",
-        "Inflation RPG",
-        "Text-based play of the Inflation RPG Android game.",
+        "인플레이션 RPG",
+        "안드로이드 게임 인플레이션 RPG를 화면 글 읽기로 진행한다.",
     )
     .instructions(INSTRUCTIONS)
+    .game(GameInfo {
+        id: "inflation-rpg".into(),
+        name: "인플레이션 RPG".into(),
+        platform: "안드로이드 · air.infurerpgkuesuto".into(),
+        goal: "맵 74의 보스 28 처치(엔딩)".into(),
+        toolset: "inflation_rpg".into(),
+        playbook_prefix: "inflation-rpg-".into(),
+    })
     .with(StatusTool {
         catalog: catalog.clone(),
     })
@@ -56,10 +71,17 @@ pub fn toolset(catalog: Arc<AndroidCatalog>) -> Toolset {
     .with(MoveTool {
         catalog: catalog.clone(),
     })
-    .with(AllocateTool { catalog })
+    .with(AllocateTool {
+        catalog: catalog.clone(),
+    })
+    .with(ShopTool {
+        catalog: catalog.clone(),
+    })
+    .with(NewRunTool { catalog })
+    .with(JournalTool { path: journal })
 }
 
-const DEVICE_PROPERTY: &str = "Device serial. Omit when only one device is connected.";
+const DEVICE_PROPERTY: &str = "기기 시리얼. 기기가 하나면 생략한다.";
 
 async fn device(
     catalog: &AndroidCatalog,
@@ -73,12 +95,12 @@ async fn device(
 
 fn parse_input<T: for<'de> Deserialize<'de>>(input: Value) -> Result<T, ToolOutput> {
     serde_json::from_value(input)
-        .map_err(|error| ToolOutput::error(format!("Invalid input: {error}")))
+        .map_err(|error| ToolOutput::error(format!("입력이 잘못됐습니다: {error}")))
 }
 
 /// 화면 종류에 맞춰 필요한 것만 글로 만든다.
-fn describe(view: &View) -> String {
-    let mut text = format!("Screen: {}", view.screen.name());
+pub(crate) fn describe(view: &View) -> String {
+    let mut text = format!("화면: {}", view.screen.name());
     match view.screen {
         Screen::Map | Screen::Battle | Screen::Paused | Screen::Encounter => {
             text.push_str(&format!("\n{}", view.hud().describe()));
@@ -87,8 +109,17 @@ fn describe(view: &View) -> String {
         Screen::Result => {
             text.push_str(&format!("\n{}", game::result_lines(view).join(" / ")));
         }
-        Screen::Title | Screen::Menu | Screen::GameOver | Screen::Unknown => {
-            text.push_str(&format!("\nText on screen: {}", view.texts().join(" / ")));
+        Screen::Title
+        | Screen::Menu
+        | Screen::GameOver
+        | Screen::CharacterSelect
+        | Screen::Equipment
+        | Screen::ItemList
+        | Screen::ItemDialog
+        | Screen::ItemConfirm
+        | Screen::RunChoice
+        | Screen::Unknown => {
+            text.push_str(&format!("\n화면 글: {}", view.texts().join(" / ")));
         }
     }
     text
@@ -110,7 +141,7 @@ impl Tool for StatusTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: "irpg_status".into(),
-            description: "Read the Inflation RPG screen as text: which screen it is, and level, Battle Points, money, area level and bonus on the map.".into(),
+            description: "인플레이션 RPG 화면을 글로 읽는다: 화면 종류, 지도에서는 레벨·BP·돈·적정 LV·지역 보너스.".into(),
             input_schema: json!({
                 "type": "object",
                 "properties": { "device": { "type": "string", "description": DEVICE_PROPERTY } },
@@ -156,13 +187,13 @@ impl Tool for MoveTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: "irpg_move".into(),
-            description: "Walk on the Inflation RPG map by holding a direction, then report the screen and map info. About 700 ms moves within an area, 2000 ms to the next area.".into(),
+            description: "인플레이션 RPG 지도에서 한 방향을 누르고 걸은 뒤 화면과 지도 정보를 알려 준다. 700ms면 지역 안, 2000ms면 옆 지역까지 간다.".into(),
             input_schema: json!({
                 "type": "object",
                 "properties": {
                     "device": { "type": "string", "description": DEVICE_PROPERTY },
                     "direction": { "type": "string", "enum": ["left", "right", "up", "down"] },
-                    "duration_ms": { "type": "integer", "minimum": 100, "maximum": 5000, "description": "Default 1000." }
+                    "duration_ms": { "type": "integer", "minimum": 100, "maximum": 5000, "description": "기본 1000." }
                 },
                 "required": ["direction"],
                 "additionalProperties": false
@@ -177,24 +208,30 @@ impl Tool for MoveTool {
     async fn call(&self, input: Value, _ctx: &ToolContext<'_>) -> ToolOutput {
         let result = async {
             let input: MoveInput = parse_input(input)?;
-            let direction = Direction::parse(&input.direction)
-                .ok_or_else(|| ToolOutput::error("`direction` must be left, right, up or down."))?;
+            let direction = Direction::parse(&input.direction).ok_or_else(|| {
+                ToolOutput::error("`direction`은 left, right, up, down 중 하나다.")
+            })?;
             let millis = input.duration_ms.unwrap_or(1000).clamp(100, 5000);
             let device = device(&self.catalog, input.device.as_deref()).await?;
             let game = Game { device: &device };
             let before = game.look().await.map_err(ToolOutput::error)?;
             if before.screen != Screen::Map {
                 return Err(ToolOutput::error(format!(
-                    "Not on the map, so did not move.\n{}",
+                    "지도 화면이 아니라 움직이지 않았습니다.\n{}",
                     describe(&before)
                 )));
             }
-            game.walk(direction, millis).await.map_err(ToolOutput::error)?;
+            game.walk(direction, millis)
+                .await
+                .map_err(ToolOutput::error)?;
             sleep(400).await;
             let view = game.look().await.map_err(ToolOutput::error)?;
             let mut text = describe(&view);
-            if matches!(view.screen, Screen::Encounter | Screen::Battle | Screen::Paused) {
-                text.push_str("\nA battle started while walking. Call irpg_fight with battles 1 to finish it.");
+            if matches!(
+                view.screen,
+                Screen::Encounter | Screen::Battle | Screen::Paused
+            ) {
+                text.push_str("\n걷다가 전투가 시작됐습니다. irpg_fight(battles 1)로 끝내세요.");
             }
             Ok(text)
         }
@@ -222,14 +259,14 @@ impl Tool for FightTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: "irpg_fight".into(),
-            description: "Fight battles in the current Inflation RPG area: walk back and forth until an enemy appears, let the battle run, read the result and return to the map. Repeats `battles` times and returns each result (gold, EXP, level, stat points, BP) and the final map info.".into(),
+            description: "지금 지역에서 싸운다: 적이 나올 때까지 제자리에서 오가고, 전투가 끝나면 결과를 읽고 지도로 돌아오기를 `battles`번 한다. 전투마다 결과(골드, EXP, 레벨, 스테이터스 포인트, BP)와 마지막 지도 정보를 돌려준다.".into(),
             input_schema: json!({
                 "type": "object",
                 "properties": {
                     "device": { "type": "string", "description": DEVICE_PROPERTY },
-                    "battles": { "type": "integer", "minimum": 1, "maximum": MAX_BATTLES, "description": "Default 1." },
-                    "stop_on_loss": { "type": "boolean", "description": "Stop after a lost battle. Default true." },
-                    "sweep": { "type": "string", "enum": ["horizontal", "vertical"], "description": "Walk left-right (default) or up-down while waiting for an enemy." }
+                    "battles": { "type": "integer", "minimum": 1, "maximum": MAX_BATTLES, "description": "기본 1." },
+                    "stop_on_loss": { "type": "boolean", "description": "지면 멈춘다. 기본 true." },
+                    "sweep": { "type": "string", "enum": ["horizontal", "vertical"], "description": "적을 기다리며 좌우(기본) 또는 상하로 오간다." }
                 },
                 "additionalProperties": false
             }),
@@ -297,13 +334,13 @@ async fn fight(game: &Game<'_>, battles: u32, stop_on_loss: bool, sweep: [Direct
                     home = hud.area_level;
                     if hud.warning {
                         break Some(format!(
-                            "This is a WARNING area (enemies far above your level), so no battle was started. Move away first. {}",
+                            "경고 지역(적이 내 레벨보다 훨씬 강함)이라 싸우지 않았습니다. 먼저 벗어나세요. {}",
                             hud.describe()
                         ));
                     }
                 }
                 if walks >= MAX_WALKS {
-                    break Some(format!("No enemy appeared after {MAX_WALKS} walks."));
+                    break Some(format!("{MAX_WALKS}번 걸어도 적이 나오지 않았습니다."));
                 }
                 walks += 1;
                 let strayed = hud.warning
@@ -338,7 +375,7 @@ async fn fight(game: &Game<'_>, battles: u32, stop_on_loss: bool, sweep: [Direct
             Screen::Battle => {
                 let started = *battle_started.get_or_insert_with(Instant::now);
                 if started.elapsed() > BATTLE_TIMEOUT {
-                    break Some("The battle did not end within 2 minutes.".into());
+                    break Some("전투가 2분 안에 끝나지 않았습니다.".into());
                 }
                 sleep(1500).await;
                 Ok(())
@@ -360,9 +397,10 @@ async fn fight(game: &Game<'_>, battles: u32, stop_on_loss: bool, sweep: [Direct
                 // 결과 글의 BP는 OCR이 잘못 읽을 수 있다. 지도로 돌아왔으면 지도 아래 BP(세그먼트 숫자)를 믿는다.
                 if let Ok(after) = game.look().await
                     && after.screen == Screen::Map
-                    && let Some(bp) = after.hud().battle_points
                 {
-                    outcome.battle_points = Some(bp);
+                    let hud = after.hud();
+                    outcome.battle_points = hud.battle_points.or(outcome.battle_points);
+                    outcome.level = hud.level.or(outcome.level);
                 }
                 if let (Some(before), Some(after)) = (last_bp, outcome.battle_points)
                     && before > after + 1
@@ -376,10 +414,10 @@ async fn fight(game: &Game<'_>, battles: u32, stop_on_loss: bool, sweep: [Direct
                 battle_started = None;
                 log.push(format!("{done}. {}", summarize(&outcome, &view)));
                 if outcome.game_over || outcome.battle_points == Some(0) {
-                    break Some("Battle Points reached 0: game over. Use a screenshot for the results and shop.".into());
+                    break Some("BP가 0이 되어 게임 오버입니다. irpg_status로 결과를 읽고 irpg_shop으로 상점을 쓰세요.".into());
                 }
                 if outcome.lost && stop_on_loss {
-                    break Some("Stopped after a lost battle.".into());
+                    break Some("져서 멈췄습니다.".into());
                 }
                 Ok(())
             }
@@ -389,9 +427,9 @@ async fn fight(game: &Game<'_>, battles: u32, stop_on_loss: bool, sweep: [Direct
                 sleep(1000).await;
                 continue;
             }
-            Screen::GameOver | Screen::Title | Screen::Menu | Screen::Stats | Screen::Unknown => {
+            _ => {
                 break Some(format!(
-                    "Stopped on a screen this tool does not handle.\n{}",
+                    "이 도구가 다루지 않는 화면이라 멈췄습니다.\n{}",
                     describe(&view)
                 ));
             }
@@ -403,7 +441,7 @@ async fn fight(game: &Game<'_>, battles: u32, stop_on_loss: bool, sweep: [Direct
     };
 
     let mut text = if log.is_empty() {
-        "No battle finished.".to_owned()
+        "끝난 전투가 없습니다.".to_owned()
     } else {
         log.join("\n")
     };
@@ -411,7 +449,7 @@ async fn fight(game: &Game<'_>, battles: u32, stop_on_loss: bool, sweep: [Direct
         text.push_str(&format!("\n{reason}"));
     }
     if let Ok(view) = game.look().await {
-        text.push_str(&format!("\nNow: {}", describe(&view).replace('\n', " | ")));
+        text.push_str(&format!("\n지금: {}", describe(&view).replace('\n', " | ")));
     }
     text
 }
@@ -428,13 +466,13 @@ fn opposite(direction: Direction) -> Direction {
 fn summarize(outcome: &parse::Outcome, view: &View) -> String {
     if outcome.lost {
         return format!(
-            "LOST → BP {}",
+            "패배 → BP {}",
             outcome
                 .battle_points
                 .map_or_else(|| "?".into(), |bp| bp.to_string())
         );
     }
-    let mut parts = vec!["WIN".to_owned()];
+    let mut parts = vec!["승리".to_owned()];
     if let (Some(gold), Some(exp)) = (outcome.gold, outcome.exp) {
         parts.push(format!("+{gold}G +{exp}EXP"));
     }
@@ -445,7 +483,7 @@ fn summarize(outcome: &parse::Outcome, view: &View) -> String {
         });
     }
     if let Some(points) = outcome.stat_points {
-        parts.push(format!("+{points} stat points"));
+        parts.push(format!("스테이터스 포인트 +{points}"));
     }
     if let Some(bp) = outcome.battle_points {
         parts.push(format!("BP {bp}"));
@@ -482,7 +520,7 @@ impl Tool for AllocateTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: "irpg_allocate".into(),
-            description: "Spend Inflation RPG stat points from the map: open Menu → Stats, press Half/All per step in order, confirm OK, read the stats, and go back to the map. With no steps it only reads the stats.".into(),
+            description: "지도에서 스테이터스 포인트를 배분한다: 메뉴 → 스테이터스를 열고 단계마다 Half/All을 순서대로 누른 뒤 OK, 능력치를 읽고 지도로 돌아온다. steps가 없으면 능력치만 읽는다.".into(),
             input_schema: json!({
                 "type": "object",
                 "properties": {
@@ -493,7 +531,7 @@ impl Tool for AllocateTool {
                             "type": "object",
                             "properties": {
                                 "stat": { "type": "string", "enum": ["hp", "atk", "def", "agi", "luc"] },
-                                "amount": { "type": "string", "enum": ["half", "all"], "description": "Half or all of the unspent points." }
+                                "amount": { "type": "string", "enum": ["half", "all"], "description": "남은 포인트의 절반(half) 또는 전부(all)." }
                             },
                             "required": ["stat", "amount"],
                             "additionalProperties": false
@@ -515,11 +553,11 @@ impl Tool for AllocateTool {
             let mut steps = Vec::new();
             for step in &input.steps {
                 let stat = Stat::parse(&step.stat)
-                    .ok_or_else(|| ToolOutput::error(format!("Unknown stat `{}`.", step.stat)))?;
+                    .ok_or_else(|| ToolOutput::error(format!("모르는 능력치 `{}`.", step.stat)))?;
                 let all = match step.amount.as_str() {
                     "all" => true,
                     "half" => false,
-                    other => return Err(ToolOutput::error(format!("Unknown amount `{other}`."))),
+                    other => return Err(ToolOutput::error(format!("모르는 양 `{other}`."))),
                 };
                 steps.push((stat, all));
             }
@@ -545,7 +583,7 @@ async fn allocate(game: &Game<'_>, steps: &[(Stat, bool)]) -> Result<String, Str
     }
     if view.screen != Screen::Stats {
         return Err(format!(
-            "Could not open the stats screen.\n{}",
+            "스테이터스 화면을 열지 못했습니다.\n{}",
             describe(&view)
         ));
     }
@@ -565,16 +603,20 @@ async fn allocate(game: &Game<'_>, steps: &[(Stat, bool)]) -> Result<String, Str
             stats.describe()
         } else if stats.points == before.points && before.points != Some(0) {
             return Err(format!(
-                "The buttons did not take effect; stats are unchanged.
+                "버튼이 먹지 않아 능력치가 그대로입니다.
 {}",
                 stats.describe()
             ));
         } else {
-            format!("Before: {}\nAfter: {}", before.describe(), stats.describe())
+            format!(
+                "배분 전: {}\n배분 후: {}",
+                before.describe(),
+                stats.describe()
+            )
         }
     } else {
         return Err(format!(
-            "The stats screen closed unexpectedly.\n{}",
+            "스테이터스 화면이 예상과 달리 닫혔습니다.\n{}",
             describe(&after)
         ));
     };
@@ -586,8 +628,311 @@ async fn allocate(game: &Game<'_>, steps: &[(Stat, bool)]) -> Result<String, Str
         Ok(text)
     } else {
         Ok(format!(
-            "{text}\nDid not get back to the map.\n{}",
+            "{text}\n지도로 돌아오지 못했습니다.\n{}",
             describe(&end)
         ))
+    }
+}
+
+// ---------- irpg_shop ----------
+
+struct ShopTool {
+    catalog: Arc<AndroidCatalog>,
+}
+
+#[derive(Deserialize)]
+struct ShopInput {
+    device: Option<String>,
+    slot: Option<String>,
+    number: Option<u64>,
+    expect: Option<String>,
+    #[serde(default)]
+    buy: u32,
+    #[serde(default)]
+    equip: bool,
+}
+
+#[async_trait]
+impl Tool for ShopTool {
+    fn spec(&self) -> ToolSpec {
+        ToolSpec {
+            name: "irpg_shop".into(),
+            description: "장비와 상점(지도나 게임 오버 화면에서). slot 없이: 장비 상태와 능력치. slot만: 그 칸의 아이템 목록. slot과 number: 그 아이템을 열어 `buy`번 사고(돈이 모자라면 멈춤) `equip`이면 장비한 뒤 대화창 글을 전후로 돌려준다. 끝나면 시작한 화면으로 돌아온다.".into(),
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "device": { "type": "string", "description": DEVICE_PROPERTY },
+                    "slot": { "type": "string", "enum": ["weapon", "armor", "accessory1", "accessory2", "accessory3", "accessory4", "accessory5", "accessory6", "accessory7", "accessory8", "accessory9", "accessory10"], "description": "액세서리 1~6은 가운데 두 열(왼쪽 위부터 가로로), 7~10은 그 아래 작은 칸." },
+                    "number": { "type": "integer", "minimum": 1, "description": "그 칸 목록의 행 번호(`No`)." },
+                    "expect": { "type": "string", "description": "그 행에 있어야 할 아이템 이름. 대화창 이름이 다르면 사지도 장비하지도 않는다." },
+                    "buy": { "type": "integer", "minimum": 0, "maximum": 30, "description": "살 개수. 같은 장비를 여러 개 가지면 강해진다." },
+                    "equip": { "type": "boolean", "description": "산 뒤 장비한다." }
+                },
+                "additionalProperties": false
+            }),
+        }
+    }
+
+    fn kind(&self) -> ToolKind {
+        ToolKind::Act
+    }
+
+    async fn call(&self, input: Value, _ctx: &ToolContext<'_>) -> ToolOutput {
+        let result = async {
+            let input: ShopInput = parse_input(input)?;
+            let slot = match input.slot.as_deref() {
+                Some(name) => Some(
+                    shop::Slot::parse(name)
+                        .ok_or_else(|| ToolOutput::error(format!("모르는 칸 `{name}`.")))?,
+                ),
+                None => None,
+            };
+            let device = device(&self.catalog, input.device.as_deref()).await?;
+            let game = Game { device: &device };
+            let text = shop_flow(&game, slot, &input).await;
+            // 실패해도 연 창은 닫고 시작한 화면으로 돌아간다.
+            let now = match shop::close_equipment(&game).await {
+                Ok(view) => describe(&view),
+                Err(error) => error,
+            };
+            match text {
+                Ok(text) => Ok(format!("{text}\n지금: {now}")),
+                Err(error) => Err(ToolOutput::error(format!("{error}\n지금: {now}"))),
+            }
+        }
+        .await;
+        result.map_or_else(|error| error, ToolOutput::text)
+    }
+}
+
+fn gold(money: Option<u64>) -> String {
+    money.map_or_else(|| "?".to_owned(), |money| format!("{money}G"))
+}
+
+async fn shop_flow(
+    game: &Game<'_>,
+    slot: Option<shop::Slot>,
+    input: &ShopInput,
+) -> Result<String, String> {
+    let Some(slot) = slot else {
+        let view = shop::open_equipment(game).await?;
+        return Ok(format!("장비: {}", shop::equipment_text(&view)));
+    };
+    // 목록 화면의 돈은 `G`가 `6`으로 읽혀 믿기 어렵다. 지도에서 시작하면 정보칸의 돈을 쓴다.
+    let start = game.look().await?;
+    let map_money = (start.screen == Screen::Map)
+        .then(|| start.hud().money)
+        .flatten();
+    let list = shop::open_list(game, slot).await?;
+    let Some(number) = input.number else {
+        let (rows, list_money) = shop::read_list(game).await?;
+        let money = map_money.or(list_money);
+        let mut known = Vec::new();
+        let mut unknown = Vec::new();
+        for row in rows {
+            match &row.name {
+                Some(name) => known.push(format!(
+                    "No {} (ID {}) | 가진 수 {} | OCR 이름: {}{}",
+                    row.number,
+                    row.number - 1,
+                    row.owned.as_deref().unwrap_or("?"),
+                    name,
+                    row.cost
+                        .map_or_else(String::new, |cost| format!(", ~{cost}G")),
+                )),
+                None => unknown.push(row.number.to_string()),
+            }
+        }
+        let mut text = format!(
+            "돈: {}\n아이템(No = inflation-rpg-items 표 그 종류의 ID + 1. OCR 이름과 가격은 대략이고 대화창이 정확하다):\n{}",
+            gold(money),
+            known.join("\n")
+        );
+        if !unknown.is_empty() {
+            text.push_str(&format!("\n아직 못 본 아이템: No {}", unknown.join(", ")));
+        }
+        return Ok(text);
+    };
+    let money = map_money.or_else(|| shop::list_money(&list));
+    let dialog = shop::open_row(game, number).await?;
+    let before = shop::dialog_text(&dialog);
+    if let Some(expect) = &input.expect {
+        // 이름 줄은 대화창 첫 줄이지만, 뒤 목록 글이 섞일 수 있어 줄 전체에서 찾는다.
+        // 가진 물건이면 이름이 `[Iron Armor]은 품절입니다`처럼 한글 앞에만 나온다.
+        let wanted = parse::key(expect);
+        let names = |line: &String| {
+            let key = parse::key(line);
+            key == wanted
+                || key
+                    .strip_prefix(wanted.as_str())
+                    .and_then(|rest| rest.chars().next())
+                    .is_some_and(|next| ('가'..='힣').contains(&next))
+        };
+        if wanted.is_empty() || !before.iter().any(names) {
+            return Err(format!(
+                "{number}번 행은 `{expect}`가 아니라서 사지 않았습니다.\n대화창: {}",
+                before.join(" / ")
+            ));
+        }
+    }
+    let mut text = format!("돈: {}\n전: {}", gold(money), before.join(" / "));
+    let mut view = dialog;
+    let mut equipped = false;
+    if input.buy > 0 {
+        let (bought, confirmed, after) = shop::buy(game, input.buy, input.equip).await?;
+        equipped = confirmed;
+        text.push_str(&format!("\n{}개 중 {bought}개 샀습니다.", input.buy));
+        if confirmed {
+            text.push_str("\n산 뒤 확인창에서 장비했습니다.");
+        }
+        // 확인창에서 장비하면 게임이 목록으로 돌아간다. 그건 정상이다.
+        if after.screen == Screen::ItemList {
+            return Ok(text);
+        }
+        if after.screen != Screen::ItemDialog {
+            return Ok(format!(
+                "{text}\n사고 나서 대화창이 닫혔습니다. 화면을 확인하세요.\n{}",
+                describe(&after)
+            ));
+        }
+        view = after;
+    }
+    if input.equip && !equipped {
+        view = shop::equip(game, &view).await?;
+        text.push_str("\n장비 버튼을 눌렀습니다.");
+    }
+    if input.buy > 0 || input.equip {
+        text.push_str(&format!("\n후: {}", shop::dialog_text(&view).join(" / ")));
+    }
+    Ok(text)
+}
+
+// ---------- irpg_new_run ----------
+
+struct NewRunTool {
+    catalog: Arc<AndroidCatalog>,
+}
+
+#[derive(Deserialize)]
+struct NewRunInput {
+    device: Option<String>,
+    #[serde(default)]
+    character: usize,
+}
+
+#[async_trait]
+impl Tool for NewRunTool {
+    fn spec(&self) -> ToolSpec {
+        ToolSpec {
+            name: "irpg_new_run".into(),
+            description: "새 판을 시작한다: 게임 오버 화면에서 타이틀로 가서 게임 스타트를 누르고 캐릭터를 고른 뒤 새 지도 정보를 돌려준다. 끝나지 않은 판이 있으면 계속 하기로 이어 간다.".into(),
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "device": { "type": "string", "description": DEVICE_PROPERTY },
+                    "character": { "type": "integer", "minimum": 0, "maximum": 15, "description": "캐릭터 선택 칸 번호. 0 = 왼쪽 위, 가로로 센다. 기본 0." }
+                },
+                "additionalProperties": false
+            }),
+        }
+    }
+
+    fn kind(&self) -> ToolKind {
+        ToolKind::Act
+    }
+
+    async fn call(&self, input: Value, _ctx: &ToolContext<'_>) -> ToolOutput {
+        let result = async {
+            let input: NewRunInput = parse_input(input)?;
+            if input.character > 15 {
+                return Err(ToolOutput::error("character는 0~15다."));
+            }
+            let device = device(&self.catalog, input.device.as_deref()).await?;
+            let game = Game { device: &device };
+            shop::new_run(&game, input.character)
+                .await
+                .map(|view| {
+                    format!(
+                        "지도에 도착했습니다(새 판이거나 이어 간 판).\n{}",
+                        describe(&view)
+                    )
+                })
+                .map_err(ToolOutput::error)
+        }
+        .await;
+        result.map_or_else(|error| error, ToolOutput::text)
+    }
+}
+
+// ---------- irpg_journal ----------
+
+/// 읽을 때 돌려줄 최대 길이(끝부분).
+const JOURNAL_READ_CHARS: usize = 6000;
+
+struct JournalTool {
+    path: PathBuf,
+}
+
+#[derive(Deserialize)]
+struct JournalInput {
+    append: Option<String>,
+}
+
+#[async_trait]
+impl Tool for JournalTool {
+    fn spec(&self) -> ToolSpec {
+        ToolSpec {
+            name: "irpg_journal".into(),
+            description: "판과 세션을 넘는 인플레이션 RPG 진행 기록. `append` 없이 부르면 최근 기록을 돌려주고, `append`로 한 항목(판 번호, 최종 레벨, 패배 수, 산 것, 잡은 보스, 다음에 할 일 몇 줄)을 더한다.".into(),
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "append": { "type": "string", "maxLength": 2000, "description": "더할 항목." }
+                },
+                "additionalProperties": false
+            }),
+        }
+    }
+
+    fn kind(&self) -> ToolKind {
+        ToolKind::Act
+    }
+
+    async fn call(&self, input: Value, _ctx: &ToolContext<'_>) -> ToolOutput {
+        let result = async {
+            let input: JournalInput = parse_input(input)?;
+            let current = match tokio::fs::read_to_string(&self.path).await {
+                Ok(text) => text,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
+                Err(error) => {
+                    return Err(ToolOutput::error(format!(
+                        "기록을 읽지 못했습니다: {error}"
+                    )));
+                }
+            };
+            let Some(entry) = input.append else {
+                if current.trim().is_empty() {
+                    return Ok("기록이 비어 있습니다.".to_owned());
+                }
+                let chars: Vec<char> = current.chars().collect();
+                let start = chars.len().saturating_sub(JOURNAL_READ_CHARS);
+                return Ok(chars[start..].iter().collect());
+            };
+            let mut text = current;
+            if !text.is_empty() && !text.ends_with('\n') {
+                text.push('\n');
+            }
+            text.push_str(&format!("\n{}\n", entry.trim()));
+            let save = |error: std::io::Error| {
+                ToolOutput::error(format!("기록을 저장하지 못했습니다: {error}"))
+            };
+            if let Some(parent) = self.path.parent() {
+                tokio::fs::create_dir_all(parent).await.map_err(save)?;
+            }
+            tokio::fs::write(&self.path, text).await.map_err(save)?;
+            Ok("저장했습니다.".to_owned())
+        }
+        .await;
+        result.map_or_else(|error| error, ToolOutput::text)
     }
 }

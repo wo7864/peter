@@ -2,6 +2,7 @@
 
 pub mod device;
 pub mod event;
+pub mod game;
 pub mod ids;
 pub mod message;
 pub mod provider;

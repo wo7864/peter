@@ -19,12 +19,10 @@ impl Tool for EchoTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: "echo".into(),
-            description:
-                "Returns the given text unchanged. A development tool for testing the agent loop."
-                    .into(),
+            description: "받은 글을 그대로 돌려준다. 에이전트 루프 시험용 개발 도구.".into(),
             input_schema: json!({
                 "type": "object",
-                "properties": { "text": { "type": "string", "description": "Text to echo back." } },
+                "properties": { "text": { "type": "string", "description": "돌려받을 글." } },
                 "required": ["text"],
                 "additionalProperties": false
             }),

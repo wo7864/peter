@@ -3,9 +3,11 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use serde::Serialize;
 use serde_json::Value;
+use ts_rs::TS;
 
-use crate::{event::EventSink, message::ToolResultContent, provider::ToolSpec};
+use crate::{event::EventSink, game::GameInfo, message::ToolResultContent, provider::ToolSpec};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ToolKind {
@@ -70,9 +72,11 @@ pub struct Toolset {
     pub id: String,
     pub title: String,
     pub description: String,
-    /// 이 툴셋이 켜졌을 때 시스템 프롬프트에 붙일 사용 지침(영어).
+    /// 이 툴셋이 켜졌을 때 시스템 프롬프트에 붙일 사용 지침.
     pub instructions: Option<String>,
     pub tools: Vec<Arc<dyn Tool>>,
+    /// 게임을 플레이하는 툴셋이면 그 게임 정보.
+    pub game: Option<GameInfo>,
 }
 
 impl Toolset {
@@ -87,6 +91,36 @@ impl Toolset {
             description: description.into(),
             instructions: None,
             tools: Vec::new(),
+            game: None,
+        }
+    }
+
+    pub fn game(mut self, game: GameInfo) -> Self {
+        self.game = Some(game);
+        self
+    }
+
+    /// 사람이 볼 수 있게 지침과 도구 설명을 모은다(에이전트가 받는 그대로).
+    pub fn info(&self) -> ToolsetInfo {
+        ToolsetInfo {
+            id: self.id.clone(),
+            title: self.title.clone(),
+            description: self.description.clone(),
+            instructions: self.instructions.clone(),
+            tools: self
+                .tools
+                .iter()
+                .map(|tool| {
+                    let spec = tool.spec();
+                    ToolInfo {
+                        name: spec.name,
+                        description: spec.description,
+                        input_schema: spec.input_schema,
+                        observe: tool.kind() == ToolKind::Observe,
+                    }
+                })
+                .collect(),
+            game: self.game.as_ref().map(|game| game.id.clone()),
         }
     }
 
@@ -99,4 +133,29 @@ impl Toolset {
         self.tools.push(Arc::new(tool));
         self
     }
+}
+
+/// 툴셋 하나의 지침과 도구 설명.
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export)]
+pub struct ToolsetInfo {
+    pub id: String,
+    pub title: String,
+    pub description: String,
+    pub instructions: Option<String>,
+    pub tools: Vec<ToolInfo>,
+    /// 게임 툴셋이면 그 게임 id.
+    pub game: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export)]
+pub struct ToolInfo {
+    pub name: String,
+    pub description: String,
+    /// 입력 JSON 스키마.
+    #[ts(type = "unknown")]
+    pub input_schema: Value,
+    /// 상태를 바꾸지 않는 관찰 도구인지.
+    pub observe: bool,
 }

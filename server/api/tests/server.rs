@@ -147,6 +147,7 @@ async fn spawn_server_with(devices: Arc<FakeDevices>) -> SocketAddr {
         devices: Arc::clone(&devices) as _,
         emulators: devices as _,
         usage: None,
+        guide: Arc::default(),
     };
     tokio::spawn(api::serve(
         listener,

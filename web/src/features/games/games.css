@@ -1,0 +1,417 @@
+.game-zone {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: clamp(200px, 18vw, 256px) minmax(0, 1fr);
+}
+
+.game-zone > * {
+  min-height: 0;
+}
+
+.game-rail {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px;
+  border-right: 1px solid var(--border);
+  background: var(--panel);
+  overflow-y: auto;
+}
+
+.game-rail h2 {
+  margin: 0 0 4px;
+  padding-left: 10px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.game-rail .hint {
+  padding: 0 10px;
+  font-size: 13px;
+}
+
+.game-item {
+  height: auto;
+  padding: 9px 10px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  border-color: transparent;
+  background: none;
+  text-align: left;
+}
+
+.game-item[aria-current='true'] {
+  border-color: var(--border);
+  background: var(--accent-soft);
+}
+
+.game-item-name {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.game-item-meta {
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--muted);
+}
+
+.game-main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  overflow-y: auto;
+}
+
+.game-error {
+  padding: 12px 20px 0;
+}
+
+.game-head {
+  padding: 16px 20px 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.game-head h2 {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 650;
+}
+
+.game-head p {
+  margin: 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.game-tabs {
+  display: flex;
+  gap: 18px;
+  margin-top: 12px;
+  padding: 0 20px;
+  border-bottom: 1px solid var(--border);
+}
+
+.game-tabs button {
+  height: 38px;
+  padding: 0;
+  border: none;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  background: none;
+  color: var(--muted);
+}
+
+.game-tabs button[aria-selected='true'] {
+  border-bottom-color: var(--text);
+  color: var(--text);
+}
+
+.game-empty {
+  padding: 18px 20px;
+}
+
+/* 가이드 */
+.guide-tab {
+  display: grid;
+  grid-template-columns: 220px minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+  padding: 18px 20px 24px;
+}
+
+.doc-list {
+  position: sticky;
+  top: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.doc-list button {
+  height: auto;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+  border-color: transparent;
+  background: none;
+  text-align: left;
+}
+
+.doc-list button[aria-current='true'] {
+  border-color: var(--border);
+  background: var(--surface);
+}
+
+.doc-title {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.doc-detail {
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--muted);
+}
+
+.doc-view {
+  min-width: 0;
+  max-width: 860px;
+  box-sizing: border-box;
+  padding: 18px 22px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--panel);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.doc-file {
+  margin: 0;
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.playbook-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  line-height: 1.65;
+}
+
+.playbook-table {
+  overflow-x: auto;
+}
+
+.playbook-table table {
+  border-collapse: collapse;
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.playbook-table :is(th, td) {
+  padding: 5px 9px;
+  border: 1px solid var(--border);
+  text-align: left;
+  vertical-align: top;
+}
+
+.playbook-table th {
+  background: var(--surface);
+  font-weight: 600;
+}
+
+/* 도구와 지침 */
+.tools-tab {
+  padding: 18px 20px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.toolset {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.toolset-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+}
+
+.toolset-head h3,
+.toolset-others h3 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 650;
+}
+
+.toolset-head .hint {
+  font-size: 13px;
+}
+
+.instructions {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.instructions .label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.instructions pre {
+  margin: 0;
+  max-height: 320px;
+  overflow: auto;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  font: 12px/1.65 var(--mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.tool-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 10px;
+}
+
+.tool-card {
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--panel);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.tool-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.tool-card code {
+  font-family: var(--mono);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.tool-card p {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+.tool-kind {
+  flex-shrink: 0;
+  padding: 1px 7px;
+  border-radius: 10px;
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.tool-kind.observe {
+  background: var(--surface);
+  color: var(--muted);
+}
+
+.tool-args {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.tool-args span {
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: var(--surface);
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 11px;
+}
+
+.toolset-others {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+}
+
+.toolset-fold {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--panel);
+}
+
+.toolset-fold summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  padding: 10px 14px;
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.toolset-fold summary .hint {
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.toolset-fold > .toolset {
+  padding: 0 14px 14px;
+}
+
+/* 헤더의 작업 공간 / 게임존 전환 */
+.page-nav {
+  display: flex;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 9px;
+  background: var(--surface);
+}
+
+.page-nav button {
+  height: 30px;
+  padding: 0 12px;
+  border: none;
+  border-radius: 7px;
+  background: none;
+  color: var(--muted);
+}
+
+.page-nav button[aria-current='page'] {
+  background: var(--panel);
+  color: var(--text);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.08);
+}
+
+@media (max-width: 899px) {
+  .game-zone {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .game-rail {
+    flex-direction: row;
+    overflow-x: auto;
+    border-right: none;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .game-rail h2 {
+    display: none;
+  }
+
+  .guide-tab {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .doc-list {
+    position: static;
+  }
+}

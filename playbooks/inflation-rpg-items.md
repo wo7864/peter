@@ -1,8 +1,8 @@
 ---
-description: Inflation RPG 아이템 표 — 무기·방어구·액세서리 수치, 가격, 효과
+description: 인플레이션 RPG 아이템 표 — 무기·방어구·액세서리 수치, 가격, 효과
 ---
 
-# Inflation RPG 아이템 표
+# 인플레이션 RPG 아이템 표
 
 게임 코드(ItemData.as)에서 뽑은 값이다. 가격 0은 상점에서 팔지 않고 드랍으로만 얻는다. `H`는 하드 모드 전용.
 

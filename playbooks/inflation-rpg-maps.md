@@ -1,8 +1,8 @@
 ---
-description: Inflation RPG 맵·지역 레벨·적·보스 표 — 어디서 싸울지 정할 때
+description: 인플레이션 RPG 맵·지역 레벨·적·보스 표 — 어디서 싸울지 정할 때
 ---
 
-# Inflation RPG 맵·적·보스 표
+# 인플레이션 RPG 맵·적·보스 표
 
 게임 코드(MapData.as, EneData.as, EneData_Boss.as, MapBossSet.as)에서 뽑은 값이다.
 

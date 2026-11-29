@@ -24,7 +24,7 @@ impl Tool for SleepTool {
         ToolSpec {
             name: "sleep".into(),
             description: format!(
-                "Waits for the given number of seconds (0 to {MAX_SECONDS}). A development tool for testing long-running tool calls."
+                "주어진 초(0~{MAX_SECONDS})만큼 기다린다. 오래 걸리는 도구 호출 시험용 개발 도구."
             ),
             input_schema: json!({
                 "type": "object",
@@ -45,9 +45,9 @@ impl Tool for SleepTool {
             Err(error) => return error,
         };
         if !(0.0..=MAX_SECONDS).contains(&input.seconds) {
-            return ToolOutput::error(format!("seconds must be between 0 and {MAX_SECONDS}"));
+            return ToolOutput::error(format!("seconds는 0~{MAX_SECONDS} 사이여야 합니다"));
         }
         tokio::time::sleep(Duration::from_secs_f64(input.seconds)).await;
-        ToolOutput::text(format!("Waited {} seconds.", input.seconds))
+        ToolOutput::text(format!("{}초 기다렸습니다.", input.seconds))
     }
 }

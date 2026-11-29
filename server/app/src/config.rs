@@ -52,7 +52,7 @@ impl Config {
     /// - `AGENT_BACKEND`: `codex` | `anthropic` (기본 `codex`)
     /// - `AGENT_MODEL`: 모델 ID (기본: codex `gpt-6.1-terra`, anthropic `claude-opus-5-5`)
     /// - `AGENT_EFFORT`: 추론 강도 (기본: codex `medium`, anthropic `high`)
-    /// - `CODEX_BIN`: codex 실행 파일 (기본 `codex`)
+    /// - `CODEX_BIN`: codex 실행 파일 (기본: PATH, 설치된 Codex 앱 순서로 찾음)
     /// - `AGENT_CODEX_HOME`: 에이전트 전용 CODEX_HOME (기본 `~/.agent/codex-home`)
     /// - `ANTHROPIC_API_KEY`: Anthropic API 키
     /// - `GMAIL_CLIENT_ID`, `GMAIL_CLIENT_SECRET`, `GMAIL_REFRESH_TOKEN`: `gmail` 툴셋의 OAuth 값
@@ -124,7 +124,7 @@ fn backend_from_env() -> anyhow::Result<Backend> {
     let effort = env("AGENT_EFFORT");
     match env("AGENT_BACKEND").as_deref().unwrap_or("codex") {
         "codex" => Ok(Backend::Codex(CodexConfig {
-            program: env("CODEX_BIN").map_or_else(|| PathBuf::from("codex"), PathBuf::from),
+            program: env("CODEX_BIN").map_or_else(find_codex, PathBuf::from),
             home: match env("AGENT_CODEX_HOME") {
                 Some(home) => PathBuf::from(home),
                 None => agent_home()?.join("codex-home"),
@@ -141,6 +141,60 @@ fn backend_from_env() -> anyhow::Result<Backend> {
         })),
         other => bail!("AGENT_BACKEND must be `codex` or `anthropic`, got `{other}`"),
     }
+}
+
+/// `CODEX_BIN`이 없을 때 codex 실행 파일을 찾는다. PATH, 설치된 Codex 앱, 앱이 풀어 둔 CLI 순서다.
+/// Codex 앱 안의 경로는 버전이 들어 있어 업데이트마다 바뀌므로 고정해 두지 않고 실행할 때마다 찾는다.
+/// 못 찾으면 `codex`를 그대로 돌려줘 실행 단계에서 안내 오류가 나게 한다.
+fn find_codex() -> PathBuf {
+    let name = if cfg!(windows) { "codex.exe" } else { "codex" };
+    let on_path = std::env::var_os("PATH")
+        .into_iter()
+        .flat_map(|paths| std::env::split_paths(&paths).collect::<Vec<_>>())
+        .map(|dir| dir.join(name))
+        .find(|path| path.is_file());
+    let found = on_path.or_else(codex_app_binary).or_else(codex_app_cli);
+    match found {
+        Some(path) => {
+            tracing::info!(path = %path.display(), "found codex");
+            path
+        }
+        None => PathBuf::from("codex"),
+    }
+}
+
+/// Microsoft Store로 설치한 Codex 앱 안의 `codex.exe`. 설치 폴더는 패키지 정보로만 알 수 있다.
+fn codex_app_binary() -> Option<PathBuf> {
+    if !cfg!(windows) {
+        return None;
+    }
+    let output = std::process::Command::new("powershell.exe")
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            "(Get-AppxPackage -Name OpenAI.Codex | Sort-Object Version -Descending | Select-Object -First 1).InstallLocation",
+        ])
+        .output()
+        .ok()?;
+    let location = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+    let path = PathBuf::from(location).join(r"app\resources\codex.exe");
+    path.is_file().then_some(path)
+}
+
+/// Codex 앱이 `%LOCALAPPDATA%\OpenAI\Codex\bin\<해시>\`에 풀어 둔 CLI 중 가장 최근 것.
+fn codex_app_cli() -> Option<PathBuf> {
+    let bin = PathBuf::from(env("LOCALAPPDATA")?).join(r"OpenAI\Codex\bin");
+    std::fs::read_dir(bin)
+        .ok()?
+        .filter_map(Result::ok)
+        .map(|entry| entry.path().join("codex.exe"))
+        .filter_map(|path| {
+            let modified = path.metadata().ok()?.modified().ok()?;
+            Some((modified, path))
+        })
+        .max()
+        .map(|(_, path)| path)
 }
 
 /// 에이전트 데이터 폴더 `~/.agent`. 전용 CODEX_HOME(사용자의 `~/.codex`와 분리)과 세션 DB를 둔다.

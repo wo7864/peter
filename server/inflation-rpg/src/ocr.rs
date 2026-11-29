@@ -23,6 +23,8 @@ pub fn recognize(image: &RgbaImage) -> Result<Vec<Line>, String> {
         let mut bgra = image.as_raw().clone();
         for pixel in bgra.chunks_exact_mut(4) {
             pixel.swap(0, 2);
+            // 원시 화면 캡처의 알파 값이 OCR을 방해할 수 있어 불투명으로 맞춘다.
+            pixel[3] = 255;
         }
         let writer = DataWriter::new()?;
         writer.WriteBytes(&bgra)?;
@@ -50,10 +52,10 @@ pub fn recognize(image: &RgbaImage) -> Result<Vec<Line>, String> {
         }
         Ok(out)
     };
-    run().map_err(|error| format!("Windows OCR failed: {error}"))
+    run().map_err(|error| format!("Windows OCR이 실패했습니다: {error}"))
 }
 
 #[cfg(not(windows))]
 pub fn recognize(_image: &RgbaImage) -> Result<Vec<Line>, String> {
-    Err("screen text reading needs Windows OCR".into())
+    Err("화면 글 읽기에는 Windows OCR이 필요합니다".into())
 }

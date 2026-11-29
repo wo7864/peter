@@ -1,9 +1,9 @@
 //! OCR 글을 화면 종류와 전투 결과로 바꾼다. OCR이 자주 헷갈리는 글자(I/l/1, O/0)를 흡수한다.
 
-/// 비교용 글: 소문자, 영숫자만, 0→o, 1/i→l.
+/// 비교용 글: 영숫자와 한글만 남기고 공백·문장부호는 뺀다. 영문은 소문자, 0→o, 1/i→l.
 pub fn key(text: &str) -> String {
     text.chars()
-        .filter(char::is_ascii_alphanumeric)
+        .filter(|c| c.is_ascii_alphanumeric() || ('가'..='힣').contains(c))
         .map(|c| match c.to_ascii_lowercase() {
             '0' => 'o',
             '1' | 'i' | '|' => 'l',
@@ -89,47 +89,92 @@ pub enum Screen {
     GameOver,
     Menu,
     Stats,
+    CharacterSelect,
+    Equipment,
+    ItemList,
+    ItemDialog,
+    /// 산 직후 `[이름]을 장비하시겠습니까? 예 / 아니요` 확인창.
+    ItemConfirm,
+    /// 진행 중인 판이 있을 때 게임 스타트를 누르면 나오는 `다시 하기 / 계속 하기`.
+    RunChoice,
     Unknown,
 }
 
 impl Screen {
     pub fn name(self) -> &'static str {
         match self {
-            Self::Title => "title",
-            Self::Map => "map",
-            Self::Encounter => "encounter (touch to begin the battle)",
-            Self::Battle => "battle in progress",
-            Self::Paused => "battle paused",
-            Self::Result => "battle result",
-            Self::GameOver => "game over",
-            Self::Menu => "main menu",
-            Self::Stats => "stats",
-            Self::Unknown => "unknown",
+            Self::Title => "타이틀",
+            Self::Map => "지도",
+            Self::Encounter => "적 출현(화면을 누르면 전투 시작)",
+            Self::Battle => "전투 중",
+            Self::Paused => "전투 일시정지",
+            Self::Result => "전투 결과",
+            Self::GameOver => "게임 오버",
+            Self::Menu => "메인 메뉴",
+            Self::Stats => "스테이터스",
+            Self::CharacterSelect => "캐릭터 선택",
+            Self::Equipment => "장비",
+            Self::ItemList => "아이템 목록(상점)",
+            Self::ItemDialog => "아이템 대화창(구입·장비)",
+            Self::ItemConfirm => "장비할지 묻는 확인창",
+            Self::RunChoice => "다시 하기 / 계속 하기",
+            Self::Unknown => "알 수 없음",
         }
     }
 }
 
-/// OCR 줄들로 화면 종류를 정한다. 지도 아래 정보칸은 전투 중에도 보이므로 순서가 중요하다.
+/// OCR 줄들로 화면 종류를 정한다(게임 언어: 한국어). 지도 아래 정보칸은 전투 중에도 보이므로 순서가 중요하다.
 pub fn screen(lines: &[String]) -> Screen {
     let keys: Vec<String> = lines.iter().map(|line| key(line)).collect();
     let any = |needle: &str| keys.iter().any(|k| k.contains(needle));
-    if any("gameover") {
+    // 장비·상점 창은 게임오버 화면 위에도 뜨므로 먼저 본다. 대화창은 목록 위에 뜬다.
+    // 가진 물건의 대화창에도 `장비하시겠습니까` 줄이 있다. 확인창에만 `아니요` 단추가 있다.
+    if any("장비하시겠습니까") && any("아니요") {
+        Screen::ItemConfirm
+    } else if any("장비후의")
+        || any("소지하고")
+        || any("돈이부족")
+        || any("품절")
+        || any("장비중입니다")
+    {
+        Screen::ItemDialog
+    } else if any("아이템을선택하면")
+        || lines
+            .iter()
+            .filter(|line| {
+                list_number(line).is_some() || matches!(line.trim(), "No" | "NO" | "N0" | "N。")
+            })
+            .count()
+            >= 3
+    {
+        Screen::ItemList
+    } else if any("슬롯의락을해제") || any("구입하는것이나장비") {
+        Screen::Equipment
+    } else if any("캐릭터선택") || any("캐릭터를선택") {
+        Screen::CharacterSelect
+    } else if any("계속하기") && any("다시하기") {
+        Screen::RunChoice
+    } else if any("gameover") || any("최고레벨을경신") || any("총획득금액") {
         Screen::GameOver
-    } else if any("tobeglnthebattle") || any("anenemyappears") {
+    } else if any("적이나타났다") || any("터치하고전투시작") {
         Screen::Encounter
-    } else if any("reopenbattle") || any("hprecovery") {
+    } else if any("전투로돌아가기") || any("hp돌아가기") || any("전투다시시작") {
         Screen::Paused
     } else if is_result(&keys) {
         Screen::Result
-    } else if any("statpolntscanbegalned") || keys.iter().filter(|k| *k == "half").count() >= 3 {
+    } else if any("레벨업하면획득")
+        || any("강화할스테이터스")
+        || keys.iter().filter(|k| *k == "half").count() >= 3
+    {
         Screen::Stats
-    } else if any("malnmenu") || any("malnmanu") {
+    } else if any("메인메뉴") {
         Screen::Menu
-    } else if any("startgame") {
+    } else if any("게임스타트") {
         Screen::Title
     } else if any("damage") {
         Screen::Battle
-    } else if any("maplnformatlon") || any("encountergauge") || any("thehlgherthegauge") {
+    } else if any("현재지도") || any("적정lv") || any("게이지가높을") || any("encountergauge")
+    {
         Screen::Map
     } else {
         Screen::Unknown
@@ -140,10 +185,10 @@ pub fn screen(lines: &[String]) -> Screen {
 fn is_result(keys: &[String]) -> bool {
     result_done_keys(keys)
         || keys.iter().any(|k| {
-            k.contains("youwonthebattle")
-                || k.contains("youlostthebattle")
-                || k == "galnedmoney"
-                || k == "galnedexp"
+            k.contains("전투에서우승")
+                || k.contains("전투에서졌")
+                || k.contains("획득하였습니다")
+                || k.contains("레벨업되")
         })
 }
 
@@ -155,12 +200,101 @@ pub fn result_done(lines: &[String]) -> bool {
 
 fn result_done_keys(keys: &[String]) -> bool {
     keys.iter().any(|k| {
-        k.starts_with("battlepolnts")
-            || k.contains("polntsarenow")
-            || k.contains("thescreentoret")
-            || k.contains("opentheganeresults")
-            || k.contains("openthegameresults")
+        k.contains("로됩니다") || k.contains("맵으로돌아갑니다") || k.contains("최종포인트를")
     })
+}
+
+/// 상점 목록의 한 행.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ListRow {
+    /// 목록 번호(`12No`).
+    pub number: u64,
+    /// OCR이 읽은 이름. 첫 글자가 빠지는 일이 많다. 아직 모르는 물건은 `None`.
+    pub name: Option<String>,
+    /// 목록의 가격. 자릿수를 잘못 읽을 수 있어 정확한 값은 대화창에서 본다.
+    pub cost: Option<u64>,
+    /// 가진 개수 글(`x1(1)`: 1개, 괄호는 장착 수).
+    pub owned: Option<String>,
+}
+
+/// 목록 행 높이(1080×2400 기준).
+pub const LIST_ROW: f32 = 169.0;
+/// 행 번호 글의 y로 쓸 수 있는 범위. 이 밖의 행은 잘려 있다.
+pub const LIST_TOP: f32 = 380.0;
+pub const LIST_BOTTOM: f32 = 1880.0;
+
+/// 목록 번호 글(`12No`, `1 6N0`)의 번호.
+fn list_number(text: &str) -> Option<u64> {
+    let (head, _) = text.split_once(['N', 'n'])?;
+    let digits: String = head.chars().filter(char::is_ascii_digit).collect();
+    if digits.is_empty() || digits.len() > 3 {
+        return None;
+    }
+    digits.parse().ok()
+}
+
+/// 목록 화면의 OCR 줄(글, x, y — 1080×2400 기준)을 행으로 묶는다.
+/// 번호 글을 기준으로 행 위치를 맞추고, 이름·가격·개수 줄은 위치로 그 행에 붙인다.
+pub fn list_rows(lines: &[(String, f32, f32)]) -> (Vec<ListRow>, Option<f32>) {
+    let anchors: Vec<(u64, f32)> = lines
+        .iter()
+        .filter(|(_, x, y)| *x < 170.0 && *y >= LIST_TOP - 100.0)
+        .filter_map(|(text, _, y)| Some((list_number(text)?, *y)))
+        .collect();
+    if anchors.is_empty() {
+        return (Vec::new(), None);
+    }
+    // 번호 n인 행의 번호 글 y = n×행높이 − offset. 잘못 읽은 번호를 피하려고 중앙값을 쓴다.
+    let mut offsets: Vec<f32> = anchors
+        .iter()
+        .map(|(n, y)| *n as f32 * LIST_ROW - y)
+        .collect();
+    offsets.sort_by(f32::total_cmp);
+    let offset = offsets[offsets.len() / 2];
+    let row_of = |y: f32| -> Option<u64> {
+        let row = ((y + offset) / LIST_ROW).round();
+        let number_y = row * LIST_ROW - offset;
+        (row >= 1.0 && (LIST_TOP..=LIST_BOTTOM).contains(&number_y)).then_some(row as u64)
+    };
+    let mut rows: std::collections::BTreeMap<u64, ListRow> = std::collections::BTreeMap::new();
+    fn row(rows: &mut std::collections::BTreeMap<u64, ListRow>, number: u64) -> &mut ListRow {
+        rows.entry(number).or_insert_with(|| ListRow {
+            number,
+            name: None,
+            cost: None,
+            owned: None,
+        })
+    }
+    for (_, y) in &anchors {
+        if let Some(number) = row_of(*y) {
+            row(&mut rows, number);
+        }
+    }
+    for (text, x, y) in lines {
+        let k = key(text);
+        if k.is_empty() {
+            continue;
+        }
+        if (170.0..300.0).contains(x) && !k.chars().all(|c| c.is_ascii_digit()) {
+            // 이름은 번호 글보다 약 40 위에 있다. 모르는 물건의 `?` 그림은 숫자로 읽힌다.
+            if let Some(number) = row_of(y + 39.0) {
+                row(&mut rows, number)
+                    .name
+                    .get_or_insert_with(|| text.trim().to_owned());
+            }
+        } else if *x > 550.0 && (k.contains("cos") || k.contains("가격")) {
+            if let Some(number) = row_of(y + 40.0) {
+                row(&mut rows, number).cost =
+                    amount_before(text, 'G').or_else(|| numbers(text).last().copied());
+            }
+        } else if *x > 750.0
+            && text.trim_start().starts_with(['x', 'X', '×'])
+            && let Some(number) = row_of(y - 32.0)
+        {
+            row(&mut rows, number).owned = Some(text.trim().replace(['O', 'o'], "0"));
+        }
+    }
+    (rows.into_values().collect(), Some(offset))
 }
 
 /// 전투 결과 글에서 읽은 값.
@@ -184,21 +318,27 @@ pub fn outcome(lines: &[String]) -> Outcome {
     for line in lines {
         let k = key(line);
         let n = numbers(line);
-        if k.contains("galned") && k.contains("and") && n.len() >= 2 {
+        if k.contains("획득") && k.contains("와") && n.len() >= 2 {
+            // `400G와6402EXP를 획득 하였습니다!`
             out.gold = amount_before(line, 'G').or(Some(n[n.len() - 2]));
             out.exp = amount_before(line, 'E').or(Some(n[n.len() - 1]));
-        } else if k.contains("leveledupto") {
-            out.level = n.last().copied();
+        } else if k.contains("레벨업되") {
+            // `11 Level Up! 레벨업되어140LV이 되었습니다.` 새 레벨은 자주 잘못 읽혀 지도 숫자로 다시 본다.
             out.levels_gained = n.first().copied().filter(|_| n.len() >= 2);
-        } else if k.contains("galned") && k.contains("statpo") {
+            out.level = n.last().copied().filter(|_| n.len() >= 2);
+        } else if k.contains("스테이터스포인트를획득") {
             out.stat_points = n.first().copied();
-        } else if k.starts_with("battlepolnts") || k.contains("polntsarenow") {
+        } else if k.contains("로됩니다") {
+            // `BATTLE POINT24로 됩니다.` 진 경우 `전투에서 졌기때문에 BATTLE POINT21로 됩니다.`
             out.battle_points = n.last().copied().or(out.battle_points);
-        } else if k.contains("becauseyoulost") || k.contains("youlostthebattle") {
+            if k.contains("졌") {
+                out.lost = true;
+            }
+        } else if k.contains("전투에서졌") {
             out.lost = true;
-        } else if k.contains("openthegameresults") || k.contains("opentheganeresults") {
+        } else if k.contains("최종포인트를") {
             out.game_over = true;
-        } else if k.contains("obtalned") || k.contains("acqulred") || k.contains("lncrease") {
+        } else if k.contains("입수") || k.contains("획득") || k.contains("증가") {
             out.notes.push(line.trim().to_owned());
         }
     }
@@ -230,37 +370,36 @@ mod tests {
 
     #[test]
     fn parses_a_won_battle() {
+        // 실제 OCR. 새 레벨 140이 `레벨업되에40LV`로 읽혔다.
         let text = lines(
-            "ResuIt\nGained 200G and 250EⅹP!\n8 LeveI Up! Leveled up tO 31LV.\nGained 32 Stat Points\nBattle Points: 19\nTouch the screen to reCUrnt0 the 015卜:;\nCurrent map information\nBATTLE POINT",
+            "400G와6402EⅹP를 획득 하였습니다!
+11 Level Up! 레벨업되에40LV이 되었습니다.
+44의스테이터스 포인트를 획득하였습니다.
+BATTLE POINT24로 됩니다.
+화면 터치로 맵으로 돌아갑니다.",
         );
         assert_eq!(screen(&text), Screen::Result);
+        assert!(result_done(&text));
         let o = outcome(&text);
         assert_eq!(
             (
                 o.lost,
                 o.gold,
                 o.exp,
-                o.level,
                 o.levels_gained,
                 o.stat_points,
                 o.battle_points
             ),
-            (
-                false,
-                Some(200),
-                Some(250),
-                Some(31),
-                Some(8),
-                Some(32),
-                Some(19)
-            )
+            (false, Some(400), Some(6402), Some(11), Some(44), Some(24))
         );
     }
 
     #[test]
     fn parses_a_lost_battle() {
         let text = lines(
-            "Because you lost the battle,\nyour Battle Points are now 21.\nTouch the screen to return to the map.",
+            "전투에서 졌습니다
+전투에서 졌기때문에 BATTLE POINT21로 됩니다.
+화면 터치로 맵으로 돌아갑니다.",
         );
         let o = outcome(&text);
         assert!(o.lost);
@@ -269,22 +408,134 @@ mod tests {
 
     #[test]
     fn tells_screens_apart() {
+        // 모두 한국어 화면의 실제 OCR 줄.
         let map = lines(
-            "Current map information\nAREA LV:I , Bonus:+Comb0&Crit(I)\nEncounterGauge\nBATTLE POINT",
+            "현재 지도 점보
+적정 LV : 72
+EncounterGauge
+게이지가 높을 수록 적과 만날 가능성이 높습니다
+BAITLE POINT",
         );
         assert_eq!(screen(&map), Screen::Map);
-        // 빛줄기가 덮어 "Current"와 게이지 제목이 안 읽히는 지역.
-        let streaked =
-            lines("AREAIV: 25\nmap information\nAREA LⅥ72\nThe higher the gauge, the more likely");
-        assert_eq!(screen(&streaked), Screen::Map);
-        let battle = lines("Enemy's attack 0 Damage\nAttack 123 Damage!\nCurrent map information");
+        let battle = lines(
+            "공격하는 891 Damage!
+현재 지도 점보
+적정 LV : 72",
+        );
         assert_eq!(screen(&battle), Screen::Battle);
-        let paused = lines("HP recovery\nReopen battle\nCurrent map information");
+        let paused = lines(
+            "HP돌아가기
+전투로 돌아가기
+공격하는 891 Damage!
+현재 지도 점보",
+        );
         assert_eq!(screen(&paused), Screen::Paused);
-        let menu = lines("Main Manu\nStats\nEquipment\nCurrent map information");
+        let menu = lines(
+            "메인 메뉴
+스테이터스
+장비
+현재 지도 점보",
+        );
         assert_eq!(screen(&menu), Screen::Menu);
-        let stats =
-            lines("HP\nHalf\nHalf\nHalf\nAII\nStat Points can be gained when you level up.");
+        let stats = lines(
+            "HP
+Half
+Half
+Half
+AII
+스테이터스 포인트는 레벨업하면 획득할 수 있습니다",
+        );
         assert_eq!(screen(&stats), Screen::Stats);
+        let dialog = lines(
+            "lron Sword
+가격 6000G
+돈이 부족합니다
+장비 후의 ATK:1480
+3N0
+6N0
+8N0",
+        );
+        assert_eq!(screen(&dialog), Screen::ItemDialog);
+        let list = lines(
+            "Money
+3N0
+6N0
+8N0
+OWie Knife",
+        );
+        assert_eq!(screen(&list), Screen::ItemList);
+        // 게임 오버 상점에서 실제로 읽힌 글.
+        let confirm =
+            lines("Money 83926\nSteel Sword\n[lron Sword]을 장비하시겠습니까\n아니요\nNO\nNO");
+        assert_eq!(screen(&confirm), Screen::ItemConfirm);
+        let sold_out = lines(
+            "Leather Armor\n[lron Armor]은 품절입니다\nBuy\n[lron Armor]은 장비 중입니다\nEquip\nNO",
+        );
+        assert_eq!(screen(&sold_out), Screen::ItemDialog);
+        // 가진 물건의 대화창. `장비하시겠습니까` 줄이 있어도 확인창이 아니다.
+        let owned = lines(
+            "[lron Armor]은 품절입니다\n[lron Armor]을 장비하시겠습니까\n장비 후의 DEF:1606\nEquip\n닫는다",
+        );
+        assert_eq!(screen(&owned), Screen::ItemDialog);
+        let accessories =
+            lines("Money 14350G\nP가 400 증가\n가격 2000G\nNo\nNo\n10N。\n9N0 4)\nxO");
+        assert_eq!(screen(&accessories), Screen::ItemList);
+        let equipment = lines(
+            "구입하는 것이나 장비 액세서리 슬롯의 락을 해제합니다
+HP Gem
+현재 지도 점보",
+        );
+        assert_eq!(screen(&equipment), Screen::Equipment);
+        let title = lines(
+            "게임 스타트
+게임 정보
+랭 킹",
+        );
+        assert_eq!(screen(&title), Screen::Title);
+        let choice = lines(
+            "다시 하기
+계속 하기
+돌아가기",
+        );
+        assert_eq!(screen(&choice), Screen::RunChoice);
+        let select = lines(
+            "캐릭터 선택
+캐릭터를 선택하십시오.",
+        );
+        assert_eq!(screen(&select), Screen::CharacterSelect);
+    }
+
+    #[test]
+    fn groups_shop_rows() {
+        // 스크롤한 무기 목록의 실제 OCR(1080×2400 좌표). 11번 행 번호는 `No`로만 읽혔다.
+        let ocr = [
+            ("ranc?sca", 220, 390),
+            ("10N。", 45, 429),
+            ("Cost 144000G", 647, 385),
+            ("xO", 801, 458),
+            ("No", 133, 632),
+            ("cimitar", 220, 550),
+            ("Cost 228000G", 647, 555),
+            ("12N0", 45, 766),
+            ("42", 223, 778),
+            ("la?ve", 228, 887),
+            ("13N。 \\", 45, 935),
+            ("1 6N0", 45, 1442),
+            ("xO", 801, 1474),
+        ];
+        let lines: Vec<(String, f32, f32)> = ocr
+            .iter()
+            .map(|(t, x, y)| ((*t).to_owned(), *x as f32, *y as f32))
+            .collect();
+        let (rows, _) = list_rows(&lines);
+        let numbers: Vec<u64> = rows.iter().map(|r| r.number).collect();
+        assert_eq!(numbers, vec![10, 11, 12, 13, 16]);
+        assert_eq!(rows[0].name.as_deref(), Some("ranc?sca"));
+        assert_eq!(rows[0].cost, Some(144_000));
+        assert_eq!(rows[0].owned.as_deref(), Some("x0"));
+        assert_eq!(rows[1].name.as_deref(), Some("cimitar"));
+        assert_eq!(rows[1].cost, Some(228_000));
+        assert_eq!(rows[2].name, None);
+        assert_eq!(rows[3].name.as_deref(), Some("la?ve"));
     }
 }

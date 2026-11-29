@@ -3,6 +3,8 @@ import { AuthGate } from '../features/auth/AuthGate'
 import { ChatView } from '../features/chat/ChatView'
 import { useChatStore } from '../features/chat/store'
 import { DevicePanel } from '../features/devices/DevicePanel'
+import { GameZone } from '../features/games/GameZone'
+import { useRoute } from '../features/games/route'
 import { SchedulePanel } from '../features/schedules/SchedulePanel'
 import { useSchedules } from '../features/schedules/useSchedules'
 import { SessionList } from '../features/sessions/SessionList'
@@ -48,6 +50,7 @@ function Workspace({ token }: { token: string }) {
   const usage = useAccountUsage(token, running)
   const { refresh } = sessions
   const { refresh: refreshSchedules } = schedules
+  const [route, navigate] = useRoute()
 
   // 턴이 시작·끝날 때 목록(제목, 진행 상태)을 다시 읽는다.
   useEffect(() => {
@@ -73,33 +76,55 @@ function Workspace({ token }: { token: string }) {
             </svg>
           </span>
           <h1>Agent</h1>
+          <nav className="page-nav" aria-label="페이지">
+            <button
+              type="button"
+              aria-current={route.page === 'work' ? 'page' : undefined}
+              onClick={() => navigate({ page: 'work' })}
+            >
+              작업 공간
+            </button>
+            <button
+              type="button"
+              aria-current={route.page === 'games' ? 'page' : undefined}
+              onClick={() => navigate({ page: 'games', game: null, tab: 'guide', doc: null })}
+            >
+              게임존
+            </button>
+          </nav>
         </div>
         <UsageBadge usage={usage} />
       </header>
-      {sessions.error && <p className="hint error">{sessions.error}</p>}
-      <div className="workspace">
-        <div className="sidebar">
-          <SessionList
-            list={sessions.list}
-            current={sessions.current}
-            onOpen={sessions.open}
-            onCreate={() => void sessions.create()}
-            onDelete={(id) => void sessions.remove(id)}
-          />
-          <SchedulePanel schedules={schedules} onOpenSession={openScheduledSession} />
-        </div>
-        {sessions.current ? (
-          <ChatView
-            key={sessions.current}
-            token={token}
-            sessionId={sessions.current}
-            onSessionLost={() => void sessions.recover()}
-          />
-        ) : (
-          <div />
-        )}
-        <DevicePanel token={token} />
-      </div>
+      {route.page === 'games' ? (
+        <GameZone token={token} route={route} onNavigate={navigate} />
+      ) : (
+        <>
+          {sessions.error && <p className="hint error">{sessions.error}</p>}
+          <div className="workspace">
+            <div className="sidebar">
+              <SessionList
+                list={sessions.list}
+                current={sessions.current}
+                onOpen={sessions.open}
+                onCreate={() => void sessions.create()}
+                onDelete={(id) => void sessions.remove(id)}
+              />
+              <SchedulePanel schedules={schedules} onOpenSession={openScheduledSession} />
+            </div>
+            {sessions.current ? (
+              <ChatView
+                key={sessions.current}
+                token={token}
+                sessionId={sessions.current}
+                onSessionLost={() => void sessions.recover()}
+              />
+            ) : (
+              <div />
+            )}
+            <DevicePanel token={token} />
+          </div>
+        </>
+      )}
     </main>
   )
 }

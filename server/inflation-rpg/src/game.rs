@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use device_android::AndroidDevice;
-use domain::device::Point;
+use domain::device::{Device, Point};
 use image::RgbaImage;
 use tokio::time::Instant;
 
@@ -17,6 +17,10 @@ const BASE_W: u32 = 1080;
 const BASE_H: u32 = 2400;
 /// 이보다 위는 광고 배너와 실시간 랭킹이라 읽지 않는다.
 const TOP: u32 = 280;
+/// 지도 정보칸(`현재 지도 정보`, `적정 LV`)이 있는 띠. 광고 위치에 따라 위아래로 조금 움직인다.
+const HUD_BAND: (u32, u32) = (1550, 1800);
+/// 게임 앱 패키지. 광고를 눌러 다른 앱이 앞에 오면 이 앱으로 돌아온다.
+const GAME_PACKAGE: &str = "air.infurerpgkuesuto";
 /// 버튼은 짧게 누르면 안 먹을 때가 있다.
 const PRESS_MS: u32 = 150;
 /// 능력치 Half/All 버튼은 이 길이로 누를 때 꼭 한 번 먹는다.
@@ -156,26 +160,44 @@ impl View {
             .map(|line| line.text.as_str())
     }
 
-    fn line_in(&self, x0: u32, y0: u32, x1: u32, y1: u32) -> Option<&str> {
-        self.lines_in(x0, y0, x1, y1).next()
+    /// OCR 줄과 그 위치(1080×2400 기준).
+    pub fn placed(&self) -> Vec<(String, f32, f32)> {
+        let (sx, sy) = self.scale();
+        self.lines
+            .iter()
+            .map(|line| (line.text.clone(), line.x as f32 / sx, line.y as f32 / sy))
+            .collect()
+    }
+
+    /// 1080×2400 기준 사각형 안에서 시작하는 줄들의 글.
+    pub fn texts_in(&self, x0: u32, y0: u32, x1: u32, y1: u32) -> Vec<String> {
+        self.lines_in(x0, y0, x1, y1).map(str::to_owned).collect()
     }
 
     /// 지도 아래 정보칸. 전투·일시정지 화면에서도 보인다.
     pub fn hud(&self) -> Hud {
-        let area_line = self.line_in(0, 1700, 1080, 1760).unwrap_or_default();
+        // OCR이 알려 주는 줄 위치가 30픽셀쯤 흔들려 `적정 LV` 줄은 넓은 띠에서 찾는다.
+        let (_, sy) = self.scale();
+        let found = self.lines.iter().find(|line| {
+            let y = line.y as f32 / sy;
+            (1550.0..1850.0).contains(&y) && parse::key(&line.text).starts_with("적정")
+        });
+        let area_line = found.map_or("", |line| line.text.as_str());
         let area_key = parse::key(area_line);
         let (area, bonus) = match area_line.split_once(',') {
             Some((area, bonus)) => (area, bonus.trim()),
             None => (area_line, ""),
         };
         Hud {
-            // `LV`가 `Ⅵ`처럼 영숫자가 아닌 글자로 읽혀도 `area` 뒤 숫자를 지역 LV로 본다.
+            // `적정 LV : 72 , 보너스: ...`. `LV`가 잘못 읽혀도 `적정` 뒤 숫자를 지역 LV로 본다.
             area_level: area_key
-                .starts_with("area")
+                .starts_with("적정")
                 .then(|| parse::numbers(area).last().copied())
                 .flatten(),
             bonus: bonus
                 .trim()
+                .trim_start_matches("보너스")
+                .trim_start_matches([':', ' ', '.'])
                 .trim_start_matches("Bonus")
                 .trim_start_matches([':', ' ', '.'])
                 .trim()
@@ -189,7 +211,7 @@ impl View {
                 || self
                     .lines
                     .iter()
-                    .any(|line| parse::key(&line.text).contains("warnlng")),
+                    .any(|line| parse::key(&line.text).contains("위험")),
         }
     }
 
@@ -250,17 +272,17 @@ impl Hud {
     pub fn describe(&self) -> String {
         let show = |value: Option<u64>| value.map_or_else(|| "?".to_owned(), |v| v.to_string());
         let mut text = format!(
-            "Lv {} | BP {} | {}G | area Lv {}",
+            "Lv {} | BP {} | {}G | 적정 LV {}",
             show(self.level),
             show(self.battle_points),
             show(self.money),
             show(self.area_level)
         );
         if !self.bonus.is_empty() {
-            text.push_str(&format!(" | area bonus: {}", self.bonus));
+            text.push_str(&format!(" | 지역 보너스: {}", self.bonus));
         }
         if self.warning {
-            text.push_str(" | WARNING: this area is far above your level");
+            text.push_str(" | 경고: 내 레벨보다 훨씬 높은 지역");
         }
         text
     }
@@ -282,7 +304,7 @@ impl StatsView {
             .map(|(stat, value)| format!("{} {}", stat.name(), show(value)))
             .collect();
         let mut text = format!(
-            "Lv {} | {} | unspent stat points {}",
+            "Lv {} | {} | 남은 스테이터스 포인트 {}",
             show(self.level),
             values.join(", "),
             show(self.points)
@@ -300,6 +322,39 @@ pub struct Game<'a> {
 
 impl Game<'_> {
     pub async fn look(&self) -> Result<View, String> {
+        let view = self.read_screen().await?;
+        if view.screen != Screen::Unknown {
+            return Ok(view);
+        }
+        // 광고를 눌러 브라우저 등이 앞에 왔으면 게임으로 돌아온다(뒤로 가기는 게임을 끈다).
+        let app = self
+            .device
+            .current_app()
+            .await
+            .map_err(|error| error.to_string())?;
+        if app.contains("AdActivity") {
+            // 게임 안의 전면 광고. 이 화면의 뒤로 가기는 광고만 닫는다.
+            tracing::info!(app, "closing a full-screen ad");
+            self.device
+                .press_key("back")
+                .await
+                .map_err(|error| error.to_string())?;
+            sleep(1500).await;
+            return self.read_screen().await;
+        }
+        if app.starts_with(GAME_PACKAGE) {
+            return Ok(view);
+        }
+        tracing::info!(app, "another app is in front; returning to the game");
+        self.device
+            .launch_app(GAME_PACKAGE)
+            .await
+            .map_err(|error| error.to_string())?;
+        sleep(2500).await;
+        self.read_screen().await
+    }
+
+    async fn read_screen(&self) -> Result<View, String> {
         let image = self
             .device
             .screen_rgba()
@@ -307,10 +362,33 @@ impl Game<'_> {
             .map_err(|error| error.to_string())?;
         tokio::task::spawn_blocking(move || {
             let top = TOP * image.height() / BASE_H;
-            let lines = ocr::recognize(&image)?
+            let mut lines = ocr::recognize(&image)?
                 .into_iter()
                 .filter(|line| line.y >= top)
                 .collect::<Vec<_>>();
+            // 지도 정보칸의 `적정 LV` 줄은 위 배경 때문에 전체 화면 OCR에서 자주 빠진다. 그 띠만 다시 읽는다.
+            let (band_top, band_bottom) = (
+                HUD_BAND.0 * image.height() / BASE_H,
+                HUD_BAND.1 * image.height() / BASE_H,
+            );
+            let has_area = lines.iter().any(|line| {
+                (band_top..band_bottom).contains(&line.y)
+                    && parse::key(&line.text).starts_with("적정")
+            });
+            if !has_area && lines.iter().any(|line| line.y >= band_top) {
+                let band = image::imageops::crop_imm(
+                    &image,
+                    0,
+                    band_top,
+                    image.width(),
+                    band_bottom - band_top,
+                )
+                .to_image();
+                lines.extend(ocr::recognize(&band)?.into_iter().map(|mut line| {
+                    line.y += band_top;
+                    line
+                }));
+            }
             let texts: Vec<String> = lines.iter().map(|line| line.text.clone()).collect();
             let mut view = View {
                 image,
@@ -324,7 +402,7 @@ impl Game<'_> {
             Ok(view)
         })
         .await
-        .map_err(|error| format!("screen reading task failed: {error}"))?
+        .map_err(|error| format!("화면 읽기 작업이 실패했습니다: {error}"))?
     }
 
     async fn point(&self, (x, y): (u32, u32)) -> Result<Point, String> {
@@ -347,6 +425,15 @@ impl Game<'_> {
         let point = self.point(at).await?;
         self.device
             .long_press(point, millis)
+            .await
+            .map_err(|error| error.to_string())
+    }
+
+    pub async fn swipe(&self, from: (u32, u32), to: (u32, u32), millis: u32) -> Result<(), String> {
+        let from = self.point(from).await?;
+        let to = self.point(to).await?;
+        self.device
+            .swipe(from, to, millis)
             .await
             .map_err(|error| error.to_string())
     }
@@ -389,7 +476,7 @@ impl Game<'_> {
         if remaining <= 1 {
             return Ok(());
         }
-        Err(format!("The {} button did not respond.", stat.name()))
+        Err(format!("{} 버튼이 눌리지 않았습니다.", stat.name()))
     }
 
     /// 원하는 화면이 나올 때까지 다시 읽는다.

@@ -16,7 +16,7 @@ use anyhow::Context;
 use codex::CodexBackend;
 use device_android::{AndroidCatalog, AndroidSdk};
 use device_windows::WindowsDesktop;
-use domain::{session::SessionStore, usage::UsageSource};
+use domain::{session::SessionStore, tool::Toolset, usage::UsageSource};
 use gmail::GmailClient;
 use llm::anthropic::AnthropicProvider;
 use store_sqlite::SqliteStore;
@@ -67,7 +67,18 @@ async fn main() -> anyhow::Result<()> {
     );
     let store: Arc<dyn SessionStore> = Arc::clone(&db) as _;
     tracing::info!(path = %config.db.display(), "session db");
-    let (sessions, usage) = build_sessions(config, &android, Arc::clone(&store))?;
+    let tools = build_tools(&config, &android)?;
+    let toolsets: Vec<_> = tools.toolsets().iter().map(Toolset::info).collect();
+    let guide = Arc::new(api::Guide {
+        playbooks: config.playbooks.clone(),
+        games: tools
+            .toolsets()
+            .iter()
+            .filter_map(|toolset| toolset.game.clone())
+            .collect(),
+        toolsets,
+    });
+    let (sessions, usage) = build_sessions(config, tools, Arc::clone(&store))?;
     let sessions = Arc::new(sessions);
     let schedules = Arc::new(Scheduler::new(Arc::clone(&sessions), db));
     tokio::spawn(Arc::clone(&schedules).run(SCHEDULE_CHECK_PERIOD));
@@ -77,6 +88,7 @@ async fn main() -> anyhow::Result<()> {
         devices: Arc::clone(&android) as _,
         emulators: android as _,
         usage,
+        guide,
     };
     let shutdown = async {
         let _ = tokio::signal::ctrl_c().await;
@@ -90,10 +102,9 @@ async fn main() -> anyhow::Result<()> {
 
 fn build_sessions(
     config: Config,
-    android: &Arc<AndroidCatalog>,
+    tools: ToolRegistry,
     store: Arc<dyn SessionStore>,
 ) -> anyhow::Result<(SessionManager, Option<Arc<dyn UsageSource>>)> {
-    let tools = build_tools(&config, android)?;
     let instructions = system_prompt(&tools);
     Ok(match config.backend {
         Backend::Codex(codex) => {
@@ -132,7 +143,10 @@ fn build_tools(config: &Config, android: &Arc<AndroidCatalog>) -> anyhow::Result
         device_windows::toolset(Arc::new(WindowsDesktop::new())),
         playbooks::toolset(config.playbooks.clone(), &playbooks),
         rankingdak::toolset(Arc::clone(android)),
-        inflation_rpg::toolset(Arc::clone(android)),
+        inflation_rpg::toolset(
+            Arc::clone(android),
+            config.db.with_file_name("inflation-rpg-journal.md"),
+        ),
         tools::agent_toolset(),
         tools::debug_toolset(),
     ];
