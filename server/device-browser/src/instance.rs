@@ -87,6 +87,8 @@ struct State {
     notices: Vec<String>,
     /// 다운로드 guid → 저장 경로.
     downloads: HashMap<String, String>,
+    /// 현재 뷰포트 크기(CSS 픽셀). 지정하지 않으면 `VIEWPORT`.
+    viewport: Option<(u32, u32)>,
 }
 
 pub struct Instance {
@@ -336,10 +338,11 @@ impl Instance {
             let session = session.clone();
             async move { self.cdp.call(Some(&session), method, params).await }
         };
+        let (width, height) = self.viewport();
         call("Page.enable", json!({})).await?;
         call(
             "Emulation.setDeviceMetricsOverride",
-            json!({ "width": VIEWPORT.0, "height": VIEWPORT.1, "deviceScaleFactor": 1, "mobile": false }),
+            json!({ "width": width, "height": height, "deviceScaleFactor": 1, "mobile": false }),
         )
         .await?;
         call(
@@ -358,6 +361,49 @@ impl Instance {
         let tab = self.current_tab().await?;
         let session = self.session(&tab.target).await?;
         Ok((tab, session))
+    }
+
+    /// 현재 뷰포트 크기(CSS 픽셀).
+    pub fn viewport(&self) -> (u32, u32) {
+        self.state().viewport.unwrap_or(VIEWPORT)
+    }
+
+    /// 패널 크기에 맞춰 브라우저 뷰포트를 조절한다.
+    pub async fn resize(&self, width: u32, height: u32) -> Result<(), DeviceError> {
+        let width = width.clamp(360, 2560);
+        let height = height.clamp(240, 2560);
+        if self.viewport() == (width, height) {
+            return Ok(());
+        }
+        let sessions: Vec<String> = {
+            let mut state = self.state();
+            state.viewport = Some((width, height));
+            state.sessions.values().cloned().collect()
+        };
+        let params = json!({
+            "width": width,
+            "height": height,
+            "deviceScaleFactor": 1,
+            "mobile": false,
+        });
+        if sessions.is_empty() {
+            let (_, session) = self.current_session().await?;
+            self.cdp
+                .call(Some(&session), "Emulation.setDeviceMetricsOverride", params)
+                .await?;
+        } else {
+            for session in sessions {
+                let _ = self
+                    .cdp
+                    .call(
+                        Some(&session),
+                        "Emulation.setDeviceMetricsOverride",
+                        params.clone(),
+                    )
+                    .await;
+            }
+        }
+        Ok(())
     }
 
     // ---- 이동 ----

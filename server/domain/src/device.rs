@@ -177,4 +177,8 @@ pub trait BrowserControl: Send + Sync {
     async fn status(&self) -> BrowserStatus;
     async fn start(&self) -> Result<(), DeviceError>;
     async fn navigate(&self, to: BrowserNavigation) -> Result<(), DeviceError>;
+    async fn resize(&self, width: u32, height: u32) -> Result<(), DeviceError> {
+        let _ = (width, height);
+        Ok(())
+    }
 }

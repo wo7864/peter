@@ -146,7 +146,7 @@ impl Device for Browser {
     }
 
     async fn display_size(&self) -> Result<(u32, u32), DeviceError> {
-        Ok(VIEWPORT)
+        Ok(self.running().map_or(VIEWPORT, |instance| instance.viewport()))
     }
 }
 
@@ -182,6 +182,13 @@ impl BrowserControl for Browser {
             BrowserNavigation::Reload => instance.reload(&session, &tab.target).await,
         }
         .map(drop)
+    }
+
+    async fn resize(&self, width: u32, height: u32) -> Result<(), DeviceError> {
+        let Some(instance) = self.running() else {
+            return Ok(());
+        };
+        instance.resize(width, height).await
     }
 }
 

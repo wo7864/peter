@@ -16,6 +16,23 @@
   padding: 12px 14px;
 }
 
+.device-panel.embedded:has(.browser-stage) {
+  padding: 8px 0 0;
+  gap: 8px;
+}
+
+.device-panel.embedded:has(.browser-stage) .browser-bar,
+.device-panel.embedded:has(.browser-stage) .screen-status {
+  padding: 0 10px;
+}
+
+.browser-stage {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
 .device-header {
   display: flex;
   align-items: center;
@@ -145,6 +162,22 @@
   box-sizing: border-box;
   border: 8px solid #18181b;
   border-radius: 28px;
+}
+
+/* 브라우저 화면은 여백 없이 패널 공간을 가득 채운다. */
+.screen-frame[data-platform='browser'] {
+  padding: 0;
+  border-radius: 0;
+  background: var(--panel);
+}
+
+.screen-frame[data-platform='browser'] img,
+.screen-frame[data-platform='browser'] canvas {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  border: none;
+  border-radius: 0;
 }
 
 .keyboard-capture {

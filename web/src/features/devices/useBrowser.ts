@@ -51,5 +51,14 @@ export function useBrowser(token: string) {
     [token, load],
   )
 
-  return { status, starting, error, start, navigate }
+  const resize = useCallback(
+    (width: number, height: number) => {
+      void postJson('/api/browser/resize', token, { width, height }).catch(() => {
+        // 리사이즈 실패는 치명적이지 않으므로 조용히 무시한다.
+      })
+    },
+    [token],
+  )
+
+  return { status, starting, error, start, navigate, resize }
 }

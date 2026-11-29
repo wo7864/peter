@@ -14,9 +14,11 @@ export function BrowserView({
   device: DeviceInfo
   initialUrl?: string
 }) {
-  const { status, starting, error, start, navigate } = useBrowser(token)
+  const { status, starting, error, start, navigate, resize } = useBrowser(token)
   const appliedUrl = useRef<string | null>(null)
   const autoStarted = useRef(false)
+  const stageRef = useRef<HTMLDivElement>(null)
+  const lastSize = useRef<{ width: number; height: number } | null>(null)
 
   // 탭이 열렸을 때 브라우저가 꺼져 있으면 자동으로 한 번 켠다.
   useEffect(() => {
@@ -32,6 +34,37 @@ export function BrowserView({
     appliedUrl.current = initialUrl
     navigate({ type: 'url', url: initialUrl })
   }, [initialUrl, status?.running, navigate])
+
+  // 패널 크기에 맞춰 CDP 브라우저 뷰포트를 자동으로 조절해 빈 여백 없이 가득 채운다.
+  useEffect(() => {
+    if (!status?.running) return
+    const element = stageRef.current
+    if (!element) return
+
+    let timer: number | undefined
+    const sync = () => {
+      const rect = element.getBoundingClientRect()
+      const width = Math.round(rect.width)
+      // 상태 줄(약 24px)을 제외한 실제 프레임 높이를 맞춘다.
+      const height = Math.round(Math.max(240, rect.height - 28))
+      if (width < 200 || height < 200) return
+      const prev = lastSize.current
+      if (prev && Math.abs(prev.width - width) < 6 && Math.abs(prev.height - height) < 6) return
+      lastSize.current = { width, height }
+      resize(width, height)
+    }
+
+    sync()
+    const observer = new ResizeObserver(() => {
+      window.clearTimeout(timer)
+      timer = window.setTimeout(sync, 150)
+    })
+    observer.observe(element)
+    return () => {
+      window.clearTimeout(timer)
+      observer.disconnect()
+    }
+  }, [status?.running, resize])
 
   if (status === null) {
     return (
@@ -59,7 +92,9 @@ export function BrowserView({
     <>
       <BrowserBar url={status.url ?? ''} navigate={navigate} />
       {error && <p className="hint error">{error}</p>}
-      <ScreenView token={token} device={device} />
+      <div className="browser-stage" ref={stageRef}>
+        <ScreenView token={token} device={device} />
+      </div>
     </>
   )
 }

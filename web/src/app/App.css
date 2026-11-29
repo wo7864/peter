@@ -81,7 +81,7 @@
 }
 
 .workspace.with-panel {
-  grid-template-columns: clamp(200px, 18vw, 256px) minmax(0, 1fr) clamp(360px, 38vw, 600px);
+  grid-template-columns: clamp(200px, 18vw, 256px) minmax(0, 1fr) clamp(420px, 46vw, 860px);
 }
 
 .workspace > * {
