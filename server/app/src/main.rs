@@ -139,9 +139,8 @@ fn build_tools(config: &Config, android: &Arc<AndroidCatalog>) -> anyhow::Result
         .with_context(|| format!("failed to read playbooks in {}", config.playbooks.display()))?;
     tracing::info!(dir = %config.playbooks.display(), count = playbooks.len(), "playbooks");
     let mut available = vec![
-        // 비서 기본(Gmail은 아래에서 인증값이 있을 때 더한다).
+        // 기본 툴셋(Gmail은 아래에서 인증값이 있을 때 더하고, debug는 AGENT_TOOLSETS로 켠다).
         tools::agent_toolset(),
-        // 디바이스·게임 자동화 확장. `AGENT_TOOLSETS`로 켠다.
         device_android::toolset(Arc::clone(android)),
         device_windows::toolset(Arc::new(WindowsDesktop::new())),
         playbooks::toolset(config.playbooks.clone(), &playbooks),

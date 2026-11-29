@@ -11,9 +11,9 @@ const DEFAULT_PORT: u16 = 7878;
 const DEFAULT_WEB_ORIGIN: &str = "http://localhost:5173";
 const DEFAULT_MAX_TOKENS: u32 = 64_000;
 const DEFAULT_MAX_ITERATIONS: u32 = 100;
-/// 비서 기본 툴셋. Gmail 인증값이 있으면 `gmail`을 더한다.
-/// 디바이스·게임 자동화(`android`, `rankingdak`, `inflation-rpg` 등)는 `AGENT_TOOLSETS`로 켠다.
-const DEFAULT_TOOLSETS: &str = "agent";
+/// 기본으로 켜는 툴셋. Gmail 인증값이 있으면 `gmail`도 자동으로 더한다.
+/// 필요할 때만 `AGENT_TOOLSETS`로 일부만 고르거나 `debug`를 켠다.
+const DEFAULT_TOOLSETS: &str = "agent,android,windows,playbook,rankingdak,inflation_rpg";
 /// 저장소의 `playbooks/` 폴더(개발 실행 기준).
 const DEFAULT_PLAYBOOKS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../playbooks");
 /// 저장소 루트의 `.env`(개발 실행 기준, git에 올리지 않는다).
@@ -48,7 +48,7 @@ impl Config {
     /// - `AGENT_TOKEN`: 인증 토큰 (없으면 실행할 때마다 랜덤 생성)
     /// - `AGENT_WEB_ORIGIN`: 허용할 웹 UI Origin (기본 `http://localhost:5173`)
     /// - `AGENT_MAX_ITERATIONS`: 우리 루프의 한 턴 최대 모델 호출 횟수 (기본 100)
-    /// - `AGENT_TOOLSETS`: 켤 툴셋, 쉼표로 구분 (기본 `agent`, Gmail 인증값이 있으면 `agent,gmail`)
+    /// - `AGENT_TOOLSETS`: 켤 툴셋, 쉼표로 구분 (기본: `agent,android,windows,playbook,rankingdak,inflation_rpg`, Gmail 인증값이 있으면 `gmail` 포함)
     /// - `AGENT_PLAYBOOKS`: 플레이북 폴더 (기본: 저장소의 `playbooks/`)
     /// - `AGENT_DB`: 세션 DB 파일 (기본 `~/.agent/agent.db`)
     /// - `AGENT_BACKEND`: `codex` | `anthropic` (기본 `codex`)
