@@ -12,7 +12,7 @@ use domain::event::EventSink;
 use serde_json::{Value, json};
 
 use super::*;
-use crate::message::{Message, strip_html};
+use crate::message::{MAX_BODY_CHARS, Message, strip_html};
 
 fn message(value: Value) -> Message {
     serde_json::from_value(value).unwrap()
@@ -31,16 +31,19 @@ fn body_prefers_plain_text_and_falls_back_to_html() {
         ]}
     }));
     assert_eq!(both.header("Subject"), Some("제목"));
-    assert_eq!(both.body_text(), "안녕하세요\n회의는 10시입니다.");
+    assert_eq!(
+        both.body_text(MAX_BODY_CHARS),
+        "안녕하세요\n회의는 10시입니다."
+    );
 
     let html_only = message(json!({
         "id": "m", "snippet": "s",
         "payload": { "mimeType": "text/html", "body": { "data": html } }
     }));
-    assert_eq!(html_only.body_text(), "Hi there\nbye");
+    assert_eq!(html_only.body_text(MAX_BODY_CHARS), "Hi there\nbye");
 
     let empty = message(json!({ "id": "m", "snippet": "미리보기" }));
-    assert_eq!(empty.body_text(), "미리보기");
+    assert_eq!(empty.body_text(MAX_BODY_CHARS), "미리보기");
 }
 
 #[test]
@@ -172,6 +175,32 @@ async fn search_lists_messages_with_label_names() {
         fake.lock().unwrap().token_requests,
         1,
         "the access token is cached"
+    );
+}
+
+#[test]
+fn body_limit_shrinks_with_more_messages() {
+    assert_eq!(body_limit(1), MAX_BODY_CHARS);
+    assert_eq!(body_limit(8), 3_000);
+    assert_eq!(body_limit(20), MIN_BODY_CHARS);
+}
+
+#[tokio::test]
+async fn read_fetches_many_messages_in_one_call() {
+    let (client, fake) = fake_gmail().await;
+    let toolset = toolset(client);
+    let output = call(&toolset, "gmail_read", json!({ "ids": ["a", "b", "a"] })).await;
+    assert!(!output.is_error, "{}", output.summary());
+    let text = output.summary();
+    assert_eq!(text.matches("\n\n---\n\n").count(), 1, "{text}");
+    assert!(text.contains("Subject: 제목 a") && text.contains("Subject: 제목 b"));
+    assert_eq!(fake.lock().unwrap().token_requests, 1);
+
+    let too_many: Vec<String> = (0..=MAX_READ).map(|index| index.to_string()).collect();
+    assert!(
+        call(&toolset, "gmail_read", json!({ "ids": too_many }))
+            .await
+            .is_error
     );
 }
 
