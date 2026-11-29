@@ -45,16 +45,16 @@ async fn main() -> anyhow::Result<()> {
             effort = %codex.effort,
             program = %codex.program.display(),
             home = %codex.home.display(),
-            "agent backend: codex app-server"
+            "Peter backend: codex app-server"
         ),
         Backend::Anthropic(anthropic) => {
             if anthropic.api_key.is_none() {
                 tracing::warn!("ANTHROPIC_API_KEY is not set; chat requests will fail until it is");
             }
-            tracing::info!(model = %anthropic.model, effort = %anthropic.effort, "agent backend: anthropic");
+            tracing::info!(model = %anthropic.model, effort = %anthropic.effort, "Peter backend: anthropic");
         }
     }
-    tracing::info!("listening on http://{address}");
+    tracing::info!("Peter listening on http://{address}");
     tracing::info!("web UI: {}/#token={}", config.web_origin, config.token);
 
     let guard = config.guard();
@@ -128,12 +128,14 @@ fn build_tools(config: &Config, android: &Arc<AndroidCatalog>) -> anyhow::Result
         .with_context(|| format!("failed to read playbooks in {}", config.playbooks.display()))?;
     tracing::info!(dir = %config.playbooks.display(), count = playbooks.len(), "playbooks");
     let mut available = vec![
+        // 비서 기본(Gmail은 아래에서 인증값이 있을 때 더한다).
+        tools::agent_toolset(),
+        // 디바이스·게임 자동화 확장. `AGENT_TOOLSETS`로 켠다.
         device_android::toolset(Arc::clone(android)),
         device_windows::toolset(Arc::new(WindowsDesktop::new())),
         playbooks::toolset(config.playbooks.clone(), &playbooks),
         rankingdak::toolset(Arc::clone(android)),
         inflation_rpg::toolset(Arc::clone(android)),
-        tools::agent_toolset(),
         tools::debug_toolset(),
     ];
     match &config.gmail {
