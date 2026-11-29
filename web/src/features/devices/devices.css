@@ -10,6 +10,12 @@
   background: var(--panel);
 }
 
+.device-panel.embedded {
+  flex: 1;
+  border-left: none;
+  padding: 12px 14px;
+}
+
 .device-header {
   display: flex;
   align-items: center;

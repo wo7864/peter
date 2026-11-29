@@ -5,6 +5,7 @@ pub mod event;
 pub mod game;
 pub mod ids;
 pub mod message;
+pub mod panel;
 pub mod provider;
 pub mod schedule;
 pub mod session;

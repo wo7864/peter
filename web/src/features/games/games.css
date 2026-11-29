@@ -2,7 +2,7 @@
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-columns: clamp(200px, 18vw, 256px) minmax(0, 1fr);
+  grid-template-columns: clamp(190px, 16vw, 240px) minmax(0, 1fr) clamp(320px, 28vw, 420px);
 }
 
 .game-zone > * {

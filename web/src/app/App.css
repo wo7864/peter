@@ -76,8 +76,12 @@
   flex: 1;
   min-height: 0;
   display: grid;
-  /* 화면이 좁아지면 양옆 패널이 먼저 줄어 채팅 폭을 지킨다. */
-  grid-template-columns: clamp(200px, 18vw, 256px) minmax(0, 1fr) clamp(320px, 30vw, 440px);
+  /* 기본은 사이드바 + 채팅 2열. 우측 패널 탭이 열리면 3열로 확장한다. */
+  grid-template-columns: clamp(200px, 18vw, 256px) minmax(0, 1fr);
+}
+
+.workspace.with-panel {
+  grid-template-columns: clamp(200px, 18vw, 256px) minmax(0, 1fr) clamp(360px, 38vw, 600px);
 }
 
 .workspace > * {
@@ -90,7 +94,8 @@
     min-height: 100dvh;
   }
 
-  .workspace {
+  .workspace,
+  .workspace.with-panel {
     grid-template-columns: minmax(0, 1fr);
   }
 

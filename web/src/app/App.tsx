@@ -2,9 +2,10 @@ import { useEffect, useState } from 'react'
 import { AuthGate } from '../features/auth/AuthGate'
 import { ChatView } from '../features/chat/ChatView'
 import { useChatStore } from '../features/chat/store'
-import { DevicePanel } from '../features/devices/DevicePanel'
 import { GameZone } from '../features/games/GameZone'
 import { useRoute } from '../features/games/route'
+import { RightPanel } from '../features/panels/RightPanel'
+import { createBrowserTab, createEmulatorTab } from '../features/panels/tabs'
 import { SchedulePanel } from '../features/schedules/SchedulePanel'
 import { useSchedules } from '../features/schedules/useSchedules'
 import { SessionList } from '../features/sessions/SessionList'
@@ -47,6 +48,8 @@ function Workspace({ token }: { token: string }) {
   const sessions = useSessions(token)
   const schedules = useSchedules(token)
   const running = useChatStore((state) => state.running)
+  const tabsCount = useChatStore((state) => state.tabs.length)
+  const openTab = useChatStore((state) => state.openTab)
   const usage = useAccountUsage(token, running)
   const { refresh } = sessions
   const { refresh: refreshSchedules } = schedules
@@ -93,14 +96,26 @@ function Workspace({ token }: { token: string }) {
             </button>
           </nav>
         </div>
-        <UsageBadge usage={usage} />
+        <div className="header-right">
+          {route.page === 'work' && (
+            <div className="panel-launchers" aria-label="패널 열기">
+              <button type="button" onClick={() => openTab(createEmulatorTab())}>
+                + 에뮬레이터
+              </button>
+              <button type="button" onClick={() => openTab(createBrowserTab())}>
+                + 브라우저
+              </button>
+            </div>
+          )}
+          <UsageBadge usage={usage} />
+        </div>
       </header>
       {route.page === 'games' ? (
         <GameZone token={token} route={route} onNavigate={navigate} />
       ) : (
         <>
           {sessions.error && <p className="hint error">{sessions.error}</p>}
-          <div className="workspace">
+          <div className={tabsCount > 0 ? 'workspace with-panel' : 'workspace'}>
             <div className="sidebar">
               <SessionList
                 list={sessions.list}
@@ -121,7 +136,7 @@ function Workspace({ token }: { token: string }) {
             ) : (
               <div />
             )}
-            <DevicePanel token={token} />
+            <RightPanel token={token} />
           </div>
         </>
       )}

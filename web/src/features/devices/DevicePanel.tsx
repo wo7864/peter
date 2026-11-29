@@ -8,16 +8,25 @@ import './devices.css'
 
 type ToolItem = Extract<ChatItem, { kind: 'tool' }>
 
-export function DevicePanel({ token }: { token: string }) {
+export function DevicePanel({
+  token,
+  initialDevice = null,
+  embedded = false,
+}: {
+  token: string
+  initialDevice?: string | null
+  embedded?: boolean
+}) {
   const { devices, error } = useDevices(token)
-  const [selected, setSelected] = useState<string | null>(null)
-  const current = devices?.find((device) => device.id === selected) ?? devices?.[0] ?? null
+  const [selected, setSelected] = useState<string | null>(initialDevice)
+  const current =
+    devices?.find((device) => device.id === (selected ?? initialDevice)) ?? devices?.[0] ?? null
   const items = useChatStore((state) => state.items)
   const running = useChatStore((state) => state.running)
   const lastTool = current ? lastDeviceTool(items, current) : null
 
   return (
-    <aside className="device-panel">
+    <aside className={embedded ? 'device-panel embedded' : 'device-panel'}>
       <header className="device-header">
         <h2>화면</h2>
         {devices && devices.length > 1 && (

@@ -1,5 +1,6 @@
 import type { SessionEvent } from '../../shared/types/SessionEvent'
 import type { TodoItem } from '../../shared/types/TodoItem'
+import type { WorkspaceTab } from '../../shared/types/WorkspaceTab'
 
 export type ToolStatus = 'pending' | 'running' | 'done' | 'error'
 
@@ -25,6 +26,9 @@ export interface ChatState {
   running: boolean
   /** 에이전트의 현재 계획. `todo_updated`가 올 때마다 통째로 바뀐다. */
   todos: TodoItem[]
+  /** 작업 공간 우측 패널의 열린 탭들(에이전트 이벤트와 사용자 조작이 함께 관리). */
+  tabs: WorkspaceTab[]
+  activeTabId: string | null
   usage: { input: number; output: number }
 }
 
@@ -33,7 +37,29 @@ export const initialChatState: ChatState = {
   lastSeq: 0,
   running: false,
   todos: [],
+  tabs: [],
+  activeTabId: null,
   usage: { input: 0, output: 0 },
+}
+
+export function upsertWorkspaceTab(tabs: WorkspaceTab[], tab: WorkspaceTab): WorkspaceTab[] {
+  const index = tabs.findIndex((item) => item.id === tab.id)
+  if (index === -1) return [...tabs, tab]
+  return tabs.map((item, i) => (i === index ? tab : item))
+}
+
+export function removeWorkspaceTab(
+  tabs: WorkspaceTab[],
+  activeTabId: string | null,
+  id?: string,
+): { tabs: WorkspaceTab[]; activeTabId: string | null } {
+  if (!id) return { tabs: [], activeTabId: null }
+  const index = tabs.findIndex((item) => item.id === id)
+  if (index === -1) return { tabs, activeTabId }
+  const nextTabs = tabs.filter((item) => item.id !== id)
+  if (activeTabId !== id) return { tabs: nextTabs, activeTabId }
+  const fallback = nextTabs[Math.min(index, nextTabs.length - 1)]?.id ?? null
+  return { tabs: nextTabs, activeTabId: fallback }
 }
 
 /** 세션 이벤트를 화면 상태에 반영한다. 이미 반영한 seq는 무시한다(재접속 중복 대비). */
@@ -79,6 +105,16 @@ export function reduceChat(state: ChatState, { seq, event }: SessionEvent): Chat
       }
     case 'todo_updated':
       return { ...next, todos: event.todos }
+    case 'tab_opened':
+      return {
+        ...next,
+        tabs: upsertWorkspaceTab(state.tabs, event.tab),
+        activeTabId: event.tab.id,
+      }
+    case 'tab_closed': {
+      const closed = removeWorkspaceTab(state.tabs, state.activeTabId, event.id)
+      return { ...next, ...closed }
+    }
     case 'response_finished':
       return {
         ...next,
@@ -189,6 +225,12 @@ export function toolLabel(name: string, input: unknown): string | null {
       return '플레이북 읽기'
     case 'todo_write':
       return '할 일 갱신'
+    case 'panel_open':
+      return text('kind') === 'emulator'
+        ? '에뮬레이터 패널 열기'
+        : `브라우저 패널 열기${text('url') ? ` · ${clip(text('url') ?? '')}` : ''}`
+    case 'panel_close':
+      return '패널 닫기'
     default:
       return null
   }

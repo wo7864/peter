@@ -2,6 +2,7 @@ import type { GameInfo } from '../../shared/types/GameInfo'
 import type { PlaybookSummary } from '../../shared/types/PlaybookSummary'
 import type { ToolInfo } from '../../shared/types/ToolInfo'
 import type { ToolsetInfo } from '../../shared/types/ToolsetInfo'
+import { DevicePanel } from '../devices/DevicePanel'
 import { PlaybookBody } from './PlaybookBody'
 import type { GameTab, Route } from './route'
 import { usePlaybook, useGuide } from './useGuide'
@@ -89,6 +90,8 @@ export function GameZone({
           </>
         )}
       </div>
+
+      <DevicePanel token={token} />
     </div>
   )
 }

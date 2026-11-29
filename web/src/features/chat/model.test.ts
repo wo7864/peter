@@ -65,6 +65,30 @@ describe('reduceChat', () => {
     expect(state.todos).toEqual([{ content: 'a', status: 'completed' }])
     expect(state.items).toEqual([])
   })
+
+  it('opens, updates, and closes workspace tabs', () => {
+    const state = run([
+      {
+        type: 'tab_opened',
+        tab: { id: 'browser:example.com', title: 'example.com', kind: { type: 'browser', url: 'https://example.com' } },
+      },
+      {
+        type: 'tab_opened',
+        tab: { id: 'emulator', title: '에뮬레이터', kind: { type: 'emulator' } },
+      },
+      { type: 'tab_closed', id: 'emulator' },
+    ])
+    expect(state.tabs).toHaveLength(1)
+    expect(state.tabs[0].id).toBe('browser:example.com')
+    expect(state.activeTabId).toBe('browser:example.com')
+
+    const cleared = run([
+      { type: 'tab_opened', tab: { id: 'emulator', title: '에뮬레이터', kind: { type: 'emulator' } } },
+      { type: 'tab_closed' },
+    ])
+    expect(cleared.tabs).toEqual([])
+    expect(cleared.activeTabId).toBeNull()
+  })
 })
 
 describe('toolLabel', () => {
