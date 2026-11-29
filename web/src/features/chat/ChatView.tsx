@@ -8,6 +8,13 @@ import './chat.css'
 
 const SOCKET_LABEL = { connecting: '연결 중', open: '연결됨', closed: '연결 끊김' } as const
 
+/** 새 대화 첫 화면의 빠른 실행. 누르면 문장을 그대로 보낸다. */
+const QUICK_ACTIONS = [
+  { label: '오늘 메일 브리핑', prompt: '오늘 받은 메일을 확인하고 중요한 것부터 짧게 브리핑해 줘.' },
+  { label: '받은편지함 정리', prompt: '받은편지함을 훑어보고 정리 방안을 제안해 줘. 바꾸기 전에 먼저 알려 줘.' },
+  { label: '할 일 계획 세우기', prompt: '오늘 할 일을 정리하고 우선순위를 정하는 걸 도와줘.' },
+] as const
+
 interface Props {
   token: string
   sessionId: string
@@ -29,10 +36,7 @@ export function ChatView({ token, sessionId, onSessionLost }: Props) {
     endRef.current?.scrollIntoView({ block: 'end' })
   }, [items])
 
-  const submit = async (event?: FormEvent) => {
-    event?.preventDefault()
-    const text = draft.trim()
-    if (!text) return
+  const sendText = async (text: string) => {
     setDraft('')
     setError(null)
     try {
@@ -41,6 +45,12 @@ export function ChatView({ token, sessionId, onSessionLost }: Props) {
       setDraft(text)
       setError(`보내지 못했습니다: ${String(cause)}`)
     }
+  }
+
+  const submit = async (event?: FormEvent) => {
+    event?.preventDefault()
+    const text = draft.trim()
+    if (text) await sendText(text)
   }
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -66,7 +76,18 @@ export function ChatView({ token, sessionId, onSessionLost }: Props) {
 
       <div className="messages">
         <TodoPanel todos={todos} />
-        {items.length === 0 && <p className="hint">무엇을 할까요?</p>}
+        {items.length === 0 && (
+          <div className="welcome">
+            <p>Peter입니다. 무엇을 도와드릴까요?</p>
+            <div className="quick-actions">
+              {QUICK_ACTIONS.map((action) => (
+                <button key={action.label} type="button" onClick={() => void sendText(action.prompt)}>
+                  {action.label}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
         {items.filter(isVisible).map((item) => (
           <ChatItemView key={item.key} item={item} />
         ))}

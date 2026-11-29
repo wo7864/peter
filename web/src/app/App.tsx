@@ -25,7 +25,7 @@ export function App() {
   if (!token) {
     return (
       <main className="app">
-        <h1>Agent</h1>
+        <h1>Peter</h1>
         <p className="hint">
           토큰이 없습니다. 서버 콘솔에 출력된 <code>web UI: …/#token=…</code> 주소로 접속하세요.
         </p>
@@ -72,7 +72,7 @@ function Workspace({ token }: { token: string }) {
               <circle cx="16" cy="16" r="3.5" fill="#ffffff" />
             </svg>
           </span>
-          <h1>Agent</h1>
+          <h1>Peter</h1>
         </div>
         <UsageBadge usage={usage} />
       </header>
