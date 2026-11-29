@@ -3,7 +3,7 @@
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde::Deserialize;
 
-/// 모델에 넘길 본문 최대 글자 수.
+/// 메일 한 통만 읽을 때 모델에 넘길 본문 최대 글자 수.
 pub const MAX_BODY_CHARS: usize = 8_000;
 
 #[derive(Debug, Default, Deserialize)]
@@ -54,11 +54,11 @@ impl Message {
     }
 
     /// `text/plain` 부분을 우선 쓰고, 없으면 `text/html`에서 태그를 걷어낸다. 둘 다 없으면 미리보기.
-    pub fn body_text(&self) -> String {
+    pub fn body_text(&self, max_chars: usize) -> String {
         let text = find_part(&self.payload, "text/plain")
             .or_else(|| find_part(&self.payload, "text/html").map(|html| strip_html(&html)))
             .unwrap_or_else(|| self.snippet.clone());
-        truncate(text.trim(), MAX_BODY_CHARS)
+        truncate(text.trim(), max_chars)
     }
 }
 
