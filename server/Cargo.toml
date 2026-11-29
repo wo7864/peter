@@ -10,6 +10,7 @@ members = [
     "codex",
     "playbooks",
     "rankingdak",
+    "inflation-rpg",
     "gmail",
     "api",
     "app",
@@ -30,6 +31,7 @@ store-sqlite = { path = "store-sqlite" }
 codex = { path = "codex" }
 playbooks = { path = "playbooks" }
 rankingdak = { path = "rankingdak" }
+inflation-rpg = { path = "inflation-rpg" }
 gmail = { path = "gmail" }
 api = { path = "api" }
 
@@ -57,6 +59,11 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 ts-rs = { version = "11", features = ["serde-json-impl"] }
 uuid = { version = "1", features = ["v4"] }
 windows = { version = "0.62", features = [
+    "Foundation",
+    "Globalization",
+    "Graphics_Imaging",
+    "Media_Ocr",
+    "Storage_Streams",
     "Win32_Foundation",
     "Win32_Graphics_Dwm",
     "Win32_Graphics_Gdi",

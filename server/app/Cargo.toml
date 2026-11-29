@@ -18,6 +18,7 @@ store-sqlite.workspace = true
 codex.workspace = true
 playbooks.workspace = true
 rankingdak.workspace = true
+inflation-rpg.workspace = true
 gmail.workspace = true
 api.workspace = true
 

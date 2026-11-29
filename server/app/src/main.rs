@@ -132,6 +132,7 @@ fn build_tools(config: &Config, android: &Arc<AndroidCatalog>) -> anyhow::Result
         device_windows::toolset(Arc::new(WindowsDesktop::new())),
         playbooks::toolset(config.playbooks.clone(), &playbooks),
         rankingdak::toolset(Arc::clone(android)),
+        inflation_rpg::toolset(Arc::clone(android)),
         tools::agent_toolset(),
         tools::debug_toolset(),
     ];
