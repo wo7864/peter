@@ -74,19 +74,20 @@ impl Slot {
 pub async fn open_equipment(game: &Game<'_>) -> Result<View, String> {
     let mut view = game.look().await?;
     for _ in 0..5 {
-        let (press, expect) = match view.screen {
+        let (press, expect): (_, &[Screen]) = match view.screen {
             Screen::Equipment => return Ok(view),
-            Screen::ItemDialog => (button(&view, "닫는다", DIALOG_CLOSE), Screen::ItemList),
-            Screen::ItemConfirm => (CONFIRM_NO, Screen::ItemDialog),
-            Screen::SlotConfirm => (no_point(&view), Screen::Equipment),
-            Screen::ItemList => (LIST_CLOSE, Screen::Equipment),
-            Screen::Map => (game::MENU, Screen::Menu),
-            Screen::Menu => (MENU_EQUIPMENT, Screen::Equipment),
-            Screen::GameOver => (GAME_OVER_EQUIPMENT, Screen::Equipment),
+            Screen::ItemDialog => (button(&view, "닫는다", DIALOG_CLOSE), &[Screen::ItemList]),
+            // 산 뒤의 확인창은 닫으면 대화창이나 목록으로 돌아간다.
+            Screen::ItemConfirm => (no_point(&view), &[Screen::ItemDialog, Screen::ItemList]),
+            Screen::SlotConfirm => (no_point(&view), &[Screen::Equipment]),
+            Screen::ItemList => (LIST_CLOSE, &[Screen::Equipment]),
+            Screen::Map => (game::MENU, &[Screen::Menu]),
+            Screen::Menu => (MENU_EQUIPMENT, &[Screen::Equipment]),
+            Screen::GameOver => (GAME_OVER_EQUIPMENT, &[Screen::Equipment]),
             _ => break,
         };
         game.press(press).await?;
-        view = game.wait_for(&[expect], WAIT).await?;
+        view = game.wait_for(expect, WAIT).await?;
     }
     Err(format!(
         "장비 화면을 열지 못했습니다(지도나 게임 오버 화면에서 여세요).\n{}",
@@ -99,8 +100,7 @@ pub async fn close_equipment(game: &Game<'_>) -> Result<View, String> {
     let mut view = game.look().await?;
     for _ in 0..5 {
         let press = match view.screen {
-            Screen::ItemConfirm => CONFIRM_NO,
-            Screen::SlotConfirm => no_point(&view),
+            Screen::ItemConfirm | Screen::SlotConfirm => no_point(&view),
             Screen::ItemDialog => button(&view, "닫는다", DIALOG_CLOSE),
             Screen::ItemList => LIST_CLOSE,
             Screen::Equipment => EQUIPMENT_BACK,

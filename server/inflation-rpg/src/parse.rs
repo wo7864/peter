@@ -132,7 +132,8 @@ pub fn screen(lines: &[String]) -> Screen {
     let any = |needle: &str| keys.iter().any(|k| k.contains(needle));
     // 장비·상점 창은 게임오버 화면 위에도 뜨므로 먼저 본다. 대화창은 목록 위에 뜬다.
     // 가진 물건의 대화창에도 `장비하시겠습니까` 줄이 있다. 확인창에만 `아니요` 단추가 있다.
-    if any("장비하시겠습니까") && any("아니요") {
+    // OCR이 끝 글자를 자주 자른다(`…을 장비하시겠습니`).
+    if any("장비하시겠습니") && any("아니요") {
         Screen::ItemConfirm
     } else if any("현재소지금은") && any("아니요") {
         // 장비 화면 위에 뜨므로 장비 화면보다 먼저 본다.
@@ -477,6 +478,11 @@ OWie Knife",
         let confirm =
             lines("Money 83926\nSteel Sword\n[lron Sword]을 장비하시겠습니까\n아니요\nNO\nNO");
         assert_eq!(screen(&confirm), Screen::ItemConfirm);
+        // 목록 위의 장비 확인창. `까`가 잘려 읽혔다(실제로 읽힌 글).
+        let cut = lines(
+            "2506\n50N。 77 되\n가격 170000G\n43N。 0,\n[Encounter lncrease Ring]을 장비하시겠습니\n45N\n46N\n아니요\n47N\n48N。\nEncounter Reduction Ring\n49N0",
+        );
+        assert_eq!(screen(&cut), Screen::ItemConfirm);
         let sold_out = lines(
             "Leather Armor\n[lron Armor]은 품절입니다\nBuy\n[lron Armor]은 장비 중입니다\nEquip\nNO",
         );
