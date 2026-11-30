@@ -18,6 +18,19 @@ pub struct GameInfo {
     pub toolset: String,
     /// 이 게임 플레이북 이름의 접두사(예: `inflation-rpg-`).
     pub playbook_prefix: String,
+    /// 엔딩까지 거칠 단계(공략 순서). 진행 기록에 표시 글이 있으면 이룬 것으로 본다.
+    pub milestones: Vec<Milestone>,
+}
+
+/// 엔딩 체크리스트의 한 단계.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct Milestone {
+    pub title: String,
+    /// 위치·보상 같은 한 줄 설명.
+    pub detail: String,
+    /// 진행 기록에 이 중 하나가 있으면 이룬 것이다(공백 무시, 예: `보스0격파`).
+    pub marks: Vec<String>,
 }
 
 /// 게임 화면에서 읽은 지금 상태. 에이전트 없이 게임존 개요에 보여 준다.

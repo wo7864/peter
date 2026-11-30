@@ -1,6 +1,6 @@
 //! 도구 포트. 에이전트 루프, 서브에이전트, MCP가 같은 도구를 쓴다.
 
-use std::sync::Arc;
+use std::{path::PathBuf, sync::Arc};
 
 use async_trait::async_trait;
 use serde::Serialize;
@@ -84,6 +84,8 @@ pub struct Toolset {
     pub game: Option<GameInfo>,
     /// 게임 툴셋이면 에이전트 없이 화면을 읽어 지금 상태를 알려 주는 것.
     pub game_status: Option<Arc<dyn GameStatusSource>>,
+    /// 게임 툴셋이면 판과 세션을 넘어 남기는 진행 기록 파일.
+    pub game_journal: Option<PathBuf>,
 }
 
 impl Toolset {
@@ -100,6 +102,7 @@ impl Toolset {
             tools: Vec::new(),
             game: None,
             game_status: None,
+            game_journal: None,
         }
     }
 
@@ -110,6 +113,11 @@ impl Toolset {
 
     pub fn game_status(mut self, source: impl GameStatusSource + 'static) -> Self {
         self.game_status = Some(Arc::new(source));
+        self
+    }
+
+    pub fn game_journal(mut self, path: PathBuf) -> Self {
+        self.game_journal = Some(path);
         self
     }
 

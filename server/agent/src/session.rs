@@ -277,6 +277,11 @@ impl SessionManager {
             .is_some_and(|session| session.is_running())
     }
 
+    /// 저장된 이벤트를 읽기만 한다(세션을 되살리지 않는다).
+    pub fn saved_events(&self, id: &SessionId) -> Result<Vec<SessionEvent>, StoreError> {
+        self.store.events(id)
+    }
+
     /// 최근에 만든 세션이 먼저 온다.
     pub fn list(&self) -> Result<Vec<SessionSummary>, StoreError> {
         let live = lock(&self.live);

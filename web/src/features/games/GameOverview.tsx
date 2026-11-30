@@ -5,7 +5,8 @@ import type { ToolsetInfo } from '../../shared/types/ToolsetInfo'
 import { repeatLabel, scheduleStatus } from '../schedules/model'
 import type { useSchedules } from '../schedules/useSchedules'
 import { sessionTime } from '../sessions/model'
-import { useGameStatus } from './useGuide'
+import { milestoneDone } from './journal'
+import { useGameJournal, useGameStatus } from './useGuide'
 
 /** 이 게임의 도구를 부르라고 지시하는 예약. 예약에는 게임 표시가 없어 지시문으로 고른다. */
 function gameSchedules(schedules: ScheduleInfo[], toolset: ToolsetInfo | undefined): ScheduleInfo[] {
@@ -32,6 +33,7 @@ export function GameOverview({
   return (
     <div className="overview-tab">
       <StatusCard token={token} game={game} />
+      <EndingCard token={token} game={game} />
       <AutoPlayCard
         list={gameSchedules(schedules.list, toolset)}
         error={schedules.error}
@@ -42,8 +44,7 @@ export function GameOverview({
   )
 }
 
-/** `화면: 상점
-화면 글: a / b` 요약에서 화면 글 줄만 꺼낸다. */
+/** `화면: 상점` 다음 줄 `화면 글: a / b` 요약에서 화면 글 줄만 꺼낸다. */
 function screenTexts(summary: string): string[] {
   const marker = '화면 글: '
   const at = summary.indexOf(marker)
@@ -111,6 +112,41 @@ function StatusCard({ token, game }: { token: string; game: GameInfo }) {
           </ul>
         </details>
       )}
+    </section>
+  )
+}
+
+/** 엔딩까지의 단계. 진행 기록에 `보스 N 격파`가 있으면 체크한다. */
+function EndingCard({ token, game }: { token: string; game: GameInfo }) {
+  const journal = useGameJournal(token, game.id)
+  if (game.milestones.length === 0) return null
+  const text = journal.data?.text ?? ''
+  const done = game.milestones.filter((milestone) => milestoneDone(text, milestone)).length
+
+  return (
+    <section className="overview-card">
+      <div className="overview-card-head">
+        <h3>엔딩까지</h3>
+        <span className="overview-count">
+          {done} / {game.milestones.length}
+        </span>
+      </div>
+      {journal.error && <p className="overview-error">{journal.error}</p>}
+      <ol className="milestones">
+        {game.milestones.map((milestone, index) => {
+          const reached = milestoneDone(text, milestone)
+          return (
+            <li key={milestone.title} data-done={reached} data-goal={index === game.milestones.length - 1}>
+              <span className="milestone-check" aria-hidden="true">
+                {reached ? '✓' : ''}
+              </span>
+              <span className="milestone-title">{milestone.title}</span>
+              <span className="milestone-detail">{milestone.detail}</span>
+            </li>
+          )
+        })}
+      </ol>
+      <p className="overview-meta">에이전트가 진행 기록에 “보스 N 격파”를 적으면 체크됩니다.</p>
     </section>
   )
 }

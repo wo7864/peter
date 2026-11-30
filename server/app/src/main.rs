@@ -90,6 +90,14 @@ async fn main() -> anyhow::Result<()> {
                 Some((game.id.clone(), Arc::clone(toolset.game_status.as_ref()?)))
             })
             .collect(),
+        journals: tools
+            .toolsets()
+            .iter()
+            .filter_map(|toolset| {
+                let game = toolset.game.as_ref()?;
+                Some((game.id.clone(), toolset.game_journal.clone()?))
+            })
+            .collect(),
         toolsets,
     });
     // 브라우저는 `browser` 툴셋을 켰을 때만 화면 패널에 보여준다.

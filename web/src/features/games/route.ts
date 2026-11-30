@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react'
 
-/** 게임존 탭. 진행 기록·플레이 세션은 다음 단계에서 더한다. */
-export type GameTab = 'overview' | 'guide' | 'tools'
+/** 게임존 탭. */
+export type GameTab = 'overview' | 'journal' | 'sessions' | 'guide' | 'tools'
+
+const TABS: GameTab[] = ['overview', 'journal', 'sessions', 'guide', 'tools']
 
 export type Route =
   | { page: 'work' }
@@ -20,7 +22,7 @@ export function parseRoute(hash: string): Route {
   return {
     page: 'games',
     game: game ?? null,
-    tab: tab === 'guide' || tab === 'tools' ? tab : 'overview',
+    tab: TABS.find((name) => name === tab) ?? 'overview',
     doc: doc ?? null,
   }
 }

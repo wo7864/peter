@@ -5,6 +5,7 @@ import type { ToolsetInfo } from '../../shared/types/ToolsetInfo'
 import { DevicePanel } from '../devices/DevicePanel'
 import type { useSchedules } from '../schedules/useSchedules'
 import { GameOverview } from './GameOverview'
+import { JournalTab, SessionsTab } from './GameRecords'
 import { PlaybookBody } from './PlaybookBody'
 import type { GameTab, Route } from './route'
 import { usePlaybook, useGuide } from './useGuide'
@@ -14,6 +15,8 @@ type GamesRoute = Extract<Route, { page: 'games' }>
 
 const TABS: { id: GameTab; label: string }[] = [
   { id: 'overview', label: '개요' },
+  { id: 'journal', label: '진행 기록' },
+  { id: 'sessions', label: '플레이 세션' },
   { id: 'guide', label: '가이드' },
   { id: 'tools', label: '도구와 지침' },
 ]
@@ -92,6 +95,10 @@ export function GameZone({
                 schedules={schedules}
                 onOpenSession={onOpenSession}
               />
+            ) : route.tab === 'journal' ? (
+              <JournalTab key={game.id} token={token} game={game} />
+            ) : route.tab === 'sessions' ? (
+              <SessionsTab key={game.id} token={token} game={game} onOpenSession={onOpenSession} />
             ) : route.tab === 'guide' ? (
               <GuideTab
                 token={token}

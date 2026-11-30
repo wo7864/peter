@@ -28,7 +28,7 @@ use tokio::net::TcpListener;
 
 pub use devices::DeviceInput;
 pub use guard::GuardConfig;
-pub use guide::{Guide, Playbook, PlaybookSummary};
+pub use guide::{GameJournal, Guide, PlaySession, Playbook, PlaybookSummary};
 pub use schedules::ScheduleInfo;
 pub use screen::ScreenMessage;
 pub use sessions::{SendMessageRequest, SessionInfo};
@@ -87,6 +87,8 @@ pub fn router(guard: GuardConfig, services: Services) -> Router {
         .route("/api/usage", get(usage))
         .route("/api/games", get(guide::games))
         .route("/api/games/{id}/status", get(guide::game_status))
+        .route("/api/games/{id}/journal", get(guide::game_journal))
+        .route("/api/games/{id}/sessions", get(guide::game_sessions))
         .route("/api/toolsets", get(guide::toolsets))
         .route("/api/playbooks", get(guide::playbooks))
         .route("/api/playbooks/{name}", get(guide::playbook))

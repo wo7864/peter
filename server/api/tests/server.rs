@@ -555,3 +555,63 @@ async fn game_status_reads_the_game_screen() {
         .status();
     assert_eq!(missing, 404);
 }
+
+#[tokio::test]
+async fn game_journal_and_sessions() {
+    let journal = std::env::temp_dir().join(format!("irpg-journal-{}.md", std::process::id()));
+    std::fs::write(
+        &journal,
+        "판 1: 보스 0 격파
+",
+    )
+    .unwrap();
+    let guide = api::Guide {
+        games: vec![domain::game::GameInfo {
+            id: "inflation-rpg".into(),
+            name: "인플레이션 RPG".into(),
+            platform: "안드로이드".into(),
+            goal: "엔딩".into(),
+            toolset: "inflation_rpg".into(),
+            playbook_prefix: "inflation-rpg-".into(),
+            milestones: Vec::new(),
+        }],
+        journals: [("inflation-rpg".to_owned(), journal.clone())].into(),
+        ..api::Guide::default()
+    };
+    let address = spawn_server_full(Arc::new(FakeDevices::default()), Arc::new(guide)).await;
+    let http = reqwest::Client::new();
+    let base = format!("http://{address}");
+
+    let read: api::GameJournal = http
+        .get(format!("{base}/api/games/inflation-rpg/journal"))
+        .bearer_auth(TOKEN)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(
+        read.text,
+        "판 1: 보스 0 격파
+"
+    );
+
+    // 게임 도구를 부른 세션이 없으면 빈 목록이다(채팅만 한 세션은 빠진다).
+    http.post(format!("{base}/api/sessions"))
+        .bearer_auth(TOKEN)
+        .send()
+        .await
+        .unwrap();
+    let sessions: Vec<api::PlaySession> = http
+        .get(format!("{base}/api/games/inflation-rpg/sessions"))
+        .bearer_auth(TOKEN)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(sessions.is_empty());
+    std::fs::remove_file(journal).unwrap();
+}

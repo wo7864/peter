@@ -18,7 +18,7 @@ use std::{
 use async_trait::async_trait;
 use device_android::{AndroidCatalog, AndroidDevice};
 use domain::{
-    game::{GameInfo, GameStatus, GameStatusSource},
+    game::{GameInfo, GameStatus, GameStatusSource, Milestone},
     provider::ToolSpec,
     tool::{Tool, ToolContext, ToolKind, ToolOutput, Toolset},
 };
@@ -47,7 +47,7 @@ const INSTRUCTIONS: &str = "\
 - `irpg_allocate`: Half/All 버튼을 순서대로 눌러 스테이터스 포인트를 배분하고 결과 능력치를 돌려준다. ATK 2 : DEF 1 : HP 1은 [half atk, half def, all hp].
 - `irpg_shop`: 지도나 게임 오버 화면에서 쓴다. slot 없이 부르면 장비 상태, slot만 주면 그 칸의 아이템 목록(행 번호 = inflation-rpg-items 표 그 종류의 아이템 ID + 1, 가진 개수), slot과 number를 주면 그 아이템 대화창을 열고 `buy`번 사거나 `equip`으로 장비한다. 목록의 OCR 이름은 첫 글자가 자주 빠지고 대화창 이름은 정확하므로, `expect`에 아이템 이름을 넣어 맞는 행인지 확인하고 산다.
 - `irpg_new_run`: 게임 오버(또는 타이틀·캐릭터 선택)에서 고른 캐릭터로 새 판 지도까지 간다. 끝나지 않은 판이 있으면 '계속 하기'로 그 판을 이어 간다.
-- `irpg_journal`: 판과 세션을 넘는 진행 기록. 시작할 때 읽고, 판이 끝날 때(결과, 산 것, 보스, 배운 점) 짧게 남긴다.
+- `irpg_journal`: 판과 세션을 넘는 진행 기록. 시작할 때 읽고, 판이 끝날 때(결과, 산 것, 보스, 배운 점) 짧게 남긴다. 보스를 이기면 그 항목에 `보스 N 격파`(N은 보스 번호, 예: `보스 0 격파`)를 꼭 적는다. 게임존 엔딩 체크리스트가 이 글로 진행을 표시한다.
 - 규칙·지도·전략은 inflation-rpg 플레이북을 따른다.";
 
 /// `journal`: 판과 세션을 넘어 남길 진행 기록 파일.
@@ -65,7 +65,9 @@ pub fn toolset(catalog: Arc<AndroidCatalog>, journal: PathBuf) -> Toolset {
         goal: "맵 74의 보스 28 처치(엔딩)".into(),
         toolset: "inflation_rpg".into(),
         playbook_prefix: "inflation-rpg-".into(),
+        milestones: milestones(),
     })
+    .game_journal(journal.clone())
     .game_status(StatusSource {
         catalog: catalog.clone(),
     })
@@ -86,6 +88,30 @@ pub fn toolset(catalog: Arc<AndroidCatalog>, journal: PathBuf) -> Toolset {
     })
     .with(NewRunTool { catalog })
     .with(JournalTool { path: journal })
+}
+
+/// 노하우북 5장 보스 공략 순서와 엔딩.
+fn milestones() -> Vec<Milestone> {
+    let step = |title: &str, detail: &str, bosses: &[u32]| Milestone {
+        title: title.into(),
+        detail: detail.into(),
+        // `처치`는 계획(`보스 0 처치를 노린다`)이나 `보스 처치 없음`에도 쓰여 `격파`만 본다.
+        marks: bosses.iter().map(|n| format!("보스{n}격파")).collect(),
+    };
+    vec![
+        step(
+            "보스 0",
+            "맵 1 위쪽 · 쿠크리 나이프, 브론즈 아머 · BP +3",
+            &[0],
+        ),
+        step("보스 1", "맵 3 · HP/ATK/DEF 보석+1 · BP +7", &[1]),
+        step("보스 2", "맵 5 · 배틀 액스, 보석+2 · BP +4", &[2]),
+        step("보스 3", "맵 6 · Lv 약 5,200 · EXP 보석", &[3]),
+        step("보스 4~7", "맵 9·10·11 · 원소검 +1", &[4, 5, 6, 7]),
+        step("보스 8", "맵 15 · 지역 2만 · 플레이 보석+1", &[8]),
+        step("오로치(보스 20)", "맵 59 · 지역 2만 · EXP 보석+3·+4", &[20]),
+        step("보스 28 (엔딩)", "맵 74 · HP 5.88억 · ATK 551만", &[28]),
+    ]
 }
 
 const DEVICE_PROPERTY: &str = "기기 시리얼. 기기가 하나면 생략한다.";
