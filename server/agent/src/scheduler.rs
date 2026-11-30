@@ -3,7 +3,10 @@
 //! 정해진 시각에 하는 작업을 에이전트에게 맡기는 데 쓴다.
 
 use std::{
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    sync::{
+        Arc, Mutex, MutexGuard, PoisonError,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
 
@@ -41,6 +44,8 @@ pub struct Scheduler {
     store: Arc<dyn ScheduleStore>,
     /// 읽고-고쳐-쓰는 동안 주기 실행과 API 요청이 겹치지 않게 한다.
     gate: Mutex<()>,
+    /// 드레인(안전 종료) 중에는 새 예약 실행을 시작하지 않는다.
+    draining: AtomicBool,
 }
 
 impl Scheduler {
@@ -49,7 +54,16 @@ impl Scheduler {
             sessions,
             store,
             gate: Mutex::new(()),
+            draining: AtomicBool::new(false),
         }
+    }
+
+    pub fn set_draining(&self, draining: bool) {
+        self.draining.store(draining, Ordering::SeqCst);
+    }
+
+    pub fn is_draining(&self) -> bool {
+        self.draining.load(Ordering::SeqCst)
     }
 
     pub fn list(&self) -> Result<Vec<ScheduleStatus>, ScheduleError> {
@@ -159,6 +173,9 @@ impl Scheduler {
     /// 켜져 있고 때가 된 예약을 실행한다. 지난 실행이 아직 진행 중이면 다음 확인 때로 미룬다.
     /// 서버가 꺼져 있어 여러 번을 놓쳤어도 한 번만 실행한다.
     pub fn tick(&self) {
+        if self.is_draining() {
+            return;
+        }
         let _gate = lock(&self.gate);
         let schedules = match self.store.list_schedules() {
             Ok(schedules) => schedules,

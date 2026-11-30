@@ -14,6 +14,7 @@ members = [
     "rankingdak",
     "inflation-rpg",
     "dynamic-tools",
+    "self-heal",
     "gmail",
     "calendar",
     "google-calendar",
@@ -41,6 +42,7 @@ playbooks = { path = "playbooks" }
 rankingdak = { path = "rankingdak" }
 inflation-rpg = { path = "inflation-rpg" }
 dynamic-tools = { path = "dynamic-tools" }
+self-heal = { path = "self-heal" }
 gmail = { path = "gmail" }
 calendar = { path = "calendar" }
 google-calendar = { path = "google-calendar" }

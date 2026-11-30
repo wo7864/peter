@@ -10,6 +10,7 @@ mod mcp;
 mod push;
 mod schedules;
 mod screen;
+mod self_heal;
 mod sessions;
 mod web;
 mod ws;
@@ -61,6 +62,8 @@ pub struct Services {
     pub push: Option<Arc<PushService>>,
     /// 빌드된 웹 UI 폴더(`web/dist`). 있으면 API 밖의 경로를 이 폴더로 서빙한다.
     pub web_dist: Option<PathBuf>,
+    /// 3단계 셀프힐링(Watchdog + Maintainer + 드레인 재시작). 테스트에서는 `None`.
+    pub self_heal: Option<Arc<::self_heal::SelfHealService>>,
 }
 
 type AppState = Services;
@@ -151,6 +154,10 @@ pub fn router(guard: GuardConfig, services: Services) -> Router {
         .route("/api/browser/navigate", post(browser::navigate))
         .route("/api/browser/resize", post(browser::resize))
         .route("/api/browser/focus", post(browser::focus))
+        .route("/api/self-heal/status", get(self_heal::status))
+        .route("/api/self-heal/trigger", post(self_heal::trigger))
+        .route("/api/self-heal/reset", post(self_heal::reset))
+        .route("/api/admin/drain-restart", post(self_heal::drain_restart))
         .route("/ws/events", get(ws::events))
         .route("/ws/screen", get(screen::screen))
         .route("/ws/calendar", get(calendar::socket))

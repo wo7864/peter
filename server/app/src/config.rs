@@ -48,6 +48,14 @@ pub struct Config {
     pub db: PathBuf,
     /// 동적 스크립트 도구 디렉터리(`~/.agent/tools`).
     pub tools_dir: PathBuf,
+    /// 셀프힐링 상태·번들·보고서 디렉터리(`~/.agent/self-heal`).
+    pub self_heal_dir: PathBuf,
+    /// 셀프힐링 Watchdog 활성화 여부(기본 true).
+    pub self_heal_enabled: bool,
+    /// Tier 3 Rust 자동 수정 활성화 여부(기본 true).
+    pub self_heal_rust: bool,
+    /// git 저장소 루트(Tier 3 워크트리 생성용).
+    pub repo_root: PathBuf,
     /// Gmail OAuth 설정. `GOOGLE_*`가 있으면 그 값을, 없으면 `GMAIL_*` 값을 쓴다.
     pub gmail: Option<GmailConfig>,
     /// Google 캘린더 동기화 OAuth 설정. `GOOGLE_*` 세 값이 모두 있을 때만 있다(없으면 로컬 캘린더만).
@@ -188,6 +196,16 @@ impl Config {
                 Some(path) => PathBuf::from(path),
                 None => agent_home()?.join("tools"),
             },
+            self_heal_dir: match env("AGENT_SELF_HEAL_DIR") {
+                Some(path) => PathBuf::from(path),
+                None => agent_home()?.join("self-heal"),
+            },
+            self_heal_enabled: parse_env("AGENT_SELF_HEAL", true)?,
+            self_heal_rust: parse_env("AGENT_SELF_HEAL_RUST", true)?,
+            repo_root: env("AGENT_REPO_ROOT").map_or_else(
+                || PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../..")),
+                PathBuf::from,
+            ),
             gmail,
             google,
             time_zone: time_zone_from_env()?,

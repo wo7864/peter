@@ -35,6 +35,10 @@ use dynamic_tools::DynamicToolRegistry;
 use gmail::GmailClient;
 use google_calendar::GoogleCalendarClient;
 use llm::{anthropic::AnthropicProvider, ollama::OllamaProvider, openai::OpenAiProvider};
+use self_heal::{
+    SelfHealService, WATCHDOG_PERIOD, default_config as default_self_heal_config,
+    maintainer::Tier3Config, state::DrainController,
+};
 use store_sqlite::SqliteStore;
 use tokio::sync::oneshot;
 use web_push::WebPushClient;
@@ -154,7 +158,7 @@ pub async fn start(config: Config) -> anyhow::Result<RunningServer> {
     tracing::info!(path = %config.db.display(), "session db");
     let browser = Arc::new(Browser::new(config.browser.clone()));
     let calendar = build_calendar(&config, &db, &store)?;
-    let tools = build_tools(&config, &android, &browser, &calendar)?;
+    let (tools, dynamic_registry) = build_tools(&config, &android, &browser, &calendar)?;
     let toolsets: Vec<_> = tools.toolsets().iter().map(Toolset::info).collect();
     let guide = Arc::new(api::Guide {
         playbooks: config.playbooks.clone(),
@@ -189,10 +193,47 @@ pub async fn start(config: Config) -> anyhow::Result<RunningServer> {
         .then_some(browser);
     let mcp_tools = mcp_tools(&tools)?;
     tracing::info!(tools = mcp_tools.specs().len(), "mcp endpoint: /mcp");
+
+    let self_heal_dir = config.self_heal_dir.clone();
+    let self_heal_enabled = config.self_heal_enabled;
+    let self_heal_rust = config.self_heal_rust;
+    let repo_root = config.repo_root.clone();
+    let journal_path = config.db.with_file_name("inflation-rpg-journal.md");
+    let rules_path = config.db.with_file_name("inflation-rpg-rules.json");
+    let (codex_bin, codex_home) = match &config.backend {
+        Backend::Codex(codex) => (Some(codex.program.clone()), codex.home.clone()),
+        _ => (None, config.db.with_file_name("codex-home")),
+    };
+
     let (sessions, usage) = build_sessions(config, tools, Arc::clone(&store)).await?;
     let sessions = Arc::new(sessions);
     let schedules = Arc::new(Scheduler::new(Arc::clone(&sessions), Arc::clone(&db) as _));
     let schedule_loop = tokio::spawn(Arc::clone(&schedules).run(SCHEDULE_CHECK_PERIOD));
+
+    let drain = Arc::new(DrainController::new());
+    let tier3 = codex_bin.map(|program| Tier3Config {
+        repo_root,
+        codex_bin: program,
+        codex_home: codex_home.clone(),
+        enabled: self_heal_rust,
+    });
+    let mut sh_config =
+        default_self_heal_config(self_heal_dir, journal_path, rules_path, codex_home, tier3);
+    sh_config.enabled = self_heal_enabled;
+    let self_heal = Arc::new(SelfHealService::new(
+        sh_config,
+        Arc::clone(&sessions),
+        Arc::clone(&schedules),
+        Arc::clone(&android),
+        dynamic_registry,
+        Arc::clone(&drain),
+    ));
+    let self_heal_loop = tokio::spawn(Arc::clone(&self_heal).run(WATCHDOG_PERIOD));
+    tracing::info!(
+        enabled = self_heal_enabled,
+        rust_tier3 = self_heal_rust,
+        "self-heal watchdog ready"
+    );
     let sync_loop = tokio::spawn(Arc::clone(&calendar).run_sync());
     let push_client = match WebPushClient::load_or_create(
         &remote.vapid_file,
@@ -221,6 +262,8 @@ pub async fn start(config: Config) -> anyhow::Result<RunningServer> {
         push_client,
     ));
 
+    let drain_sessions = Arc::clone(&sessions);
+    let drain_schedules = Arc::clone(&schedules);
     let services = api::Services {
         calendar,
         sessions,
@@ -236,16 +279,40 @@ pub async fn start(config: Config) -> anyhow::Result<RunningServer> {
         guide,
         push,
         web_dist: remote.web_dist,
+        self_heal: Some(self_heal),
     };
 
     let (shutdown_tx, shutdown_rx) = oneshot::channel::<()>();
     let task = tokio::spawn(async move {
+        let drain_shutdown = Arc::clone(&drain);
         let shutdown = async move {
-            let _ = shutdown_rx.await;
+            tokio::select! {
+                _ = shutdown_rx => {}
+                _ = drain_shutdown.wait_requested() => {
+                    // HTTP 응답(202 Accepted)을 클라이언트에 보낼 짧은 여유를 둔다.
+                    tokio::time::sleep(Duration::from_millis(250)).await;
+                }
+            }
         };
         let result = api::serve(listener, guard, services, shutdown)
             .await
             .context("server error");
+        if let Some(exit_code) = drain.requested_exit_code() {
+            drain_schedules.set_draining(true);
+            tracing::info!(
+                exit_code,
+                reason = ?drain.reason(),
+                "draining active turns and device lock before exit"
+            );
+            let started = tokio::time::Instant::now();
+            let max_drain = Duration::from_secs(180);
+            while (drain_sessions.any_running() || inflation_rpg::is_device_busy())
+                && started.elapsed() < max_drain
+            {
+                tokio::time::sleep(Duration::from_millis(500)).await;
+            }
+        }
+        self_heal_loop.abort();
         schedule_loop.abort();
         sync_loop.abort();
         reminder_loop.abort();
@@ -254,6 +321,10 @@ pub async fn start(config: Config) -> anyhow::Result<RunningServer> {
             push_loop.abort();
         }
         store.flush();
+        if let Some(exit_code) = drain.requested_exit_code() {
+            tracing::info!(exit_code, "drain complete; exiting for supervisor");
+            std::process::exit(exit_code);
+        }
         result
     });
 
@@ -475,7 +546,7 @@ fn build_tools(
     android: &Arc<AndroidCatalog>,
     browser: &Arc<Browser>,
     calendar: &Arc<CalendarService>,
-) -> anyhow::Result<ToolRegistry> {
+) -> anyhow::Result<(ToolRegistry, Arc<DynamicToolRegistry>)> {
     let playbooks = playbooks::load(&config.playbooks)
         .with_context(|| format!("failed to read playbooks in {}", config.playbooks.display()))?;
     tracing::info!(dir = %config.playbooks.display(), count = playbooks.len(), "playbooks");
@@ -529,8 +600,8 @@ fn build_tools(
         registry = registry.with_toolset(toolset.clone())?;
     }
     if config.toolsets.iter().any(|id| id == "dynamic_tools") {
-        let source: Arc<dyn DynamicToolSource> = dynamic_registry;
+        let source: Arc<dyn DynamicToolSource> = Arc::clone(&dynamic_registry) as _;
         registry = registry.with_dynamic_source(source);
     }
-    Ok(registry)
+    Ok((registry, dynamic_registry))
 }

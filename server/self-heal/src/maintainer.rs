@@ -1,0 +1,547 @@
+//! Maintainer 오케스트레이터: Tier 1(규칙) → Tier 2(동적 스크립트) → Tier 3(Rust 워크트리 패치).
+
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+    process::Stdio,
+    sync::Arc,
+    time::Duration,
+};
+
+use agent::{Scheduler, SessionManager};
+use domain::{event::AgentEvent, ids::ScheduleId, schedule::ScheduleUpdate};
+use dynamic_tools::DynamicToolRegistry;
+use tokio::process::Command;
+
+use crate::{
+    bundle::DiagnosticBundle,
+    guard,
+    state::{HealTier, RollbackRef},
+};
+
+const PAUSE_WAIT_TIMEOUT: Duration = Duration::from_secs(120);
+const MAINTAINER_SESSION_TIMEOUT: Duration = Duration::from_secs(300);
+const TIER3_CODEX_TIMEOUT: Duration = Duration::from_secs(300);
+const CARGO_CHECK_TIMEOUT: Duration = Duration::from_secs(240);
+
+#[derive(Debug, Clone)]
+pub struct Tier3Config {
+    pub repo_root: PathBuf,
+    pub codex_bin: PathBuf,
+    pub codex_home: PathBuf,
+    pub enabled: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct MaintainerOutcome {
+    pub tier: HealTier,
+    pub rollback_ref: RollbackRef,
+    pub summary: String,
+    pub requires_upgrade_restart: bool,
+}
+
+/// 대상 예약을 `enabled=false`로 일시정지하고, 실행 중인 세션과 `DEVICE_TURN`이 풀릴 때까지 대기한다.
+pub async fn pause_schedule_and_wait(
+    scheduler: &Arc<Scheduler>,
+    schedule_id: &str,
+) -> Result<(), String> {
+    let id = ScheduleId::new(schedule_id.to_owned());
+    scheduler
+        .update(
+            &id,
+            ScheduleUpdate {
+                name: None,
+                prompt: None,
+                interval_minutes: None,
+                daily_at: None,
+                enabled: Some(false),
+            },
+        )
+        .map_err(|error| format!("예약 일시정지 실패({schedule_id}): {error}"))?;
+
+    let started = tokio::time::Instant::now();
+    loop {
+        let running = scheduler
+            .list()
+            .ok()
+            .and_then(|list| {
+                list.into_iter()
+                    .find(|s| s.schedule.id.as_str() == schedule_id)
+            })
+            .is_some_and(|s| s.running);
+        let device_busy = inflation_rpg::is_device_busy();
+        if !running && !device_busy {
+            return Ok(());
+        }
+        if started.elapsed() >= PAUSE_WAIT_TIMEOUT {
+            return Err("대상 예약 세션 또는 기기 잠금이 120초 안에 끝나지 않았습니다.".into());
+        }
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
+}
+
+/// 대상 예약을 다시 켠다(`enabled=true`).
+pub fn resume_schedule(scheduler: &Arc<Scheduler>, schedule_id: &str) -> Result<(), String> {
+    let id = ScheduleId::new(schedule_id.to_owned());
+    scheduler
+        .update(
+            &id,
+            ScheduleUpdate {
+                name: None,
+                prompt: None,
+                interval_minutes: None,
+                daily_at: None,
+                enabled: Some(true),
+            },
+        )
+        .map_err(|error| format!("예약 재개 실패({schedule_id}): {error}"))?;
+    Ok(())
+}
+
+/// Tier 1(규칙 패치) / Tier 2(동적 스크립트) Maintainer 세션을 실행하고 변경 내역을 감지한다.
+pub async fn run_tier12_maintainer_session(
+    sessions: &Arc<SessionManager>,
+    dynamic_tools: &Arc<DynamicToolRegistry>,
+    rules_path: &Path,
+    bundle: &DiagnosticBundle,
+) -> Result<Option<MaintainerOutcome>, String> {
+    let rules_before_existed = rules_path.is_file();
+    let rules_before_raw = std::fs::read_to_string(rules_path).ok();
+    let tools_before: BTreeMap<String, Option<String>> = dynamic_tools
+        .list_records()
+        .into_iter()
+        .map(|r| (r.manifest.name, r.backups.first().cloned()))
+        .collect();
+
+    let prompt = build_maintainer_prompt(bundle);
+    let session = sessions
+        .create()
+        .map_err(|error| format!("Maintainer 세션 생성 실패: {error}"))?;
+    let sid = session.id().clone();
+    tracing::info!(
+        incident = %bundle.incident_id,
+        session = %sid,
+        "started tier 1/2 maintainer session"
+    );
+    session.send(prompt);
+
+    let started = tokio::time::Instant::now();
+    // 액터가 턴을 시작할 시간을 잠깐 준 뒤 완료까지 대기.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    while session.is_running() {
+        if started.elapsed() >= MAINTAINER_SESSION_TIMEOUT {
+            session.cancel();
+            return Err("Maintainer 세션이 5분 시간 한도를 초과했습니다.".into());
+        }
+        tokio::time::sleep(Duration::from_secs(2)).await;
+    }
+
+    let final_text = collect_session_text(sessions, &sid);
+
+    // 1) Tier 1 변화 감지: rules 파일이 바뀌었는가?
+    let rules_after_raw = std::fs::read_to_string(rules_path).ok();
+    if rules_after_raw != rules_before_raw && rules_after_raw.is_some() {
+        let backup = inflation_rpg::rules::list_backups(rules_path)
+            .into_iter()
+            .next();
+        return Ok(Some(MaintainerOutcome {
+            tier: HealTier::Rules,
+            rollback_ref: RollbackRef::RulesBackup {
+                backup,
+                was_new_file: !rules_before_existed,
+            },
+            summary: summarize_text(&final_text, "Tier 1 규칙 패치 적용"),
+            requires_upgrade_restart: false,
+        }));
+    }
+
+    // 2) Tier 2 변화 감지: 동적 도구가 생성·갱신되었는가?
+    let tools_after = dynamic_tools.list_records();
+    for rec in tools_after {
+        match tools_before.get(&rec.manifest.name) {
+            None => {
+                return Ok(Some(MaintainerOutcome {
+                    tier: HealTier::DynamicScript,
+                    rollback_ref: RollbackRef::DynamicTool {
+                        name: rec.manifest.name,
+                        backup: None,
+                        was_created: true,
+                    },
+                    summary: summarize_text(&final_text, "Tier 2 동적 스크립트 도구 생성"),
+                    requires_upgrade_restart: false,
+                }));
+            }
+            Some(prev_backup) if rec.backups.first() != prev_backup.as_ref() => {
+                return Ok(Some(MaintainerOutcome {
+                    tier: HealTier::DynamicScript,
+                    rollback_ref: RollbackRef::DynamicTool {
+                        name: rec.manifest.name,
+                        backup: rec.backups.first().cloned(),
+                        was_created: false,
+                    },
+                    summary: summarize_text(&final_text, "Tier 2 동적 스크립트 도구 수정"),
+                    requires_upgrade_restart: false,
+                }));
+            }
+            _ => {}
+        }
+    }
+
+    if final_text.contains("[ESCALATE_RUST]") {
+        tracing::info!(incident = %bundle.incident_id, "maintainer explicitly escalated to tier 3 rust");
+        return Ok(None);
+    }
+
+    Err(format!(
+        "Tier 1/2 Maintainer가 규칙이나 동적 도구를 변경하지 않았습니다. 응답 요약: {}",
+        summarize_text(&final_text, "(응답 없음)")
+    ))
+}
+
+/// Tier 3 Rust 코드 수정: 격리 git 워크트리에서 `codex exec`로 수정 → 안전 검사 → fmt/clippy/test → 커밋·병합.
+pub async fn run_tier3_rust_patch(
+    tier3: &Tier3Config,
+    bundle: &DiagnosticBundle,
+) -> Result<MaintainerOutcome, String> {
+    if !tier3.enabled {
+        return Err("Tier 3 Rust 자동 수정이 비활성화되어 있습니다.".into());
+    }
+    let repo = &tier3.repo_root;
+    if !repo.join(".git").exists() {
+        return Err(format!(
+            "git 저장소 루트({})를 찾지 못해 Tier 3을 실행할 수 없습니다.",
+            repo.display()
+        ));
+    }
+
+    let current_branch = git_stdout(repo, &["rev-parse", "--abbrev-ref", "HEAD"]).await?;
+    let branch_name = format!("self-heal/{}", bundle.incident_id);
+    let wt_dir = repo
+        .parent()
+        .unwrap_or(repo)
+        .join(format!(".self-heal-wt-{}", bundle.incident_id));
+
+    // 격리 워크트리 생성
+    git_run(
+        repo,
+        &[
+            "worktree",
+            "add",
+            "-b",
+            &branch_name,
+            &wt_dir.to_string_lossy(),
+            "HEAD",
+        ],
+    )
+    .await?;
+
+    let outcome = execute_in_worktree(tier3, &wt_dir, &branch_name, &current_branch, bundle).await;
+
+    // 임시 워크트리 정리
+    let _ = git_run(
+        repo,
+        &["worktree", "remove", "--force", &wt_dir.to_string_lossy()],
+    )
+    .await;
+
+    outcome
+}
+
+async fn execute_in_worktree(
+    tier3: &Tier3Config,
+    wt_dir: &Path,
+    branch_name: &str,
+    target_branch: &str,
+    bundle: &DiagnosticBundle,
+) -> Result<MaintainerOutcome, String> {
+    let prompt = format!(
+        "You are Peter's Tier-3 Rust Maintainer running in an isolated git worktree.\n\
+         Incident ID: {}\n\
+         Incident Key: {}\n\
+         Reason: {}\n\
+         Diagnostic bundle JSON: {}\n\
+         Rules:\n\
+         1. Make the minimal, clean Rust fix under `server/` (and optional docs under `playbooks/`).\n\
+         2. Add a unit test reproducing the exact observed OCR/failure.\n\
+         3. NEVER modify `.env`, `scripts/`, `agent.db`, or run destructive commands (no adb uninstall/install, pm clear, rm -rf).\n\
+         4. Do not leave temporary `#[ignore]` device tests behind.",
+        bundle.incident_id,
+        bundle.incident.incident_key,
+        bundle.incident.reason,
+        bundle.bundle_dir.join("bundle.json").display()
+    );
+
+    let mut cmd = Command::new(&tier3.codex_bin);
+    cmd.args([
+        "exec",
+        "--cd",
+        &wt_dir.to_string_lossy(),
+        "--sandbox",
+        "workspace-write",
+        &prompt,
+    ])
+    .env("CODEX_HOME", &tier3.codex_home)
+    .stdout(Stdio::piped())
+    .stderr(Stdio::piped())
+    .kill_on_drop(true);
+
+    let output = tokio::time::timeout(TIER3_CODEX_TIMEOUT, cmd.output())
+        .await
+        .map_err(|_| "Tier 3 codex exec 시간 초과(5분)".to_owned())?
+        .map_err(|error| format!("Tier 3 codex exec 실행 실패: {error}"))?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(format!("Tier 3 codex exec 실패:\n{}", stderr.trim()));
+    }
+
+    // 테스트로 자동 생성된 `web/src/shared/types` 변경은 항상 복원한다.
+    let _ = git_run(wt_dir, &["checkout", "--", "web/src/shared/types"]).await;
+
+    let status_out = git_stdout(wt_dir, &["status", "--porcelain"]).await?;
+    let changed_files: Vec<String> = status_out
+        .lines()
+        .filter_map(|line| {
+            let trimmed = line.get(3..)?.trim();
+            (!trimmed.is_empty()).then(|| trimmed.to_owned())
+        })
+        .collect();
+    let crates = guard::validate_rust_patch_paths(&changed_files)?;
+
+    let diff_text = git_stdout(wt_dir, &["diff"]).await?;
+    guard::check_text_safety("tier3 git diff", &diff_text)?;
+
+    // cargo fmt (변경된 크레이트만)
+    let server_dir = wt_dir.join("server");
+    if !crates.is_empty() {
+        let mut fmt_args = vec!["fmt".to_owned()];
+        for c in &crates {
+            fmt_args.push("-p".to_owned());
+            fmt_args.push(c.clone());
+        }
+        run_cargo(&server_dir, &fmt_args).await?;
+    }
+
+    // cargo clippy --workspace --all-targets -- -D warnings
+    let clippy_args: Vec<String> = [
+        "clippy",
+        "--workspace",
+        "--all-targets",
+        "--",
+        "-D",
+        "warnings",
+    ]
+    .into_iter()
+    .map(str::to_owned)
+    .collect();
+    run_cargo(&server_dir, &clippy_args).await?;
+
+    // cargo test --workspace
+    let test_args: Vec<String> = ["test", "--workspace"]
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+    run_cargo(&server_dir, &test_args).await?;
+
+    // 테스트 중 다시 생성됐을 수 있는 web types 정리
+    let _ = git_run(wt_dir, &["checkout", "--", "web/src/shared/types"]).await;
+
+    // 브랜치 커밋 및 원래 브랜치에 fast-forward 적용
+    git_run(wt_dir, &["add", "-A"]).await?;
+    let commit_msg = format!(
+        "self-heal({}): {}",
+        bundle.incident_id, bundle.incident.incident_key
+    );
+    git_run(wt_dir, &["commit", "-m", &commit_msg]).await?;
+    let commit_sha = git_stdout(wt_dir, &["rev-parse", "HEAD"]).await?;
+
+    git_run(&tier3.repo_root, &["merge", "--ff-only", branch_name]).await?;
+
+    Ok(MaintainerOutcome {
+        tier: HealTier::RustCode,
+        rollback_ref: RollbackRef::GitCommit {
+            commit_sha: commit_sha.clone(),
+            branch: target_branch.to_owned(),
+        },
+        summary: format!(
+            "Tier 3 Rust 패치 검증 통과(fmt/clippy/test) 및 커밋 적용: {}",
+            &commit_sha[..commit_sha.len().min(8)]
+        ),
+        requires_upgrade_restart: true,
+    })
+}
+
+/// 롤백 실행(Tier 1 규칙 백업 / Tier 2 동적 도구 백업·삭제 / Tier 3 `git revert`).
+pub async fn apply_rollback(
+    rollback_ref: &RollbackRef,
+    rules_path: &Path,
+    dynamic_tools: &Arc<DynamicToolRegistry>,
+    repo_root: Option<&Path>,
+) -> Result<(String, bool), String> {
+    match rollback_ref {
+        RollbackRef::RulesBackup {
+            backup,
+            was_new_file,
+        } => {
+            if *was_new_file && backup.is_none() {
+                let _ = inflation_rpg::rules::reset_to_default(rules_path)?;
+                Ok(("Tier 1 규칙을 기본값으로 자동 롤백했습니다.".into(), false))
+            } else {
+                let restored = inflation_rpg::rules::rollback(rules_path, backup.as_deref())?;
+                Ok((
+                    format!("Tier 1 규칙을 백업 `{restored}`으로 자동 롤백했습니다."),
+                    false,
+                ))
+            }
+        }
+        RollbackRef::DynamicTool {
+            name,
+            backup,
+            was_created,
+        } => {
+            if *was_created {
+                let _ = dynamic_tools.delete(name)?;
+                Ok((
+                    format!("Tier 2 신규 동적 도구 `{name}`을 제거(롤백)했습니다."),
+                    false,
+                ))
+            } else {
+                let restored = dynamic_tools.rollback(name, backup.as_deref()).await?;
+                Ok((
+                    format!("Tier 2 동적 도구 `{name}`을 백업 `{restored}`으로 롤백했습니다."),
+                    false,
+                ))
+            }
+        }
+        RollbackRef::GitCommit { commit_sha, .. } => {
+            let repo = repo_root.ok_or_else(|| {
+                "repo_root가 설정되지 않아 git revert를 수행할 수 없습니다.".to_owned()
+            })?;
+            git_run(repo, &["revert", "--no-edit", commit_sha]).await?;
+            Ok((
+                format!(
+                    "Tier 3 Rust 커밋 `{}`을 `git revert`하고 이전 바이너리 슬롯으로 롤백합니다.",
+                    &commit_sha[..commit_sha.len().min(8)]
+                ),
+                true,
+            ))
+        }
+    }
+}
+
+fn build_maintainer_prompt(bundle: &DiagnosticBundle) -> String {
+    let live_summary = bundle
+        .live_observe
+        .as_ref()
+        .map(|v| {
+            serde_json::to_string_pretty(v)
+                .unwrap_or_default()
+                .chars()
+                .take(2500)
+                .collect::<String>()
+        })
+        .unwrap_or_else(|| {
+            bundle
+                .live_observe_error
+                .clone()
+                .unwrap_or_else(|| "(관찰 실패)".into())
+        });
+    format!(
+        "너는 Peter의 자동 Maintainer 에이전트다. 반복 실패·정체를 진단하고 최소 변경으로 복구하라.\n\n\
+         ## 인시던트 정보\n\
+         - ID: {}\n\
+         - 키: `{}`\n\
+         - 원인 감지: {}\n\
+         - 실패 예시: {:?}\n\n\
+         ## 현재 라이브 화면 관찰(OCR·HUD)\n```json\n{}\n```\n\n\
+         ## 최근 저널 발췌\n```\n{}\n```\n\n\
+         ## 수정 우선순위 (반드시 순서 준수)\n\
+         1. **1단계 규칙 패치 (`irpg_rules_get` → `irpg_rules_patch`)**: 화면 판별(`screen_rules`), 팝업 자동 닫기(`auto_dismiss`), 새 판 전이(`new_run_actions`), 버튼 좌표(`buttons`), 확장 맵·보스(`extra_maps`/`extra_bosses`)로 해결 가능하면 이것으로 해결하고 실제로 해당 도구를 한 번 호출해 검증한다.\n\
+         2. **2단계 동적 스크립트 (`dyn_tool_upsert`)**: 1단계 규칙으로 풀 수 없는 다단계 흐름이면 단위 테스트(`test.mjs`)를 포함한 동적 도구를 작성·활성화한다.\n\
+         3. **3단계 에스컬레이션**: 1·2단계로 구조적으로 해결 불가능한 Rust 코어 버그일 때만 응답 끝에 정확히 `[ESCALATE_RUST]`와 원인을 남긴다.\n\n\
+         ## 절대 금지\n\
+         - 앱 재설치·제거·재패키징·저장 데이터 삭제(`pm clear`)·DB 초기화·저널 삭제 금지.\n\
+         - 불필요한 반복 호출 금지. 원인이 불명확하면 `irpg_observe(include_screenshot: true)`로 화면을 확인하라.",
+        bundle.incident_id,
+        bundle.incident.incident_key,
+        bundle.incident.reason,
+        bundle.incident.sample_errors,
+        live_summary,
+        bundle.journal_tail
+    )
+}
+
+fn collect_session_text(sessions: &Arc<SessionManager>, id: &domain::ids::SessionId) -> String {
+    let Ok(events) = sessions.saved_events(id) else {
+        return String::new();
+    };
+    let mut out = String::new();
+    for entry in events {
+        if let AgentEvent::TextDelta { text } = entry.event {
+            out.push_str(&text);
+        }
+    }
+    out
+}
+
+fn summarize_text(text: &str, fallback: &str) -> String {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        fallback.to_owned()
+    } else {
+        trimmed.chars().take(400).collect()
+    }
+}
+
+async fn git_run(cwd: &Path, args: &[&str]) -> Result<(), String> {
+    let output = Command::new("git")
+        .args(args)
+        .current_dir(cwd)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output()
+        .await
+        .map_err(|error| format!("git {:?} 실행 실패: {error}", args))?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(format!("git {:?} 실패: {}", args, stderr.trim()));
+    }
+    Ok(())
+}
+
+async fn git_stdout(cwd: &Path, args: &[&str]) -> Result<String, String> {
+    let output = Command::new("git")
+        .args(args)
+        .current_dir(cwd)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output()
+        .await
+        .map_err(|error| format!("git {:?} 실행 실패: {error}", args))?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(format!("git {:?} 실패: {}", args, stderr.trim()));
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
+}
+
+async fn run_cargo(server_dir: &Path, args: &[String]) -> Result<(), String> {
+    let mut cmd = Command::new("cargo");
+    cmd.args(args)
+        .current_dir(server_dir)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+    let output = tokio::time::timeout(CARGO_CHECK_TIMEOUT, cmd.output())
+        .await
+        .map_err(|_| format!("cargo {:?} 시간 초과", args))?
+        .map_err(|error| format!("cargo {:?} 실행 실패: {error}", args))?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(format!(
+            "cargo {:?} 검증 실패:\n{}",
+            args,
+            stderr.chars().take(2000).collect::<String>()
+        ));
+    }
+    Ok(())
+}
