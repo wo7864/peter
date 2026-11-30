@@ -326,6 +326,17 @@ impl Game<'_> {
         if view.screen != Screen::Unknown {
             return Ok(view);
         }
+        // 판이 끝난 뒤 가끔 뜨는 리뷰 요청창(`재미 있으면 꼭 리뷰를 부탁드립니다 / 평가 / 나중에 보기`).
+        if let Some(later) = view
+            .placed()
+            .into_iter()
+            .find(|(text, _, _)| parse::key(text).contains("나중에보기"))
+        {
+            tracing::info!("closing the review request");
+            self.press((later.1 as u32 + 60, later.2 as u32 + 20)).await?;
+            sleep(1500).await;
+            return self.read_screen().await;
+        }
         // 광고를 눌러 브라우저 등이 앞에 왔으면 게임으로 돌아온다(뒤로 가기는 게임을 끈다).
         let app = self
             .device
