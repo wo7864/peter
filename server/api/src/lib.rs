@@ -66,6 +66,7 @@ pub async fn serve(
 
 /// 서버 전체 라우터. 모든 경로는 Host/Origin 검증과 토큰 인증을 거친다.
 pub fn router(guard: GuardConfig, services: Services) -> Router {
+    let guard = Arc::new(guard);
     Router::new()
         .route("/api/health", get(health))
         .route("/api/sessions", get(sessions::list).post(sessions::create))
@@ -105,9 +106,15 @@ pub fn router(guard: GuardConfig, services: Services) -> Router {
         .route("/ws/screen", get(screen::screen))
         .with_state(services)
         .layer(middleware::from_fn_with_state(
-            Arc::new(guard),
+            Arc::clone(&guard),
             guard::check,
         ))
+        // 토큰 검사 밖: 웹 UI가 주소에 토큰 없이 열렸을 때 토큰을 받는다(Origin으로 검사).
+        .merge(
+            Router::new()
+                .route("/api/token", post(guard::issue_token))
+                .with_state(guard),
+        )
 }
 
 #[derive(Serialize)]

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { AuthGate } from '../features/auth/AuthGate'
 import { ChatView } from '../features/chat/ChatView'
 import { useChatStore } from '../features/chat/store'
@@ -13,34 +13,69 @@ import { SessionList } from '../features/sessions/SessionList'
 import { useSessions } from '../features/sessions/useSessions'
 import { UsageBadge } from '../features/usage/UsageBadge'
 import { useAccountUsage } from '../features/usage/useAccountUsage'
-import { loadToken } from '../shared/api/token'
+import { clearToken, loadToken, requestToken } from '../shared/api/token'
 import './App.css'
 
+/** 주소에 토큰이 없으면 서버에서 받는 동안의 상태. */
+type TokenState = { token: string } | { token: null; requesting: boolean }
+
+/** 서버에서 토큰을 다시 받는 간격(서버가 아직 꺼져 있을 때). */
+const TOKEN_RETRY_MS = 2_000
+
 export function App() {
-  const [token, setToken] = useState(loadToken)
+  const [state, setState] = useState<TokenState>(() => {
+    const token = loadToken()
+    return token ? { token } : { token: null, requesting: true }
+  })
+  const requesting = state.token === null && state.requesting
 
   // 이미 열린 탭에 `#token=...` 주소를 붙여 넣으면 새로고침 없이 해시만 바뀐다.
   useEffect(() => {
-    const onHashChange = () => setToken(loadToken())
+    const onHashChange = () => {
+      const token = loadToken()
+      if (token) setState({ token })
+    }
     window.addEventListener('hashchange', onHashChange)
     return () => window.removeEventListener('hashchange', onHashChange)
   }, [])
 
-  if (!token) {
+  // 서버가 다시 켜져 토큰이 바뀌었으면 저장한 토큰을 버리고 새로 받는다.
+  const renew = useCallback(() => {
+    clearToken()
+    setState({ token: null, requesting: true })
+  }, [])
+
+  // 주소에 토큰 없이 열었으면 서버에서 받는다. 서버가 아직 꺼져 있으면 잠시 뒤 다시 묻는다.
+  useEffect(() => {
+    if (!requesting) return
+    let cancelled = false
+    let timer: number | undefined
+    const ask = () =>
+      requestToken().then((token) => {
+        if (cancelled) return
+        if (token) setState({ token })
+        else timer = window.setTimeout(ask, TOKEN_RETRY_MS)
+      })
+    void ask()
+    return () => {
+      cancelled = true
+      window.clearTimeout(timer)
+    }
+  }, [requesting])
+
+  if (state.token === null) {
     return (
       <main className="app">
         <h1>Peter</h1>
-        <p className="hint">
-          토큰이 없습니다. 서버 콘솔에 출력된 <code>web UI: …/#token=…</code> 주소로 접속하세요.
-        </p>
+        <p className="hint">서버에 연결하는 중입니다. 서버가 켜져 있으면 곧 열립니다.</p>
       </main>
     )
   }
 
   return (
     // 토큰이 바뀌면 이전 연결 상태를 버리고 새로 시작한다.
-    <AuthGate key={token} token={token}>
-      <Workspace token={token} />
+    <AuthGate key={state.token} token={state.token} onUnauthorized={renew}>
+      <Workspace token={state.token} />
     </AuthGate>
   )
 }
