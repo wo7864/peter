@@ -671,6 +671,37 @@ impl Tool for BossTool {
     }
 }
 
+fn is_warping_boss(boss_id: u32) -> bool {
+    matches!(boss_id, 3 | 8 | 9 | 12 | 13 | 19 | 25)
+}
+
+struct BossBattleCheck {
+    won: bool,
+    on_boss_map: bool,
+    saw_circle: bool,
+    before_bp: Option<u64>,
+    after_bp: Option<u64>,
+    after_is_map: bool,
+    after_has_circle: bool,
+    after_area: Option<u64>,
+}
+
+fn is_boss_victory(boss: &nav::BossDef, check: &BossBattleCheck) -> bool {
+    if !check.won {
+        return false;
+    }
+    let bp_increased = matches!((check.before_bp, check.after_bp), (Some(b), Some(a)) if a > b);
+    let circle_gone =
+        check.on_boss_map && check.saw_circle && check.after_is_map && !check.after_has_circle;
+    let warped = check.on_boss_map
+        && check.saw_circle
+        && is_warping_boss(boss.id)
+        && check
+            .after_area
+            .is_some_and(|lv| nav::map(boss.map).is_some_and(|m| !m.has_level(lv)));
+    bp_increased || circle_gone || warped
+}
+
 /// 보스 마법진을 찾아가 부딪혀 싸운다(인접 맵 이동 포함).
 async fn fight_boss(
     game: &Game<'_>,
@@ -685,6 +716,7 @@ async fn fight_boss(
     let mut stuck_count = 0u32;
     let mut sidestep_toggle = false;
     let mut sweep_steps = 0u32;
+    let mut on_boss_map = false;
     let mut saw_circle = false;
     let mut last_bp: Option<u64> = None;
     let started = Instant::now();
@@ -728,15 +760,21 @@ async fn fight_boss(
             let after_hud = (after.screen == Screen::Map).then(|| after.hud());
             let after_bp = after_hud.as_ref().and_then(|h| h.battle_points);
             let after_area = after_hud.as_ref().and_then(|h| h.area_level);
-            // 보스를 이기면 BP가 반환되어 전투 전보다 BP가 늘거나, 마법진이 사라지거나, 다음 맵으로 워프한다.
             let won = first_line.contains("승리");
-            let bp_increased = matches!((before_bp, after_bp), (Some(b), Some(a)) if a > b);
-            let circle_gone =
-                saw_circle && after.screen == Screen::Map && after.magic_circle().is_none();
-            let warped =
-                after_area.is_some_and(|lv| nav::map(boss.map).is_some_and(|m| !m.has_level(lv)));
-            if won && (bp_increased || circle_gone || warped) {
-                if warped {
+            let after_has_circle = after.screen == Screen::Map && after.magic_circle().is_some();
+            let check = BossBattleCheck {
+                won,
+                on_boss_map,
+                saw_circle,
+                before_bp,
+                after_bp,
+                after_is_map: after.screen == Screen::Map,
+                after_has_circle,
+                after_area,
+            };
+            if is_boss_victory(boss, &check) {
+                if after_area.is_some_and(|lv| nav::map(boss.map).is_some_and(|m| !m.has_level(lv)))
+                {
                     nav::set_position(after_area.and_then(|lv| nav::sync_position(None, lv)));
                 }
                 log.push(format!(
@@ -782,10 +820,9 @@ async fn fight_boss(
             )
         })?;
         nav::set_position(Some(here));
+        on_boss_map = here.map == boss.map;
         // 목표 보스의 맵에 있고 화면에 마법진이 보이면 그 중심을 직접 길게 눌러 곧장 부딪힌다.
-        if here.map == boss.map
-            && let Some((cx, cy)) = view.magic_circle()
-        {
+        if on_boss_map && let Some((cx, cy)) = view.magic_circle() {
             saw_circle = true;
             let dx = cx as f32 - 540.0;
             let dy = cy as f32 - 1030.0;
@@ -1767,5 +1804,58 @@ impl Tool for JournalTool {
         }
         .await;
         result.map_or_else(|error| error, ToolOutput::text)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn does_not_false_positive_boss_victory_on_other_map() {
+        let b0 = nav::boss(0).unwrap();
+        // 맵 4(LV 470)에서 보스 0(맵 1)로 가는 길 일반 몹 승리: 보스 격파가 아니다!
+        assert!(!is_boss_victory(
+            b0,
+            &BossBattleCheck {
+                won: true,
+                on_boss_map: false,
+                saw_circle: false,
+                before_bp: Some(17),
+                after_bp: Some(16),
+                after_is_map: true,
+                after_has_circle: false,
+                after_area: Some(470),
+            },
+        ));
+        // 보스 0 실제 격파: BP +3 반환(17 → 19) 또는 마법진 소멸.
+        assert!(is_boss_victory(
+            b0,
+            &BossBattleCheck {
+                won: true,
+                on_boss_map: true,
+                saw_circle: true,
+                before_bp: Some(17),
+                after_bp: Some(19),
+                after_is_map: true,
+                after_has_circle: false,
+                after_area: Some(710),
+            },
+        ));
+        // 보스 3(맵 6 → 맵 7 워프) 격파.
+        let b3 = nav::boss(3).unwrap();
+        assert!(is_boss_victory(
+            b3,
+            &BossBattleCheck {
+                won: true,
+                on_boss_map: true,
+                saw_circle: true,
+                before_bp: Some(10),
+                after_bp: Some(12),
+                after_is_map: true,
+                after_has_circle: false,
+                after_area: Some(7000),
+            },
+        ));
     }
 }
