@@ -22,6 +22,10 @@ const MAP1: [[u8; 9]; 9] = [
 /// 지역 번호별 적정 LV.
 const ZONE_LEVEL: [u64; 6] = [1, 25, 72, 172, 300, 710];
 pub const SPAWN: (f32, f32) = (4.5, 4.5);
+/// 보스 0 위치: 맵 1 이미지 (800, 200) / 1600×1600 → 9×9 격자 (4.5, 1.125).
+pub const BOSS0_CELL: (usize, usize) = (4, 1);
+/// 맵 1 아래쪽 연못이 걸쳐 있어 피하는 편이 나은 칸들(실제 화면 확인).
+const POND_CELLS: [(usize, usize); 2] = [(6, 6), (2, 6)];
 /// 한 칸을 걷는 시간(ms).
 pub const CELL_MS: f32 = 600.0;
 /// 내 레벨보다 높은 지역을 지날 때 더하는 비용(칸 수). 적이 붙으면 지기 쉬워 돌아간다.
@@ -98,13 +102,45 @@ pub fn guess(observed: u64) -> Option<(f32, f32)> {
 
 /// 지금 칸에서 목표 LV 지역까지의 칸 경로(지금 칸 제외). 높은 지역은 되도록 피한다.
 pub fn route(from: (f32, f32), target: u64, my_level: u64) -> Option<Vec<(usize, usize)>> {
+    route_where(
+        from,
+        |cell| level_at(cell) == target,
+        my_level,
+        Some(target),
+    )
+}
+
+/// 지금 칸에서 특정 칸까지의 경로(지금 칸 제외). `ignore_danger`면 높은 지역 우회를 끈다.
+pub fn route_to_cell(
+    from: (f32, f32),
+    target: (usize, usize),
+    my_level: u64,
+    ignore_danger: bool,
+) -> Option<Vec<(usize, usize)>> {
+    route_where(
+        from,
+        |cell| cell == target,
+        if ignore_danger { u64::MAX } else { my_level },
+        None,
+    )
+}
+
+fn route_where(
+    from: (f32, f32),
+    goal: impl Fn((usize, usize)) -> bool,
+    my_level: u64,
+    target_level: Option<u64>,
+) -> Option<Vec<(usize, usize)>> {
     let start = cell_of(from);
     let cost = |cell: (usize, usize)| {
-        if level_at(cell) > my_level.max(1) && level_at(cell) != target {
-            1 + DANGER_COST
-        } else {
-            1
+        let mut c = 1u32;
+        if POND_CELLS.contains(&cell) {
+            c += 3;
         }
+        if level_at(cell) > my_level.max(1) && target_level != Some(level_at(cell)) {
+            c += DANGER_COST;
+        }
+        c
     };
     let mut best = [[u32::MAX; 9]; 9];
     let mut previous = [[None::<(usize, usize)>; 9]; 9];
@@ -115,7 +151,7 @@ pub fn route(from: (f32, f32), target: u64, my_level: u64) -> Option<Vec<(usize,
         if spent > best[cell.1][cell.0] {
             continue;
         }
-        if level_at(cell) == target {
+        if goal(cell) {
             let mut path = vec![cell];
             let mut at = cell;
             while let Some(before) = previous[at.1][at.0] {
@@ -132,7 +168,7 @@ pub fn route(from: (f32, f32), target: u64, my_level: u64) -> Option<Vec<(usize,
             return Some(path);
         }
         let (x, y) = (cell.0 as i32, cell.1 as i32);
-        for (nx, ny) in [(x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)] {
+        for (nx, ny) in [(x, y + 1), (x + 1, y), (x, y - 1), (x - 1, y)] {
             if !(0..9).contains(&nx) || !(0..9).contains(&ny) {
                 continue;
             }
@@ -216,5 +252,14 @@ mod tests {
         let (x, _) = walked(SPAWN, Direction::Right, 600);
         assert!((x - 5.5).abs() < 0.01);
         assert_eq!(steps_to(SPAWN, (6, 4)), vec![(Direction::Right, 1200)]);
+    }
+
+    #[test]
+    fn routes_straight_to_boss0_and_avoids_pond() {
+        let path = route_to_cell(SPAWN, BOSS0_CELL, 450, true).unwrap();
+        assert_eq!(path, vec![(4, 3), (4, 2), (4, 1)]);
+        // (5, 6)에서 172 지역으로 갈 때 연못 칸 (6, 6)을 피해 위로 돌아간다.
+        let path = route((5.5, 6.5), 172, 100).unwrap();
+        assert!(!path.contains(&(6, 6)), "path went through pond: {path:?}");
     }
 }

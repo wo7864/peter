@@ -37,7 +37,7 @@ const MAX_PAGES: usize = 15;
 pub enum Slot {
     Weapon,
     Armor,
-    /// 1~6은 가운데 2열(왼쪽 위부터 가로로), 7~10은 그 아래 작은 칸.
+    /// 1~3은 왼쪽 열 위부터, 4~6은 오른쪽 열 위부터(열 우선), 7~10은 그 아래 작은 칸.
     Accessory(u8),
 }
 
@@ -61,7 +61,7 @@ impl Slot {
             Self::Armor => (640, 580),
             Self::Accessory(n @ 1..=6) => {
                 let index = usize::from(n - 1);
-                ([312, 768][index % 2], [780, 920, 1060][index / 2])
+                ([312, 768][index / 3], [780, 920, 1060][index % 3])
             }
             Self::Accessory(n) => (
                 [166, 302, 454, 590][usize::from(n.saturating_sub(7).min(3))],
@@ -138,7 +138,7 @@ pub async fn open_list(game: &Game<'_>, slot: Slot) -> Result<View, String> {
         game.press(no_point(&list)).await?;
         sleep(900).await;
         return Err(format!(
-            "잠긴 칸이라 잠금 해제 확인창이 떠서 `아니요`로 닫았습니다. 슬롯 구입은 스크린샷으로 하세요.
+            "잠긴 칸이라 잠금 해제 확인창이 떠서 `아니요`로 닫았습니다. 이 칸을 열려면 `unlock: true`로 부르세요.
 장비: {}
 확인창: {}",
             equipment_text(&view),
@@ -146,10 +146,75 @@ pub async fn open_list(game: &Game<'_>, slot: Slot) -> Result<View, String> {
         ));
     }
     Err(format!(
-        "그 칸을 눌러도 아이템 목록이 열리지 않았습니다(잠긴 칸일 수 있습니다. 슬롯 구입은 스크린샷으로 하세요).\n장비: {}\n지금: {}",
+        "그 칸을 눌러도 아이템 목록이 열리지 않았습니다(잠긴 칸이면 `unlock: true`로 여세요).\n장비: {}\n지금: {}",
         equipment_text(&view),
         crate::describe(&list)
     ))
+}
+
+/// 잠긴 액세서리 슬롯의 잠금을 해제한다. 돈이 부족하면 `아니요`로 닫고 오류를 돌려준다.
+pub async fn unlock_slot(game: &Game<'_>, slot: Slot) -> Result<String, String> {
+    let before = open_equipment(game).await?;
+    game.press(slot.point()).await?;
+    let view = game
+        .wait_for(&[Screen::SlotConfirm, Screen::ItemList], WAIT)
+        .await?;
+    if view.screen == Screen::ItemList {
+        game.press(LIST_CLOSE).await?;
+        let _ = game.wait_for(&[Screen::Equipment], WAIT).await;
+        return Ok(format!(
+            "이미 잠금이 해제된 칸입니다.\n장비: {}",
+            equipment_text(&before)
+        ));
+    }
+    if view.screen != Screen::SlotConfirm {
+        return Err(format!(
+            "슬롯 잠금 해제 확인창이 열리지 않았습니다.\n장비: {}\n지금: {}",
+            equipment_text(&before),
+            crate::describe(&view)
+        ));
+    }
+    let lines = view.texts();
+    let (cost, current) = slot_confirm_amounts(&lines);
+    if let (Some(cost), Some(current)) = (cost, current)
+        && current < cost
+    {
+        let _ = answer(game, &view, false).await;
+        return Err(format!(
+            "슬롯 잠금 해제에 돈이 부족합니다(필요 {cost}G, 소지 {current}G)."
+        ));
+    }
+    let after = answer(game, &view, true).await?;
+    let after = if after.screen == Screen::SlotConfirm {
+        // 돈 부족 등으로 창이 안 닫혔으면 아니요로 닫는다.
+        let _ = answer(game, &after, false).await;
+        return Err(format!(
+            "슬롯 잠금을 해제하지 못했습니다(돈이 부족할 수 있습니다).\n확인창: {}",
+            lines.join(" / ")
+        ));
+    } else {
+        after
+    };
+    Ok(format!(
+        "슬롯 잠금을 해제했습니다({}).\n장비: {}",
+        cost.map_or_else(|| "비용 미확인".into(), |c| format!("{c}G")),
+        equipment_text(&after)
+    ))
+}
+
+/// 슬롯 잠금 해제 확인창의 (해제 비용, 현재 소지금).
+fn slot_confirm_amounts(lines: &[String]) -> (Option<u64>, Option<u64>) {
+    let mut cost = None;
+    let mut current = None;
+    for line in lines {
+        let key = parse::key(line);
+        if key.contains("현재소지금은") {
+            current = current.or_else(|| parse::money_amount(line));
+        } else if key.contains("슬롯의락을해제") {
+            cost = cost.or_else(|| parse::money_amount(line));
+        }
+    }
+    (cost, current)
 }
 
 fn rows(view: &View) -> Vec<ListRow> {
@@ -166,23 +231,7 @@ pub fn list_money(view: &View) -> Option<u64> {
     texts[at..]
         .iter()
         .take(3)
-        .find_map(|text| money_amount(text))
-}
-
-/// `8450G`. 도트 글꼴의 G를 OCR이 6으로 읽으면(`Money 84506`) 끝의 6을 G로 본다.
-fn money_amount(text: &str) -> Option<u64> {
-    parse::amount_before(text, 'G').or_else(|| {
-        let digits = text.trim().strip_suffix('6')?;
-        let digits: String = digits
-            .chars()
-            .rev()
-            .take_while(char::is_ascii_digit)
-            .collect::<Vec<_>>()
-            .into_iter()
-            .rev()
-            .collect();
-        digits.parse().ok()
-    })
+        .find_map(|text| parse::money_amount(text))
 }
 
 /// 목록을 끝까지 넘기며 모든 행을 모은다.
@@ -392,15 +441,29 @@ pub async fn new_run(game: &Game<'_>, character: usize) -> Result<View, String> 
 
 #[cfg(test)]
 mod tests {
-    use super::money_amount;
+    use super::{Slot, slot_confirm_amounts};
 
     #[test]
-    fn reads_money_even_when_g_looks_like_6() {
-        assert_eq!(money_amount("Money 8450G"), Some(8450));
-        assert_eq!(money_amount("8450G"), Some(8450));
-        // 실제로 읽힌 글: 8450G, 9650G.
-        assert_eq!(money_amount("Money 84506"), Some(8450));
-        assert_eq!(money_amount("Money 96506"), Some(9650));
-        assert_eq!(money_amount("Money"), None);
+    fn accessory_slots_are_column_major() {
+        assert_eq!(Slot::Accessory(1).point(), (312, 780));
+        assert_eq!(Slot::Accessory(2).point(), (312, 920));
+        assert_eq!(Slot::Accessory(3).point(), (312, 1060));
+        assert_eq!(Slot::Accessory(4).point(), (768, 780));
+        assert_eq!(Slot::Accessory(5).point(), (768, 920));
+        assert_eq!(Slot::Accessory(6).point(), (768, 1060));
+    }
+
+    #[test]
+    fn reads_slot_confirm_cost_and_money() {
+        let lines: Vec<String> = [
+            "구입하는 것이나 장비, 액세서리 슬롯의 락을 해제합니다",
+            "250000G로 슬롯의 락을 해제합니다",
+            "ㅣ액k• 현재 소지금은 7650G",
+            "아니요",
+        ]
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+        assert_eq!(slot_confirm_amounts(&lines), (Some(250_000), Some(7_650)));
     }
 }

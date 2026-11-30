@@ -206,13 +206,83 @@ impl View {
             battle_points: self.seg(800, 1800, 1000, 1935),
             money: self
                 .lines_in(0, 1940, 560, 2020)
-                .find_map(|text| parse::amount_before(text, 'G')),
+                .find_map(parse::money_amount),
             warning: self.red_edges()
                 || self
                     .lines
                     .iter()
                     .any(|line| parse::key(&line.text).contains("위험")),
         }
+    }
+
+    /// 맵 화면에서 보스 마법진(밝은 하늘·흰색 육망성)의 중심 좌표(1080×2400 기준)를 찾는다.
+    /// 일반 지역 경계선은 가늘어 밀도가 낮고(점수 25~36), 마법진은 밀도가 훨씬 높다(300+).
+    pub fn magic_circle(&self) -> Option<(u32, u32)> {
+        let (width, height) = self.image.dimensions();
+        let (sx, sy) = self.scale();
+        let step = ((width / 270).max(1)) as usize;
+        let cell = ((40.0 * sx).round() as usize).max(1);
+        let grid_w = (width as usize / cell) + 1;
+        let grid_h = (height as usize / cell) + 1;
+        let x0 = (width as f32 * 0.05) as usize;
+        let x1 = (width as f32 * 0.95) as usize;
+        let y0 = (height as f32 * 0.16) as usize;
+        let y1 = (height as f32 * 0.68) as usize;
+        let is_circle_pixel = |x: usize, y: usize| {
+            let [r, g, b, _] = self.image.get_pixel(x as u32, y as u32).0;
+            b >= 220 && g >= 210 && r >= 170 && b >= r.saturating_add(8)
+        };
+        let mut counts = vec![0u32; grid_w * grid_h];
+        for y in (y0..y1).step_by(step) {
+            for x in (x0..x1).step_by(step) {
+                if is_circle_pixel(x, y) {
+                    counts[(y / cell) * grid_w + (x / cell)] += 1;
+                }
+            }
+        }
+        let mut best = (0u32, 0usize, 0usize);
+        for by in 0..grid_h {
+            for bx in 0..grid_w {
+                let mut sum = 0u32;
+                let y_lo = by.saturating_sub(2);
+                let y_hi = (by + 2).min(grid_h - 1);
+                let x_lo = bx.saturating_sub(2);
+                let x_hi = (bx + 2).min(grid_w - 1);
+                for cy in y_lo..=y_hi {
+                    for cx in x_lo..=x_hi {
+                        sum += counts[cy * grid_w + cx];
+                    }
+                }
+                if sum > best.0 {
+                    best = (sum, bx * cell + cell / 2, by * cell + cell / 2);
+                }
+            }
+        }
+        let (score, cx, cy) = best;
+        if score < 120 {
+            return None;
+        }
+        let radius = (120.0 * sx) as usize;
+        let rx0 = cx.saturating_sub(radius).max(x0);
+        let rx1 = (cx + radius).min(x1);
+        let ry0 = cy.saturating_sub(radius).max(y0);
+        let ry1 = (cy + radius).min(y1);
+        let (mut sum_x, mut sum_y, mut n) = (0u64, 0u64, 0u64);
+        for y in (ry0..ry1).step_by(step) {
+            for x in (rx0..rx1).step_by(step) {
+                if is_circle_pixel(x, y) {
+                    sum_x += x as u64;
+                    sum_y += y as u64;
+                    n += 1;
+                }
+            }
+        }
+        if n == 0 {
+            return None;
+        }
+        let norm_x = ((sum_x / n) as f32 / sx).round() as u32;
+        let norm_y = ((sum_y / n) as f32 / sy).round() as u32;
+        Some((norm_x.clamp(40, BASE_W - 40), norm_y.clamp(380, 1640)))
     }
 
     /// 레벨보다 훨씬 높은 지역에서는 화면 테두리가 빨갛게 번쩍인다.
@@ -521,4 +591,33 @@ pub fn result_lines(view: &View) -> Vec<String> {
 
 pub fn outcome(view: &View) -> Outcome {
     parse::outcome(&result_lines(view))
+}
+
+/// 두 지도 화면 사이에 배경이 실제로 움직였는지(벽·연못에 막히지 않았는지) 비교한다.
+pub fn map_changed(before: &RgbaImage, after: &RgbaImage) -> bool {
+    if before.dimensions() != after.dimensions() {
+        return true;
+    }
+    let (w, h) = before.dimensions();
+    let step = (w / 45).max(8);
+    let (x0, x1) = (w * 15 / 100, w * 85 / 100);
+    let (y0, y1) = (h * 22 / 100, h * 62 / 100);
+    // 가운데 캐릭터 스프라이트(걷기 애니메이션)는 뺀다.
+    let (cx0, cx1) = (w * 42 / 100, w * 58 / 100);
+    let (cy0, cy1) = (h * 38 / 100, h * 48 / 100);
+    let mut diff = 0u64;
+    let mut samples = 0u64;
+    for y in (y0..y1).step_by(step as usize) {
+        for x in (x0..x1).step_by(step as usize) {
+            if (cx0..cx1).contains(&x) && (cy0..cy1).contains(&y) {
+                continue;
+            }
+            let a = before.get_pixel(x, y).0;
+            let b = after.get_pixel(x, y).0;
+            // 경고 빨간 테두리 깜빡임의 영향을 줄이려 초록(G) 채널 위주로 본다.
+            diff += u64::from(a[1].abs_diff(b[1]));
+            samples += 1;
+        }
+    }
+    samples > 0 && diff / samples >= 8
 }

@@ -78,6 +78,27 @@ pub fn amount_before(text: &str, suffix: char) -> Option<u64> {
         })
 }
 
+/// `8450G`. 도트 글꼴의 `G`를 OCR이 `6`으로(`Money 84506`), `0G`를 `OG`/`06`으로 읽는 경우를 흡수한다.
+pub fn money_amount(text: &str) -> Option<u64> {
+    amount_before(text, 'G').or_else(|| {
+        let trimmed = text.trim();
+        if matches!(trimmed, "OG" | "oG" | "06" | "O6") {
+            return Some(0);
+        }
+        let digits = trimmed.strip_suffix('6')?;
+        let digits: String = digits
+            .chars()
+            .rev()
+            .take_while(|c| c.is_ascii_digit() || *c == ',')
+            .filter(char::is_ascii_digit)
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .collect();
+        digits.parse().ok()
+    })
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Screen {
     Title,
@@ -282,8 +303,22 @@ pub const LIST_TOP: f32 = 380.0;
 pub const LIST_BOTTOM: f32 = 1880.0;
 
 /// 목록 번호 글(`12No`, `1 6N0`)의 번호.
+/// 일반 문장(`적정 LV:300 , Bonus: ...`, `A1counter Gauge`)을 번호로 오인하지 않게 앞뒤 글자를 확인한다.
 fn list_number(text: &str) -> Option<u64> {
-    let (head, _) = text.split_once(['N', 'n'])?;
+    let (head, tail) = text.split_once(['N', 'n'])?;
+    if !head
+        .chars()
+        .all(|c| c.is_ascii_digit() || c.is_whitespace())
+    {
+        return None;
+    }
+    let tail = tail.trim_start();
+    if let Some(first) = tail.chars().next()
+        && first.is_ascii_alphabetic()
+        && !matches!(first, 'o' | 'O')
+    {
+        return None;
+    }
     let digits: String = head.chars().filter(char::is_ascii_digit).collect();
     if digits.is_empty() || digits.len() > 3 {
         return None;
@@ -658,5 +693,36 @@ Bronze Armor
         assert!(!geometry.visible(31));
         let agi = rows.iter().find(|row| row.number == 19).unwrap();
         assert_eq!(agi.name.as_deref(), Some("AGI Gem"));
+    }
+
+    #[test]
+    fn does_not_mistake_map_bonus_for_item_list() {
+        // 판 26 실제 OCR: `Bonus`, `Enemy`, `A1counter`의 `n` 앞 숫자 때문에 목록으로 오인됐었다.
+        let map = lines(
+            "적지 LV: 300
+1화L!유스辱: Enemy十IP xO.5(3).
+현재 지도 정보
+적정 LV:300 , Bonus: EnemyHPxO.5(3)
+A1counter Gauge
+게이지가 높을 수록 적과 만날 가능성이 높습니다
+BAITLE POINT
+Level
+Money
+331LV
+EXP
+12450G",
+        );
+        assert_eq!(screen(&map), Screen::Map);
+    }
+
+    #[test]
+    fn reads_money_even_when_g_looks_like_6() {
+        assert_eq!(money_amount("Money 8450G"), Some(8450));
+        assert_eq!(money_amount("8450G"), Some(8450));
+        assert_eq!(money_amount("Money 84506"), Some(8450));
+        assert_eq!(money_amount("Money 96506"), Some(9650));
+        assert_eq!(money_amount("OG"), Some(0));
+        assert_eq!(money_amount("06"), Some(0));
+        assert_eq!(money_amount("Money"), None);
     }
 }
