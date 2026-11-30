@@ -7,6 +7,7 @@ mod game;
 mod nav;
 mod ocr;
 mod parse;
+pub mod rules;
 mod seg;
 mod shop;
 
@@ -64,11 +65,22 @@ const INSTRUCTIONS: &str = "\
 - `irpg_allocate`: Half/All 버튼을 순서대로 눌러 스테이터스 포인트를 배분하고 결과 능력치를 돌려준다. ATK 2 : DEF 1 : HP 1은 [half atk, half def, all hp].
 - `irpg_shop`: 지도나 게임 오버 화면에서 쓴다. slot 없이 부르면 장비 상태, slot만 주면 그 칸의 아이템 목록(행 번호 `No`, OCR 이름, 가격, 가진 개수. 행 번호는 아이템 표의 ID와 다를 수 있다. 예: Play Gem은 ID 44지만 31번 행), slot과 number를 주면 그 아이템 대화창을 열고 `buy`번 사거나 `equip`으로 장비한다. 잠긴 액세서리 슬롯을 열려면 `slot`과 `unlock: true`를 준다(액세서리 1~3은 왼쪽 열 위부터, 4~6은 오른쪽 열 위부터, 7~10은 아래 작은 칸. 예: 3번째 칸 `accessory3`은 30,000G). 목록의 OCR 이름은 첫 글자가 자주 빠지고 대화창 이름은 정확하므로, `expect`에 아이템 이름을 넣어 맞는 행인지 확인하고 산다.
 - `irpg_new_run`: 게임 오버(또는 타이틀·캐릭터 선택)에서 고른 캐릭터로 새 판 지도까지 간다. 끝나지 않은 판이 있으면 '계속 하기'로 그 판을 이어 간다.
+- `irpg_rules_get` / `irpg_rules_patch` / `irpg_rules_rollback`: 도구가 모르는 화면·새 팝업·확인창·좌표 변화로 막히면 스크린샷으로 확인한 뒤 재컴파일 없이 외부 규칙(`inflation-rpg-rules.json`)에 화면 판별(`screen_rules`), 팝업 자동 닫기(`auto_dismiss`), 새 판 조작(`new_run_actions`), 버튼 좌표(`buttons`), 확장 맵·보스(`extra_maps`/`extra_bosses`)를 패치하고 즉시 반영한다. 잘못된 패치는 저장 전 거부되며 언제든 롤백할 수 있다.
 - `irpg_journal`: 판과 세션을 넘는 진행 기록. 시작할 때 읽고, 판이 끝날 때(결과, 산 것, 보스, 배운 점) 짧게 남긴다. 보스를 이기면 그 항목에 `보스 N 격파`(N은 보스 번호, 예: `보스 0 격파`)를 꼭 적는다. 게임존 엔딩 체크리스트가 이 글로 진행을 표시한다.
 - 규칙·지도·전략은 inflation-rpg 플레이북을 따른다.";
 
-/// `journal`: 판과 세션을 넘어 남길 진행 기록 파일.
+/// `journal`: 판과 세션을 넘어 남길 진행 기록 파일. 규칙 파일은 같은 폴더의 `inflation-rpg-rules.json`을 쓴다.
 pub fn toolset(catalog: Arc<AndroidCatalog>, journal: PathBuf) -> Toolset {
+    let rules_path = journal.with_file_name("inflation-rpg-rules.json");
+    toolset_with_rules(catalog, journal, rules_path)
+}
+
+pub fn toolset_with_rules(
+    catalog: Arc<AndroidCatalog>,
+    journal: PathBuf,
+    rules_path: PathBuf,
+) -> Toolset {
+    rules::configure_path(rules_path.clone());
     Toolset::new(
         "inflation_rpg",
         "인플레이션 RPG",
@@ -111,6 +123,13 @@ pub fn toolset(catalog: Arc<AndroidCatalog>, journal: PathBuf) -> Toolset {
     })
     .with(NewRunTool { catalog })
     .with(JournalTool { path: journal })
+    .with(RulesGetTool {
+        path: rules_path.clone(),
+    })
+    .with(RulesPatchTool {
+        path: rules_path.clone(),
+    })
+    .with(RulesRollbackTool { path: rules_path })
 }
 
 /// 노하우북 5장 보스 공략 순서와 엔딩.
@@ -362,7 +381,7 @@ impl Tool for GotoTool {
                 "properties": {
                     "device": { "type": "string", "description": DEVICE_PROPERTY },
                     "area_level": { "type": "integer", "minimum": 1, "description": "가고 싶은 지역의 적정 LV." },
-                    "map": { "type": "integer", "minimum": 1, "maximum": 60, "description": "목표 맵 번호(생략하면 지금 맵에서 가장 가까운 해당 LV 맵)." },
+                    "map": { "type": "integer", "minimum": 1, "maximum": 100, "description": "목표 맵 번호(생략하면 지금 맵에서 가장 가까운 해당 LV 맵)." },
                     "allow_warning": { "type": "boolean", "description": "가는 길에 경고 지역 전투를 허용한다. 기본 false(목표 LV이 현재 레벨보다 높으면 자동 true)." }
                 },
                 "required": ["area_level"],
@@ -664,7 +683,7 @@ impl Tool for BossTool {
                 "type": "object",
                 "properties": {
                     "device": { "type": "string", "description": DEVICE_PROPERTY },
-                    "boss": { "type": "integer", "enum": [0, 1, 2, 3, 4, 5, 6, 7, 8, 20], "description": "도전할 보스 번호." },
+                    "boss": { "type": "integer", "minimum": 0, "maximum": 100, "description": "도전할 보스 번호(기본 0~8·20, 규칙 extra_bosses로 확장 가능)." },
                     "heal_below_pct": { "type": "integer", "minimum": 0, "maximum": 80, "description": "전투 중 HP가 이 비율(%) 아래로 떨어지면 일시정지 → HP 회복을 산다. 0이면 끔. 기본 40." }
                 },
                 "required": ["boss"],
@@ -683,24 +702,20 @@ impl Tool for BossTool {
             let input: BossInput = parse_input(input)?;
             let Some(boss) = nav::boss(input.boss) else {
                 return Err(ToolOutput::error(format!(
-                    "보스 {}는 아직 지원하지 않습니다(지원: 0~8, 20).",
+                    "보스 {}는 아직 지원하지 않습니다(지원: 0~8, 20 또는 규칙 extra_bosses).",
                     input.boss
                 )));
             };
             let heal_below = input.heal_below_pct.unwrap_or(40).min(80);
             let device = device(&self.catalog, input.device.as_deref()).await?;
             let game = Game { device: &device };
-            fight_boss(&game, boss, heal_below)
+            fight_boss(&game, &boss, heal_below)
                 .await
                 .map_err(ToolOutput::error)
         }
         .await;
         result.map_or_else(|error| error, ToolOutput::text)
     }
-}
-
-fn is_warping_boss(boss_id: u32) -> bool {
-    matches!(boss_id, 3 | 8 | 9 | 12 | 13 | 19 | 25)
 }
 
 struct BossBattleCheck {
@@ -723,7 +738,7 @@ fn is_boss_victory(boss: &nav::BossDef, check: &BossBattleCheck) -> bool {
         check.on_boss_map && check.saw_circle && check.after_is_map && !check.after_has_circle;
     let warped = check.on_boss_map
         && check.saw_circle
-        && is_warping_boss(boss.id)
+        && nav::is_warping_boss(boss.id)
         && check
             .after_area
             .is_some_and(|lv| nav::map(boss.map).is_some_and(|m| !m.has_level(lv)));
@@ -1234,7 +1249,7 @@ async fn fight(
                 want_heal = false;
                 heals_used = 0;
                 heal_failed = false;
-                game.press(game::TEXT_BOX).await
+                game.press(game::text_box_point()).await
             }
             Screen::Paused => {
                 if want_heal {
@@ -1251,10 +1266,10 @@ async fn fight(
                         || matches!((heal_cost, last_money), (Some(cost), Some(money)) if money < cost);
                     if cant_afford {
                         heal_failed = true;
-                        let reopen = paused_button(&view, "전투로돌아가기", game::REOPEN);
+                        let reopen = paused_button(&view, "전투로돌아가기", game::reopen_point());
                         game.press(reopen).await
                     } else {
-                        let heal_btn = paused_button(&view, "hp돌아가기", game::PAUSE_HEAL);
+                        let heal_btn = paused_button(&view, "hp돌아가기", game::pause_heal_point());
                         if let Err(e) = game.press(heal_btn).await {
                             Err(e)
                         } else {
@@ -1264,7 +1279,8 @@ async fn fight(
                             if let Ok(after) = game.look().await
                                 && after.screen == Screen::Paused
                             {
-                                let reopen = paused_button(&after, "전투로돌아가기", game::REOPEN);
+                                let reopen =
+                                    paused_button(&after, "전투로돌아가기", game::reopen_point());
                                 game.press(reopen).await
                             } else {
                                 Ok(())
@@ -1272,7 +1288,7 @@ async fn fight(
                         }
                     }
                 } else {
-                    let reopen = paused_button(&view, "전투로돌아가기", game::REOPEN);
+                    let reopen = paused_button(&view, "전투로돌아가기", game::reopen_point());
                     game.press(reopen).await
                 }
             }
@@ -1289,7 +1305,7 @@ async fn fight(
                     && ratio < f32::from(heal_below_pct) / 100.0
                 {
                     want_heal = true;
-                    game.press(game::BATTLE_PAUSE).await
+                    game.press(game::battle_pause_point()).await
                 } else {
                     sleep(1200).await;
                     Ok(())
@@ -1305,7 +1321,7 @@ async fn fight(
                     continue;
                 }
                 let mut outcome = game::outcome(&view);
-                if let Err(error) = game.press(game::TEXT_BOX).await {
+                if let Err(error) = game.press(game::text_box_point()).await {
                     break Some(error);
                 }
                 sleep(1000).await;
@@ -1497,11 +1513,11 @@ async fn allocate(game: &Game<'_>, steps: &[(Stat, bool)]) -> Result<String, Str
     let wait = Duration::from_secs(4);
     let mut view = game.look().await?;
     if view.screen == Screen::Map {
-        game.press(game::MENU).await?;
+        game.press(game::menu_point()).await?;
         view = game.wait_for(&[Screen::Menu], wait).await?;
     }
     if view.screen == Screen::Menu {
-        game.press(game::MENU_STATS).await?;
+        game.press(game::menu_stats_point()).await?;
         view = game.wait_for(&[Screen::Stats], wait).await?;
     }
     if view.screen != Screen::Stats {
@@ -1516,7 +1532,7 @@ async fn allocate(game: &Game<'_>, steps: &[(Stat, bool)]) -> Result<String, Str
         sleep(300).await;
     }
     if !steps.is_empty() {
-        game.press(game::STATS_OK).await?;
+        game.press(game::stats_ok_point()).await?;
         sleep(700).await;
     }
     let after = game.look().await?;
@@ -1543,9 +1559,9 @@ async fn allocate(game: &Game<'_>, steps: &[(Stat, bool)]) -> Result<String, Str
             describe(&after)
         ));
     };
-    game.press(game::STATS_BACK).await?;
+    game.press(game::stats_back_point()).await?;
     game.wait_for(&[Screen::Menu], wait).await?;
-    game.press(game::MENU_CLOSE).await?;
+    game.press(game::menu_close_point()).await?;
     let end = game.wait_for(&[Screen::Map], wait).await?;
     if end.screen == Screen::Map {
         Ok(text)
@@ -1874,6 +1890,222 @@ impl Tool for JournalTool {
     }
 }
 
+// ---------- irpg_rules_get / irpg_rules_patch / irpg_rules_rollback ----------
+
+struct RulesGetTool {
+    path: PathBuf,
+}
+
+#[async_trait]
+impl Tool for RulesGetTool {
+    fn spec(&self) -> ToolSpec {
+        ToolSpec {
+            name: "irpg_rules_get".into(),
+            description: "외부 핫 리로드 규칙 파일(`inflation-rpg-rules.json`)의 현재 설정, 백업 목록, 지원하는 화면 ID와 스키마 요약을 조회한다.".into(),
+            input_schema: json!({
+                "type": "object",
+                "properties": {},
+                "additionalProperties": false
+            }),
+        }
+    }
+
+    fn kind(&self) -> ToolKind {
+        ToolKind::Observe
+    }
+
+    async fn call(&self, _input: Value, _ctx: &ToolContext<'_>) -> ToolOutput {
+        let path = self.path.clone();
+        match tokio::task::spawn_blocking(move || {
+            let current = rules::load_from_path(&path)?;
+            let backups = rules::list_backups(&path);
+            let payload = json!({
+                "path": path.display().to_string(),
+                "exists": path.is_file(),
+                "valid_screens": parse::VALID_SCREEN_IDS,
+                "rules": current,
+                "backups": backups,
+            });
+            serde_json::to_string_pretty(&payload).map_err(|e| format!("규칙 직렬화 실패: {e}"))
+        })
+        .await
+        {
+            Ok(Ok(text)) => ToolOutput::text(text),
+            Ok(Err(error)) => ToolOutput::error(error),
+            Err(error) => ToolOutput::error(format!("규칙 조회 작업 실패: {error}")),
+        }
+    }
+}
+
+struct RulesPatchTool {
+    path: PathBuf,
+}
+
+#[derive(Deserialize)]
+struct RulesPatchInput {
+    patch: Value,
+    #[serde(default = "default_patch_mode")]
+    mode: String,
+    #[serde(default)]
+    dry_run: bool,
+    reason: Option<String>,
+}
+
+fn default_patch_mode() -> String {
+    "merge".into()
+}
+
+#[async_trait]
+impl Tool for RulesPatchTool {
+    fn spec(&self) -> ToolSpec {
+        ToolSpec {
+            name: "irpg_rules_patch".into(),
+            description: "외부 핫 리로드 규칙(`inflation-rpg-rules.json`)을 검증 후 갱신한다. `mode: \"merge\"`(기본, RFC 7396 JSON Merge Patch) 또는 `\"replace\"`(전체 교체). 스키마·좌표·화면명 검증을 통과해야만 기존 파일을 백업하고 원자적으로 저장하며, 재컴파일 없이 즉시 반영된다.".into(),
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "patch": {
+                        "type": "object",
+                        "description": "적용할 규칙 JSON 객체(screen_rules, auto_dismiss, new_run_actions, buttons, extra_maps, extra_bosses, extra_warping_bosses)."
+                    },
+                    "mode": {
+                        "type": "string",
+                        "enum": ["merge", "replace"],
+                        "description": "merge(기본, 기존 규칙에 병합) 또는 replace(전체 교체)."
+                    },
+                    "dry_run": {
+                        "type": "boolean",
+                        "description": "true면 저장하지 않고 검증 결과만 돌려준다."
+                    },
+                    "reason": {
+                        "type": "string",
+                        "maxLength": 300,
+                        "description": "패치 이유(로그용)."
+                    }
+                },
+                "required": ["patch"],
+                "additionalProperties": false
+            }),
+        }
+    }
+
+    fn kind(&self) -> ToolKind {
+        ToolKind::Act
+    }
+
+    async fn call(&self, input: Value, _ctx: &ToolContext<'_>) -> ToolOutput {
+        let input: RulesPatchInput = match parse_input(input) {
+            Ok(v) => v,
+            Err(err) => return err,
+        };
+        let path = self.path.clone();
+        match tokio::task::spawn_blocking(move || {
+            let next_value = match input.mode.as_str() {
+                "merge" => {
+                    let current = rules::load_from_path(&path)?;
+                    let mut base = serde_json::to_value(&current)
+                        .map_err(|e| format!("현재 규칙 직렬화 실패: {e}"))?;
+                    rules::merge_patch(&mut base, &input.patch);
+                    base
+                }
+                "replace" => input.patch,
+                other => return Err(format!("지원하지 않는 mode `{other}`(merge 또는 replace).")),
+            };
+            let raw = serde_json::to_string_pretty(&next_value)
+                .map_err(|e| format!("패치 직렬화 실패: {e}"))?;
+            let validated = rules::parse_and_validate(&raw)?;
+            if input.dry_run {
+                return Ok(format!(
+                    "검증 통과(dry_run — 저장하지 않음).\n{}",
+                    serde_json::to_string_pretty(&validated).unwrap_or_default()
+                ));
+            }
+            let backup = rules::save_validated(&path, &validated)?;
+            tracing::info!(
+                path = %path.display(),
+                backup = ?backup,
+                reason = ?input.reason,
+                "updated inflation-rpg rules via tool"
+            );
+            Ok(format!(
+                "규칙을 검증·저장하고 즉시 핫 리로드했습니다(백업: {}).\nscreen_rules={}, auto_dismiss={}, new_run_actions={}, extra_maps={}, extra_bosses={}",
+                backup.as_deref().unwrap_or("없음(최초 생성)"),
+                validated.screen_rules.len(),
+                validated.auto_dismiss.len(),
+                validated.new_run_actions.len(),
+                validated.extra_maps.len(),
+                validated.extra_bosses.len(),
+            ))
+        })
+        .await
+        {
+            Ok(Ok(text)) => ToolOutput::text(text),
+            Ok(Err(error)) => ToolOutput::error(error),
+            Err(error) => ToolOutput::error(format!("규칙 패치 작업 실패: {error}")),
+        }
+    }
+}
+
+struct RulesRollbackTool {
+    path: PathBuf,
+}
+
+#[derive(Deserialize)]
+struct RulesRollbackInput {
+    backup: Option<String>,
+    #[serde(default)]
+    reset_to_default: bool,
+}
+
+#[async_trait]
+impl Tool for RulesRollbackTool {
+    fn spec(&self) -> ToolSpec {
+        ToolSpec {
+            name: "irpg_rules_rollback".into(),
+            description: "외부 규칙 파일(`inflation-rpg-rules.json`)을 직전(또는 지정) 백업으로 되돌리거나, 기본값(오버라이드 없음)으로 초기화한다.".into(),
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "backup": { "type": "string", "description": "복원할 백업 파일명(생략하면 가장 최근 백업)." },
+                    "reset_to_default": { "type": "boolean", "description": "true면 현재 규칙을 백업하고 기본값(빈 오버라이드)으로 되돌린다." }
+                },
+                "additionalProperties": false
+            }),
+        }
+    }
+
+    fn kind(&self) -> ToolKind {
+        ToolKind::Act
+    }
+
+    async fn call(&self, input: Value, _ctx: &ToolContext<'_>) -> ToolOutput {
+        let input: RulesRollbackInput = match parse_input(input) {
+            Ok(v) => v,
+            Err(err) => return err,
+        };
+        let path = self.path.clone();
+        match tokio::task::spawn_blocking(move || -> Result<String, String> {
+            if input.reset_to_default {
+                let backup = rules::reset_to_default(&path)?;
+                return Ok(format!(
+                    "규칙을 기본값으로 초기화했습니다(이전 설정 백업: {}).",
+                    backup.as_deref().unwrap_or("없음")
+                ));
+            }
+            let restored = rules::rollback(&path, input.backup.as_deref())?;
+            Ok(format!(
+                "백업 `{restored}`으로 규칙을 복원하고 핫 리로드했습니다."
+            ))
+        })
+        .await
+        {
+            Ok(Ok(text)) => ToolOutput::text(text),
+            Ok(Err(error)) => ToolOutput::error(error),
+            Err(error) => ToolOutput::error(format!("규칙 롤백 작업 실패: {error}")),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1883,7 +2115,7 @@ mod tests {
         let b0 = nav::boss(0).unwrap();
         // 맵 4(LV 470)에서 보스 0(맵 1)로 가는 길 일반 몹 승리: 보스 격파가 아니다!
         assert!(!is_boss_victory(
-            b0,
+            &b0,
             &BossBattleCheck {
                 won: true,
                 on_boss_map: false,
@@ -1897,7 +2129,7 @@ mod tests {
         ));
         // 보스 0 실제 격파: BP +3 반환(17 → 19) 또는 마법진 소멸.
         assert!(is_boss_victory(
-            b0,
+            &b0,
             &BossBattleCheck {
                 won: true,
                 on_boss_map: true,
@@ -1912,7 +2144,7 @@ mod tests {
         // 보스 3(맵 6 → 맵 7 워프) 격파.
         let b3 = nav::boss(3).unwrap();
         assert!(is_boss_victory(
-            b3,
+            &b3,
             &BossBattleCheck {
                 won: true,
                 on_boss_map: true,
@@ -1924,5 +2156,27 @@ mod tests {
                 after_area: Some(7000),
             },
         ));
+    }
+
+    #[test]
+    fn external_screen_rule_overrides_and_falls_back() {
+        let cfg = rules::parse_and_validate(
+            r#"{
+                "schema_version": 1,
+                "screen_rules": [
+                    { "screen": "Notice", "priority": 10, "any_keywords": ["신규팝업알림"] },
+                    { "screen": "CharacterSelect", "priority": -5, "any_keywords": ["베이스레벨확인"] }
+                ]
+            }"#,
+        )
+        .unwrap();
+        let high_lines = vec!["신규 팝업 알림".to_owned(), "현재 지도 정보".to_owned()];
+        assert_eq!(parse::screen_with_rules(&high_lines, &cfg), Screen::Notice);
+
+        let fallback_lines = vec!["베이스 레벨 확인".to_owned()];
+        assert_eq!(
+            parse::screen_with_rules(&fallback_lines, &cfg),
+            Screen::CharacterSelect
+        );
     }
 }

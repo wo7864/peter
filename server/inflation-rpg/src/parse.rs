@@ -150,9 +150,99 @@ impl Screen {
     }
 }
 
-/// OCR 줄들로 화면 종류를 정한다(게임 언어: 한국어). 지도 아래 정보칸은 전투 중에도 보이므로 순서가 중요하다.
+pub const VALID_SCREEN_IDS: &[&str] = &[
+    "Title",
+    "Map",
+    "Encounter",
+    "Battle",
+    "Paused",
+    "Result",
+    "GameOver",
+    "Menu",
+    "Stats",
+    "CharacterSelect",
+    "Equipment",
+    "ItemList",
+    "ItemDialog",
+    "ItemConfirm",
+    "SlotConfirm",
+    "RunChoice",
+    "Notice",
+    "Unknown",
+];
+
+pub fn screen_from_id(id: &str) -> Option<Screen> {
+    Some(match id {
+        "Title" => Screen::Title,
+        "Map" => Screen::Map,
+        "Encounter" => Screen::Encounter,
+        "Battle" => Screen::Battle,
+        "Paused" => Screen::Paused,
+        "Result" => Screen::Result,
+        "GameOver" => Screen::GameOver,
+        "Menu" => Screen::Menu,
+        "Stats" => Screen::Stats,
+        "CharacterSelect" => Screen::CharacterSelect,
+        "Equipment" => Screen::Equipment,
+        "ItemList" => Screen::ItemList,
+        "ItemDialog" => Screen::ItemDialog,
+        "ItemConfirm" => Screen::ItemConfirm,
+        "SlotConfirm" => Screen::SlotConfirm,
+        "RunChoice" => Screen::RunChoice,
+        "Notice" => Screen::Notice,
+        "Unknown" => Screen::Unknown,
+        _ => return None,
+    })
+}
+
+/// OCR 줄들로 화면 종류를 정한다(게임 언어: 한국어). 외부 규칙 오버라이드를 함께 반영한다.
 pub fn screen(lines: &[String]) -> Screen {
+    let rules = crate::rules::current();
+    screen_with_rules(lines, &rules)
+}
+
+/// 지정한 규칙 설정을 적용해 화면 종류를 정한다.
+/// `priority >= 0` 규칙은 내장 휴리스틱보다 먼저, `priority < 0` 규칙은 내장 판별이 `Unknown`일 때 평가한다.
+pub fn screen_with_rules(lines: &[String], rules: &crate::rules::RulesConfig) -> Screen {
     let keys: Vec<String> = lines.iter().map(|line| key(line)).collect();
+    if !rules.screen_rules.is_empty() {
+        let mut high: Vec<&crate::rules::ScreenRule> = rules
+            .screen_rules
+            .iter()
+            .filter(|r| r.priority >= 0)
+            .collect();
+        high.sort_by_key(|r| std::cmp::Reverse(r.priority));
+        for rule in high {
+            if rule.matches(&keys)
+                && let Some(screen) = rule.parsed_screen()
+            {
+                return screen;
+            }
+        }
+    }
+    let builtin = builtin_screen(lines, &keys);
+    if builtin != Screen::Unknown {
+        return builtin;
+    }
+    if !rules.screen_rules.is_empty() {
+        let mut low: Vec<&crate::rules::ScreenRule> = rules
+            .screen_rules
+            .iter()
+            .filter(|r| r.priority < 0)
+            .collect();
+        low.sort_by_key(|r| std::cmp::Reverse(r.priority));
+        for rule in low {
+            if rule.matches(&keys)
+                && let Some(screen) = rule.parsed_screen()
+            {
+                return screen;
+            }
+        }
+    }
+    Screen::Unknown
+}
+
+fn builtin_screen(lines: &[String], keys: &[String]) -> Screen {
     let any = |needle: &str| keys.iter().any(|k| k.contains(needle));
     // 장비·상점 창은 게임오버 화면 위에도 뜨므로 먼저 본다. 대화창은 목록 위에 뜬다.
     // 가진 물건의 대화창에도 `장비하시겠습니까` 줄이 있다. 확인창에만 `아니요` 단추가 있다.
@@ -194,7 +284,7 @@ pub fn screen(lines: &[String]) -> Screen {
         Screen::Encounter
     } else if any("전투로돌아가기") || any("hp돌아가기") || any("전투다시시작") {
         Screen::Paused
-    } else if is_result(&keys) {
+    } else if is_result(keys) {
         Screen::Result
     } else if any("레벨업하면획득")
         || any("강화할스테이터스")
@@ -738,6 +828,52 @@ EXP
 Encounter Gauge",
         );
         assert_eq!(screen(&notice), Screen::Notice);
+    }
+
+    #[test]
+    fn recognizes_base_level_character_select_and_difficulty_rule() {
+        // 판 30 보스 0 격파 후 베이스 능력 1LV 해금 상태의 실제 캐릭터 선택 OCR.
+        let char_select = lines(
+            "캐릭터 선택
+캐릭터를 선택하십시오.
+베이스 능력: ILV
+베이스 능력와 캐릭터 능력의 합계가 높을
+수록 스테이터스 수치에 배율 보너스가 가산됩니다
+ATK
+캐릭터 능력:OLV
+돌아가기",
+        );
+        assert_eq!(screen(&char_select), Screen::CharacterSelect);
+
+        // 베이스 능력 해금 후 새로 등장한 난이도 선택 화면의 실제 OCR + 외부 규칙 매칭.
+        let diff_select = lines(
+            "난이도 선택
+일반
+하諸偘방bt급 돌파!
+- 전투 회수가 30부터 10으로 변경!
+돌아가기",
+        );
+        let cfg = crate::rules::parse_and_validate(
+            r#"{
+                "schema_version": 1,
+                "new_run_actions": [{
+                    "id": "difficulty_select_normal",
+                    "match_screen": "Unknown",
+                    "any_keywords": ["난이도선택", "하드모드"],
+                    "steps": [{
+                        "button_keywords": ["일반"],
+                        "exact": true,
+                        "center_x": true,
+                        "point": [540, 780],
+                        "wait_ms": 2500
+                    }]
+                }]
+            }"#,
+        )
+        .unwrap();
+        let keys: Vec<String> = diff_select.iter().map(|l| key(l)).collect();
+        assert_eq!(screen_with_rules(&diff_select, &cfg), Screen::Unknown);
+        assert!(cfg.new_run_actions[0].matches(Screen::Unknown, &keys));
     }
 
     #[test]

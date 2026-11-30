@@ -13,8 +13,8 @@ use crate::{
     seg,
 };
 
-const BASE_W: u32 = 1080;
-const BASE_H: u32 = 2400;
+pub(crate) const BASE_W: u32 = 1080;
+pub(crate) const BASE_H: u32 = 2400;
 /// 이보다 위는 광고 배너와 실시간 랭킹이라 읽지 않는다.
 const TOP: u32 = 280;
 /// 지도 아래 정보칸(`현재 지도 정보`, `적정 LV`, `Encounter Gauge`, `Money`) 전체 띠.
@@ -40,6 +40,55 @@ pub const PAUSE_HEAL: (u32, u32) = (540, 615);
 pub const REOPEN: (u32, u32) = (540, 1037);
 pub const HALF_X: u32 = 808;
 pub const ALL_X: u32 = 938;
+
+pub fn menu_point() -> (u32, u32) {
+    crate::rules::current().buttons.menu.unwrap_or(MENU)
+}
+pub fn menu_stats_point() -> (u32, u32) {
+    crate::rules::current()
+        .buttons
+        .menu_stats
+        .unwrap_or(MENU_STATS)
+}
+pub fn menu_close_point() -> (u32, u32) {
+    crate::rules::current()
+        .buttons
+        .menu_close
+        .unwrap_or(MENU_CLOSE)
+}
+pub fn stats_ok_point() -> (u32, u32) {
+    crate::rules::current().buttons.stats_ok.unwrap_or(STATS_OK)
+}
+pub fn stats_back_point() -> (u32, u32) {
+    crate::rules::current()
+        .buttons
+        .stats_back
+        .unwrap_or(STATS_BACK)
+}
+pub fn text_box_point() -> (u32, u32) {
+    crate::rules::current().buttons.text_box.unwrap_or(TEXT_BOX)
+}
+pub fn battle_pause_point() -> (u32, u32) {
+    crate::rules::current()
+        .buttons
+        .battle_pause
+        .unwrap_or(BATTLE_PAUSE)
+}
+pub fn pause_heal_point() -> (u32, u32) {
+    crate::rules::current()
+        .buttons
+        .pause_heal
+        .unwrap_or(PAUSE_HEAL)
+}
+pub fn reopen_point() -> (u32, u32) {
+    crate::rules::current().buttons.reopen.unwrap_or(REOPEN)
+}
+pub fn half_x() -> u32 {
+    crate::rules::current().buttons.half_x.unwrap_or(HALF_X)
+}
+pub fn all_x() -> u32 {
+    crate::rules::current().buttons.all_x.unwrap_or(ALL_X)
+}
 
 #[derive(Clone, Copy)]
 pub enum Stat {
@@ -117,11 +166,12 @@ impl Direction {
     }
 
     fn point(self) -> (u32, u32) {
+        let buttons = &crate::rules::current().buttons;
         match self {
-            Self::Left => (112, 1031),
-            Self::Right => (975, 1031),
-            Self::Up => (540, 431),
-            Self::Down => (540, 1613),
+            Self::Left => buttons.walk_left.unwrap_or((112, 1031)),
+            Self::Right => buttons.walk_right.unwrap_or((975, 1031)),
+            Self::Up => buttons.walk_up.unwrap_or((540, 431)),
+            Self::Down => buttons.walk_down.unwrap_or((540, 1613)),
         }
     }
 }
@@ -424,7 +474,39 @@ pub struct Game<'a> {
 
 impl Game<'_> {
     pub async fn look(&self) -> Result<View, String> {
-        let view = self.read_screen().await?;
+        let mut view = self.read_screen().await?;
+        let rules = crate::rules::current();
+        // 외부 규칙의 팝업 자동 닫기(최대 3회 연속 겹침 처리). 엔딩 알림창은 항상 보존한다.
+        for _ in 0..3 {
+            let keys: Vec<String> = view.texts().iter().map(|t| parse::key(t)).collect();
+            let is_ending = keys.iter().any(|k| k.contains("최종보스를"));
+            if is_ending {
+                break;
+            }
+            let matched = rules
+                .auto_dismiss
+                .iter()
+                .find(|rule| rule.matches(view.screen, &keys));
+            let Some(rule) = matched else {
+                break;
+            };
+            let pt = find_button_point(
+                &view,
+                &rule.button_keywords,
+                rule.button_match_exact,
+                rule.button_y_range,
+                rule.button_offset,
+                rule.center_x,
+                rule.fallback_point,
+            );
+            let Some(pt) = pt else {
+                break;
+            };
+            tracing::info!(rule = %rule.id, point = ?pt, "auto-dismissing screen via external rule");
+            self.press(pt).await?;
+            sleep(rule.wait_ms).await;
+            view = self.read_screen().await?;
+        }
         // 보스 첫 격파(베이스 레벨 상승 등) `예` 알림창은 자동으로 닫고 지도를 다시 읽는다.
         // 단, 엔딩(최종 보스 격파) 알림창은 에이전트가 읽을 수 있게 남겨 둔다.
         if view.screen == Screen::Notice
@@ -484,6 +566,36 @@ impl Game<'_> {
             .map_err(|error| error.to_string())?;
         sleep(2500).await;
         self.read_screen().await
+    }
+
+    /// 규칙의 `TapStep` 한 단계를 실행한다.
+    pub async fn execute_tap_step(
+        &self,
+        view: &View,
+        step: &crate::rules::TapStep,
+    ) -> Result<(), String> {
+        let Some(pt) = find_button_point(
+            view,
+            &step.button_keywords,
+            step.exact,
+            step.y_range,
+            step.offset,
+            step.center_x,
+            step.point,
+        ) else {
+            return Err("규칙 단계의 버튼이나 폴백 좌표를 찾지 못했습니다.".into());
+        };
+        if let Some(ms) = step.press_ms {
+            self.hold(pt, ms).await?;
+        } else {
+            self.press(pt).await?;
+        }
+        if let Some(wait) = step.wait_ms
+            && wait > 0
+        {
+            sleep(wait).await;
+        }
+        Ok(())
     }
 
     async fn read_screen(&self) -> Result<View, String> {
@@ -589,7 +701,7 @@ impl Game<'_> {
     /// 빨간 대기 값(`-N`)이 바뀌었는지 보고, 안 바뀌었으면 다시 누른다.
     pub async fn press_stat(&self, stat: Stat, all: bool) -> Result<(), String> {
         let at = self
-            .point((if all { ALL_X } else { HALF_X }, stat.button_y()))
+            .point((if all { all_x() } else { half_x() }, stat.button_y()))
             .await?;
         let view = self.look().await?;
         let before = view.pending();
@@ -632,6 +744,48 @@ impl Game<'_> {
             sleep(500).await;
         }
     }
+}
+
+pub fn find_button_point(
+    view: &View,
+    keywords: &[String],
+    exact: bool,
+    y_range: Option<(f32, f32)>,
+    offset: Option<(i32, i32)>,
+    center_x: bool,
+    fallback: Option<(u32, u32)>,
+) -> Option<(u32, u32)> {
+    if !keywords.is_empty() {
+        let wanted: Vec<String> = keywords
+            .iter()
+            .map(|k| parse::key(k))
+            .filter(|k| !k.is_empty())
+            .collect();
+        if let Some((_, x, y)) = view.placed().into_iter().find(|(text, _, y)| {
+            if let Some((ymin, ymax)) = y_range
+                && (*y < ymin || *y > ymax)
+            {
+                return false;
+            }
+            let k = parse::key(text);
+            wanted
+                .iter()
+                .any(|w| if exact { k == *w } else { k.contains(w) })
+        }) {
+            let (ox, oy) = offset.unwrap_or((if center_x { 0 } else { 60 }, 25));
+            let tx = if center_x {
+                (BASE_W / 2) as i32 + ox
+            } else {
+                x as i32 + ox
+            };
+            let ty = y as i32 + oy;
+            return Some((
+                tx.clamp(0, BASE_W as i32) as u32,
+                ty.clamp(0, BASE_H as i32) as u32,
+            ));
+        }
+    }
+    fallback
 }
 
 pub async fn sleep(millis: u64) {

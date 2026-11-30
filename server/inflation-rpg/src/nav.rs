@@ -39,7 +39,41 @@ pub struct MapDef {
     pub ponds: &'static [(usize, usize)],
 }
 
-impl MapDef {
+/// 런타임에 내장 맵과 외부 규칙(`extra_maps`)을 통합해 쓰는 소유형 맵 정의.
+#[derive(Debug, Clone)]
+pub struct MapData {
+    pub id: u8,
+    pub world: (u8, u8, u8, u8),
+    pub zones: Vec<u64>,
+    pub grid: Vec<String>,
+    pub ponds: Vec<(usize, usize)>,
+}
+
+impl From<&MapDef> for MapData {
+    fn from(def: &MapDef) -> Self {
+        Self {
+            id: def.id,
+            world: def.world,
+            zones: def.zones.to_vec(),
+            grid: def.grid.iter().map(|s| (*s).to_owned()).collect(),
+            ponds: def.ponds.to_vec(),
+        }
+    }
+}
+
+impl From<&crate::rules::ExtraMapDef> for MapData {
+    fn from(def: &crate::rules::ExtraMapDef) -> Self {
+        Self {
+            id: def.id,
+            world: def.world,
+            zones: def.zones.clone(),
+            grid: def.grid.clone(),
+            ponds: def.ponds.clone(),
+        }
+    }
+}
+
+impl MapData {
     pub fn rows(&self) -> usize {
         self.grid.len()
     }
@@ -433,26 +467,62 @@ pub fn set_position(pos: Option<Pos>) {
     }
 }
 
-pub fn map(id: u8) -> Option<&'static MapDef> {
-    MAPS.iter().find(|m| m.id == id)
+fn all_maps() -> Vec<MapData> {
+    let rules = crate::rules::current();
+    let mut maps: Vec<MapData> = MAPS.iter().map(MapData::from).collect();
+    for extra in &rules.extra_maps {
+        let data = MapData::from(extra);
+        if let Some(slot) = maps.iter_mut().find(|m| m.id == data.id) {
+            *slot = data;
+        } else {
+            maps.push(data);
+        }
+    }
+    maps
 }
 
-pub fn boss(id: u32) -> Option<&'static BossDef> {
-    BOSSES.iter().find(|b| b.id == id)
+pub fn map(id: u8) -> Option<MapData> {
+    let rules = crate::rules::current();
+    if let Some(extra) = rules.extra_maps.iter().find(|m| m.id == id) {
+        return Some(MapData::from(extra));
+    }
+    MAPS.iter().find(|m| m.id == id).map(MapData::from)
+}
+
+pub fn boss(id: u32) -> Option<BossDef> {
+    let rules = crate::rules::current();
+    if let Some(extra) = rules.extra_bosses.iter().find(|b| b.id == id) {
+        return Some(BossDef {
+            id: extra.id,
+            map: extra.map,
+            px: extra.px,
+            py: extra.py,
+            area_level: extra.area_level,
+        });
+    }
+    BOSSES.iter().find(|b| b.id == id).copied()
+}
+
+pub fn is_warping_boss(boss_id: u32) -> bool {
+    matches!(boss_id, 3 | 8 | 9 | 12 | 13 | 19 | 25)
+        || crate::rules::current()
+            .extra_warping_bosses
+            .contains(&boss_id)
 }
 
 pub fn is_known_level(level: u64) -> bool {
-    MAPS.iter().any(|m| m.has_level(level))
+    all_maps().iter().any(|m| m.has_level(level))
 }
 
 /// 월드 좌표가 맞닿아 있는 인접 맵과 문 위치.
 pub fn neighbors(map_id: u8) -> Vec<Neighbor> {
-    let Some(a) = map(map_id) else {
+    let maps = all_maps();
+    let Some(a) = maps.iter().find(|m| m.id == map_id) else {
         return Vec::new();
     };
     let (ax, ay, aw, ah) = a.world;
     let mut out = Vec::new();
-    for b in MAPS {
+    for b in &maps {
         if b.id == a.id {
             continue;
         }
@@ -611,7 +681,8 @@ pub fn sync_position(current: Option<Pos>, observed: u64) -> Option<Pos> {
         }
     }
     // 위치를 모르거나 워프했을 때: 맵 1에 있으면 맵 1 우선, 아니면 유일하게 일치하는 맵.
-    let matches: Vec<&MapDef> = MAPS.iter().filter(|m| m.has_level(observed)).collect();
+    let maps = all_maps();
+    let matches: Vec<&MapData> = maps.iter().filter(|m| m.has_level(observed)).collect();
     let chosen = matches
         .iter()
         .find(|m| m.id == 1)
@@ -667,14 +738,17 @@ pub fn nearest_map_with_level(from_map: u8, area_level: u64) -> Option<u8> {
             queue.push_back(nb.map);
         }
     }
-    MAPS.iter().find(|m| m.has_level(area_level)).map(|m| m.id)
+    all_maps()
+        .into_iter()
+        .find(|m| m.has_level(area_level))
+        .map(|m| m.id)
 }
 
 /// 같은 맵 안에서 목표 LV 지역까지의 칸 경로(지금 칸 제외).
 pub fn route_in_map(pos: Pos, target_level: u64, my_level: u64) -> Option<Vec<(usize, usize)>> {
     let m = map(pos.map)?;
     route_where(
-        m,
+        &m,
         m.cell_of(pos.u, pos.v),
         |cell| m.level_at(cell) == target_level,
         my_level,
@@ -691,7 +765,7 @@ pub fn route_to_cell(
 ) -> Option<Vec<(usize, usize)>> {
     let m = map(pos.map)?;
     route_where(
-        m,
+        &m,
         m.cell_of(pos.u, pos.v),
         |cell| cell == target,
         if ignore_danger { u64::MAX } else { my_level },
@@ -700,7 +774,7 @@ pub fn route_to_cell(
 }
 
 fn route_where(
-    m: &MapDef,
+    m: &MapData,
     start: (usize, usize),
     goal: impl Fn((usize, usize)) -> bool,
     my_level: u64,

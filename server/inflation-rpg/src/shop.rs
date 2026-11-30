@@ -56,19 +56,113 @@ impl Slot {
     }
 
     fn point(self) -> (u32, u32) {
+        let buttons = &crate::rules::current().buttons;
         match self {
-            Self::Weapon => (640, 420),
-            Self::Armor => (640, 580),
+            Self::Weapon => buttons.slot_weapon.unwrap_or((640, 420)),
+            Self::Armor => buttons.slot_armor.unwrap_or((640, 580)),
             Self::Accessory(n @ 1..=6) => {
+                if let Some(&pt) = buttons.accessory_points.get(&n) {
+                    return pt;
+                }
                 let index = usize::from(n - 1);
                 ([312, 768][index / 3], [780, 920, 1060][index % 3])
             }
-            Self::Accessory(n) => (
-                [166, 302, 454, 590][usize::from(n.saturating_sub(7).min(3))],
-                1180,
-            ),
+            Self::Accessory(n) => {
+                if let Some(&pt) = buttons.accessory_points.get(&n) {
+                    return pt;
+                }
+                (
+                    [166, 302, 454, 590][usize::from(n.saturating_sub(7).min(3))],
+                    1180,
+                )
+            }
         }
     }
+}
+
+fn btn_menu_equipment() -> (u32, u32) {
+    crate::rules::current()
+        .buttons
+        .menu_equipment
+        .unwrap_or(MENU_EQUIPMENT)
+}
+fn btn_game_over_equipment() -> (u32, u32) {
+    crate::rules::current()
+        .buttons
+        .game_over_equipment
+        .unwrap_or(GAME_OVER_EQUIPMENT)
+}
+fn btn_game_over_title() -> (u32, u32) {
+    crate::rules::current()
+        .buttons
+        .game_over_title
+        .unwrap_or(GAME_OVER_TITLE)
+}
+fn btn_title_confirm_ok() -> (u32, u32) {
+    crate::rules::current()
+        .buttons
+        .title_confirm_ok
+        .unwrap_or(TITLE_CONFIRM_OK)
+}
+fn btn_start_game() -> (u32, u32) {
+    crate::rules::current()
+        .buttons
+        .start_game
+        .unwrap_or(START_GAME)
+}
+fn btn_continue_run() -> (u32, u32) {
+    crate::rules::current()
+        .buttons
+        .continue_run
+        .unwrap_or(CONTINUE_RUN)
+}
+fn btn_character_point(character: usize) -> (u32, u32) {
+    let rules = crate::rules::current();
+    let xs = rules.buttons.character_x.unwrap_or(CHARACTER_X);
+    let ys = rules.buttons.character_y.unwrap_or(CHARACTER_Y);
+    (xs[character % 4], ys[character / 4])
+}
+fn btn_equipment_back() -> (u32, u32) {
+    crate::rules::current()
+        .buttons
+        .equipment_back
+        .unwrap_or(EQUIPMENT_BACK)
+}
+fn btn_list_close() -> (u32, u32) {
+    crate::rules::current()
+        .buttons
+        .list_close
+        .unwrap_or(LIST_CLOSE)
+}
+fn btn_dialog_buy() -> (u32, u32) {
+    crate::rules::current()
+        .buttons
+        .dialog_buy
+        .unwrap_or(DIALOG_BUY)
+}
+fn btn_dialog_equip() -> (u32, u32) {
+    crate::rules::current()
+        .buttons
+        .dialog_equip
+        .unwrap_or(DIALOG_EQUIP)
+}
+fn btn_dialog_close() -> (u32, u32) {
+    crate::rules::current()
+        .buttons
+        .dialog_close
+        .unwrap_or(DIALOG_CLOSE)
+}
+fn btn_confirm_yes() -> (u32, u32) {
+    crate::rules::current()
+        .buttons
+        .confirm_yes
+        .unwrap_or(CONFIRM_YES)
+}
+fn btn_confirm_no() -> (u32, u32) {
+    crate::rules::current()
+        .buttons
+        .confirm_no
+        .unwrap_or(CONFIRM_NO)
 }
 
 /// 지도·메뉴·게임오버·상점 창 어디서든 장비 화면을 연다.
@@ -77,14 +171,17 @@ pub async fn open_equipment(game: &Game<'_>) -> Result<View, String> {
     for _ in 0..5 {
         let (press, expect): (_, &[Screen]) = match view.screen {
             Screen::Equipment => return Ok(view),
-            Screen::ItemDialog => (button(&view, "닫는다", DIALOG_CLOSE), &[Screen::ItemList]),
+            Screen::ItemDialog => (
+                button(&view, "닫는다", btn_dialog_close()),
+                &[Screen::ItemList],
+            ),
             // 산 뒤의 확인창은 닫으면 대화창이나 목록으로 돌아간다.
             Screen::ItemConfirm => (no_point(&view), &[Screen::ItemDialog, Screen::ItemList]),
             Screen::SlotConfirm => (no_point(&view), &[Screen::Equipment]),
-            Screen::ItemList => (LIST_CLOSE, &[Screen::Equipment]),
-            Screen::Map => (game::MENU, &[Screen::Menu]),
-            Screen::Menu => (MENU_EQUIPMENT, &[Screen::Equipment]),
-            Screen::GameOver => (GAME_OVER_EQUIPMENT, &[Screen::Equipment]),
+            Screen::ItemList => (btn_list_close(), &[Screen::Equipment]),
+            Screen::Map => (game::menu_point(), &[Screen::Menu]),
+            Screen::Menu => (btn_menu_equipment(), &[Screen::Equipment]),
+            Screen::GameOver => (btn_game_over_equipment(), &[Screen::Equipment]),
             _ => break,
         };
         game.press(press).await?;
@@ -102,10 +199,10 @@ pub async fn close_equipment(game: &Game<'_>) -> Result<View, String> {
     for _ in 0..5 {
         let press = match view.screen {
             Screen::ItemConfirm | Screen::SlotConfirm => no_point(&view),
-            Screen::ItemDialog => button(&view, "닫는다", DIALOG_CLOSE),
-            Screen::ItemList => LIST_CLOSE,
-            Screen::Equipment => EQUIPMENT_BACK,
-            Screen::Menu => game::MENU_CLOSE,
+            Screen::ItemDialog => button(&view, "닫는다", btn_dialog_close()),
+            Screen::ItemList => btn_list_close(),
+            Screen::Equipment => btn_equipment_back(),
+            Screen::Menu => game::menu_close_point(),
             _ => return Ok(view),
         };
         game.press(press).await?;
@@ -160,7 +257,7 @@ pub async fn unlock_slot(game: &Game<'_>, slot: Slot) -> Result<String, String> 
         .wait_for(&[Screen::SlotConfirm, Screen::ItemList], WAIT)
         .await?;
     if view.screen == Screen::ItemList {
-        game.press(LIST_CLOSE).await?;
+        game.press(btn_list_close()).await?;
         let _ = game.wait_for(&[Screen::Equipment], WAIT).await;
         return Ok(format!(
             "이미 잠금이 해제된 칸입니다.\n장비: {}",
@@ -326,12 +423,16 @@ fn no_point(view: &View) -> (u32, u32) {
     view.placed()
         .into_iter()
         .find(|(text, _, y)| parse::key(text) == "아니요" && *y > 400.0)
-        .map_or(CONFIRM_NO, |(_, _, y)| (540, y as u32 + 25))
+        .map_or(btn_confirm_no(), |(_, _, y)| (540, y as u32 + 25))
 }
 
 async fn answer(game: &Game<'_>, view: &View, yes: bool) -> Result<View, String> {
     let wanted = if yes { "예" } else { "아니요" };
-    let fallback = if yes { CONFIRM_YES } else { CONFIRM_NO };
+    let fallback = if yes {
+        btn_confirm_yes()
+    } else {
+        btn_confirm_no()
+    };
     let at = view
         .placed()
         .into_iter()
@@ -350,7 +451,7 @@ pub async fn buy(game: &Game<'_>, times: u32, equip: bool) -> Result<(u32, bool,
     let mut bought = 0;
     let mut equipped = false;
     while bought < times && view.screen == Screen::ItemDialog && can_buy(&view) {
-        game.press(button(&view, "buy", DIALOG_BUY)).await?;
+        game.press(button(&view, "buy", btn_dialog_buy())).await?;
         sleep(900).await;
         view = game.look().await?;
         bought += 1;
@@ -365,7 +466,8 @@ pub async fn buy(game: &Game<'_>, times: u32, equip: bool) -> Result<(u32, bool,
 }
 
 pub async fn equip(game: &Game<'_>, dialog: &View) -> Result<View, String> {
-    game.press(button(dialog, "equlp", DIALOG_EQUIP)).await?;
+    game.press(button(dialog, "equlp", btn_dialog_equip()))
+        .await?;
     sleep(900).await;
     let view = game.look().await?;
     if view.screen == Screen::ItemConfirm {
@@ -378,7 +480,34 @@ pub async fn equip(game: &Game<'_>, dialog: &View) -> Result<View, String> {
 pub async fn new_run(game: &Game<'_>, character: usize) -> Result<View, String> {
     let mut view = game.look().await?;
     let mut unknowns = 0;
+    let mut char_attempts = 0u32;
     for _ in 0..16 {
+        if view.screen == Screen::Map {
+            return Ok(view);
+        }
+        // 외부 규칙의 `new_run_actions`가 현재 화면과 키워드에 맞으면 우선 수행한다.
+        let rules = crate::rules::current();
+        if !rules.new_run_actions.is_empty() {
+            let keys: Vec<String> = view.texts().iter().map(|t| parse::key(t)).collect();
+            if let Some(action) = rules
+                .new_run_actions
+                .iter()
+                .find(|a| a.matches(view.screen, &keys))
+                .cloned()
+            {
+                tracing::info!(rule = %action.id, screen = view.screen.name(), "running new_run external rule");
+                let mut cur = view;
+                for step in &action.steps {
+                    game.execute_tap_step(&cur, step).await?;
+                    cur = game.look().await?;
+                    if cur.screen == Screen::Map {
+                        return Ok(cur);
+                    }
+                }
+                view = cur;
+                continue;
+            }
+        }
         match view.screen {
             Screen::Map => return Ok(view),
             // 타이틀로 갈 때 전면 광고가 뜬다. 몇 초 지나야 닫히므로 기다렸다 다시 본다.
@@ -396,7 +525,7 @@ pub async fn new_run(game: &Game<'_>, character: usize) -> Result<View, String> 
                 continue;
             }
             Screen::GameOver => {
-                game.press(GAME_OVER_TITLE).await?;
+                game.press(btn_game_over_title()).await?;
                 sleep(1500).await;
                 view = game.look().await?;
                 if view.screen != Screen::Title {
@@ -405,30 +534,45 @@ pub async fn new_run(game: &Game<'_>, character: usize) -> Result<View, String> 
                         .placed()
                         .into_iter()
                         .find(|(text, _, _)| matches!(parse::key(text).as_str(), "예" | "ok"))
-                        .map_or(TITLE_CONFIRM_OK, |(_, _, y)| (540, y as u32 + 25));
+                        .map_or(btn_title_confirm_ok(), |(_, _, y)| (540, y as u32 + 25));
                     game.press(yes).await?;
                     view = game.wait_for(&[Screen::Title], WAIT).await?;
                 }
             }
             Screen::Title => {
-                game.press(START_GAME).await?;
+                game.press(btn_start_game()).await?;
                 view = game
                     .wait_for(&[Screen::CharacterSelect, Screen::RunChoice], WAIT)
                     .await?;
             }
             Screen::RunChoice => {
                 // 끝나지 않은 판이 있다. 다시 하기는 그 판의 새 장비를 버리므로 계속 하기를 누른다.
-                game.press(CONTINUE_RUN).await?;
+                game.press(btn_continue_run()).await?;
                 view = game
                     .wait_for(&[Screen::Map], Duration::from_secs(8))
                     .await?;
             }
             Screen::CharacterSelect => {
-                game.press((CHARACTER_X[character % 4], CHARACTER_Y[character / 4]))
-                    .await?;
-                view = game
-                    .wait_for(&[Screen::Map], Duration::from_secs(8))
-                    .await?;
+                if char_attempts >= 3 {
+                    break;
+                }
+                char_attempts += 1;
+                game.press(btn_character_point(character)).await?;
+                // 누른 뒤 확인창·알림창·다른 화면이 뜨면 즉시 다음 루프에서 처리할 수 있게 짧게 확인한다.
+                sleep(1500).await;
+                view = game.look().await?;
+                if view.screen == Screen::CharacterSelect {
+                    let keys: Vec<String> = view.texts().iter().map(|t| parse::key(t)).collect();
+                    let has_rule = rules
+                        .new_run_actions
+                        .iter()
+                        .any(|a| a.matches(view.screen, &keys));
+                    if !has_rule {
+                        view = game
+                            .wait_for(&[Screen::Map], Duration::from_secs(4))
+                            .await?;
+                    }
+                }
             }
             _ => break,
         }
