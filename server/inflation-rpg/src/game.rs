@@ -425,6 +425,24 @@ pub struct Game<'a> {
 impl Game<'_> {
     pub async fn look(&self) -> Result<View, String> {
         let view = self.read_screen().await?;
+        // 보스 첫 격파(베이스 레벨 상승 등) `예` 알림창은 자동으로 닫고 지도를 다시 읽는다.
+        // 단, 엔딩(최종 보스 격파) 알림창은 에이전트가 읽을 수 있게 남겨 둔다.
+        if view.screen == Screen::Notice
+            && !view
+                .texts()
+                .iter()
+                .any(|t| parse::key(t).contains("최종보스를"))
+        {
+            tracing::info!(texts = ?view.texts(), "dismissing an in-game notice dialog");
+            let yes = view
+                .placed()
+                .into_iter()
+                .find(|(text, _, y)| parse::key(text) == "예" && *y > 400.0 && *y < 1400.0)
+                .map_or((540, 960), |(_, _, y)| (540, y as u32 + 25));
+            self.press(yes).await?;
+            sleep(1200).await;
+            return self.read_screen().await;
+        }
         if view.screen != Screen::Unknown {
             return Ok(view);
         }

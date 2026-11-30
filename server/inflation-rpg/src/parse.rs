@@ -120,6 +120,8 @@ pub enum Screen {
     SlotConfirm,
     /// 진행 중인 판이 있을 때 게임 스타트를 누르면 나오는 `다시 하기 / 계속 하기`.
     RunChoice,
+    /// 지도 위에 뜨는 알림창(베이스 레벨 상승, 해금 알림 등 `예` 단추 하나짜리 창).
+    Notice,
     Unknown,
 }
 
@@ -142,6 +144,7 @@ impl Screen {
             Self::ItemConfirm => "장비할지 묻는 확인창",
             Self::SlotConfirm => "슬롯 잠금 해제 확인창",
             Self::RunChoice => "다시 하기 / 계속 하기",
+            Self::Notice => "알림창",
             Self::Unknown => "알 수 없음",
         }
     }
@@ -204,6 +207,13 @@ pub fn screen(lines: &[String]) -> Screen {
         Screen::Title
     } else if any("damage") {
         Screen::Battle
+    } else if any("베이스능력")
+        || any("배율보너스가가산")
+        || any("최종보스를")
+        || (keys.iter().any(|k| k == "예") && (any("현재지도") || any("적정lv")))
+    {
+        // 보스 첫 격파(베이스 레벨 상승) 등 지도 위 `예` 알림창. 지도 정보칸이 함께 보여 Map보다 먼저 본다.
+        Screen::Notice
     } else if any("현재지도") || any("적정lv") || any("게이지가높을") || any("encountergauge")
     {
         Screen::Map
@@ -713,6 +723,21 @@ EXP
 12450G",
         );
         assert_eq!(screen(&map), Screen::Map);
+    }
+
+    #[test]
+    fn recognizes_base_level_up_notice_over_map() {
+        // 판 30 보스 0 첫 격파 직후 실제 화면.
+        let notice = lines(
+            "베이스 능력가 1레벨이 되었습니다!
+베이스 능력와 캐릭터 능력의 합계가 높을 수록
+스테이터스 수치에 배율 보너스가 가산됩니다
+예
+현재 지도 정보
+적정 LV : 710 , Bonus : Money x7(2)
+Encounter Gauge",
+        );
+        assert_eq!(screen(&notice), Screen::Notice);
     }
 
     #[test]

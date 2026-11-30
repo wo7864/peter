@@ -175,6 +175,7 @@ pub(crate) fn describe(view: &View) -> String {
         | Screen::ItemConfirm
         | Screen::SlotConfirm
         | Screen::RunChoice
+        | Screen::Notice
         | Screen::Unknown => {
             text.push_str(&format!("\n화면 글: {}", view.texts().join(" / ")));
         }
