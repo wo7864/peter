@@ -17,6 +17,7 @@ use domain::{
         Platform, Point,
     },
     event::{AgentEvent, SessionEvent},
+    game::{GameStatus, GameStatusSource},
     ids::DeviceId,
     message::{ContentBlock, Message as ChatMessage, Role},
     provider::{ChatRequest, Provider, ProviderStream, StopReason, StreamEvent, Usage},
@@ -120,6 +121,10 @@ async fn spawn_server() -> SocketAddr {
 }
 
 async fn spawn_server_with(devices: Arc<FakeDevices>) -> SocketAddr {
+    spawn_server_full(devices, Arc::default()).await
+}
+
+async fn spawn_server_full(devices: Arc<FakeDevices>, guide: Arc<api::Guide>) -> SocketAddr {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let guard = GuardConfig {
@@ -154,6 +159,7 @@ async fn spawn_server_with(devices: Arc<FakeDevices>) -> SocketAddr {
         mcp_tools: ToolRegistry::new()
             .with_toolset(agent::tools::debug_toolset())
             .unwrap(),
+        guide,
     };
     tokio::spawn(api::serve(
         listener,
@@ -580,4 +586,115 @@ async fn schedules_are_created_run_updated_and_deleted() {
         .await
         .unwrap();
     assert!(list.is_empty());
+}
+
+/// 정해진 상태를 돌려주는 게임 화면 읽기.
+struct FixedStatus;
+
+#[async_trait]
+impl GameStatusSource for FixedStatus {
+    async fn status(&self) -> Result<GameStatus, String> {
+        Ok(GameStatus {
+            screen: "지도".into(),
+            level: Some(188),
+            battle_points: Some(18),
+            ..GameStatus::default()
+        })
+    }
+}
+
+#[tokio::test]
+async fn game_status_reads_the_game_screen() {
+    let guide = api::Guide {
+        statuses: [(
+            "inflation-rpg".to_owned(),
+            Arc::new(FixedStatus) as Arc<dyn GameStatusSource>,
+        )]
+        .into(),
+        ..api::Guide::default()
+    };
+    let address = spawn_server_full(Arc::new(FakeDevices::default()), Arc::new(guide)).await;
+    let http = reqwest::Client::new();
+    let base = format!("http://{address}");
+
+    let status: GameStatus = http
+        .get(format!("{base}/api/games/inflation-rpg/status"))
+        .bearer_auth(TOKEN)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(status.level, Some(188));
+    assert_eq!(status.battle_points, Some(18));
+
+    let missing = http
+        .get(format!("{base}/api/games/unknown/status"))
+        .bearer_auth(TOKEN)
+        .send()
+        .await
+        .unwrap()
+        .status();
+    assert_eq!(missing, 404);
+}
+
+#[tokio::test]
+async fn game_journal_and_sessions() {
+    let journal = std::env::temp_dir().join(format!("irpg-journal-{}.md", std::process::id()));
+    std::fs::write(
+        &journal,
+        "판 1: 보스 0 격파
+",
+    )
+    .unwrap();
+    let guide = api::Guide {
+        games: vec![domain::game::GameInfo {
+            id: "inflation-rpg".into(),
+            name: "인플레이션 RPG".into(),
+            platform: "안드로이드".into(),
+            goal: "엔딩".into(),
+            toolset: "inflation_rpg".into(),
+            playbook_prefix: "inflation-rpg-".into(),
+            milestones: Vec::new(),
+        }],
+        journals: [("inflation-rpg".to_owned(), journal.clone())].into(),
+        ..api::Guide::default()
+    };
+    let address = spawn_server_full(Arc::new(FakeDevices::default()), Arc::new(guide)).await;
+    let http = reqwest::Client::new();
+    let base = format!("http://{address}");
+
+    let read: api::GameJournal = http
+        .get(format!("{base}/api/games/inflation-rpg/journal"))
+        .bearer_auth(TOKEN)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(
+        read.text,
+        "판 1: 보스 0 격파
+"
+    );
+
+    // 게임 도구를 부른 세션이 없으면 빈 목록이다(채팅만 한 세션은 빠진다).
+    http.post(format!("{base}/api/sessions"))
+        .bearer_auth(TOKEN)
+        .send()
+        .await
+        .unwrap();
+    let sessions: Vec<api::PlaySession> = http
+        .get(format!("{base}/api/games/inflation-rpg/sessions"))
+        .bearer_auth(TOKEN)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(sessions.is_empty());
+    std::fs::remove_file(journal).unwrap();
 }

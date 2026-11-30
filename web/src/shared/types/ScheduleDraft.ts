@@ -3,4 +3,4 @@
 /**
  * 새 예약 요청.
  */
-export type ScheduleDraft = { name: string, prompt: string, interval_minutes: number, enabled: boolean, };
+export type ScheduleDraft = { name: string, prompt: string, interval_minutes: number, daily_at?: number | null, enabled: boolean, };

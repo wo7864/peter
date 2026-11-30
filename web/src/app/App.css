@@ -76,47 +76,12 @@
   flex: 1;
   min-height: 0;
   display: grid;
-  /* 화면 패널은 저장된 너비를 쓰되, 채팅이 너무 좁아지지 않게 창 너비에 맞춰 줄인다. */
-  grid-template-columns:
-    clamp(200px, 18vw, 256px) minmax(0, 1fr) 0
-    clamp(320px, var(--panel-width, 440px), calc(100% - 560px));
-  column-gap: 10px;
+  /* 기본은 사이드바 + 채팅 2열. 우측 패널 탭이 열리면 3열로 확장한다. */
+  grid-template-columns: clamp(200px, 18vw, 256px) minmax(0, 1fr);
 }
 
-.workspace > .chat {
-  margin-left: 10px;
-}
-
-/* 0 너비 칸에 놓고 양쪽 간격 위로 잡을 영역을 넓힌다. */
-.panel-resizer {
-  position: relative;
-  width: 20px;
-  margin-left: -10px;
-  cursor: col-resize;
-  touch-action: none;
-}
-
-.panel-resizer::after {
-  content: '';
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  left: 9px;
-  width: 2px;
-  border-radius: 1px;
-}
-
-.panel-resizer:hover::after,
-.panel-resizer:focus-visible::after {
-  background: var(--border);
-}
-
-.panel-resizer:active::after {
-  background: rgb(80 140 255 / 90%);
-}
-
-.panel-resizer:focus-visible {
-  outline: none;
+.workspace.with-panel {
+  grid-template-columns: clamp(200px, 18vw, 256px) minmax(0, 1fr) clamp(420px, 46vw, 860px);
 }
 
 .workspace > * {
@@ -129,27 +94,17 @@
     min-height: 100dvh;
   }
 
-  .workspace {
+  .workspace,
+  .workspace.with-panel {
     grid-template-columns: minmax(0, 1fr);
-    gap: 20px;
-  }
-
-  .workspace > .chat {
-    margin-left: 0;
-  }
-
-  .panel-resizer {
-    display: none;
   }
 
   .workspace .chat {
     min-height: 70dvh;
   }
 
-  /* 높이가 정해지지 않은 세로 배치에서는 화면 비율로 높이를 정한다. */
-  .screen-frame {
-    flex: none;
-    aspect-ratio: var(--screen-aspect, 9 / 16);
+  .screen-frame img,
+  .screen-frame canvas {
     max-height: 80dvh;
   }
 }

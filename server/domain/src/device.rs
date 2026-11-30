@@ -97,6 +97,14 @@ pub trait Device: Send + Sync {
     /// 포커스된 입력란에 텍스트를 넣는다.
     async fn type_text(&self, text: &str) -> Result<(), DeviceError>;
 
+    /// 마우스 휠 스크롤. 지원하지 않는 디바이스(예: Android)는 `Unsupported`.
+    async fn scroll(&self, at: Point, dx: i32, dy: i32) -> Result<(), DeviceError> {
+        let _ = (at, dx, dy);
+        Err(DeviceError::Unsupported(
+            "this device does not support wheel scroll".into(),
+        ))
+    }
+
     /// 긴 변이 `max_long_side` 이하인 실시간 영상. 지원하지 않으면 `Unsupported`.
     async fn video(&self, max_long_side: u32) -> Result<VideoStream, DeviceError> {
         let _ = max_long_side;
@@ -151,6 +159,8 @@ pub trait EmulatorControl: Send + Sync {
 #[ts(export)]
 pub struct BrowserStatus {
     pub running: bool,
+    /// 실제 Chrome 창으로 띄우는지(`false`면 화면 없는 헤드리스).
+    pub windowed: bool,
     /// 현재 탭의 URL과 제목. 꺼져 있으면 `None`.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -177,4 +187,12 @@ pub trait BrowserControl: Send + Sync {
     async fn status(&self) -> BrowserStatus;
     async fn start(&self) -> Result<(), DeviceError>;
     async fn navigate(&self, to: BrowserNavigation) -> Result<(), DeviceError>;
+    async fn resize(&self, width: u32, height: u32) -> Result<(), DeviceError> {
+        let _ = (width, height);
+        Ok(())
+    }
+    /// 실제 Chrome 창을 앞으로 가져온다.
+    async fn focus(&self) -> Result<(), DeviceError> {
+        Ok(())
+    }
 }

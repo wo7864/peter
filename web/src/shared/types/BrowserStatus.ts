@@ -5,6 +5,10 @@
  */
 export type BrowserStatus = { running: boolean, 
 /**
+ * 실제 Chrome 창으로 띄우는지(`false`면 화면 없는 헤드리스).
+ */
+windowed: boolean, 
+/**
  * 현재 탭의 URL과 제목. 꺼져 있으면 `None`.
  */
 url?: string, title?: string, };

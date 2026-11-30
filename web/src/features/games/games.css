@@ -1,0 +1,788 @@
+.game-zone {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  /* 왼쪽 한 열(게임 목록 → 게임 정보), 오른쪽 절반은 기기 화면. */
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
+}
+
+.game-zone > .game-rail {
+  grid-column: 1;
+  grid-row: 1;
+  flex-direction: row;
+  align-items: center;
+  overflow-x: auto;
+  border-right: none;
+  border-bottom: 1px solid var(--border);
+}
+
+.game-zone > .game-rail h2 {
+  margin: 0 4px 0 0;
+}
+
+.game-zone > .game-main {
+  grid-column: 1;
+  grid-row: 2;
+}
+
+.game-zone > .device-panel {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+}
+
+.game-zone > * {
+  min-height: 0;
+}
+
+.game-rail {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px;
+  border-right: 1px solid var(--border);
+  background: var(--panel);
+  overflow-y: auto;
+}
+
+.game-rail h2 {
+  margin: 0 0 4px;
+  padding-left: 10px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.game-rail .hint {
+  padding: 0 10px;
+  font-size: 13px;
+}
+
+.game-item {
+  height: auto;
+  padding: 9px 10px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  border-color: transparent;
+  background: none;
+  text-align: left;
+}
+
+.game-item[aria-current='true'] {
+  border-color: var(--border);
+  background: var(--accent-soft);
+}
+
+.game-item-name {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.game-item-meta {
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--muted);
+}
+
+.game-main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  overflow-y: auto;
+}
+
+.game-error {
+  padding: 12px 20px 0;
+}
+
+.game-head {
+  padding: 16px 20px 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.game-head h2 {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 650;
+}
+
+.game-head p {
+  margin: 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.game-tabs {
+  display: flex;
+  gap: 18px;
+  margin-top: 12px;
+  padding: 0 20px;
+  border-bottom: 1px solid var(--border);
+}
+
+.game-tabs button {
+  height: 38px;
+  padding: 0;
+  border: none;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  background: none;
+  color: var(--muted);
+}
+
+.game-tabs button[aria-selected='true'] {
+  border-bottom-color: var(--text);
+  color: var(--text);
+}
+
+.game-empty {
+  padding: 18px 20px;
+}
+
+/* 가이드 */
+.guide-tab {
+  display: grid;
+  grid-template-columns: 220px minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+  padding: 18px 20px 24px;
+}
+
+.doc-list {
+  position: sticky;
+  top: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.doc-list button {
+  height: auto;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+  border-color: transparent;
+  background: none;
+  text-align: left;
+}
+
+.doc-list button[aria-current='true'] {
+  border-color: var(--border);
+  background: var(--surface);
+}
+
+.doc-title {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.doc-detail {
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--muted);
+}
+
+.doc-view {
+  min-width: 0;
+  max-width: 860px;
+  box-sizing: border-box;
+  padding: 18px 22px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--panel);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.doc-file {
+  margin: 0;
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.playbook-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  line-height: 1.65;
+}
+
+.playbook-table {
+  overflow-x: auto;
+}
+
+.playbook-table table {
+  border-collapse: collapse;
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.playbook-table :is(th, td) {
+  padding: 5px 9px;
+  border: 1px solid var(--border);
+  text-align: left;
+  vertical-align: top;
+}
+
+.playbook-table th {
+  background: var(--surface);
+  font-weight: 600;
+}
+
+/* 도구와 지침 */
+.tools-tab {
+  padding: 18px 20px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.toolset {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.toolset-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+}
+
+.toolset-head h3,
+.toolset-others h3 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 650;
+}
+
+.toolset-head .hint {
+  font-size: 13px;
+}
+
+.instructions {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.instructions .label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.instructions pre {
+  margin: 0;
+  max-height: 320px;
+  overflow: auto;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  font: 12px/1.65 var(--mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.tool-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 10px;
+}
+
+.tool-card {
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--panel);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.tool-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.tool-card code {
+  font-family: var(--mono);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.tool-card p {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+.tool-kind {
+  flex-shrink: 0;
+  padding: 1px 7px;
+  border-radius: 10px;
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.tool-kind.observe {
+  background: var(--surface);
+  color: var(--muted);
+}
+
+.tool-args {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.tool-args span {
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: var(--surface);
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 11px;
+}
+
+.toolset-others {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+}
+
+.toolset-fold {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--panel);
+}
+
+.toolset-fold summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  padding: 10px 14px;
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.toolset-fold summary .hint {
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.toolset-fold > .toolset {
+  padding: 0 14px 14px;
+}
+
+/* 헤더의 작업 공간 / 게임존 전환 */
+.page-nav {
+  display: flex;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 9px;
+  background: var(--surface);
+}
+
+.page-nav button {
+  height: 30px;
+  padding: 0 12px;
+  border: none;
+  border-radius: 7px;
+  background: none;
+  color: var(--muted);
+}
+
+.page-nav button[aria-current='page'] {
+  background: var(--panel);
+  color: var(--text);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.08);
+}
+
+@media (max-width: 899px) {
+  .game-zone {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: none;
+    overflow-y: auto;
+  }
+
+  .game-zone > .game-main,
+  .game-zone > .device-panel {
+    grid-column: 1;
+    grid-row: auto;
+  }
+
+  .game-rail {
+    flex-direction: row;
+    overflow-x: auto;
+    border-right: none;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .game-rail h2 {
+    display: none;
+  }
+
+  .guide-tab {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .doc-list {
+    position: static;
+  }
+}
+
+/* 개요 */
+.overview-tab {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  align-items: start;
+  padding: 18px 20px 24px;
+}
+
+.overview-card {
+  min-width: 0;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--panel);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.overview-card-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.overview-card-head h3 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.overview-refresh {
+  margin-left: auto;
+}
+
+.screen-pill {
+  height: 22px;
+  padding: 0 8px;
+  display: inline-flex;
+  align-items: center;
+  border-radius: 11px;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.screen-pill.warn {
+  background: color-mix(in srgb, var(--warn) 14%, transparent);
+  color: var(--warn);
+}
+
+.stat-grid {
+  margin: 0;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.stat-grid dt {
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.stat-grid dd {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+
+.stat-grid[data-stale='true'] dd {
+  color: var(--muted);
+}
+
+.overview-error {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--error) 10%, transparent);
+  color: var(--error);
+  font-size: 12.5px;
+}
+
+.overview-meta {
+  margin: 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.screen-texts summary {
+  font-size: 12.5px;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.screen-texts ul {
+  margin: 8px 0 0;
+  padding: 8px 12px;
+  max-height: 220px;
+  overflow-y: auto;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  border-radius: 8px;
+  background: var(--surface);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+/* 게임존의 기기 화면은 폰 크기에 맞춰 위에 붙이고, 버튼을 폰 바로 아래 둔다. */
+.game-zone .screen {
+  flex: 0 1 auto;
+}
+
+.game-zone .screen-frame[data-platform='android'] {
+  flex: 0 1 auto;
+  padding: 0;
+  background: none;
+}
+
+.game-zone .screen-keys {
+  margin-top: 2px;
+}
+
+.game-zone .screen-frame[data-platform='android'] img,
+.game-zone .screen-frame[data-platform='android'] canvas {
+  max-height: calc(100dvh - 240px);
+}
+
+.overview-count {
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.milestones {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.milestones li {
+  display: grid;
+  grid-template-columns: 18px max-content minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.milestone-check {
+  width: 16px;
+  height: 16px;
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  border: 1.5px solid var(--border-strong);
+  border-radius: 4px;
+  font-size: 11px;
+  color: var(--inverse-text);
+}
+
+.milestones li[data-done='true'] .milestone-check {
+  border-color: var(--ok);
+  background: var(--ok);
+}
+
+.milestones li[data-goal='true'] .milestone-title {
+  font-weight: 650;
+}
+
+.milestone-detail {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+/* 진행 기록 · 플레이 세션 */
+.records-tab {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 18px 20px 24px;
+}
+
+.records-tab .overview-meta code {
+  font-size: 11.5px;
+}
+
+.journal,
+.play-sessions {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.journal-entry {
+  padding: 12px 16px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--panel);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.journal-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13.5px;
+}
+
+.journal-entry ul {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--muted);
+}
+
+.play-sessions button {
+  width: 100%;
+  height: auto;
+  padding: 10px 14px;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--panel);
+  text-align: left;
+}
+
+.play-session-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+}
+
+.play-session-time {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.play-session-calls {
+  margin-left: auto;
+  color: var(--muted);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+
+.play-session-result {
+  font-size: 13px;
+  font-weight: 400;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.overview-line {
+  margin: 0;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.overview-card .hint {
+  margin: 0;
+  font-size: 12px;
+}
+
+.autoplay {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.autoplay + .autoplay {
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+
+.autoplay-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.autoplay-name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.autoplay-facts {
+  margin: 0;
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 4px 14px;
+  font-size: 13px;
+}
+
+.autoplay-facts dt {
+  color: var(--muted);
+}
+
+.autoplay-facts dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.autoplay-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}

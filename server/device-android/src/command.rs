@@ -51,7 +51,9 @@ pub fn parse_avds(output: &str) -> Vec<String> {
 
 /// `dumpsys window displays`의 `cur=1080x2400`(회전 반영한 현재 해상도).
 pub fn parse_display_size(output: &str) -> Option<(u32, u32)> {
-    let value = output.split_whitespace().find_map(|part| part.strip_prefix("cur="))?;
+    let value = output
+        .split_whitespace()
+        .find_map(|part| part.strip_prefix("cur="))?;
     let (width, height) = value.split_once('x')?;
     Some((width.parse().ok()?, height.parse().ok()?))
 }

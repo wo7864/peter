@@ -9,6 +9,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use domain::device::{BrowserControl, BrowserNavigation, DeviceError};
+use serde::Deserialize;
 
 use crate::{AppState, devices::error_response};
 
@@ -47,6 +48,37 @@ pub async fn navigate(
         Err(response) => return *response,
     };
     match browser.navigate(navigation).await {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(error) => error_response(&error),
+    }
+}
+
+#[derive(Deserialize)]
+pub struct ResizeRequest {
+    pub width: u32,
+    pub height: u32,
+}
+
+pub async fn focus(State(state): State<AppState>) -> Response {
+    let browser = match browser(&state) {
+        Ok(browser) => browser,
+        Err(response) => return *response,
+    };
+    match browser.focus().await {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(error) => error_response(&error),
+    }
+}
+
+pub async fn resize(
+    State(state): State<AppState>,
+    Json(size): Json<ResizeRequest>,
+) -> Response {
+    let browser = match browser(&state) {
+        Ok(browser) => browser,
+        Err(response) => return *response,
+    };
+    match browser.resize(size.width, size.height).await {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
         Err(error) => error_response(&error),
     }

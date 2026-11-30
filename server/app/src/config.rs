@@ -1,20 +1,25 @@
 //! 실행 설정. 지금은 환경 변수로 받는다.
 
-use std::{path::PathBuf, str::FromStr};
+use std::{collections::HashMap, path::PathBuf, str::FromStr, sync::OnceLock};
 
 use anyhow::{Context, bail};
 use codex::CodexConfig;
-use device_windows::InputMode;
 use device_browser::BrowserConfig;
+use device_windows::InputMode;
+use gmail::GmailConfig;
 use llm::{anthropic::AnthropicConfig, ollama::OllamaConfig, openai::OpenAiConfig};
 
 const DEFAULT_PORT: u16 = 7878;
 const DEFAULT_WEB_ORIGIN: &str = "http://localhost:5173";
 const DEFAULT_MAX_TOKENS: u32 = 64_000;
 const DEFAULT_MAX_ITERATIONS: u32 = 100;
-const DEFAULT_TOOLSETS: &str = "agent,android,rankingdak";
+/// 기본으로 켜는 툴셋. Gmail 인증값이 있으면 `gmail`도 자동으로 더한다.
+/// 필요할 때만 `AGENT_TOOLSETS`로 일부만 고르거나 `debug`를 켠다.
+const DEFAULT_TOOLSETS: &str = "agent,android,windows,browser,playbook,rankingdak,inflation_rpg";
 /// 저장소의 `playbooks/` 폴더(개발 실행 기준).
 const DEFAULT_PLAYBOOKS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../playbooks");
+/// 저장소 루트의 `.env`(개발 실행 기준, git에 올리지 않는다).
+const DEFAULT_ENV_FILE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../.env");
 
 pub struct Config {
     pub port: u16,
@@ -27,6 +32,8 @@ pub struct Config {
     pub playbooks: PathBuf,
     /// 세션 DB(SQLite) 파일.
     pub db: PathBuf,
+    /// Gmail OAuth 설정. 세 값이 모두 있을 때만 있다.
+    pub gmail: Option<GmailConfig>,
     /// 내장 브라우저(`browser` 툴셋) 실행 설정.
     pub browser: BrowserConfig,
     pub backend: Backend,
@@ -51,27 +58,37 @@ impl Config {
     /// - `AGENT_TOKEN`: 인증 토큰 (없으면 실행할 때마다 랜덤 생성)
     /// - `AGENT_WEB_ORIGIN`: 허용할 웹 UI Origin (기본 `http://localhost:5173`)
     /// - `AGENT_MAX_ITERATIONS`: 우리 루프의 한 턴 최대 모델 호출 횟수 (기본 100)
-    /// - `AGENT_TOOLSETS`: 켤 툴셋, 쉼표로 구분 (기본 `agent,android,rankingdak`)
+    /// - `AGENT_TOOLSETS`: 켤 툴셋, 쉼표로 구분 (기본: `agent,android,windows,playbook,rankingdak,inflation_rpg`, Gmail 인증값이 있으면 `gmail` 포함)
     /// - `AGENT_PLAYBOOKS`: 플레이북 폴더 (기본: 저장소의 `playbooks/`)
     /// - `AGENT_DB`: 세션 DB 파일 (기본 `~/.agent/agent.db`)
     /// - `AGENT_WINDOWS_INPUT`: Windows 입력 방식 `auto` | `background` | `foreground` (기본 `auto`)
     /// - `AGENT_CHROME`: 내장 브라우저 실행 파일 (기본: Chrome 기본 설치 경로 → Edge)
     /// - `AGENT_BROWSER_PROFILE`: 내장 브라우저 프로필 폴더 (기본 `~/.agent/browser-profile`). 서버를 둘 띄울 때 나눈다.
-    /// - `AGENT_BROWSER_HEADLESS`: `false`면 내장 브라우저 창을 띄운다 (기본 `true`)
+    /// - `AGENT_BROWSER_HEADLESS`: `true`면 창 없이(헤드리스) 띄운다 (기본 `false`: 실제 Chrome 창)
     /// - `AGENT_BACKEND`: `codex` | `anthropic` | `openai` | `ollama` (기본 `codex`)
     /// - `AGENT_MODEL`: 모델 ID (기본: codex `gpt-6.1-terra`, anthropic `claude-opus-5-5`; openai·ollama는 필수)
     /// - `AGENT_EFFORT`: 추론 강도 (기본: codex `medium`, anthropic `high`, openai 보내지 않음)
     /// - `AGENT_VISION`: 모델의 비전 지원 여부 `true` | `false` (기본: openai `true`, ollama는 서버에 물어봄)
-    /// - `CODEX_BIN`: codex 실행 파일 (기본 `codex`)
+    /// - `CODEX_BIN`: codex 실행 파일 (기본: PATH, 설치된 Codex 앱 순서로 찾음)
     /// - `AGENT_CODEX_HOME`: 에이전트 전용 CODEX_HOME (기본 `~/.agent/codex-home`)
     /// - `ANTHROPIC_API_KEY`: Anthropic API 키
     /// - `OPENAI_API_KEY`: OpenAI API 키
     /// - `OPENAI_BASE_URL`: OpenAI 호환 API 주소, `/v1`까지 (기본 `https://api.openai.com/v1`)
     /// - `OLLAMA_HOST`: Ollama 서버 주소 (기본 `http://localhost:11434`)
+    /// - `GMAIL_CLIENT_ID`, `GMAIL_CLIENT_SECRET`, `GMAIL_REFRESH_TOKEN`: `gmail` 툴셋의 OAuth 값
+    ///
+    /// 저장소 루트의 `.env`(`AGENT_ENV_FILE`로 바꿀 수 있다)에 같은 이름으로 적어 둘 수도 있다.
+    /// 환경 변수가 있으면 그쪽이 우선이다.
     pub fn from_env() -> anyhow::Result<Self> {
+        load_env_file()?;
         let token = match env("AGENT_TOKEN") {
             Some(value) => value,
             None => random_token()?,
+        };
+        let gmail = gmail_from_env()?;
+        let default_toolsets = match gmail {
+            Some(_) => format!("{DEFAULT_TOOLSETS},gmail"),
+            None => DEFAULT_TOOLSETS.to_owned(),
         };
         Ok(Self {
             port: parse_env("AGENT_PORT", DEFAULT_PORT)?,
@@ -81,7 +98,7 @@ impl Config {
             playbooks: env("AGENT_PLAYBOOKS")
                 .map_or_else(|| PathBuf::from(DEFAULT_PLAYBOOKS), PathBuf::from),
             toolsets: env("AGENT_TOOLSETS")
-                .unwrap_or_else(|| DEFAULT_TOOLSETS.to_owned())
+                .unwrap_or(default_toolsets)
                 .split(',')
                 .map(str::trim)
                 .filter(|id| !id.is_empty())
@@ -91,6 +108,7 @@ impl Config {
                 Some(path) => PathBuf::from(path),
                 None => agent_home()?.join("agent.db"),
             },
+            gmail,
             browser: browser_from_env()?,
             backend: backend_from_env()?,
             windows_input: match env("AGENT_WINDOWS_INPUT") {
@@ -114,12 +132,31 @@ impl Config {
     }
 }
 
+/// 셋 다 없으면 `None`, 일부만 있으면 오류다.
+fn gmail_from_env() -> anyhow::Result<Option<GmailConfig>> {
+    match (
+        env("GMAIL_CLIENT_ID"),
+        env("GMAIL_CLIENT_SECRET"),
+        env("GMAIL_REFRESH_TOKEN"),
+    ) {
+        (Some(client_id), Some(client_secret), Some(refresh_token)) => Ok(Some(GmailConfig {
+            client_id,
+            client_secret,
+            refresh_token,
+            api_base: GmailConfig::DEFAULT_API_BASE.to_owned(),
+            token_url: GmailConfig::DEFAULT_TOKEN_URL.to_owned(),
+        })),
+        (None, None, None) => Ok(None),
+        _ => bail!("set all of GMAIL_CLIENT_ID, GMAIL_CLIENT_SECRET and GMAIL_REFRESH_TOKEN"),
+    }
+}
+
 fn backend_from_env() -> anyhow::Result<Backend> {
     let model = env("AGENT_MODEL");
     let effort = env("AGENT_EFFORT");
     match env("AGENT_BACKEND").as_deref().unwrap_or("codex") {
         "codex" => Ok(Backend::Codex(CodexConfig {
-            program: env("CODEX_BIN").map_or_else(|| PathBuf::from("codex"), PathBuf::from),
+            program: env("CODEX_BIN").map_or_else(find_codex, PathBuf::from),
             home: match env("AGENT_CODEX_HOME") {
                 Some(home) => PathBuf::from(home),
                 None => agent_home()?.join("codex-home"),
@@ -164,12 +201,66 @@ fn backend_from_env() -> anyhow::Result<Backend> {
     }
 }
 
+/// `CODEX_BIN`이 없을 때 codex 실행 파일을 찾는다. PATH, 설치된 Codex 앱, 앱이 풀어 둔 CLI 순서다.
+/// Codex 앱 안의 경로는 버전이 들어 있어 업데이트마다 바뀌므로 고정해 두지 않고 실행할 때마다 찾는다.
+/// 못 찾으면 `codex`를 그대로 돌려줘 실행 단계에서 안내 오류가 나게 한다.
+fn find_codex() -> PathBuf {
+    let name = if cfg!(windows) { "codex.exe" } else { "codex" };
+    let on_path = std::env::var_os("PATH")
+        .into_iter()
+        .flat_map(|paths| std::env::split_paths(&paths).collect::<Vec<_>>())
+        .map(|dir| dir.join(name))
+        .find(|path| path.is_file());
+    let found = on_path.or_else(codex_app_binary).or_else(codex_app_cli);
+    match found {
+        Some(path) => {
+            tracing::info!(path = %path.display(), "found codex");
+            path
+        }
+        None => PathBuf::from("codex"),
+    }
+}
+
+/// Microsoft Store로 설치한 Codex 앱 안의 `codex.exe`. 설치 폴더는 패키지 정보로만 알 수 있다.
+fn codex_app_binary() -> Option<PathBuf> {
+    if !cfg!(windows) {
+        return None;
+    }
+    let output = std::process::Command::new("powershell.exe")
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            "(Get-AppxPackage -Name OpenAI.Codex | Sort-Object Version -Descending | Select-Object -First 1).InstallLocation",
+        ])
+        .output()
+        .ok()?;
+    let location = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+    let path = PathBuf::from(location).join(r"app\resources\codex.exe");
+    path.is_file().then_some(path)
+}
+
+/// Codex 앱이 `%LOCALAPPDATA%\OpenAI\Codex\bin\<해시>\`에 풀어 둔 CLI 중 가장 최근 것.
+fn codex_app_cli() -> Option<PathBuf> {
+    let bin = PathBuf::from(env("LOCALAPPDATA")?).join(r"OpenAI\Codex\bin");
+    std::fs::read_dir(bin)
+        .ok()?
+        .filter_map(Result::ok)
+        .map(|entry| entry.path().join("codex.exe"))
+        .filter_map(|path| {
+            let modified = path.metadata().ok()?.modified().ok()?;
+            Some((modified, path))
+        })
+        .max()
+        .map(|(_, path)| path)
+}
+
 /// 프로필(`~/.agent/browser-profile`)과 다운로드 폴더(`~/.agent/downloads`)는 사용자 Chrome과 분리한다.
 fn browser_from_env() -> anyhow::Result<BrowserConfig> {
     let home = agent_home()?;
     Ok(BrowserConfig {
         program: env("AGENT_CHROME").map(PathBuf::from),
-        headless: parse_env("AGENT_BROWSER_HEADLESS", true)?,
+        headless: parse_env("AGENT_BROWSER_HEADLESS", false)?,
         profile: env("AGENT_BROWSER_PROFILE")
             .map_or_else(|| home.join("browser-profile"), PathBuf::from),
         downloads: home.join("downloads"),
@@ -195,9 +286,61 @@ fn agent_home() -> anyhow::Result<PathBuf> {
     Ok(PathBuf::from(home).join(".agent"))
 }
 
-/// 설정되어 있고 비어 있지 않은 환경 변수 값.
+/// `.env` 파일에서 읽은 값. `Config::from_env`가 한 번 채운다.
+static ENV_FILE: OnceLock<HashMap<String, String>> = OnceLock::new();
+
+/// `AGENT_ENV_FILE`(기본: 저장소 루트의 `.env`)을 읽어 둔다. 파일이 없으면 빈 목록이다.
+fn load_env_file() -> anyhow::Result<()> {
+    let path = std::env::var_os("AGENT_ENV_FILE")
+        .map_or_else(|| PathBuf::from(DEFAULT_ENV_FILE), PathBuf::from);
+    let vars = match std::fs::read_to_string(&path) {
+        Ok(text) => parse_env_file(&text),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => HashMap::new(),
+        Err(error) => {
+            return Err(error).with_context(|| format!("failed to read {}", path.display()));
+        }
+    };
+    let _ = ENV_FILE.set(vars);
+    Ok(())
+}
+
+/// `KEY=value` 줄을 읽는다. 빈 줄과 `#` 주석은 건너뛰고, 값을 감싼 따옴표는 벗긴다.
+fn parse_env_file(text: &str) -> HashMap<String, String> {
+    text.trim_start_matches('\u{feff}')
+        .lines()
+        .filter_map(|line| {
+            let line = line.trim();
+            if line.is_empty() || line.starts_with('#') {
+                return None;
+            }
+            let (key, value) = line.split_once('=')?;
+            let value = value.trim();
+            let value = value
+                .strip_prefix('"')
+                .and_then(|rest| rest.strip_suffix('"'))
+                .or_else(|| {
+                    value
+                        .strip_prefix('\'')
+                        .and_then(|rest| rest.strip_suffix('\''))
+                })
+                .unwrap_or(value);
+            Some((key.trim().to_owned(), value.to_owned()))
+        })
+        .collect()
+}
+
+/// 설정되어 있고 비어 있지 않은 환경 변수 값. 환경 변수가 없으면 `.env` 파일 값을 쓴다.
 fn env(name: &str) -> Option<String> {
-    std::env::var(name).ok().filter(|value| !value.is_empty())
+    std::env::var(name)
+        .ok()
+        .filter(|value| !value.is_empty())
+        .or_else(|| {
+            ENV_FILE
+                .get()
+                .and_then(|vars| vars.get(name))
+                .filter(|value| !value.is_empty())
+                .cloned()
+        })
 }
 
 fn parse_env<T: FromStr>(name: &str, default: T) -> anyhow::Result<T>
@@ -217,4 +360,20 @@ fn random_token() -> anyhow::Result<String> {
     getrandom::fill(&mut bytes)
         .map_err(|error| anyhow::anyhow!("failed to generate token: {error}"))?;
     Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_env_file;
+
+    #[test]
+    fn parses_env_file_lines() {
+        let vars = parse_env_file(
+            "\u{feff}# comment\n\nGMAIL_CLIENT_ID=abc.apps\r\nAGENT_TOOLSETS = \"agent,gmail\"\nQUOTED='x=y'\nbroken line\n",
+        );
+        assert_eq!(vars.len(), 3);
+        assert_eq!(vars["GMAIL_CLIENT_ID"], "abc.apps");
+        assert_eq!(vars["AGENT_TOOLSETS"], "agent,gmail");
+        assert_eq!(vars["QUOTED"], "x=y");
+    }
 }

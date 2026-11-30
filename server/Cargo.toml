@@ -11,6 +11,8 @@ members = [
     "codex",
     "playbooks",
     "rankingdak",
+    "inflation-rpg",
+    "gmail",
     "api",
     "app",
 ]
@@ -31,12 +33,15 @@ store-sqlite = { path = "store-sqlite" }
 codex = { path = "codex" }
 playbooks = { path = "playbooks" }
 rankingdak = { path = "rankingdak" }
+inflation-rpg = { path = "inflation-rpg" }
+gmail = { path = "gmail" }
 api = { path = "api" }
 
 anyhow = "1"
 async-stream = "0.3"
 async-trait = "0.1"
 base64 = "0.22"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 axum = { version = "0.8", features = ["ws"] }
 eventsource-stream = "0.2"
 futures-util = "0.3"
@@ -57,6 +62,11 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 ts-rs = { version = "11", features = ["serde-json-impl"] }
 uuid = { version = "1", features = ["v4"] }
 windows = { version = "0.62", features = [
+    "Foundation",
+    "Globalization",
+    "Graphics_Imaging",
+    "Media_Ocr",
+    "Storage_Streams",
     "Win32_Foundation",
     "Win32_Graphics_Dwm",
     "Win32_Graphics_Gdi",

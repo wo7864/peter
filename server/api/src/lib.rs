@@ -3,6 +3,7 @@
 mod browser;
 mod devices;
 mod guard;
+mod guide;
 mod h264;
 mod mcp;
 mod schedules;
@@ -28,6 +29,7 @@ use tokio::net::TcpListener;
 
 pub use devices::DeviceInput;
 pub use guard::GuardConfig;
+pub use guide::{GameJournal, Guide, PlaySession, Playbook, PlaybookSummary};
 pub use schedules::ScheduleInfo;
 pub use screen::ScreenMessage;
 pub use sessions::{SendMessageRequest, SessionInfo};
@@ -47,6 +49,8 @@ pub struct Services {
     pub usage: Option<Arc<dyn UsageSource>>,
     /// `/mcp`로 노출할 도구. 세션에 묶인 `agent` 툴셋은 빼고 넘긴다.
     pub mcp_tools: ToolRegistry,
+    /// 게임존이 읽는 게임·툴셋·플레이북 안내.
+    pub guide: Arc<Guide>,
 }
 
 type AppState = Services;
@@ -65,6 +69,7 @@ pub async fn serve(
 
 /// 서버 전체 라우터. 모든 경로는 Host/Origin 검증과 토큰 인증을 거친다.
 pub fn router(guard: GuardConfig, services: Services) -> Router {
+    let guard = Arc::new(guard);
     let mcp = mcp::service(services.mcp_tools.clone(), guard.allowed_hosts.clone());
     Router::new()
         .route("/api/health", get(health))
@@ -85,6 +90,13 @@ pub fn router(guard: GuardConfig, services: Services) -> Router {
         )
         .route("/api/schedules/{id}/run", post(schedules::run))
         .route("/api/usage", get(usage))
+        .route("/api/games", get(guide::games))
+        .route("/api/games/{id}/status", get(guide::game_status))
+        .route("/api/games/{id}/journal", get(guide::game_journal))
+        .route("/api/games/{id}/sessions", get(guide::game_sessions))
+        .route("/api/toolsets", get(guide::toolsets))
+        .route("/api/playbooks", get(guide::playbooks))
+        .route("/api/playbooks/{name}", get(guide::playbook))
         .route("/api/devices", get(devices::list))
         .route("/api/devices/{id}/input", post(devices::input))
         .route("/api/emulators", get(devices::emulators))
@@ -92,14 +104,22 @@ pub fn router(guard: GuardConfig, services: Services) -> Router {
         .route("/api/browser", get(browser::status))
         .route("/api/browser/start", post(browser::start))
         .route("/api/browser/navigate", post(browser::navigate))
+        .route("/api/browser/resize", post(browser::resize))
+        .route("/api/browser/focus", post(browser::focus))
         .route("/ws/events", get(ws::events))
         .route("/ws/screen", get(screen::screen))
         .route_service("/mcp", mcp)
         .with_state(services)
         .layer(middleware::from_fn_with_state(
-            Arc::new(guard),
+            Arc::clone(&guard),
             guard::check,
         ))
+        // 토큰 검사 밖: 웹 UI가 주소에 토큰 없이 열렸을 때 토큰을 받는다(Origin으로 검사).
+        .merge(
+            Router::new()
+                .route("/api/token", post(guard::issue_token))
+                .with_state(guard),
+        )
 }
 
 #[derive(Serialize)]

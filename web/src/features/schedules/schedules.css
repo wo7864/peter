@@ -199,6 +199,7 @@
 }
 
 .schedule-form input,
+.schedule-form select,
 .schedule-form textarea {
   box-sizing: border-box;
   width: 100%;
@@ -215,6 +216,7 @@
 }
 
 .schedule-form input:focus-visible,
+.schedule-form select:focus-visible,
 .schedule-form textarea:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 0;
@@ -227,8 +229,28 @@
   color: var(--muted);
 }
 
-.schedule-form .interval input {
+.schedule-form .interval input,
+.schedule-form .interval select {
   width: 80px;
+}
+
+.schedule-form .interval input[type='time'] {
+  width: 110px;
+}
+
+.schedule-form .preset {
+  align-self: flex-start;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.schedule-form .preset:hover {
+  text-decoration: underline;
 }
 
 .schedule-form .interval-hint {

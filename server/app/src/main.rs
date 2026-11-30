@@ -18,8 +18,8 @@ use codex::CodexBackend;
 use device_android::{AndroidCatalog, AndroidSdk};
 use device_browser::Browser;
 use device_windows::WindowsDesktop;
-use domain::{provider::Provider, session::SessionStore, usage::UsageSource};
-
+use domain::{provider::Provider, session::SessionStore, tool::Toolset, usage::UsageSource};
+use gmail::GmailClient;
 use llm::{anthropic::AnthropicProvider, ollama::OllamaProvider, openai::OpenAiProvider};
 use store_sqlite::SqliteStore;
 use tracing_subscriber::EnvFilter;
@@ -50,13 +50,13 @@ async fn main() -> anyhow::Result<()> {
             effort = %codex.effort,
             program = %codex.program.display(),
             home = %codex.home.display(),
-            "agent backend: codex app-server"
+            "Peter backend: codex app-server"
         ),
         Backend::Anthropic(anthropic) => {
             if anthropic.api_key.is_none() {
                 tracing::warn!("ANTHROPIC_API_KEY is not set; chat requests will fail until it is");
             }
-            tracing::info!(model = %anthropic.model, effort = %anthropic.effort, "agent backend: anthropic");
+            tracing::info!(model = %anthropic.model, effort = %anthropic.effort, "Peter backend: anthropic");
         }
         Backend::OpenAi(openai) => {
             if openai.api_key.is_none() {
@@ -68,7 +68,7 @@ async fn main() -> anyhow::Result<()> {
             tracing::info!(model = %ollama.model, base_url = %ollama.base_url, "agent backend: ollama");
         }
     }
-    tracing::info!("listening on http://{address}");
+    tracing::info!("Peter listening on http://{address}");
     tracing::info!("web UI: {}/#token={}", config.web_origin, config.token);
 
     let guard = config.guard();
@@ -83,6 +83,32 @@ async fn main() -> anyhow::Result<()> {
     tracing::info!(path = %config.db.display(), "session db");
     let browser = Arc::new(Browser::new(config.browser.clone()));
     let tools = build_tools(&config, &android, &browser)?;
+    let toolsets: Vec<_> = tools.toolsets().iter().map(Toolset::info).collect();
+    let guide = Arc::new(api::Guide {
+        playbooks: config.playbooks.clone(),
+        games: tools
+            .toolsets()
+            .iter()
+            .filter_map(|toolset| toolset.game.clone())
+            .collect(),
+        statuses: tools
+            .toolsets()
+            .iter()
+            .filter_map(|toolset| {
+                let game = toolset.game.as_ref()?;
+                Some((game.id.clone(), Arc::clone(toolset.game_status.as_ref()?)))
+            })
+            .collect(),
+        journals: tools
+            .toolsets()
+            .iter()
+            .filter_map(|toolset| {
+                let game = toolset.game.as_ref()?;
+                Some((game.id.clone(), toolset.game_journal.clone()?))
+            })
+            .collect(),
+        toolsets,
+    });
     // 브라우저는 `browser` 툴셋을 켰을 때만 화면 패널에 보여준다.
     let browser = config
         .toolsets
@@ -106,6 +132,7 @@ async fn main() -> anyhow::Result<()> {
         browser: browser.map(|browser| browser as _),
         usage,
         mcp_tools,
+        guide,
     };
     let shutdown = async {
         let _ = tokio::signal::ctrl_c().await;
@@ -239,15 +266,27 @@ fn build_tools(
     let playbooks = playbooks::load(&config.playbooks)
         .with_context(|| format!("failed to read playbooks in {}", config.playbooks.display()))?;
     tracing::info!(dir = %config.playbooks.display(), count = playbooks.len(), "playbooks");
-    let available = [
+    let mut available = vec![
+        // 기본 툴셋(Gmail은 아래에서 인증값이 있을 때 더하고, debug는 AGENT_TOOLSETS로 켠다).
+        tools::agent_toolset(),
         device_android::toolset(Arc::clone(android)),
         device_windows::toolset(Arc::new(WindowsDesktop::new(config.windows_input))),
         device_browser::toolset(Arc::clone(browser)),
         playbooks::toolset(config.playbooks.clone(), &playbooks),
         rankingdak::toolset(Arc::clone(android)),
-        tools::agent_toolset(),
+        inflation_rpg::toolset(
+            Arc::clone(android),
+            config.db.with_file_name("inflation-rpg-journal.md"),
+        ),
         tools::debug_toolset(),
     ];
+    match &config.gmail {
+        Some(gmail) => available.push(gmail::toolset(Arc::new(GmailClient::new(gmail.clone())))),
+        None if config.toolsets.iter().any(|id| id == "gmail") => anyhow::bail!(
+            "the gmail toolset needs GMAIL_CLIENT_ID, GMAIL_CLIENT_SECRET and GMAIL_REFRESH_TOKEN"
+        ),
+        None => {}
+    }
     let mut registry = ToolRegistry::new();
     for id in &config.toolsets {
         let toolset = available

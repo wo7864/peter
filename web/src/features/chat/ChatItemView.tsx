@@ -1,3 +1,4 @@
+import { Markdown } from './MarkdownView'
 import { toolLabel, type ChatItem, type ToolStatus } from './model'
 
 const TOOL_STATUS_LABEL = {
@@ -19,7 +20,7 @@ export function ChatItemView({ item }: { item: ChatItem }) {
     case 'assistant':
       return (
         <div className="item assistant">
-          <p>{item.text}</p>
+          <Markdown text={item.text} />
         </div>
       )
     case 'thinking':

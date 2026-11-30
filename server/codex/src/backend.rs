@@ -241,7 +241,7 @@ impl Shared {
             .request(
                 "initialize",
                 json!({
-                    "clientInfo": { "name": "agent", "title": "Agent", "version": env!("CARGO_PKG_VERSION") },
+                    "clientInfo": { "name": "agent", "title": "Peter", "version": env!("CARGO_PKG_VERSION") },
                     "capabilities": { "experimentalApi": true, "requestAttestation": false },
                 }),
             )

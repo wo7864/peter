@@ -1,5 +1,4 @@
 import { useState } from 'react'
-import { BrowserView } from './BrowserView'
 import type { DeviceInfo } from '../../shared/types/DeviceInfo'
 import { toolLabel, type ChatItem } from '../chat/model'
 import { useChatStore } from '../chat/store'
@@ -9,29 +8,30 @@ import './devices.css'
 
 type ToolItem = Extract<ChatItem, { kind: 'tool' }>
 
-/** 연결된 Android 디바이스가 없을 때 목록에 넣는 에뮬레이터 실행 항목. */
-const EMULATORS = '__emulators'
-
-export function DevicePanel({ token }: { token: string }) {
-  const { devices, error } = useDevices(token)
-  const [selected, setSelected] = useState<string | null>(null)
-  const showEmulators = selected === EMULATORS || devices?.length === 0
-  const current = showEmulators
-    ? null
-    : (devices?.find((device) => device.id === selected) ?? devices?.[0] ?? null)
-  // 브라우저만 있어도 에뮬레이터를 켤 수 있게 한다.
-  const emulatorOption =
-    !!devices && devices.length > 0 && !devices.some((device) => device.platform === 'android')
-  const choices = (devices?.length ?? 0) + (emulatorOption ? 1 : 0)
+export function DevicePanel({
+  token,
+  initialDevice = null,
+  embedded = false,
+}: {
+  token: string
+  initialDevice?: string | null
+  embedded?: boolean
+}) {
+  const { devices: allDevices, error } = useDevices(token)
+  // 브라우저는 전용 브라우저 탭(`BrowserView`)이 다루므로 여기서는 에뮬레이터·기기만 보여준다.
+  const devices = allDevices?.filter((device) => device.platform !== 'browser') ?? null
+  const [selected, setSelected] = useState<string | null>(initialDevice)
+  const current =
+    devices?.find((device) => device.id === (selected ?? initialDevice)) ?? devices?.[0] ?? null
   const items = useChatStore((state) => state.items)
   const running = useChatStore((state) => state.running)
   const lastTool = current ? lastDeviceTool(items, current) : null
 
   return (
-    <aside className="device-panel">
+    <aside className={embedded ? 'device-panel embedded' : 'device-panel'}>
       <header className="device-header">
         <h2>화면</h2>
-        {devices && choices > 1 && (
+        {devices && devices.length > 1 && (
           <div className="device-tabs" role="tablist" aria-label="디바이스">
             {devices.map((device) => (
               <button
@@ -45,19 +45,9 @@ export function DevicePanel({ token }: { token: string }) {
                 {device.name}
               </button>
             ))}
-            {emulatorOption && (
-              <button
-                type="button"
-                role="tab"
-                aria-selected={showEmulators}
-                onClick={() => setSelected(EMULATORS)}
-              >
-                에뮬레이터 실행…
-              </button>
-            )}
           </div>
         )}
-        {choices === 1 && current && (
+        {devices?.length === 1 && current && (
           <span className="device-name">
             {current.name} · {current.id}
           </span>
@@ -70,10 +60,7 @@ export function DevicePanel({ token }: { token: string }) {
       )}
       {error && <p className="hint error">{error}</p>}
       {devices === null && !error && <p className="hint">디바이스를 확인하는 중…</p>}
-      {current?.platform === 'browser' && (
-        <BrowserView key={current.id} token={token} device={current} />
-      )}
-      {current && current.platform !== 'browser' && (
+      {current && (
         <ScreenView
           key={current.id}
           token={token}
@@ -81,7 +68,7 @@ export function DevicePanel({ token }: { token: string }) {
           agentTap={lastTool?.status === 'running' ? agentTap(lastTool) : null}
         />
       )}
-      {devices && showEmulators && <EmulatorLauncher token={token} />}
+      {devices?.length === 0 && <EmulatorLauncher token={token} />}
     </aside>
   )
 }

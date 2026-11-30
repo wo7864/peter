@@ -7,6 +7,7 @@ use ts_rs::TS;
 use crate::{
     ids::ToolCallId,
     message::Message,
+    panel::WorkspaceTab,
     provider::{StopReason, Usage},
     todo::TodoItem,
 };
@@ -57,6 +58,15 @@ pub enum AgentEvent {
     Compacted {
         summary: String,
         replaced: Vec<Message>,
+    },
+    /// 작업 공간 우측 패널에 탭을 열거나 갱신함.
+    TabOpened {
+        tab: WorkspaceTab,
+    },
+    /// 작업 공간 우측 패널의 탭을 닫음(`id`가 없으면 모두 닫음).
+    TabClosed {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        id: Option<String>,
     },
     /// 모델 응답 하나가 끝남.
     ResponseFinished {

@@ -87,6 +87,10 @@ struct State {
     notices: Vec<String>,
     /// 다운로드 guid → 저장 경로.
     downloads: HashMap<String, String>,
+    /// 현재 뷰포트 크기(CSS 픽셀). 지정하지 않으면 `VIEWPORT`.
+    viewport: Option<(u32, u32)>,
+    /// 실제 창 모드에서 창 크기를 뷰포트에 한 번 맞췄는지.
+    fitted: bool,
 }
 
 pub struct Instance {
@@ -96,6 +100,8 @@ pub struct Instance {
     /// 현재 탭(target id). 스크린캐스트가 바뀐 탭으로 따라간다.
     current: watch::Sender<Option<String>>,
     pub(crate) screencast: tokio::sync::Mutex<Option<crate::screencast::Hub>>,
+    /// 화면 없이 띄웠는지. `false`면 사용자가 보는 실제 Chrome 창이다.
+    headless: bool,
 }
 
 impl Drop for Instance {
@@ -121,6 +127,7 @@ impl Instance {
             state,
             current: watch::Sender::new(None),
             screencast: tokio::sync::Mutex::new(None),
+            headless: config.headless,
         });
         instance.setup(&config.downloads).await?;
         Ok(instance)
@@ -336,10 +343,14 @@ impl Instance {
             let session = session.clone();
             async move { self.cdp.call(Some(&session), method, params).await }
         };
+        let (width, height) = self.viewport();
         call("Page.enable", json!({})).await?;
+        if !self.headless {
+            self.fit_window(target, &session, width, height).await;
+        }
         call(
             "Emulation.setDeviceMetricsOverride",
-            json!({ "width": VIEWPORT.0, "height": VIEWPORT.1, "deviceScaleFactor": 1, "mobile": false }),
+            json!({ "width": width, "height": height, "deviceScaleFactor": 1, "mobile": false }),
         )
         .await?;
         call(
@@ -358,6 +369,136 @@ impl Instance {
         let tab = self.current_tab().await?;
         let session = self.session(&tab.target).await?;
         Ok((tab, session))
+    }
+
+    /// 현재 뷰포트 크기(CSS 픽셀).
+    pub fn viewport(&self) -> (u32, u32) {
+        self.state().viewport.unwrap_or(VIEWPORT)
+    }
+
+    /// 실제 창 모드에서 창 크기를 뷰포트(`width`×`height`)에 맞춘다. 처음 한 번만 한다.
+    /// 브라우저 테두리·주소창 크기를 재서 더하므로 창 안 페이지 영역이 뷰포트와 같아진다.
+    async fn fit_window(&self, target: &str, session: &str, width: u32, height: u32) {
+        if std::mem::replace(&mut self.state().fitted, true) {
+            return;
+        }
+        let chrome = self
+            .cdp
+            .call(
+                Some(session),
+                "Runtime.evaluate",
+                json!({
+                    "expression": "[window.outerWidth - window.innerWidth, window.outerHeight - window.innerHeight]",
+                    "returnByValue": true,
+                }),
+            )
+            .await
+            .ok();
+        let frame = |index: usize| {
+            chrome
+                .as_ref()
+                .and_then(|result| result["result"]["value"][index].as_u64())
+                .and_then(|value| u32::try_from(value).ok())
+                .unwrap_or(0)
+        };
+        let (extra_width, extra_height) = (frame(0), frame(1));
+        let Ok(window) = self
+            .cdp
+            .call(
+                None,
+                "Browser.getWindowForTarget",
+                json!({ "targetId": target }),
+            )
+            .await
+        else {
+            return;
+        };
+        let Some(window_id) = window["windowId"].as_u64() else {
+            return;
+        };
+        let _ = self
+            .cdp
+            .call(
+                None,
+                "Browser.setWindowBounds",
+                json!({
+                    "windowId": window_id,
+                    "bounds": {
+                        "width": width + extra_width,
+                        "height": height + extra_height,
+                        "windowState": "normal",
+                    },
+                }),
+            )
+            .await;
+    }
+
+    /// 실제 Chrome 창을 앞으로 가져온다(최소화되어 있으면 되살린다).
+    pub async fn bring_to_front(&self, target: &str, session: &str) -> Result<(), DeviceError> {
+        if let Ok(window) = self
+            .cdp
+            .call(
+                None,
+                "Browser.getWindowForTarget",
+                json!({ "targetId": target }),
+            )
+            .await
+            && let Some(window_id) = window["windowId"].as_u64()
+        {
+            let _ = self
+                .cdp
+                .call(
+                    None,
+                    "Browser.setWindowBounds",
+                    json!({ "windowId": window_id, "bounds": { "windowState": "normal" } }),
+                )
+                .await;
+        }
+        self.cdp
+            .call(Some(session), "Page.bringToFront", json!({}))
+            .await
+            .map(drop)
+    }
+
+    /// 패널 크기에 맞춰 브라우저 뷰포트를 조절한다. 실제 창 모드에서는 창 크기를 따르므로 하지 않는다.
+    pub async fn resize(&self, width: u32, height: u32) -> Result<(), DeviceError> {
+        if !self.headless {
+            return Ok(());
+        }
+        let width = width.clamp(360, 2560);
+        let height = height.clamp(240, 2560);
+        if self.viewport() == (width, height) {
+            return Ok(());
+        }
+        let sessions: Vec<String> = {
+            let mut state = self.state();
+            state.viewport = Some((width, height));
+            state.sessions.values().cloned().collect()
+        };
+        let params = json!({
+            "width": width,
+            "height": height,
+            "deviceScaleFactor": 1,
+            "mobile": false,
+        });
+        if sessions.is_empty() {
+            let (_, session) = self.current_session().await?;
+            self.cdp
+                .call(Some(&session), "Emulation.setDeviceMetricsOverride", params)
+                .await?;
+        } else {
+            for session in sessions {
+                let _ = self
+                    .cdp
+                    .call(
+                        Some(&session),
+                        "Emulation.setDeviceMetricsOverride",
+                        params.clone(),
+                    )
+                    .await;
+            }
+        }
+        Ok(())
     }
 
     // ---- 이동 ----

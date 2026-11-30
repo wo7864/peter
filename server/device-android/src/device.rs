@@ -219,6 +219,26 @@ impl AndroidDevice {
         average_color(&raw, center, radius)
     }
 
+    /// 지금 화면 전체(원본 해상도, RGBA). 화면 글자를 직접 읽는 툴셋이 쓴다.
+    pub async fn screen_rgba(&self) -> Result<image::RgbaImage, DeviceError> {
+        let raw = self.adb.exec_out(&self.serial, "screencap").await?;
+        let invalid = || DeviceError::Failed("screencap returned an invalid raw image".into());
+        let header = |index: usize| -> Option<u32> {
+            let bytes = raw.get(index * 4..index * 4 + 4)?;
+            Some(u32::from_le_bytes(bytes.try_into().ok()?))
+        };
+        let (width, height) = header(0).zip(header(1)).ok_or_else(invalid)?;
+        let pixels =
+            usize::try_from(u64::from(width) * u64::from(height) * 4).map_err(|_| invalid())?;
+        let start = raw
+            .len()
+            .checked_sub(pixels)
+            .filter(|start| *start >= 12)
+            .ok_or_else(invalid)?;
+        self.remember_size((width, height));
+        image::RgbaImage::from_raw(width, height, raw[start..].to_vec()).ok_or_else(invalid)
+    }
+
     pub async fn packages(&self, include_system: bool) -> Result<Vec<String>, DeviceError> {
         let command = if include_system {
             "pm list packages"
@@ -344,7 +364,8 @@ fn average_color(raw: &[u8], center: Point, radius: u32) -> Result<[u8; 3], Devi
         Some(u32::from_le_bytes(bytes.try_into().ok()?))
     };
     let (width, height) = header(0).zip(header(1)).ok_or_else(invalid)?;
-    let pixels = usize::try_from(u64::from(width) * u64::from(height) * 4).map_err(|_| invalid())?;
+    let pixels =
+        usize::try_from(u64::from(width) * u64::from(height) * 4).map_err(|_| invalid())?;
     let data = raw
         .len()
         .checked_sub(pixels)

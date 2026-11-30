@@ -91,6 +91,11 @@ export function ScreenView({ token, device, agentTap }: Props) {
     observer.observe(target)
     return () => observer.disconnect()
   }, [])
+  const sizeRef = useRef<{ width: number; height: number } | null>(null)
+  const isBrowser = device.platform === 'browser'
+  useEffect(() => {
+    sizeRef.current = size
+  }, [size])
 
   useEffect(() => {
     const target = canvas.current
@@ -242,17 +247,71 @@ export function ScreenView({ token, device, agentTap }: Props) {
     if (!start || !end) return
     const moved = Math.hypot(event.clientX - start.x, event.clientY - start.y)
     if (moved < TAP_SLOP) {
-      mark(event.clientX, event.clientY)
+      if (!isBrowser) mark(event.clientX, event.clientY)
       send({ type: 'tap', at: end })
       return
     }
     const from = toDevice(rect, start.x, start.y)
     if (!from) return
-    mark(start.x, start.y)
-    mark(event.clientX, event.clientY)
+    if (!isBrowser) {
+      mark(start.x, start.y)
+      mark(event.clientX, event.clientY)
+    }
     const duration = Math.min(Math.max(performance.now() - start.at, SWIPE_MS.min), SWIPE_MS.max)
     send({ type: 'swipe', from, to: end, duration_ms: Math.round(duration) })
   }
+
+  // 브라우저에서는 마우스 휠을 짧은 간격으로 묶어 CDP wheel 이벤트로 전달한다.
+  useEffect(() => {
+    if (!isBrowser) return
+    const area = frame.current
+    if (!area) return
+    let pending: { at: Point; dx: number; dy: number } | null = null
+    let timer: number | undefined
+
+    const flush = () => {
+      timer = undefined
+      if (!pending) return
+      const { at, dx, dy } = pending
+      pending = null
+      if (dx !== 0 || dy !== 0) {
+        queue.send({ type: 'scroll', at, dx: Math.round(dx), dy: Math.round(dy) })
+      }
+    }
+
+    const onWheel = (event: WheelEvent) => {
+      const currentSize = sizeRef.current
+      const screen = area.querySelector('img') ?? area.querySelector('canvas')
+      if (!currentSize || !screen) return
+      const rect = screen.getBoundingClientRect()
+      if (rect.width === 0 || rect.height === 0) return
+      event.preventDefault()
+      const clamp = (value: number, max: number) => Math.min(Math.max(Math.round(value), 0), max - 1)
+      const at: Point = {
+        x: clamp(((event.clientX - rect.left) / rect.width) * currentSize.width, currentSize.width),
+        y: clamp(((event.clientY - rect.top) / rect.height) * currentSize.height, currentSize.height),
+      }
+      const scale = event.deltaMode === 1 ? 40 : event.deltaMode === 2 ? 400 : 1
+      const dx = event.deltaX * scale
+      const dy = event.deltaY * scale
+      if (pending) {
+        pending.at = at
+        pending.dx += dx
+        pending.dy += dy
+      } else {
+        pending = { at, dx, dy }
+      }
+      if (timer === undefined) {
+        timer = window.setTimeout(flush, 35)
+      }
+    }
+
+    area.addEventListener('wheel', onWheel, { passive: false })
+    return () => {
+      area.removeEventListener('wheel', onWheel)
+      window.clearTimeout(timer)
+    }
+  }, [isBrowser, queue])
 
   // 비율을 지키면서 영역에 꽉 차게 그린다. 요소 크기가 곧 화면 크기이므로 좌표 변환은 그대로 맞다.
   const fit = fitSize(size, area)

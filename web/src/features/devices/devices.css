@@ -10,6 +10,70 @@
   background: var(--panel);
 }
 
+.device-panel.embedded {
+  flex: 1;
+  border-left: none;
+  padding: 12px 14px;
+}
+
+.device-panel.embedded:has(.browser-stage) {
+  padding: 8px 0 0;
+  gap: 8px;
+}
+
+.device-panel.embedded:has(.browser-stage) .browser-bar,
+.device-panel.embedded:has(.browser-stage) .screen-status {
+  padding: 0 10px;
+}
+
+.browser-stage {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.browser-window-card {
+  margin: 12px 14px;
+  padding: 18px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.browser-window-badge {
+  align-self: flex-start;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.browser-window-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 650;
+}
+
+.browser-window-url {
+  margin: 0;
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--muted);
+  word-break: break-all;
+}
+
+.browser-window-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 4px;
+}
+
 .device-header {
   display: flex;
   align-items: center;
@@ -141,6 +205,24 @@
   box-sizing: border-box;
   border: 8px solid #18181b;
   border-radius: 28px;
+}
+
+/* 브라우저 화면은 여백 없이 패널 공간을 가득 채운다. */
+.screen-frame[data-platform='browser'] {
+  padding: 0;
+  border-radius: 0;
+  background: var(--panel);
+}
+
+.screen-frame[data-platform='browser'] img,
+.screen-frame[data-platform='browser'] canvas {
+  width: auto;
+  height: auto;
+  max-width: 100%;
+  max-height: 100%;
+  border: none;
+  border-radius: 0;
+  cursor: default;
 }
 
 .keyboard-capture {

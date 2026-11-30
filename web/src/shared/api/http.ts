@@ -16,7 +16,12 @@ async function request(path: string, token: string, init: RequestInit = {}): Pro
     },
   })
   if (!response.ok) {
-    throw new HttpError(response.status, await response.text())
+    // 서버가 꺼져 개발 프록시가 빈 본문으로 답하면 상태 코드로 알린다.
+    const text = await response.text()
+    throw new HttpError(
+      response.status,
+      text || (response.status >= 500 ? `서버에 연결할 수 없습니다 (HTTP ${response.status})` : `HTTP ${response.status}`),
+    )
   }
   return response
 }

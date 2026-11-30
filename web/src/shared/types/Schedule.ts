@@ -3,7 +3,7 @@ import type { ScheduleId } from "./ScheduleId";
 import type { SessionId } from "./SessionId";
 
 /**
- * 일정 간격으로 새 세션을 만들어 `prompt`를 보내는 예약.
+ * 일정 간격(또는 매일 정한 시각)마다 새 세션을 만들어 `prompt`를 보내는 예약.
  */
 export type Schedule = { id: ScheduleId, name: string, 
 /**
@@ -11,9 +11,13 @@ export type Schedule = { id: ScheduleId, name: string,
  */
 prompt: string, 
 /**
- * 실행 간격(분).
+ * 실행 간격(분). `daily_at`이 있으면 쓰지 않는다.
  */
-interval_minutes: number, enabled: boolean, 
+interval_minutes: number, 
+/**
+ * 매일 실행할 서버 로컬 시각(자정부터 분, 예: 9시 = 540). 있으면 간격 대신 이 시각에 실행한다.
+ */
+daily_at: number | null, enabled: boolean, 
 /**
  * 생성 시각(Unix 밀리초).
  */

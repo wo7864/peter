@@ -1,12 +1,15 @@
 //! 도구 포트. 에이전트 루프, 서브에이전트, MCP가 같은 도구를 쓴다.
 
-use std::sync::Arc;
+use std::{path::PathBuf, sync::Arc};
 
 use async_trait::async_trait;
+use serde::Serialize;
 use serde_json::Value;
+use ts_rs::TS;
 
 use crate::{
     event::{EventSink, OutputSize},
+    game::{GameInfo, GameStatusSource},
     message::ToolResultContent,
     provider::ToolSpec,
 };
@@ -93,9 +96,15 @@ pub struct Toolset {
     pub id: String,
     pub title: String,
     pub description: String,
-    /// 이 툴셋이 켜졌을 때 시스템 프롬프트에 붙일 사용 지침(영어).
+    /// 이 툴셋이 켜졌을 때 시스템 프롬프트에 붙일 사용 지침.
     pub instructions: Option<String>,
     pub tools: Vec<Arc<dyn Tool>>,
+    /// 게임을 플레이하는 툴셋이면 그 게임 정보.
+    pub game: Option<GameInfo>,
+    /// 게임 툴셋이면 에이전트 없이 화면을 읽어 지금 상태를 알려 주는 것.
+    pub game_status: Option<Arc<dyn GameStatusSource>>,
+    /// 게임 툴셋이면 판과 세션을 넘어 남기는 진행 기록 파일.
+    pub game_journal: Option<PathBuf>,
 }
 
 impl Toolset {
@@ -110,6 +119,48 @@ impl Toolset {
             description: description.into(),
             instructions: None,
             tools: Vec::new(),
+            game: None,
+            game_status: None,
+            game_journal: None,
+        }
+    }
+
+    pub fn game(mut self, game: GameInfo) -> Self {
+        self.game = Some(game);
+        self
+    }
+
+    pub fn game_status(mut self, source: impl GameStatusSource + 'static) -> Self {
+        self.game_status = Some(Arc::new(source));
+        self
+    }
+
+    pub fn game_journal(mut self, path: PathBuf) -> Self {
+        self.game_journal = Some(path);
+        self
+    }
+
+    /// 사람이 볼 수 있게 지침과 도구 설명을 모은다(에이전트가 받는 그대로).
+    pub fn info(&self) -> ToolsetInfo {
+        ToolsetInfo {
+            id: self.id.clone(),
+            title: self.title.clone(),
+            description: self.description.clone(),
+            instructions: self.instructions.clone(),
+            tools: self
+                .tools
+                .iter()
+                .map(|tool| {
+                    let spec = tool.spec();
+                    ToolInfo {
+                        name: spec.name,
+                        description: spec.description,
+                        input_schema: spec.input_schema,
+                        observe: tool.kind() == ToolKind::Observe,
+                    }
+                })
+                .collect(),
+            game: self.game.as_ref().map(|game| game.id.clone()),
         }
     }
 
@@ -122,4 +173,29 @@ impl Toolset {
         self.tools.push(Arc::new(tool));
         self
     }
+}
+
+/// 툴셋 하나의 지침과 도구 설명.
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export)]
+pub struct ToolsetInfo {
+    pub id: String,
+    pub title: String,
+    pub description: String,
+    pub instructions: Option<String>,
+    pub tools: Vec<ToolInfo>,
+    /// 게임 툴셋이면 그 게임 id.
+    pub game: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, TS)]
+#[ts(export)]
+pub struct ToolInfo {
+    pub name: String,
+    pub description: String,
+    /// 입력 JSON 스키마.
+    #[ts(type = "unknown")]
+    pub input_schema: Value,
+    /// 상태를 바꾸지 않는 관찰 도구인지.
+    pub observe: bool,
 }

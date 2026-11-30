@@ -13,6 +13,7 @@ name = "agent"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "chrono",
  "domain",
  "futures-util",
  "serde",
@@ -58,6 +59,7 @@ dependencies = [
  "axum",
  "domain",
  "futures-util",
+ "playbooks",
  "reqwest",
  "rmcp",
  "serde",
@@ -83,6 +85,8 @@ dependencies = [
  "device-windows",
  "domain",
  "getrandom 0.3.4",
+ "gmail",
+ "inflation-rpg",
  "llm",
  "playbooks",
  "rankingdak",
@@ -747,6 +751,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "gmail"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "axum",
+ "base64 0.22.1",
+ "domain",
+ "futures-util",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "h2"
 version = "0.4.20"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1069,6 +1088,21 @@ dependencies = [
  "hashbrown",
  "serde",
  "serde_core",
+]
+
+[[package]]
+name = "inflation-rpg"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "device-android",
+ "domain",
+ "image",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
+ "windows",
 ]
 
 [[package]]

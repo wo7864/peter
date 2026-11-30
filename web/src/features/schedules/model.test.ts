@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ScheduleInfo } from '../../shared/types/ScheduleInfo'
-import { intervalLabel, scheduleStatus } from './model'
+import { intervalLabel, parseTime, repeatLabel, scheduleStatus, timeLabel } from './model'
 
 const now = new Date(2026, 10, 18, 12, 0)
 
@@ -10,6 +10,7 @@ function schedule(overrides: Partial<ScheduleInfo>): ScheduleInfo {
     name: '보상',
     prompt: 'p',
     interval_minutes: 240,
+    daily_at: null,
     enabled: true,
     created_at: 0,
     next_run_at: new Date(2026, 10, 18, 16, 0).getTime(),
@@ -34,5 +35,20 @@ describe('scheduleStatus', () => {
     expect(scheduleStatus(schedule({ enabled: false }), now)).toBe('꺼짐')
     expect(scheduleStatus(schedule({ next_run_at: 0 }), now)).toBe('곧 실행')
     expect(scheduleStatus(schedule({}), now)).toMatch(/^다음 /)
+  })
+})
+
+describe('daily schedules', () => {
+  it('formats and parses times of day', () => {
+    expect(timeLabel(540)).toBe('09:00')
+    expect(timeLabel(1439)).toBe('23:59')
+    expect(parseTime('09:30')).toBe(570)
+    expect(parseTime('24:00')).toBeNull()
+    expect(parseTime('')).toBeNull()
+  })
+
+  it('labels daily and interval schedules', () => {
+    expect(repeatLabel({ interval_minutes: 240, daily_at: null })).toBe('4시간마다')
+    expect(repeatLabel({ interval_minutes: 1440, daily_at: 540 })).toBe('매일 09:00')
   })
 })

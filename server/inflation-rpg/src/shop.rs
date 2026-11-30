@@ -1,0 +1,406 @@
+//! 장비·상점 화면과 새 판 시작. 좌표는 1080×2400 기준.
+
+use std::{collections::BTreeMap, time::Duration};
+
+use crate::{
+    game::{self, Game, View, sleep},
+    parse::{self, ListRow, Screen},
+};
+
+/// 화면 전환을 기다리는 시간. 에뮬레이터가 느릴 때 목록이 5초 넘게 걸려 열린 적이 있다.
+const WAIT: Duration = Duration::from_secs(8);
+const MENU_EQUIPMENT: (u32, u32) = (540, 739);
+const GAME_OVER_EQUIPMENT: (u32, u32) = (853, 1140);
+const GAME_OVER_TITLE: (u32, u32) = (838, 1560);
+const TITLE_CONFIRM_OK: (u32, u32) = (540, 939);
+const START_GAME: (u32, u32) = (741, 1314);
+/// `다시 하기 / 계속 하기` 화면의 계속 하기.
+const CONTINUE_RUN: (u32, u32) = (774, 1560);
+const CHARACTER_X: [u32; 4] = [236, 441, 641, 846];
+const CHARACTER_Y: [u32; 4] = [829, 1031, 1236, 1440];
+const EQUIPMENT_BACK: (u32, u32) = (540, 1500);
+const LIST_CLOSE: (u32, u32) = (944, 228);
+const DIALOG_BUY: (u32, u32) = (540, 706);
+const DIALOG_EQUIP: (u32, u32) = (540, 1056);
+const DIALOG_CLOSE: (u32, u32) = (540, 1210);
+/// 장비 확인창의 예/아니요(글자를 못 찾을 때만 쓴다).
+const CONFIRM_YES: (u32, u32) = (540, 789);
+const CONFIRM_NO: (u32, u32) = (540, 915);
+/// 목록을 한 번에 몇 행쯤 넘기는 스와이프.
+const SCROLL_FROM: (u32, u32) = (540, 1700);
+const SCROLL_TO: (u32, u32) = (540, 1000);
+const SCROLL_MS: u32 = 700;
+const MAX_PAGES: usize = 15;
+
+/// 장비 화면의 칸.
+#[derive(Clone, Copy)]
+pub enum Slot {
+    Weapon,
+    Armor,
+    /// 1~6은 가운데 2열(왼쪽 위부터 가로로), 7~10은 그 아래 작은 칸.
+    Accessory(u8),
+}
+
+impl Slot {
+    pub fn parse(name: &str) -> Option<Self> {
+        match name {
+            "weapon" => Some(Self::Weapon),
+            "armor" => Some(Self::Armor),
+            other => {
+                let number: u8 = other.strip_prefix("accessory")?.parse().ok()?;
+                (1..=10)
+                    .contains(&number)
+                    .then_some(Self::Accessory(number))
+            }
+        }
+    }
+
+    fn point(self) -> (u32, u32) {
+        match self {
+            Self::Weapon => (640, 420),
+            Self::Armor => (640, 580),
+            Self::Accessory(n @ 1..=6) => {
+                let index = usize::from(n - 1);
+                ([312, 768][index % 2], [780, 920, 1060][index / 2])
+            }
+            Self::Accessory(n) => (
+                [166, 302, 454, 590][usize::from(n.saturating_sub(7).min(3))],
+                1180,
+            ),
+        }
+    }
+}
+
+/// 지도·메뉴·게임오버·상점 창 어디서든 장비 화면을 연다.
+pub async fn open_equipment(game: &Game<'_>) -> Result<View, String> {
+    let mut view = game.look().await?;
+    for _ in 0..5 {
+        let (press, expect): (_, &[Screen]) = match view.screen {
+            Screen::Equipment => return Ok(view),
+            Screen::ItemDialog => (button(&view, "닫는다", DIALOG_CLOSE), &[Screen::ItemList]),
+            // 산 뒤의 확인창은 닫으면 대화창이나 목록으로 돌아간다.
+            Screen::ItemConfirm => (no_point(&view), &[Screen::ItemDialog, Screen::ItemList]),
+            Screen::SlotConfirm => (no_point(&view), &[Screen::Equipment]),
+            Screen::ItemList => (LIST_CLOSE, &[Screen::Equipment]),
+            Screen::Map => (game::MENU, &[Screen::Menu]),
+            Screen::Menu => (MENU_EQUIPMENT, &[Screen::Equipment]),
+            Screen::GameOver => (GAME_OVER_EQUIPMENT, &[Screen::Equipment]),
+            _ => break,
+        };
+        game.press(press).await?;
+        view = game.wait_for(expect, WAIT).await?;
+    }
+    Err(format!(
+        "장비 화면을 열지 못했습니다(지도나 게임 오버 화면에서 여세요).\n{}",
+        crate::describe(&view)
+    ))
+}
+
+/// 장비 화면을 닫고 지도나 게임오버 화면으로 돌아간다.
+pub async fn close_equipment(game: &Game<'_>) -> Result<View, String> {
+    let mut view = game.look().await?;
+    for _ in 0..5 {
+        let press = match view.screen {
+            Screen::ItemConfirm | Screen::SlotConfirm => no_point(&view),
+            Screen::ItemDialog => button(&view, "닫는다", DIALOG_CLOSE),
+            Screen::ItemList => LIST_CLOSE,
+            Screen::Equipment => EQUIPMENT_BACK,
+            Screen::Menu => game::MENU_CLOSE,
+            _ => return Ok(view),
+        };
+        game.press(press).await?;
+        sleep(900).await;
+        view = game.look().await?;
+    }
+    Ok(view)
+}
+
+/// 장비 화면의 글(무기·방어구·액세서리 칸, 능력치).
+pub fn equipment_text(view: &View) -> String {
+    view.texts_in(0, 330, 1080, 1470).join(" / ")
+}
+
+/// 칸을 눌러 물건 목록을 연다.
+pub async fn open_list(game: &Game<'_>, slot: Slot) -> Result<View, String> {
+    let view = open_equipment(game).await?;
+    game.press(slot.point()).await?;
+    let list = game
+        .wait_for(
+            &[Screen::ItemList, Screen::ItemDialog, Screen::SlotConfirm],
+            WAIT,
+        )
+        .await?;
+    if list.screen == Screen::ItemList {
+        return Ok(list);
+    }
+    if list.screen == Screen::SlotConfirm {
+        // 잠긴 칸이다. 확인창을 열어 둔 채 끝내면 다음 조작이 모두 막히므로 닫는다.
+        game.press(no_point(&list)).await?;
+        sleep(900).await;
+        return Err(format!(
+            "잠긴 칸이라 잠금 해제 확인창이 떠서 `아니요`로 닫았습니다. 슬롯 구입은 스크린샷으로 하세요.
+장비: {}
+확인창: {}",
+            equipment_text(&view),
+            crate::describe(&list)
+        ));
+    }
+    Err(format!(
+        "그 칸을 눌러도 아이템 목록이 열리지 않았습니다(잠긴 칸일 수 있습니다. 슬롯 구입은 스크린샷으로 하세요).\n장비: {}\n지금: {}",
+        equipment_text(&view),
+        crate::describe(&list)
+    ))
+}
+
+fn rows(view: &View) -> Vec<ListRow> {
+    parse::list_rows(&view.placed()).0
+}
+
+/// 목록의 돈(`Money 1234G`).
+pub fn list_money(view: &View) -> Option<u64> {
+    // `Money 8450G`가 한 줄로, 또는 `Money`와 `8450G` 두 줄로 읽힌다. 광고 띠가 있으면 아래로 밀린다.
+    let texts = view.texts_in(0, 240, 760, 420);
+    let at = texts
+        .iter()
+        .position(|text| parse::key(text).starts_with("money"))?;
+    texts[at..]
+        .iter()
+        .take(3)
+        .find_map(|text| money_amount(text))
+}
+
+/// `8450G`. 도트 글꼴의 G를 OCR이 6으로 읽으면(`Money 84506`) 끝의 6을 G로 본다.
+fn money_amount(text: &str) -> Option<u64> {
+    parse::amount_before(text, 'G').or_else(|| {
+        let digits = text.trim().strip_suffix('6')?;
+        let digits: String = digits
+            .chars()
+            .rev()
+            .take_while(char::is_ascii_digit)
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .collect();
+        digits.parse().ok()
+    })
+}
+
+/// 목록을 끝까지 넘기며 모든 행을 모은다.
+pub async fn read_list(game: &Game<'_>) -> Result<(Vec<ListRow>, Option<u64>), String> {
+    let mut all: BTreeMap<u64, ListRow> = BTreeMap::new();
+    let mut money = None;
+    for _ in 0..MAX_PAGES {
+        let view = game.look().await?;
+        money = money.or_else(|| list_money(&view));
+        let before = all.len();
+        for row in rows(&view) {
+            let entry = all.entry(row.number).or_insert_with(|| row.clone());
+            entry.name = entry.name.take().or(row.name);
+            entry.cost = entry.cost.or(row.cost);
+            entry.owned = entry.owned.take().or(row.owned);
+        }
+        if all.len() == before && before > 0 {
+            break;
+        }
+        game.swipe(SCROLL_FROM, SCROLL_TO, SCROLL_MS).await?;
+        sleep(900).await;
+    }
+    Ok((all.into_values().collect(), money))
+}
+
+/// 목록에서 번호 행이 보일 때까지 넘긴 뒤 눌러 대화창을 연다.
+pub async fn open_row(game: &Game<'_>, number: u64) -> Result<View, String> {
+    for _ in 0..MAX_PAGES * 2 {
+        let view = game.look().await?;
+        if view.screen != Screen::ItemList {
+            return Err(format!(
+                "아이템 목록이 닫혀 {number}번 행을 찾지 못했습니다.
+{}",
+                crate::describe(&view)
+            ));
+        }
+        let (visible, geometry) = parse::list_rows(&view.placed());
+        // 그 번호 글을 OCR이 못 읽어도(특히 `1No`) 다른 행 번호들로 잰 배치로 화면 안에 있는지 안다.
+        if let Some(geometry) = geometry.filter(|geometry| {
+            geometry.visible(number) || visible.iter().any(|row| row.number == number)
+        }) {
+            // 행 가운데 = 번호 글 y + 약 20.
+            let y = geometry.number_y(number) + geometry.scaled(20.0);
+            game.press((540, y as u32)).await?;
+            let dialog = game.wait_for(&[Screen::ItemDialog], WAIT).await?;
+            if dialog.screen == Screen::ItemDialog {
+                return Ok(dialog);
+            }
+            return Err(format!(
+                "{number}번 행을 눌러도 아이템 대화창이 열리지 않았습니다.\n{}",
+                crate::describe(&dialog)
+            ));
+        }
+        let first = visible.first().map(|row| row.number);
+        if first.is_some_and(|first| number < first) {
+            game.swipe(SCROLL_TO, SCROLL_FROM, SCROLL_MS).await?;
+        } else {
+            game.swipe(SCROLL_FROM, SCROLL_TO, SCROLL_MS).await?;
+        }
+        sleep(900).await;
+    }
+    Err(format!("목록에서 {number}번 행을 찾지 못했습니다."))
+}
+
+/// 대화창의 글(이름, 가격, 돈 부족 여부, 가진 상태, 장착 전후 능력치).
+pub fn dialog_text(view: &View) -> Vec<String> {
+    view.texts_in(150, 440, 400, 1000)
+        .into_iter()
+        .filter(|text| !matches!(parse::key(text).as_str(), "buy" | "equlp" | "닫는다"))
+        .collect()
+}
+
+/// 대화창 단추(`Buy`, `Equip`, `닫는다`) 자리. 가진 물건이면 단추가 위로 올라가므로 글자로 찾는다.
+fn button(view: &View, key: &str, fallback: (u32, u32)) -> (u32, u32) {
+    view.placed()
+        .into_iter()
+        .find(|(text, x, y)| (300.0..800.0).contains(x) && *y > 400.0 && parse::key(text) == key)
+        .map_or(fallback, |(_, _, y)| (540, y as u32 + 22))
+}
+
+/// 돈이 모자라거나 품절이면 더 살 수 없다.
+pub fn can_buy(view: &View) -> bool {
+    !dialog_text(view).iter().any(|text| {
+        let key = parse::key(text);
+        key.contains("돈이부족") || key.contains("품절")
+    })
+}
+
+/// 확인창의 `예`/`아니요` 줄을 찾아 누른다. 못 찾으면 알려진 자리를 누른다.
+/// 확인창의 `아니요` 단추. 글을 못 찾으면 장비 확인창 자리를 누른다.
+fn no_point(view: &View) -> (u32, u32) {
+    view.placed()
+        .into_iter()
+        .find(|(text, _, y)| parse::key(text) == "아니요" && *y > 400.0)
+        .map_or(CONFIRM_NO, |(_, _, y)| (540, y as u32 + 25))
+}
+
+async fn answer(game: &Game<'_>, view: &View, yes: bool) -> Result<View, String> {
+    let wanted = if yes { "예" } else { "아니요" };
+    let fallback = if yes { CONFIRM_YES } else { CONFIRM_NO };
+    let at = view
+        .placed()
+        .into_iter()
+        .find(|(text, _, y)| parse::key(text) == wanted && *y > 400.0)
+        .map_or(fallback, |(_, _, y)| (540, y as u32 + 25));
+    game.press(at).await?;
+    sleep(900).await;
+    game.look().await
+}
+
+/// 대화창에서 사기. 화면이 대화창이 아니게 되면 멈추고 그 화면을 돌려준다.
+/// 대화창에서 사기. 산 뒤 "장비하시겠습니까?"가 뜨면 `equip`대로 답한다.
+/// 돌려주는 값: 산 개수, 확인창에서 장비했는지, 마지막 화면.
+pub async fn buy(game: &Game<'_>, times: u32, equip: bool) -> Result<(u32, bool, View), String> {
+    let mut view = game.look().await?;
+    let mut bought = 0;
+    let mut equipped = false;
+    while bought < times && view.screen == Screen::ItemDialog && can_buy(&view) {
+        game.press(button(&view, "buy", DIALOG_BUY)).await?;
+        sleep(900).await;
+        view = game.look().await?;
+        bought += 1;
+        if view.screen == Screen::ItemConfirm {
+            // 첫 개만 장비하면 되고, 더 살 때는 다시 묻지 않게 아니요를 누른다.
+            let yes = equip && !equipped;
+            view = answer(game, &view, yes).await?;
+            equipped |= yes;
+        }
+    }
+    Ok((bought, equipped, view))
+}
+
+pub async fn equip(game: &Game<'_>, dialog: &View) -> Result<View, String> {
+    game.press(button(dialog, "equlp", DIALOG_EQUIP)).await?;
+    sleep(900).await;
+    let view = game.look().await?;
+    if view.screen == Screen::ItemConfirm {
+        return answer(game, &view, true).await;
+    }
+    Ok(view)
+}
+
+/// 게임오버·타이틀·캐릭터 선택 어디서든 새 판을 시작해 지도까지 간다.
+pub async fn new_run(game: &Game<'_>, character: usize) -> Result<View, String> {
+    let mut view = game.look().await?;
+    let mut unknowns = 0;
+    for _ in 0..16 {
+        match view.screen {
+            Screen::Map => return Ok(view),
+            // 타이틀로 갈 때 전면 광고가 뜬다. 몇 초 지나야 닫히므로 기다렸다 다시 본다.
+            Screen::Unknown if unknowns < 6 => {
+                unknowns += 1;
+                sleep(3000).await;
+                view = game.look().await?;
+            }
+            Screen::Equipment
+            | Screen::ItemList
+            | Screen::ItemDialog
+            | Screen::ItemConfirm
+            | Screen::SlotConfirm => {
+                view = close_equipment(game).await?;
+                continue;
+            }
+            Screen::GameOver => {
+                game.press(GAME_OVER_TITLE).await?;
+                sleep(1500).await;
+                view = game.look().await?;
+                if view.screen != Screen::Title {
+                    // "타이틀 화면으로 돌아가시겠습니까?" 확인창. `예`(또는 OK) 글자를 찾아 누르고, 못 찾으면 알려진 자리를 누른다.
+                    let yes = view
+                        .placed()
+                        .into_iter()
+                        .find(|(text, _, _)| matches!(parse::key(text).as_str(), "예" | "ok"))
+                        .map_or(TITLE_CONFIRM_OK, |(_, _, y)| (540, y as u32 + 25));
+                    game.press(yes).await?;
+                    view = game.wait_for(&[Screen::Title], WAIT).await?;
+                }
+            }
+            Screen::Title => {
+                game.press(START_GAME).await?;
+                view = game
+                    .wait_for(&[Screen::CharacterSelect, Screen::RunChoice], WAIT)
+                    .await?;
+            }
+            Screen::RunChoice => {
+                // 끝나지 않은 판이 있다. 다시 하기는 그 판의 새 장비를 버리므로 계속 하기를 누른다.
+                game.press(CONTINUE_RUN).await?;
+                view = game
+                    .wait_for(&[Screen::Map], Duration::from_secs(8))
+                    .await?;
+            }
+            Screen::CharacterSelect => {
+                game.press((CHARACTER_X[character % 4], CHARACTER_Y[character / 4]))
+                    .await?;
+                view = game
+                    .wait_for(&[Screen::Map], Duration::from_secs(8))
+                    .await?;
+            }
+            _ => break,
+        }
+    }
+    Err(format!(
+        "이 화면에서 새 판을 시작하지 못했습니다.\n{}",
+        crate::describe(&view)
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::money_amount;
+
+    #[test]
+    fn reads_money_even_when_g_looks_like_6() {
+        assert_eq!(money_amount("Money 8450G"), Some(8450));
+        assert_eq!(money_amount("8450G"), Some(8450));
+        // 실제로 읽힌 글: 8450G, 9650G.
+        assert_eq!(money_amount("Money 84506"), Some(8450));
+        assert_eq!(money_amount("Money 96506"), Some(9650));
+        assert_eq!(money_amount("Money"), None);
+    }
+}

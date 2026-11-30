@@ -140,22 +140,30 @@ impl Device for Browser {
         instance.insert_text(&session, text).await
     }
 
+    async fn scroll(&self, at: Point, dx: i32, dy: i32) -> Result<(), DeviceError> {
+        let instance = self.require()?;
+        let (_, session) = instance.current_session().await?;
+        instance.wheel(&session, at, dx, dy).await
+    }
+
     async fn screencast(&self, max_long_side: u32) -> Result<FrameStream, DeviceError> {
         let instance = self.require()?;
         Ok(screencast::subscribe(&instance, max_long_side).await)
     }
 
     async fn display_size(&self) -> Result<(u32, u32), DeviceError> {
-        Ok(VIEWPORT)
+        Ok(self.running().map_or(VIEWPORT, |instance| instance.viewport()))
     }
 }
 
 #[async_trait]
 impl BrowserControl for Browser {
     async fn status(&self) -> BrowserStatus {
+        let windowed = !self.config.headless;
         let Some(instance) = self.running() else {
             return BrowserStatus {
                 running: false,
+                windowed,
                 url: None,
                 title: None,
             };
@@ -163,6 +171,7 @@ impl BrowserControl for Browser {
         let tab = instance.current_tab().await.ok();
         BrowserStatus {
             running: true,
+            windowed,
             url: tab.as_ref().map(|tab| tab.url.clone()),
             title: tab.map(|tab| tab.title),
         }
@@ -182,6 +191,19 @@ impl BrowserControl for Browser {
             BrowserNavigation::Reload => instance.reload(&session, &tab.target).await,
         }
         .map(drop)
+    }
+
+    async fn resize(&self, width: u32, height: u32) -> Result<(), DeviceError> {
+        let Some(instance) = self.running() else {
+            return Ok(());
+        };
+        instance.resize(width, height).await
+    }
+
+    async fn focus(&self) -> Result<(), DeviceError> {
+        let instance = self.ensure().await?;
+        let (tab, session) = instance.current_session().await?;
+        instance.bring_to_front(&tab.target, &session).await
     }
 }
 

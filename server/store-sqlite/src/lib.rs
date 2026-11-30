@@ -19,7 +19,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::Value;
 
 // 모든 문장이 `IF NOT EXISTS`라 이전 버전 DB에 다시 실행해도 빠진 테이블만 생긴다.
-const SCHEMA_VERSION: i32 = 3;
+const SCHEMA_VERSION: i32 = 4;
 
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS sessions (
@@ -42,6 +42,7 @@ CREATE TABLE IF NOT EXISTS schedules (
     name TEXT NOT NULL,
     prompt TEXT NOT NULL,
     interval_minutes INTEGER NOT NULL,
+    daily_at INTEGER,
     enabled INTEGER NOT NULL,
     created_at INTEGER NOT NULL,
     next_run_at INTEGER NOT NULL,
@@ -122,9 +123,12 @@ fn migrate(connection: &Connection) -> rusqlite::Result<()> {
     let version: i32 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
     if version < SCHEMA_VERSION {
         connection.execute_batch(SCHEMA)?;
-        // v3: 이벤트 기록 시각. 이전 버전에서 만든 `events`에는 열이 없다.
+        // v3이 두 갈래로 만들어졌다(events.at 또는 schedules.daily_at). 버전 대신 열이 있는지 보고 붙인다.
         if !has_column(connection, "events", "at")? {
             connection.execute_batch("ALTER TABLE events ADD COLUMN at INTEGER")?;
+        }
+        if !has_column(connection, "schedules", "daily_at")? {
+            connection.execute_batch("ALTER TABLE schedules ADD COLUMN daily_at INTEGER")?;
         }
         connection.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     }
@@ -352,7 +356,7 @@ impl SessionStore for SqliteStore {
     }
 }
 
-const SCHEDULE_COLUMNS: &str = "id, name, prompt, interval_minutes, enabled, created_at, next_run_at, last_run_at, last_session_id";
+const SCHEDULE_COLUMNS: &str = "id, name, prompt, interval_minutes, enabled, created_at, next_run_at, last_run_at, last_session_id, daily_at";
 
 impl ScheduleStore for SqliteStore {
     fn list_schedules(&self) -> Result<Vec<Schedule>, StoreError> {
@@ -382,7 +386,7 @@ impl ScheduleStore for SqliteStore {
         self.call(move |connection| {
             connection.execute(
                 &format!(
-                    "INSERT OR REPLACE INTO schedules ({SCHEDULE_COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)"
+                    "INSERT OR REPLACE INTO schedules ({SCHEDULE_COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)"
                 ),
                 params![
                     schedule.id.as_str(),
@@ -394,6 +398,7 @@ impl ScheduleStore for SqliteStore {
                     to_i64(schedule.next_run_at),
                     schedule.last_run_at.map(to_i64),
                     schedule.last_session_id.as_ref().map(SessionId::as_str),
+                    schedule.daily_at,
                 ],
             )?;
             Ok(())
@@ -414,6 +419,7 @@ fn read_schedule(row: &rusqlite::Row<'_>) -> rusqlite::Result<Schedule> {
         name: row.get(1)?,
         prompt: row.get(2)?,
         interval_minutes: row.get(3)?,
+        daily_at: row.get(9)?,
         enabled: row.get(4)?,
         created_at: to_u64(row.get(5)?),
         next_run_at: to_u64(row.get(6)?),

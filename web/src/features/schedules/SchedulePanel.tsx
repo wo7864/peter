@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from 'react'
 import type { ScheduleDraft } from '../../shared/types/ScheduleDraft'
 import type { ScheduleInfo } from '../../shared/types/ScheduleInfo'
-import { intervalLabel, scheduleStatus } from './model'
+import { intervalLabel, MORNING_MAIL_PRESET, parseTime, repeatLabel, scheduleStatus, timeLabel } from './model'
 import type { useSchedules } from './useSchedules'
 import './schedules.css'
 
@@ -12,10 +12,13 @@ interface Props {
 }
 
 const DEFAULT_INTERVAL = 240
+const DEFAULT_TIME = 9 * 60
+const MINUTES_PER_DAY = 24 * 60
 
 /**
- * 예약 실행 목록. 방치형 게임처럼 몇 시간마다 들어가 보상을 받는 일을
- * 지시문과 간격으로 등록해 두면 서버가 때마다 새 세션으로 실행한다.
+ * 예약 실행 목록. 방치형 게임처럼 몇 시간마다 들어가 보상을 받는 일이나
+ * 매일 아침 메일 정리처럼 정해진 시각에 할 일을 지시문과 함께 등록해 두면
+ * 서버가 때마다 새 세션으로 실행한다.
  */
 export function SchedulePanel({ schedules, onOpenSession }: Props) {
   const [adding, setAdding] = useState(false)
@@ -58,7 +61,7 @@ export function SchedulePanel({ schedules, onOpenSession }: Props) {
       )}
       {schedules.error && <p className="schedule-error">{schedules.error}</p>}
       {schedules.list.length === 0 && !adding ? (
-        <p className="schedule-empty">방치형 게임 보상 수령처럼 반복할 일을 등록하세요.</p>
+        <p className="schedule-empty">게임 보상 수령이나 아침 메일 정리처럼 반복할 일을 등록하세요.</p>
       ) : (
         <ul>
           {schedules.list.map((schedule) => (
@@ -75,7 +78,7 @@ export function SchedulePanel({ schedules, onOpenSession }: Props) {
                   <span className="name-text">{schedule.name}</span>
                 </span>
                 <span className="meta">
-                  {intervalLabel(schedule.interval_minutes)} · {scheduleStatus(schedule)}
+                  {repeatLabel(schedule)} · {scheduleStatus(schedule)}
                 </span>
               </button>
               <div className="actions">
@@ -125,20 +128,37 @@ interface FormProps {
 function ScheduleForm({ onSubmit }: FormProps) {
   const [name, setName] = useState('')
   const [prompt, setPrompt] = useState('')
+  const [daily, setDaily] = useState(false)
   const [minutes, setMinutes] = useState(DEFAULT_INTERVAL)
+  const [time, setTime] = useState(timeLabel(DEFAULT_TIME))
   const [saving, setSaving] = useState(false)
-  const valid = name.trim() !== '' && prompt.trim() !== '' && minutes >= 1
+  const dailyAt = parseTime(time)
+  const valid = name.trim() !== '' && prompt.trim() !== '' && (daily ? dailyAt !== null : minutes >= 1)
+
+  const usePreset = () => {
+    setName(MORNING_MAIL_PRESET.name)
+    setPrompt(MORNING_MAIL_PRESET.prompt)
+    setDaily(true)
+    setTime(timeLabel(MORNING_MAIL_PRESET.daily_at))
+  }
 
   const submit = async (event: FormEvent) => {
     event.preventDefault()
     if (!valid) return
     setSaving(true)
-    await onSubmit({ name, prompt, interval_minutes: minutes, enabled: true })
+    await onSubmit(
+      daily
+        ? { name, prompt, interval_minutes: MINUTES_PER_DAY, daily_at: dailyAt, enabled: true }
+        : { name, prompt, interval_minutes: minutes, enabled: true },
+    )
     setSaving(false)
   }
 
   return (
     <form className="schedule-form" onSubmit={(event) => void submit(event)}>
+      <button type="button" className="preset" onClick={usePreset}>
+        예시: 매일 9시 Gmail 정리·브리핑
+      </button>
       <input
         value={name}
         placeholder="이름 (예: 보상 수령)"
@@ -152,17 +172,40 @@ function ScheduleForm({ onSubmit }: FormProps) {
         aria-label="지시문"
         onChange={(event) => setPrompt(event.target.value)}
       />
-      <label className="interval">
-        <input
-          type="number"
-          min={1}
-          value={minutes}
-          aria-label="실행 간격(분)"
-          onChange={(event) => setMinutes(Math.max(0, Math.floor(Number(event.target.value) || 0)))}
-        />
-        분마다
-        <span className="interval-hint">{minutes >= 1 ? intervalLabel(minutes) : ''}</span>
-      </label>
+      <div className="interval">
+        <select
+          value={daily ? 'daily' : 'interval'}
+          aria-label="반복 방식"
+          onChange={(event) => setDaily(event.target.value === 'daily')}
+        >
+          <option value="interval">간격</option>
+          <option value="daily">매일</option>
+        </select>
+        {daily ? (
+          <>
+            <input
+              type="time"
+              required
+              value={time}
+              aria-label="실행 시각"
+              onChange={(event) => setTime(event.target.value)}
+            />
+            에
+          </>
+        ) : (
+          <>
+            <input
+              type="number"
+              min={1}
+              value={minutes}
+              aria-label="실행 간격(분)"
+              onChange={(event) => setMinutes(Math.max(0, Math.floor(Number(event.target.value) || 0)))}
+            />
+            분마다
+            <span className="interval-hint">{minutes >= 1 ? intervalLabel(minutes) : ''}</span>
+          </>
+        )}
+      </div>
       <button type="submit" disabled={!valid || saving}>
         추가
       </button>

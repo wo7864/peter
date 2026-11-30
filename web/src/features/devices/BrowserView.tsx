@@ -1,12 +1,70 @@
-import { useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import type { BrowserNavigation } from '../../shared/types/BrowserNavigation'
 import type { DeviceInfo } from '../../shared/types/DeviceInfo'
 import { ScreenView } from './ScreenView'
 import { useBrowser } from './useBrowser'
 
 /** 내장 브라우저 화면. 꺼져 있으면 실행 버튼을, 켜져 있으면 이동 막대와 스크린캐스트를 보여준다. */
-export function BrowserView({ token, device }: { token: string; device: DeviceInfo }) {
-  const { status, starting, error, start, navigate } = useBrowser(token)
+export function BrowserView({
+  token,
+  device,
+  initialUrl,
+}: {
+  token: string
+  device: DeviceInfo
+  initialUrl?: string
+}) {
+  const { status, starting, error, start, navigate, resize, focus } = useBrowser(token)
+  const appliedUrl = useRef<string | null>(null)
+  const autoStarted = useRef(false)
+  const stageRef = useRef<HTMLDivElement>(null)
+  const lastSize = useRef<{ width: number; height: number } | null>(null)
+
+  // 탭이 열렸을 때 브라우저가 꺼져 있으면 자동으로 한 번 켠다.
+  useEffect(() => {
+    if (status && !status.running && !starting && !autoStarted.current) {
+      autoStarted.current = true
+      start()
+    }
+  }, [status, starting, start])
+
+  // 에이전트나 사용자가 지정한 초기 URL이 있으면 브라우저가 켜진 뒤 한 번 이동한다.
+  useEffect(() => {
+    if (!initialUrl || !status?.running || appliedUrl.current === initialUrl) return
+    appliedUrl.current = initialUrl
+    navigate({ type: 'url', url: initialUrl })
+  }, [initialUrl, status?.running, navigate])
+
+  // 헤드리스 스트림 모드일 때만 패널 크기에 맞춰 CDP 뷰포트를 조절한다.
+  useEffect(() => {
+    if (!status?.running || status.windowed) return
+    const element = stageRef.current
+    if (!element) return
+
+    let timer: number | undefined
+    const sync = () => {
+      const rect = element.getBoundingClientRect()
+      const width = Math.round(rect.width)
+      // 상태 줄(약 24px)을 제외한 실제 프레임 높이를 맞춘다.
+      const height = Math.round(Math.max(240, rect.height - 28))
+      if (width < 200 || height < 200) return
+      const prev = lastSize.current
+      if (prev && Math.abs(prev.width - width) < 6 && Math.abs(prev.height - height) < 6) return
+      lastSize.current = { width, height }
+      resize(width, height)
+    }
+
+    sync()
+    const observer = new ResizeObserver(() => {
+      window.clearTimeout(timer)
+      timer = window.setTimeout(sync, 150)
+    })
+    observer.observe(element)
+    return () => {
+      window.clearTimeout(timer)
+      observer.disconnect()
+    }
+  }, [status?.running, status?.windowed, resize])
 
   if (status === null) {
     return (
@@ -30,11 +88,34 @@ export function BrowserView({ token, device }: { token: string; device: DeviceIn
       </div>
     )
   }
+  if (status.windowed) {
+    return (
+      <>
+        <BrowserBar url={status.url ?? ''} navigate={navigate} />
+        {error && <p className="hint error">{error}</p>}
+        <div className="browser-window-card">
+          <div className="browser-window-badge">실제 Chrome 창 실행 중</div>
+          {status.title && <h3 className="browser-window-title">{status.title}</h3>}
+          {status.url && <p className="browser-window-url">{readable(status.url)}</p>}
+          <p className="hint">
+            스트림 대신 별도의 실제 Chrome 창이 열려 있습니다. Chrome 창에서 직접 스크롤·클릭·로그인할 수 있고, Peter도 같은 창을 제어합니다.
+          </p>
+          <div className="browser-window-actions">
+            <button type="button" onClick={focus}>
+              Chrome 창 앞으로 가져오기
+            </button>
+          </div>
+        </div>
+      </>
+    )
+  }
   return (
     <>
       <BrowserBar url={status.url ?? ''} navigate={navigate} />
       {error && <p className="hint error">{error}</p>}
-      <ScreenView token={token} device={device} />
+      <div className="browser-stage" ref={stageRef}>
+        <ScreenView token={token} device={device} />
+      </div>
     </>
   )
 }

@@ -8,6 +8,9 @@ server/target/
 .env
 .env.*
 
+# 비밀 키 / OAuth 자격 증명
+secrets/
+
 # 세션 DB (기본 위치는 ~/.agent/agent.db)
 *.db
 *.db-shm

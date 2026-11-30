@@ -21,17 +21,17 @@ impl Tool for TodoWriteTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: "todo_write".into(),
-            description: "Replaces your task plan with the given list. Send the whole list every time, with each item's current status. The user sees the plan live.".into(),
+            description: "작업 계획을 주어진 목록으로 바꾼다. 매번 전체 목록을 항목별 현재 상태와 함께 보낸다. 사용자가 계획을 실시간으로 본다.".into(),
             input_schema: json!({
                 "type": "object",
                 "properties": {
                     "todos": {
                         "type": "array",
-                        "description": "The complete, updated plan.",
+                        "description": "고친 전체 계획.",
                         "items": {
                             "type": "object",
                             "properties": {
-                                "content": { "type": "string", "description": "What to do, in the user's language." },
+                                "content": { "type": "string", "description": "할 일(한국어)." },
                                 "status": { "type": "string", "enum": ["pending", "in_progress", "completed"] }
                             },
                             "required": ["content", "status"],
@@ -55,7 +55,7 @@ impl Tool for TodoWriteTool {
             Err(error) => return error,
         };
         if todos.iter().any(|todo| todo.content.trim().is_empty()) {
-            return ToolOutput::error("Every item needs non-empty `content`.");
+            return ToolOutput::error("모든 항목에 비어 있지 않은 `content`가 필요합니다.");
         }
         let done = todos
             .iter()
@@ -63,7 +63,9 @@ impl Tool for TodoWriteTool {
             .count();
         let total = todos.len();
         ctx.sink.emit(AgentEvent::TodoUpdated { todos });
-        ToolOutput::text(format!("Todo list updated: {done}/{total} completed."))
+        ToolOutput::text(format!(
+            "할 일 목록을 고쳤습니다: {total}개 중 {done}개 완료."
+        ))
     }
 }
 
@@ -88,7 +90,7 @@ mod tests {
 
         assert_eq!(
             output,
-            ToolOutput::text("Todo list updated: 1/2 completed.")
+            ToolOutput::text("할 일 목록을 고쳤습니다: 2개 중 1개 완료.")
         );
         assert_eq!(
             sink.events(),
