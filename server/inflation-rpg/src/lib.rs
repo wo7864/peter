@@ -887,9 +887,8 @@ async fn shop_flow(
         for row in rows {
             match &row.name {
                 Some(name) => known.push(format!(
-                    "No {} (ID {}) | 가진 수 {} | OCR 이름: {}{}",
+                    "No {} | 가진 수 {} | OCR 이름: {}{}",
                     row.number,
-                    row.number - 1,
                     row.owned.as_deref().unwrap_or("?"),
                     name,
                     row.cost
