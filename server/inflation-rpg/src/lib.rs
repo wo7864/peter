@@ -328,6 +328,11 @@ struct GotoInput {
 
 /// 길을 가다 만나는 전투는 이만큼까지 치르고, 넘으면 멈춘다.
 const GOTO_MAX_BATTLES: u32 = 4;
+/// 한 번에 걷는 최대 시간. Movement Gem을 끼면 걸음이 빨라져 칸 수 어림이 틀리므로,
+/// 반 칸쯤씩 걷고 매번 적정 LV을 보고 목표가 보이면 바로 멈춘다.
+const GOTO_STEP_MS: u32 = 300;
+/// 걷고 보기를 이만큼까지 한다(반 칸씩이라 맵 1 끝에서 끝까지도 넉넉하다).
+const GOTO_MAX_STEPS: u32 = 40;
 
 #[async_trait]
 impl Tool for GotoTool {
@@ -374,8 +379,16 @@ impl Tool for GotoTool {
 async fn goto(game: &Game<'_>, target: u64) -> Result<String, String> {
     let mut log = Vec::new();
     let mut battles = 0;
-    for _ in 0..12 {
+    let mut unknowns = 0;
+    for _ in 0..GOTO_MAX_STEPS {
         let mut view = game.look().await?;
+        // 전투가 붙는 순간처럼 화면이 바뀌는 중이면 잠깐 알 수 없게 읽힌다.
+        if view.screen == Screen::Unknown && unknowns < 5 {
+            unknowns += 1;
+            sleep(1000).await;
+            continue;
+        }
+        unknowns = 0;
         if matches!(
             view.screen,
             Screen::Encounter | Screen::Battle | Screen::Paused | Screen::Result
@@ -424,17 +437,18 @@ async fn goto(game: &Game<'_>, target: u64) -> Result<String, String> {
             log.push(format!("도착: {}", hud.describe()));
             return Ok(log.join("\n"));
         };
-        // 다음 칸 가운데로 한 칸씩 간다. 칸마다 적정 LV로 위치를 바로잡는다.
-        let mut position = here;
-        for (direction, millis) in nav::steps_to(here, next) {
-            game.walk(direction, millis).await?;
-            position = nav::walked(position, direction, millis);
-            sleep(300).await;
-        }
-        nav::set_position(Some(position));
+        // 다음 칸 쪽으로 반 칸쯤만 걷고 다시 본다. 다음 바퀴에서 적정 LV로 위치를 바로잡는다.
+        let Some(&(direction, millis)) = nav::steps_to(here, next).first() else {
+            continue;
+        };
+        let millis = millis.min(GOTO_STEP_MS);
+        game.walk(direction, millis).await?;
+        nav::set_position(Some(nav::walked(here, direction, millis)));
+        sleep(300).await;
     }
     Err(format!(
-        "{target} 지역에 닿지 못했습니다.\n{}",
+        "{target} 지역에 닿지 못했습니다(어림 위치 {:?}).\n{}",
+        nav::position(),
         log.join("\n")
     ))
 }
