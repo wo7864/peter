@@ -95,6 +95,8 @@ pub enum Screen {
     ItemDialog,
     /// 산 직후 `[이름]을 장비하시겠습니까? 예 / 아니요` 확인창.
     ItemConfirm,
+    /// 잠긴 액세서리 칸을 누르면 뜨는 `…G로 슬롯의 락을 해제합니다 / 현재 소지금은 …G / 예 / 아니요` 확인창.
+    SlotConfirm,
     /// 진행 중인 판이 있을 때 게임 스타트를 누르면 나오는 `다시 하기 / 계속 하기`.
     RunChoice,
     Unknown,
@@ -117,6 +119,7 @@ impl Screen {
             Self::ItemList => "아이템 목록(상점)",
             Self::ItemDialog => "아이템 대화창(구입·장비)",
             Self::ItemConfirm => "장비할지 묻는 확인창",
+            Self::SlotConfirm => "슬롯 잠금 해제 확인창",
             Self::RunChoice => "다시 하기 / 계속 하기",
             Self::Unknown => "알 수 없음",
         }
@@ -131,11 +134,17 @@ pub fn screen(lines: &[String]) -> Screen {
     // 가진 물건의 대화창에도 `장비하시겠습니까` 줄이 있다. 확인창에만 `아니요` 단추가 있다.
     if any("장비하시겠습니까") && any("아니요") {
         Screen::ItemConfirm
+    } else if any("현재소지금은") && any("아니요") {
+        // 장비 화면 위에 뜨므로 장비 화면보다 먼저 본다.
+        Screen::SlotConfirm
     } else if any("장비후의")
         || any("소지하고")
         || any("돈이부족")
         || any("품절")
         || any("장비중입니다")
+        || any("장비하고있")
+        // 대화창에만 있는 두 단추. 목록 행에는 없다.
+        || (keys.iter().any(|k| k == "buy") && keys.iter().any(|k| k == "equlp"))
     {
         Screen::ItemDialog
     } else if any("아이템을선택하면")
@@ -477,6 +486,31 @@ OWie Knife",
             "[lron Armor]은 품절입니다\n[lron Armor]을 장비하시겠습니까\n장비 후의 DEF:1606\nEquip\n닫는다",
         );
         assert_eq!(screen(&owned), Screen::ItemDialog);
+        // 장착 중인 액세서리의 대화창. 뒤의 목록 번호가 같이 읽혀도 대화창이다(실제로 읽힌 글).
+        let equipped = lines(
+            "Money 96506
+HP Gem
+HP Gem
+가격 2000G
+3N
+Buy
+가격 2000G
+00G
+00G
+[HP Gem]은 선택 중의 슬롯에 장비하고 있습니다
+4N
+Equip
+5N
+닫는다
+No
+ATK Gem
+ATK가 200 증가
+ATK Gem+1
+9N0
+10N。 (되
+가격 3000G",
+        );
+        assert_eq!(screen(&equipped), Screen::ItemDialog);
         let accessories =
             lines("Money 14350G\nP가 400 증가\n가격 2000G\nNo\nNo\n10N。\n9N0 4)\nxO");
         assert_eq!(screen(&accessories), Screen::ItemList);
@@ -486,6 +520,18 @@ HP Gem
 현재 지도 점보",
         );
         assert_eq!(screen(&equipment), Screen::Equipment);
+        // 장비 화면 위의 슬롯 잠금 해제 확인창(실제로 읽힌 글).
+        let slot = lines(
+            "구입하는 것이나 장비, 액세서리 슬롯의 락을 해제합니다
+—무기
+lron Sword
+Bronze Armor
+250000G로 슬롯의 락을 해제합니다
+ㅣ액k• 현재 소지금은 7650G
+아니요
+돌아가기",
+        );
+        assert_eq!(screen(&slot), Screen::SlotConfirm);
         let title = lines(
             "게임 스타트
 게임 정보

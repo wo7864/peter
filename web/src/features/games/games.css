@@ -2,7 +2,33 @@
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-columns: clamp(190px, 16vw, 240px) minmax(0, 1fr) clamp(320px, 28vw, 420px);
+  /* 왼쪽 한 열(게임 목록 → 게임 정보), 오른쪽 절반은 기기 화면. */
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
+}
+
+.game-zone > .game-rail {
+  grid-column: 1;
+  grid-row: 1;
+  flex-direction: row;
+  align-items: center;
+  overflow-x: auto;
+  border-right: none;
+  border-bottom: 1px solid var(--border);
+}
+
+.game-zone > .game-rail h2 {
+  margin: 0 4px 0 0;
+}
+
+.game-zone > .game-main {
+  grid-column: 1;
+  grid-row: 2;
+}
+
+.game-zone > .device-panel {
+  grid-column: 2;
+  grid-row: 1 / span 2;
 }
 
 .game-zone > * {
@@ -394,6 +420,14 @@
 @media (max-width: 899px) {
   .game-zone {
     grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: none;
+    overflow-y: auto;
+  }
+
+  .game-zone > .game-main,
+  .game-zone > .device-panel {
+    grid-column: 1;
+    grid-row: auto;
   }
 
   .game-rail {
@@ -414,4 +448,196 @@
   .doc-list {
     position: static;
   }
+}
+
+/* 개요 */
+.overview-tab {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  align-items: start;
+  padding: 18px 20px 24px;
+}
+
+.overview-card {
+  min-width: 0;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--panel);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.overview-card-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.overview-card-head h3 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.overview-refresh {
+  margin-left: auto;
+}
+
+.screen-pill {
+  height: 22px;
+  padding: 0 8px;
+  display: inline-flex;
+  align-items: center;
+  border-radius: 11px;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.screen-pill.warn {
+  background: color-mix(in srgb, var(--warn) 14%, transparent);
+  color: var(--warn);
+}
+
+.stat-grid {
+  margin: 0;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.stat-grid dt {
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.stat-grid dd {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+
+.stat-grid[data-stale='true'] dd {
+  color: var(--muted);
+}
+
+.overview-error {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--error) 10%, transparent);
+  color: var(--error);
+  font-size: 12.5px;
+}
+
+.overview-meta {
+  margin: 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.screen-texts summary {
+  font-size: 12.5px;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.screen-texts ul {
+  margin: 8px 0 0;
+  padding: 8px 12px;
+  max-height: 220px;
+  overflow-y: auto;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  border-radius: 8px;
+  background: var(--surface);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+/* 게임존의 기기 화면은 폰 크기에 맞춰 위에 붙이고, 버튼을 폰 바로 아래 둔다. */
+.game-zone .screen {
+  flex: 0 1 auto;
+}
+
+.game-zone .screen-frame[data-platform='android'] {
+  flex: 0 1 auto;
+  padding: 0;
+  background: none;
+}
+
+.game-zone .screen-keys {
+  margin-top: 2px;
+}
+
+.game-zone .screen-frame[data-platform='android'] img,
+.game-zone .screen-frame[data-platform='android'] canvas {
+  max-height: calc(100dvh - 240px);
+}
+
+.overview-line {
+  margin: 0;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.overview-card .hint {
+  margin: 0;
+  font-size: 12px;
+}
+
+.autoplay {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.autoplay + .autoplay {
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+
+.autoplay-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.autoplay-name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.autoplay-facts {
+  margin: 0;
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 4px 14px;
+  font-size: 13px;
+}
+
+.autoplay-facts dt {
+  color: var(--muted);
+}
+
+.autoplay-facts dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.autoplay-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
 }

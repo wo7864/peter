@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { getJson } from '../../shared/api/http'
 import type { GameInfo } from '../../shared/types/GameInfo'
+import type { GameStatus } from '../../shared/types/GameStatus'
 import type { Playbook } from '../../shared/types/Playbook'
 import type { PlaybookSummary } from '../../shared/types/PlaybookSummary'
 import type { ToolsetInfo } from '../../shared/types/ToolsetInfo'
@@ -81,4 +82,53 @@ export function usePlaybook(token: string, name: string | null): PlaybookState |
   if (!name) return null
   // 다른 플레이북을 고른 직후에는 이전 본문 대신 불러오는 중으로 보인다.
   return state?.name === name ? state.value : { status: 'loading' }
+}
+
+/** 개요를 보는 동안 게임 화면을 이 간격으로 다시 읽는다(한 번에 약 1초). */
+const STATUS_POLL_MS = 15_000
+
+export type GameStatusState = {
+  status: GameStatus | null
+  error: string | null
+  loading: boolean
+  refresh: () => void
+}
+
+type StatusRead = { game: string; status: GameStatus | null; error: string | null; loading: boolean }
+
+/** 에이전트 없이 게임 화면을 읽은 지금 상태. 실패해도 마지막으로 읽은 값은 남긴다. */
+export function useGameStatus(token: string, game: string): GameStatusState {
+  const [state, setState] = useState<StatusRead | null>(null)
+
+  /** 응답이 오면 상태를 바꾼다. 그사이 다른 게임으로 바뀌었으면 버린다. */
+  const load = useCallback(() => {
+    const settle = (change: Partial<StatusRead>) =>
+      setState((previous) => ({
+        game,
+        status: previous?.game === game ? previous.status : null,
+        error: null,
+        ...change,
+        loading: false,
+      }))
+    getJson<GameStatus>(`/api/games/${encodeURIComponent(game)}/status`, token).then(
+      (status) => settle({ status }),
+      (cause: unknown) =>
+        settle({ error: `화면을 읽을 수 없습니다: ${cause instanceof Error ? cause.message : String(cause)}` }),
+    )
+  }, [token, game])
+
+  useEffect(() => {
+    load()
+    const timer = window.setInterval(load, STATUS_POLL_MS)
+    return () => window.clearInterval(timer)
+  }, [load])
+
+  const refresh = () => {
+    setState((previous) => (previous?.game === game ? { ...previous, loading: true } : previous))
+    load()
+  }
+
+  // 아직 이 게임을 한 번도 읽지 못했으면 읽는 중이다.
+  if (state?.game !== game) return { status: null, error: null, loading: true, refresh }
+  return { status: state.status, error: state.error, loading: state.loading, refresh }
 }

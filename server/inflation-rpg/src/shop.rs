@@ -78,6 +78,7 @@ pub async fn open_equipment(game: &Game<'_>) -> Result<View, String> {
             Screen::Equipment => return Ok(view),
             Screen::ItemDialog => (button(&view, "닫는다", DIALOG_CLOSE), Screen::ItemList),
             Screen::ItemConfirm => (CONFIRM_NO, Screen::ItemDialog),
+            Screen::SlotConfirm => (no_point(&view), Screen::Equipment),
             Screen::ItemList => (LIST_CLOSE, Screen::Equipment),
             Screen::Map => (game::MENU, Screen::Menu),
             Screen::Menu => (MENU_EQUIPMENT, Screen::Equipment),
@@ -99,6 +100,7 @@ pub async fn close_equipment(game: &Game<'_>) -> Result<View, String> {
     for _ in 0..5 {
         let press = match view.screen {
             Screen::ItemConfirm => CONFIRM_NO,
+            Screen::SlotConfirm => no_point(&view),
             Screen::ItemDialog => button(&view, "닫는다", DIALOG_CLOSE),
             Screen::ItemList => LIST_CLOSE,
             Screen::Equipment => EQUIPMENT_BACK,
@@ -122,10 +124,25 @@ pub async fn open_list(game: &Game<'_>, slot: Slot) -> Result<View, String> {
     let view = open_equipment(game).await?;
     game.press(slot.point()).await?;
     let list = game
-        .wait_for(&[Screen::ItemList, Screen::ItemDialog], WAIT)
+        .wait_for(
+            &[Screen::ItemList, Screen::ItemDialog, Screen::SlotConfirm],
+            WAIT,
+        )
         .await?;
     if list.screen == Screen::ItemList {
         return Ok(list);
+    }
+    if list.screen == Screen::SlotConfirm {
+        // 잠긴 칸이다. 확인창을 열어 둔 채 끝내면 다음 조작이 모두 막히므로 닫는다.
+        game.press(no_point(&list)).await?;
+        sleep(900).await;
+        return Err(format!(
+            "잠긴 칸이라 잠금 해제 확인창이 떠서 `아니요`로 닫았습니다. 슬롯 구입은 스크린샷으로 하세요.
+장비: {}
+확인창: {}",
+            equipment_text(&view),
+            crate::describe(&list)
+        ));
     }
     Err(format!(
         "그 칸을 눌러도 아이템 목록이 열리지 않았습니다(잠긴 칸일 수 있습니다. 슬롯 구입은 스크린샷으로 하세요).\n장비: {}\n지금: {}",
@@ -173,10 +190,25 @@ pub async fn read_list(game: &Game<'_>) -> Result<(Vec<ListRow>, Option<u64>), S
 pub async fn open_row(game: &Game<'_>, number: u64) -> Result<View, String> {
     for _ in 0..MAX_PAGES * 2 {
         let view = game.look().await?;
+        if view.screen != Screen::ItemList {
+            return Err(format!(
+                "아이템 목록이 닫혀 {number}번 행을 찾지 못했습니다.
+{}",
+                crate::describe(&view)
+            ));
+        }
         let (visible, offset) = parse::list_rows(&view.placed());
-        if let (Some(offset), true) = (offset, visible.iter().any(|row| row.number == number)) {
+        // 번호 n인 행의 번호 글 y = n×행높이 − offset. 그 번호 글을 OCR이 못 읽어도(특히 `1No`)
+        // 다른 행으로 구한 offset으로 화면 안에 있는지 안다.
+        let number_y = offset.map(|offset| number as f32 * parse::LIST_ROW - offset);
+        let on_screen =
+            number_y.is_some_and(|y| (parse::LIST_TOP..=parse::LIST_BOTTOM).contains(&y));
+        if let (Some(number_y), true) = (
+            number_y,
+            on_screen || visible.iter().any(|row| row.number == number),
+        ) {
             // 행 가운데 = 번호 글 y + 약 20.
-            let y = number as f32 * parse::LIST_ROW - offset + 20.0;
+            let y = number_y + 20.0;
             game.press((540, y as u32)).await?;
             let dialog = game.wait_for(&[Screen::ItemDialog], WAIT).await?;
             if dialog.screen == Screen::ItemDialog {
@@ -223,6 +255,14 @@ pub fn can_buy(view: &View) -> bool {
 }
 
 /// 확인창의 `예`/`아니요` 줄을 찾아 누른다. 못 찾으면 알려진 자리를 누른다.
+/// 확인창의 `아니요` 단추. 글을 못 찾으면 장비 확인창 자리를 누른다.
+fn no_point(view: &View) -> (u32, u32) {
+    view.placed()
+        .into_iter()
+        .find(|(text, _, y)| parse::key(text) == "아니요" && *y > 400.0)
+        .map_or(CONFIRM_NO, |(_, _, y)| (540, y as u32 + 25))
+}
+
 async fn answer(game: &Game<'_>, view: &View, yes: bool) -> Result<View, String> {
     let wanted = if yes { "예" } else { "아니요" };
     let fallback = if yes { CONFIRM_YES } else { CONFIRM_NO };
@@ -281,7 +321,11 @@ pub async fn new_run(game: &Game<'_>, character: usize) -> Result<View, String> 
                 sleep(3000).await;
                 view = game.look().await?;
             }
-            Screen::Equipment | Screen::ItemList | Screen::ItemDialog | Screen::ItemConfirm => {
+            Screen::Equipment
+            | Screen::ItemList
+            | Screen::ItemDialog
+            | Screen::ItemConfirm
+            | Screen::SlotConfirm => {
                 view = close_equipment(game).await?;
                 continue;
             }

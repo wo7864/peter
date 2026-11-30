@@ -3,6 +3,8 @@ import type { PlaybookSummary } from '../../shared/types/PlaybookSummary'
 import type { ToolInfo } from '../../shared/types/ToolInfo'
 import type { ToolsetInfo } from '../../shared/types/ToolsetInfo'
 import { DevicePanel } from '../devices/DevicePanel'
+import type { useSchedules } from '../schedules/useSchedules'
+import { GameOverview } from './GameOverview'
 import { PlaybookBody } from './PlaybookBody'
 import type { GameTab, Route } from './route'
 import { usePlaybook, useGuide } from './useGuide'
@@ -11,6 +13,7 @@ import './games.css'
 type GamesRoute = Extract<Route, { page: 'games' }>
 
 const TABS: { id: GameTab; label: string }[] = [
+  { id: 'overview', label: '개요' },
   { id: 'guide', label: '가이드' },
   { id: 'tools', label: '도구와 지침' },
 ]
@@ -20,10 +23,15 @@ export function GameZone({
   token,
   route,
   onNavigate,
+  schedules,
+  onOpenSession,
 }: {
   token: string
   route: GamesRoute
   onNavigate: (next: Route) => void
+  schedules: ReturnType<typeof useSchedules>
+  /** 작업 공간으로 가서 그 세션을 연다. */
+  onOpenSession: (id: string) => void
 }) {
   const guide = useGuide(token)
   const game = guide.games.find((item) => item.id === route.game) ?? guide.games[0] ?? null
@@ -75,7 +83,16 @@ export function GameZone({
                 </button>
               ))}
             </div>
-            {route.tab === 'guide' ? (
+            {route.tab === 'overview' ? (
+              <GameOverview
+                key={game.id}
+                token={token}
+                game={game}
+                toolset={guide.toolsets.find((toolset) => toolset.id === game.toolset)}
+                schedules={schedules}
+                onOpenSession={onOpenSession}
+              />
+            ) : route.tab === 'guide' ? (
               <GuideTab
                 token={token}
                 playbooks={guide.playbooks.filter((playbook) =>

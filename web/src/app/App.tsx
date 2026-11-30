@@ -91,7 +91,7 @@ function Workspace({ token }: { token: string }) {
             <button
               type="button"
               aria-current={route.page === 'games' ? 'page' : undefined}
-              onClick={() => navigate({ page: 'games', game: null, tab: 'guide', doc: null })}
+              onClick={() => navigate({ page: 'games', game: null, tab: 'overview', doc: null })}
             >
               게임존
             </button>
@@ -112,7 +112,16 @@ function Workspace({ token }: { token: string }) {
         </div>
       </header>
       {route.page === 'games' ? (
-        <GameZone token={token} route={route} onNavigate={navigate} />
+        <GameZone
+          token={token}
+          route={route}
+          onNavigate={navigate}
+          schedules={schedules}
+          onOpenSession={(id) => {
+            navigate({ page: 'work' })
+            openScheduledSession(id)
+          }}
+        />
       ) : (
         <>
           {sessions.error && <p className="hint error">{sessions.error}</p>}

@@ -7,7 +7,12 @@ use serde::Serialize;
 use serde_json::Value;
 use ts_rs::TS;
 
-use crate::{event::EventSink, game::GameInfo, message::ToolResultContent, provider::ToolSpec};
+use crate::{
+    event::EventSink,
+    game::{GameInfo, GameStatusSource},
+    message::ToolResultContent,
+    provider::ToolSpec,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ToolKind {
@@ -77,6 +82,8 @@ pub struct Toolset {
     pub tools: Vec<Arc<dyn Tool>>,
     /// 게임을 플레이하는 툴셋이면 그 게임 정보.
     pub game: Option<GameInfo>,
+    /// 게임 툴셋이면 에이전트 없이 화면을 읽어 지금 상태를 알려 주는 것.
+    pub game_status: Option<Arc<dyn GameStatusSource>>,
 }
 
 impl Toolset {
@@ -92,11 +99,17 @@ impl Toolset {
             instructions: None,
             tools: Vec::new(),
             game: None,
+            game_status: None,
         }
     }
 
     pub fn game(mut self, game: GameInfo) -> Self {
         self.game = Some(game);
+        self
+    }
+
+    pub fn game_status(mut self, source: impl GameStatusSource + 'static) -> Self {
+        self.game_status = Some(Arc::new(source));
         self
     }
 

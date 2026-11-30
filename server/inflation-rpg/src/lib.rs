@@ -9,12 +9,16 @@ mod parse;
 mod seg;
 mod shop;
 
-use std::{path::PathBuf, sync::Arc, time::Duration};
+use std::{
+    path::PathBuf,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 
 use async_trait::async_trait;
 use device_android::{AndroidCatalog, AndroidDevice};
 use domain::{
-    game::GameInfo,
+    game::{GameInfo, GameStatus, GameStatusSource},
     provider::ToolSpec,
     tool::{Tool, ToolContext, ToolKind, ToolOutput, Toolset},
 };
@@ -61,6 +65,9 @@ pub fn toolset(catalog: Arc<AndroidCatalog>, journal: PathBuf) -> Toolset {
         goal: "맵 74의 보스 28 처치(엔딩)".into(),
         toolset: "inflation_rpg".into(),
         playbook_prefix: "inflation-rpg-".into(),
+    })
+    .game_status(StatusSource {
+        catalog: catalog.clone(),
     })
     .with(StatusTool {
         catalog: catalog.clone(),
@@ -117,6 +124,7 @@ pub(crate) fn describe(view: &View) -> String {
         | Screen::ItemList
         | Screen::ItemDialog
         | Screen::ItemConfirm
+        | Screen::SlotConfirm
         | Screen::RunChoice
         | Screen::Unknown => {
             text.push_str(&format!("\n화면 글: {}", view.texts().join(" / ")));
@@ -166,6 +174,91 @@ impl Tool for StatusTool {
         }
         .await;
         result.map_or_else(|error| error, ToolOutput::text)
+    }
+}
+
+/// 마지막으로 정보칸(레벨·BP·돈)을 읽은 값. 에이전트 도구와 게임존이 화면을 읽을 때마다 바뀐다.
+/// 상점·게임 오버처럼 정보칸이 없는 화면에서도 게임존이 이 값을 보여 준다.
+static LAST_HUD: Mutex<Option<GameStatus>> = Mutex::new(None);
+
+fn now_millis() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_millis() as u64)
+}
+
+fn shows_hud(screen: Screen) -> bool {
+    matches!(
+        screen,
+        Screen::Map | Screen::Battle | Screen::Paused | Screen::Encounter
+    )
+}
+
+/// 정보칸이 보이는 화면이고 레벨을 읽었으면 기억한다.
+pub(crate) fn remember_hud(view: &View) {
+    if !shows_hud(view.screen) {
+        return;
+    }
+    let hud = view.hud();
+    if hud.level.is_none() {
+        return;
+    }
+    let read_at = now_millis();
+    let status = GameStatus {
+        screen: view.screen.name().to_owned(),
+        level: hud.level,
+        battle_points: hud.battle_points,
+        money: hud.money,
+        area_level: hud.area_level,
+        bonus: hud.bonus,
+        warning: hud.warning,
+        summary: String::new(),
+        read_at,
+        hud_live: true,
+        hud_read_at: Some(read_at),
+    };
+    if let Ok(mut last) = LAST_HUD.lock() {
+        *last = Some(status);
+    }
+}
+
+/// 게임존 개요가 에이전트 없이 쓰는 화면 읽기. `irpg_status`와 같은 화면을 같은 방식으로 읽는다.
+struct StatusSource {
+    catalog: Arc<AndroidCatalog>,
+}
+
+#[async_trait]
+impl GameStatusSource for StatusSource {
+    async fn status(&self) -> Result<GameStatus, String> {
+        let device = self
+            .catalog
+            .resolve(None)
+            .await
+            .map_err(|error| error.to_string())?;
+        let view = Game { device: &device }.look().await?;
+        let read_at = now_millis();
+        let base = GameStatus {
+            screen: view.screen.name().to_owned(),
+            summary: describe(&view),
+            read_at,
+            ..GameStatus::default()
+        };
+        // 방금 읽은 화면에 정보칸이 있었으면 `remember_hud`가 이미 갱신했다.
+        let last = LAST_HUD.lock().ok().and_then(|last| last.clone());
+        Ok(match last {
+            Some(hud) => GameStatus {
+                level: hud.level,
+                battle_points: hud.battle_points,
+                money: hud.money,
+                area_level: hud.area_level,
+                bonus: hud.bonus,
+                warning: hud.warning,
+                hud_live: shows_hud(view.screen) && hud.read_at + 5_000 >= read_at,
+                hud_read_at: hud.hud_read_at,
+                ..base
+            },
+            None => base,
+        })
     }
 }
 

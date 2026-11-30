@@ -399,6 +399,7 @@ impl Game<'_> {
             if view.screen == Screen::Unknown && view.red_edges() {
                 view.screen = Screen::Map;
             }
+            crate::remember_hud(&view);
             Ok(view)
         })
         .await
