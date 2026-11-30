@@ -541,11 +541,18 @@ async fn goto(
             .ok_or("목표 지역이 있는 맵을 찾지 못했습니다.")?;
         if here.map == target_map && observed == target {
             // 방금 경계를 넘었으면 경계선에서 조금 안쪽으로 들어가 전투 중 이탈을 막는다.
+            // 코너에서 목표 지역을 벗어났으면 바로 되돌아온다.
             let final_hud = if let Some(dir) = last_dir {
                 game.walk(dir, GOTO_SETTLE_MS).await?;
                 nav::set_position(Some(nav::walked(here, dir, GOTO_SETTLE_MS)));
                 sleep(300).await;
-                let after = game.look().await?;
+                let mut after = game.look().await?;
+                if after.screen == Screen::Map && after.hud().area_level != Some(target) {
+                    game.walk(opposite(dir), GOTO_SETTLE_MS).await?;
+                    nav::set_position(Some(here));
+                    sleep(300).await;
+                    after = game.look().await?;
+                }
                 if after.screen == Screen::Map {
                     after.hud().describe()
                 } else {

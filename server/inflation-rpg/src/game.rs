@@ -17,8 +17,9 @@ const BASE_W: u32 = 1080;
 const BASE_H: u32 = 2400;
 /// 이보다 위는 광고 배너와 실시간 랭킹이라 읽지 않는다.
 const TOP: u32 = 280;
-/// 지도 정보칸(`현재 지도 정보`, `적정 LV`)이 있는 띠. 광고 위치에 따라 위아래로 조금 움직인다.
-const HUD_BAND: (u32, u32) = (1550, 1800);
+/// 지도 아래 정보칸(`현재 지도 정보`, `적정 LV`, `Encounter Gauge`, `Money`) 전체 띠.
+/// 사막·동굴처럼 거친 맵 배경은 전체 화면 OCR을 망가뜨리므로, 정보칸만 잘라 따로 읽는다.
+const HUD_BAND: (u32, u32) = (1620, 2050);
 /// 게임 앱 패키지. 광고를 눌러 다른 앱이 앞에 오면 이 앱으로 돌아온다.
 const GAME_PACKAGE: &str = "air.infurerpgkuesuto";
 /// 버튼은 짧게 누르면 안 먹을 때가 있다.
@@ -479,16 +480,25 @@ impl Game<'_> {
                 .into_iter()
                 .filter(|line| line.y >= top)
                 .collect::<Vec<_>>();
-            // 지도 정보칸의 `적정 LV` 줄은 위 배경 때문에 전체 화면 OCR에서 자주 빠진다. 그 띠만 다시 읽는다.
+            // 지도 정보칸은 위 거친 배경(맵 4 사막 등) 때문에 전체 화면 OCR에서 통째로 빠질 수 있다.
+            // 전체 OCR에서 `적정 LV`가 없거나 화면을 못 알아보면 정보칸 띠만 잘라 다시 읽는다.
             let (band_top, band_bottom) = (
                 HUD_BAND.0 * image.height() / BASE_H,
                 HUD_BAND.1 * image.height() / BASE_H,
             );
+            let initial_texts: Vec<String> = lines.iter().map(|line| line.text.clone()).collect();
+            let initial_screen = parse::screen(&initial_texts);
             let has_area = lines.iter().any(|line| {
                 (band_top..band_bottom).contains(&line.y)
                     && parse::key(&line.text).starts_with("적정")
             });
-            if !has_area && lines.iter().any(|line| line.y >= band_top) {
+            let needs_hud_crop = initial_screen == Screen::Unknown
+                || (!has_area
+                    && matches!(
+                        initial_screen,
+                        Screen::Map | Screen::Battle | Screen::Encounter | Screen::Paused
+                    ));
+            if needs_hud_crop {
                 let band = image::imageops::crop_imm(
                     &image,
                     0,
