@@ -1117,6 +1117,9 @@ async fn fight(
     let mut last_walk = sweep[0];
     // 시작점에서 sweep[1] 쪽으로 걸은 시간(ms). 0 근처를 오가게 해서 옆 지역으로 밀려나지 않는다.
     let mut offset: i64 = 0;
+    // 벽·기둥에 막혀 화면이 안 움직이면 왕복 축(가로↔세로)을 자동으로 바꾼다.
+    let mut prev_map_image: Option<image::RgbaImage> = None;
+    let mut stuck_walks = 0u32;
     // 전투 시작을 누른 직후에는 잠깐 지도처럼 보이므로 걷지 않는다.
     let mut pressed_start: Option<Instant> = None;
     let mut last_bp: Option<u64> = None;
@@ -1174,6 +1177,29 @@ async fn fight(
                 if walks >= MAX_WALKS {
                     break Some(format!("{MAX_WALKS}번 걸어도 적이 나오지 않았습니다."));
                 }
+                if prev_map_image
+                    .as_ref()
+                    .is_some_and(|before| !game::map_changed(before, &view.image))
+                {
+                    stuck_walks += 1;
+                    if stuck_walks >= 2 {
+                        sweep = match sweep[0] {
+                            Direction::Left | Direction::Right => [Direction::Up, Direction::Down],
+                            Direction::Up | Direction::Down => [Direction::Left, Direction::Right],
+                        };
+                        if let Some(area) = home
+                            && let Some(pos) = nav::position()
+                        {
+                            sweep = nav::safe_sweep(pos, area, sweep, WALK_MS);
+                        }
+                        offset = 0;
+                        last_walk = sweep[0];
+                        stuck_walks = 0;
+                    }
+                } else {
+                    stuck_walks = 0;
+                }
+                prev_map_image = Some(view.image.clone());
                 walks += 1;
                 let strayed = (!allow_warning && hud.warning)
                     || matches!((home, hud.area_level), (Some(home), Some(now)) if home != now);
@@ -1299,6 +1325,8 @@ async fn fight(
                 done += 1;
                 walks = 0;
                 offset = 0;
+                prev_map_image = None;
+                stuck_walks = 0;
                 want_heal = false;
                 heals_used = 0;
                 heal_failed = false;
