@@ -92,7 +92,7 @@ impl Stat {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Direction {
     Left,
     Right,
@@ -333,7 +333,8 @@ impl Game<'_> {
             .find(|(text, _, _)| parse::key(text).contains("나중에보기"))
         {
             tracing::info!("closing the review request");
-            self.press((later.1 as u32 + 60, later.2 as u32 + 20)).await?;
+            self.press((later.1 as u32 + 60, later.2 as u32 + 20))
+                .await?;
             sleep(1500).await;
             return self.read_screen().await;
         }
