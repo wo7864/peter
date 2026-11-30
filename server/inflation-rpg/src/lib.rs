@@ -426,18 +426,40 @@ fn sidestep_direction(blocked: Direction, here: nav::Pos, toggle: bool) -> Direc
     }
 }
 
-/// 인접 맵 문 쪽으로 한 걸음 걷는다. 문 근처면 경계를 넘는다.
+/// 인접 맵 문 쪽으로 한 걸음 걷는다. 문 축(가로 문이면 v, 세로 문이면 u)을 먼저 맞춘 뒤 경계를 넘는다.
 fn next_step_to_neighbor(here: nav::Pos, nb: nav::Neighbor, my_level: u64) -> (Direction, u32) {
     let at_gate_edge = match nb.direction {
-        Direction::Left => here.u <= 0.12 && (here.v - nb.gate.1).abs() <= 0.18,
-        Direction::Right => here.u >= 0.88 && (here.v - nb.gate.1).abs() <= 0.18,
-        Direction::Up => here.v <= 0.12 && (here.u - nb.gate.0).abs() <= 0.18,
-        Direction::Down => here.v >= 0.88 && (here.u - nb.gate.0).abs() <= 0.18,
+        Direction::Left => here.u <= 0.12 && (here.v - nb.gate.1).abs() <= 0.14,
+        Direction::Right => here.u >= 0.88 && (here.v - nb.gate.1).abs() <= 0.14,
+        Direction::Up => here.v <= 0.12 && (here.u - nb.gate.0).abs() <= 0.14,
+        Direction::Down => here.v >= 0.88 && (here.u - nb.gate.0).abs() <= 0.14,
     };
     if at_gate_edge {
         return (nb.direction, GATE_CROSS_MS);
     }
+    // 문 중심선에서 벗어나 있으면 수직 축부터 맞춰 벽에 걸리지 않게 한다.
     if let Some(m) = nav::map(here.map) {
+        match nb.direction {
+            Direction::Left | Direction::Right if (here.v - nb.gate.1).abs() > 0.12 => {
+                let dir = if nb.gate.1 > here.v {
+                    Direction::Down
+                } else {
+                    Direction::Up
+                };
+                let ms = ((nb.gate.1 - here.v).abs() * m.ms_height()) as u32;
+                return (dir, ms.clamp(120, GOTO_STEP_MS));
+            }
+            Direction::Up | Direction::Down if (here.u - nb.gate.0).abs() > 0.12 => {
+                let dir = if nb.gate.0 > here.u {
+                    Direction::Right
+                } else {
+                    Direction::Left
+                };
+                let ms = ((nb.gate.0 - here.u).abs() * m.ms_width()) as u32;
+                return (dir, ms.clamp(120, GOTO_STEP_MS));
+            }
+            _ => {}
+        }
         let gate_cell = m.cell_of(nb.gate.0, nb.gate.1);
         if let Some(path) = nav::route_to_cell(here, gate_cell, my_level, false)
             && let Some(&next) = path.first()

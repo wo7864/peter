@@ -530,15 +530,20 @@ pub fn walked(pos: Pos, direction: Direction, millis: u32) -> Pos {
         Direction::Up => (pos.u, pos.v - dv),
         Direction::Down => (pos.u, pos.v + dv),
     };
-    // 경계를 넘었고 그 방향에 인접 맵이 있으면 넘어간 것으로 어림한다.
+    // 경계의 문 근처에서 바깥으로 걸어 나갔을 때만 인접 맵으로 넘어간 것으로 본다.
+    // 문에서 떨어진 벽(예: v=0.24에서 왼쪽 벽)을 밀었을 때 잘못 맵 전환하지 않는다.
     let edge_hit = (direction == Direction::Left && u < 0.0)
         || (direction == Direction::Right && u > 1.0)
         || (direction == Direction::Up && v < 0.0)
         || (direction == Direction::Down && v > 1.0);
     if edge_hit
-        && let Some(nb) = neighbors(pos.map)
-            .into_iter()
-            .find(|nb| nb.direction == direction)
+        && let Some(nb) = neighbors(pos.map).into_iter().find(|nb| {
+            nb.direction == direction
+                && match direction {
+                    Direction::Left | Direction::Right => (pos.v - nb.gate.1).abs() <= 0.18,
+                    Direction::Up | Direction::Down => (pos.u - nb.gate.0).abs() <= 0.18,
+                }
+        })
     {
         return Pos {
             map: nb.map,
@@ -881,7 +886,7 @@ mod tests {
         };
         let synced = sync_position(Some(edge), 220).unwrap();
         assert_eq!(synced.map, 3);
-        // 맵 1 왼쪽 끝에서 왼쪽으로 걸으면 맵 4로 넘어간다.
+        // 맵 1 왼쪽 끝에서 왼쪽으로 걸으면(문 v=0.5 근처) 맵 4로 넘어간다.
         let left_edge = Pos {
             map: 1,
             u: 0.02,
@@ -890,6 +895,17 @@ mod tests {
         let crossed = walked(left_edge, Direction::Left, 450);
         assert_eq!(crossed.map, 4);
         assert!(crossed.u > 0.85);
+        // 문에서 떨어진 벽(v=0.2)에서 왼쪽으로 걸으면 맵 1에 남는다.
+        let wall_hit = walked(
+            Pos {
+                map: 1,
+                u: 0.02,
+                v: 0.2,
+            },
+            Direction::Left,
+            450,
+        );
+        assert_eq!(wall_hit.map, 1);
         // 보스 0~3 좌표가 해당 지역 안에 들어간다.
         for id in 0..=3 {
             let b = boss(id).unwrap();
