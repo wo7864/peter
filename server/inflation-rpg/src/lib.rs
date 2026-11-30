@@ -37,12 +37,21 @@ const MAX_WALKS: u32 = 40;
 const WALK_MS: u32 = 350;
 /// 전투 하나에 이보다 오래 걸리면 멈춘다.
 const BATTLE_TIMEOUT: Duration = Duration::from_secs(120);
+/// `irpg_fight` 한 번의 시간 한도. 넘으면 다음 전투를 시작하지 않고 돌려준다.
+/// Codex `exec`는 30초 뒤 "실행 중"으로 돌아오고 모델은 몇 분 뒤 스크립트를 끊는데,
+/// 끊긴 뒤에도 도구는 계속 돌아 다음 도구와 기기를 같이 조작했다.
+const FIGHT_BUDGET: Duration = Duration::from_secs(100);
+
+/// 기기를 조작하는 게임 도구는 이 잠금을 잡고 하나씩 돈다.
+static DEVICE_TURN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 const INSTRUCTIONS: &str = "\
 - 생각과 답은 모두 한국어로 한다. 게임도 한국어로 설정되어 있다.
 - 인플레이션 RPG는 스크린샷 대신 이 도구들로 한다. 도구가 화면 글을 읽어 숫자로 돌려주므로, 스크린샷은 도구가 '알 수 없음' 화면을 알리거나 도구가 다루지 않는 일(잠긴 슬롯 구입 등)에만 찍는다.
 - `irpg_status`: 지금 화면 종류와 지도 정보(레벨, BP, 돈, 적정 LV, 지역 보너스, 경고).
-- `irpg_fight`: 제자리에서 걸어 적을 만나고, 싸우고, 결과를 읽고, 지도로 돌아오기를 `battles`번 한다. 지면(`stop_on_loss`가 false가 아니면), 게임 오버, 경고 지역, 모르는 화면에서 일찍 멈춘다.
+- `irpg_fight`: 제자리에서 걸어 적을 만나고, 싸우고, 결과를 읽고, 지도로 돌아오기를 `battles`번 한다. 지면(`stop_on_loss`가 false가 아니면), 게임 오버, 경고 지역, 모르는 화면에서 일찍 멈춘다. 전투 하나에 30~45초 걸리고, 한 번 부르면 약 100초가 지난 뒤에는 남은 전투를 하지 않고 돌려준다. 더 싸우려면 다시 부른다.
+- 게임 도구는 오래 걸린다. `exec`가 'Script running'으로 돌아오면 `wait`로 끝날 때까지 기다리고, 스크립트를 끊지(`terminate`) 않는다. 끊어도 도구는 기기에서 계속 돌고, 다음 도구는 그것이 끝날 때까지 기다린다. `exec` 하나에는 게임 도구를 하나만 넣는다.
+- 기기가 연결되지 않았다는 오류면 진행 기록에 남기지 않고 바로 끝낸다(예약이 다시 돌 때마다 같은 기록이 쌓인다).
 - `irpg_move`: 한 방향으로 걸어 다른 지역으로 가고 새 적정 LV을 알려 준다. 걷다가 전투가 시작되면 `irpg_fight`로 끝낸다.
 - `irpg_allocate`: Half/All 버튼을 순서대로 눌러 스테이터스 포인트를 배분하고 결과 능력치를 돌려준다. ATK 2 : DEF 1 : HP 1은 [half atk, half def, all hp].
 - `irpg_shop`: 지도나 게임 오버 화면에서 쓴다. slot 없이 부르면 장비 상태, slot만 주면 그 칸의 아이템 목록(행 번호 = inflation-rpg-items 표 그 종류의 아이템 ID + 1, 가진 개수), slot과 number를 주면 그 아이템 대화창을 열고 `buy`번 사거나 `equip`으로 장비한다. 목록의 OCR 이름은 첫 글자가 자주 빠지고 대화창 이름은 정확하므로, `expect`에 아이템 이름을 넣어 맞는 행인지 확인하고 산다.
@@ -189,6 +198,8 @@ impl Tool for StatusTool {
     }
 
     async fn call(&self, input: Value, _ctx: &ToolContext<'_>) -> ToolOutput {
+        // 한 번에 한 도구만 기기를 조작한다(앞 호출이 아직 돌고 있으면 기다린다).
+        let _turn = DEVICE_TURN.lock().await;
         let result = async {
             let input: DeviceInput = parse_input(input)?;
             let device = device(&self.catalog, input.device.as_deref()).await?;
@@ -256,6 +267,16 @@ struct StatusSource {
 #[async_trait]
 impl GameStatusSource for StatusSource {
     async fn status(&self) -> Result<GameStatus, String> {
+        // 에이전트 도구가 기기를 조작하는 중이면 끼어들지 않고 마지막으로 읽은 값을 돌려준다.
+        let Ok(_turn) = DEVICE_TURN.try_lock() else {
+            let last = LAST_HUD.lock().ok().and_then(|last| last.clone());
+            return Ok(GameStatus {
+                screen: "에이전트가 조작 중".into(),
+                read_at: now_millis(),
+                hud_live: false,
+                ..last.unwrap_or_default()
+            });
+        };
         let device = self
             .catalog
             .resolve(None)
@@ -325,6 +346,8 @@ impl Tool for MoveTool {
     }
 
     async fn call(&self, input: Value, _ctx: &ToolContext<'_>) -> ToolOutput {
+        // 한 번에 한 도구만 기기를 조작한다(앞 호출이 아직 돌고 있으면 기다린다).
+        let _turn = DEVICE_TURN.lock().await;
         let result = async {
             let input: MoveInput = parse_input(input)?;
             let direction = Direction::parse(&input.direction).ok_or_else(|| {
@@ -378,7 +401,7 @@ impl Tool for FightTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: "irpg_fight".into(),
-            description: "지금 지역에서 싸운다: 적이 나올 때까지 제자리에서 오가고, 전투가 끝나면 결과를 읽고 지도로 돌아오기를 `battles`번 한다. 전투마다 결과(골드, EXP, 레벨, 스테이터스 포인트, BP)와 마지막 지도 정보를 돌려준다.".into(),
+            description: "지금 지역에서 싸운다: 적이 나올 때까지 제자리에서 오가고, 전투가 끝나면 결과를 읽고 지도로 돌아오기를 `battles`번 한다. 전투마다 결과(골드, EXP, 레벨, 스테이터스 포인트, BP)와 마지막 지도 정보를 돌려준다. 약 100초가 지나면 남은 전투를 하지 않고 돌려준다.".into(),
             input_schema: json!({
                 "type": "object",
                 "properties": {
@@ -397,6 +420,8 @@ impl Tool for FightTool {
     }
 
     async fn call(&self, input: Value, _ctx: &ToolContext<'_>) -> ToolOutput {
+        // 한 번에 한 도구만 기기를 조작한다(앞 호출이 아직 돌고 있으면 기다린다).
+        let _turn = DEVICE_TURN.lock().await;
         let result = async {
             let input: FightInput = parse_input(input)?;
             let battles = input.battles.unwrap_or(1).clamp(1, MAX_BATTLES);
@@ -428,6 +453,7 @@ async fn fight(game: &Game<'_>, battles: u32, stop_on_loss: bool, sweep: [Direct
     // 전투 시작을 누른 직후에는 잠깐 지도처럼 보이므로 걷지 않는다.
     let mut pressed_start: Option<Instant> = None;
     let mut last_bp: Option<u64> = None;
+    let fight_started = Instant::now();
     let stop = loop {
         if done >= battles {
             break None;
@@ -448,6 +474,12 @@ async fn fight(game: &Game<'_>, battles: u32, stop_on_loss: bool, sweep: [Direct
                 }
                 let hud = view.hud();
                 last_bp = hud.battle_points.or(last_bp);
+                if battle_started.is_none() && fight_started.elapsed() > FIGHT_BUDGET {
+                    break Some(format!(
+                        "시간 한도(약 {}초)라 {done}전에서 멈췄습니다. 더 싸우려면 다시 부르세요.",
+                        FIGHT_BUDGET.as_secs()
+                    ));
+                }
                 if first_map {
                     first_map = false;
                     home = hud.area_level;
@@ -667,6 +699,8 @@ impl Tool for AllocateTool {
     }
 
     async fn call(&self, input: Value, _ctx: &ToolContext<'_>) -> ToolOutput {
+        // 한 번에 한 도구만 기기를 조작한다(앞 호출이 아직 돌고 있으면 기다린다).
+        let _turn = DEVICE_TURN.lock().await;
         let result = async {
             let input: AllocateInput = parse_input(input)?;
             let mut steps = Vec::new();
@@ -797,6 +831,8 @@ impl Tool for ShopTool {
     }
 
     async fn call(&self, input: Value, _ctx: &ToolContext<'_>) -> ToolOutput {
+        // 한 번에 한 도구만 기기를 조작한다(앞 호출이 아직 돌고 있으면 기다린다).
+        let _turn = DEVICE_TURN.lock().await;
         let result = async {
             let input: ShopInput = parse_input(input)?;
             let slot = match input.slot.as_deref() {
@@ -961,6 +997,8 @@ impl Tool for NewRunTool {
     }
 
     async fn call(&self, input: Value, _ctx: &ToolContext<'_>) -> ToolOutput {
+        // 한 번에 한 도구만 기기를 조작한다(앞 호출이 아직 돌고 있으면 기다린다).
+        let _turn = DEVICE_TURN.lock().await;
         let result = async {
             let input: NewRunInput = parse_input(input)?;
             if input.character > 15 {
