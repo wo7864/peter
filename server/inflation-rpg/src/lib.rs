@@ -50,12 +50,12 @@ const INSTRUCTIONS: &str = "\
 - 생각과 답은 모두 한국어로 한다. 게임도 한국어로 설정되어 있다.
 - 인플레이션 RPG는 스크린샷 대신 이 도구들로 한다. 도구가 화면 글을 읽어 숫자로 돌려주므로, 스크린샷은 도구가 '알 수 없음' 화면을 알리거나 도구가 다루지 않는 일에만 찍는다.
 - `irpg_status`: 지금 화면 종류와 지도 정보(레벨, BP, 돈, 적정 LV, 지역 보너스, 경고).
-- `irpg_fight`: 제자리에서 걸어 적을 만나고, 싸우고, 결과를 읽고, 지도로 돌아오기를 `battles`번 한다. 지면(`stop_on_loss`가 false가 아니면), 게임 오버, 경고 지역(`allow_warning: true`가 아니면), 모르는 화면에서 일찍 멈춘다. 장비·능력치가 충분하면(예: 지역 보너스 `EnemyHP×0.5`나 Lv 220+ 300 지역, Lv 450+ 710 지역) `allow_warning: true`로 경고 지역에서도 싸울 수 있다. 전투 하나에 30~45초 걸리고, 한 번 부르면 약 100초가 지난 뒤에는 남은 전투를 하지 않고 돌려준다. 더 싸우려면 다시 부른다.
-- `irpg_boss`: 보스 마법진 위치로 이동해 부딪혀 보스전을 치른다(지금 지원: `boss: 0` = 맵 1 위쪽 710 지역, HP 3.2만, ATK 1,440, 격파 시 BP +3 반환·EXP 25만·4000G). 능력치가 충분해지면(보스 0은 장비 포함 ATK 4,000+·DEF 2,400+·HP 2,500+ 수준, 대략 Lv 450~500+) 호출한다. 가는 길에 일반 몹과 싸웠으면 다시 부른다. 보스를 이기면 `보스 N 격파`를 돌려준다.
+- `irpg_fight`: 제자리에서 걸어 적을 만나고, 싸우고, 결과를 읽고, 지도로 돌아오기를 `battles`번 한다. 지면(`stop_on_loss`가 false가 아니면), 게임 오버, 경고 지역(`allow_warning: true`가 아니면), 모르는 화면에서 일찍 멈춘다. 장비·능력치가 충분하면 `allow_warning: true`로 경고 지역에서도 싸운다. `heal_below_pct`(예: 40)를 주면 전투 중 HP가 그 비율 아래로 내려갔을 때 자동으로 일시정지 → HP 회복을 산다. 전투 하나에 30~45초 걸리고, 한 번 부르면 약 100초가 지난 뒤에는 남은 전투를 하지 않고 돌려준다. 더 싸우려면 다시 부른다.
+- `irpg_goto`: 맵 1~16·59·60 사이를 넘나들며 원하는 `area_level`(필요하면 `map` 지정) 지역까지 데려간다. 초반 성장 효율 핵심: 맵 1 LV 172·300에 오래 머물지 말고 Lv 250~300이 되면 **맵 4(왼쪽) LV 470(적 ATK 530~620, EXP 20만) → LV 630(적 ATK 700~750, EXP 37만) → LV 810**으로 넘어가면 3~4전 만에 Lv 700~1,000+까지 오른다. 돈벌이와 다음 단계는 **맵 3(오른쪽) LV 777·1222·1333·2222**(보스 1: BP +7, 777~2222에서 판당 10만~80만 G)와 **맵 5(보스 0 위쪽) → 맵 6(보스 3: EXP 보석, 맵 7 워프)**으로 이어간다.
+- `irpg_boss`: 보스(0~8, 20) 맵과 마법진으로 이동해 부딪혀 보스전을 치른다. 기본으로 전투 중 HP 40% 이하일 때 자동 회복(`heal_below_pct: 40`)을 시도한다. **보스 0**(맵 1 위쪽 710, HP 3.2만, ATK 1,440, 격파 시 BP +3·맵 5 개방)은 맵 4 LV 470·630에서 **Lv 600+**(최종 DEF 3,200+·HP 3,000+)까지 올린 뒤 치르면 안정적으로 이긴다. 가는 길에 일반 몹과 싸웠으면 다시 부른다. 보스를 이기면 `보스 N 격파`를 돌려준다.
 - 게임 도구는 오래 걸린다. `exec`가 'Script running'으로 돌아오면 `wait`로 끝날 때까지 기다리고, 스크립트를 끊지(`terminate`) 않는다. 끊어도 도구는 기기에서 계속 돌고, 다음 도구는 그것이 끝날 때까지 기다린다. `exec` 하나에는 게임 도구를 하나만 넣는다.
 - 기기가 연결되지 않았다는 오류면 진행 기록에 남기지 않고 바로 끝낸다(예약이 다시 돌 때마다 같은 기록이 쌓인다).
 - `irpg_move`: 한 방향으로 걸어 다른 지역으로 가고 새 적정 LV을 알려 준다. 걷다가 전투가 시작되면 `irpg_fight`로 끝낸다.
-- `irpg_goto`: 맵 1에서 적정 LV이 1·25·72·172·300·710인 가장 가까운 지역까지 데려간다. 지역을 찾아 헤매지 말고 이것을 쓴다. 맵 1 배치: 시작점(LV 1) 바로 오른쪽이 172, 아래가 25 다음 72, 왼쪽이 25 다음 300, 위가 710(보스 0 지역).
 - `irpg_allocate`: Half/All 버튼을 순서대로 눌러 스테이터스 포인트를 배분하고 결과 능력치를 돌려준다. ATK 2 : DEF 1 : HP 1은 [half atk, half def, all hp].
 - `irpg_shop`: 지도나 게임 오버 화면에서 쓴다. slot 없이 부르면 장비 상태, slot만 주면 그 칸의 아이템 목록(행 번호 `No`, OCR 이름, 가격, 가진 개수. 행 번호는 아이템 표의 ID와 다를 수 있다. 예: Play Gem은 ID 44지만 31번 행), slot과 number를 주면 그 아이템 대화창을 열고 `buy`번 사거나 `equip`으로 장비한다. 잠긴 액세서리 슬롯을 열려면 `slot`과 `unlock: true`를 준다(액세서리 1~3은 왼쪽 열 위부터, 4~6은 오른쪽 열 위부터, 7~10은 아래 작은 칸. 예: 3번째 칸 `accessory3`은 30,000G). 목록의 OCR 이름은 첫 글자가 자주 빠지고 대화창 이름은 정확하므로, `expect`에 아이템 이름을 넣어 맞는 행인지 확인하고 산다.
 - `irpg_new_run`: 게임 오버(또는 타이틀·캐릭터 선택)에서 고른 캐릭터로 새 판 지도까지 간다. 끝나지 않은 판이 있으면 '계속 하기'로 그 판을 이어 간다.
@@ -328,6 +328,7 @@ struct GotoTool {
 struct GotoInput {
     device: Option<String>,
     area_level: u64,
+    map: Option<u8>,
     #[serde(default)]
     allow_warning: bool,
 }
@@ -337,8 +338,10 @@ const GOTO_MAX_BATTLES: u32 = 4;
 /// 한 번에 걷는 최대 시간. Movement Gem을 끼면 걸음이 빨라져 칸 수 어림이 틀리므로,
 /// 반 칸쯤씩 걷고 매번 적정 LV을 보고 목표가 보이면 바로 멈춘다.
 const GOTO_STEP_MS: u32 = 300;
-/// 걷고 보기를 이만큼까지 한다(반 칸씩이라 맵 1 끝에서 끝까지도 넉넉하다).
-const GOTO_MAX_STEPS: u32 = 40;
+/// 맵 경계를 넘을 때 한 번에 걷는 시간.
+const GATE_CROSS_MS: u32 = 450;
+/// 걷고 보기를 이만큼까지 한다(맵 2~3개 이동까지 커버, 시간은 FIGHT_BUDGET으로 제한).
+const GOTO_MAX_STEPS: u32 = 60;
 /// 목표 지역 경계를 막 넘었을 때 경계에서 떨어지려 안쪽으로 더 걷는 시간.
 const GOTO_SETTLE_MS: u32 = 220;
 
@@ -347,13 +350,14 @@ impl Tool for GotoTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: "irpg_goto".into(),
-            description: "맵 1에서 적정 LV이 `area_level`인 가장 가까운 지역까지 걸어간다(맵 1 지역 LV: 1, 25, 72, 172, 300, 710). 내 레벨보다 높은 지역은 되도록 돌아가고, 걷다 만난 전투는 치른다. 새 판을 시작한 뒤(irpg_new_run)에는 위치를 정확히 안다.".into(),
+            description: "맵 1~16·59·60 사이를 이동하며 적정 LV이 `area_level`인 지역까지 걸어간다(예: 맵 1의 1·25·72·172·300·710, 맵 2의 90~315, 맵 3의 220·380·777·1222·1333·2222, 맵 4의 470·630·810·1000, 맵 5의 750~2300, 맵 6의 2400~5200). 같은 LV이 여러 맵에 있으면 `map`으로 고를 수 있다.".into(),
             input_schema: json!({
                 "type": "object",
                 "properties": {
                     "device": { "type": "string", "description": DEVICE_PROPERTY },
-                    "area_level": { "type": "integer", "enum": [1, 25, 72, 172, 300, 710], "description": "가고 싶은 지역의 적정 LV." },
-                    "allow_warning": { "type": "boolean", "description": "가는 길에 경고 지역 전투를 허용한다. 기본 false(목표가 710이면 자동 true)." }
+                    "area_level": { "type": "integer", "minimum": 1, "description": "가고 싶은 지역의 적정 LV." },
+                    "map": { "type": "integer", "minimum": 1, "maximum": 60, "description": "목표 맵 번호(생략하면 지금 맵에서 가장 가까운 해당 LV 맵)." },
+                    "allow_warning": { "type": "boolean", "description": "가는 길에 경고 지역 전투를 허용한다. 기본 false(목표 LV이 현재 레벨보다 높으면 자동 true)." }
                 },
                 "required": ["area_level"],
                 "additionalProperties": false
@@ -369,37 +373,46 @@ impl Tool for GotoTool {
         let _turn = DEVICE_TURN.lock().await;
         let result = async {
             let input: GotoInput = parse_input(input)?;
-            if !nav::is_map1_level(input.area_level) {
-                return Err(ToolOutput::error(
-                    "`area_level`은 맵 1의 지역 LV(1, 25, 72, 172, 300, 710) 중 하나다.",
-                ));
+            if let Some(map_id) = input.map {
+                let Some(m) = nav::map(map_id) else {
+                    return Err(ToolOutput::error(format!(
+                        "맵 {map_id}는 아직 길찾기를 지원하지 않습니다(지원: 1~12, 15, 16, 59, 60)."
+                    )));
+                };
+                if !m.has_level(input.area_level) {
+                    return Err(ToolOutput::error(format!(
+                        "맵 {map_id}에는 적정 LV {} 지역이 없습니다(가능: {:?}).",
+                        input.area_level, m.zones
+                    )));
+                }
+            } else if !nav::is_known_level(input.area_level) {
+                return Err(ToolOutput::error(format!(
+                    "적정 LV {}는 지원하는 맵(1~12, 15, 16, 59, 60)에 없습니다.",
+                    input.area_level
+                )));
             }
             let device = device(&self.catalog, input.device.as_deref()).await?;
             let game = Game { device: &device };
-            goto(
-                &game,
-                input.area_level,
-                input.allow_warning || input.area_level == 710,
-            )
-            .await
-            .map_err(ToolOutput::error)
+            goto(&game, input.area_level, input.map, input.allow_warning)
+                .await
+                .map_err(ToolOutput::error)
         }
         .await;
         result.map_or_else(|error| error, ToolOutput::text)
     }
 }
 
-fn sidestep_direction(blocked: Direction, here: (f32, f32), toggle: bool) -> Direction {
+fn sidestep_direction(blocked: Direction, here: nav::Pos, toggle: bool) -> Direction {
     match blocked {
         Direction::Left | Direction::Right => {
-            if (here.1 >= 5.0) ^ toggle {
+            if (here.v >= 0.55) ^ toggle {
                 Direction::Up
             } else {
                 Direction::Down
             }
         }
         Direction::Up | Direction::Down => {
-            if (here.0 >= 4.5) ^ toggle {
+            if (here.u >= 0.5) ^ toggle {
                 Direction::Left
             } else {
                 Direction::Right
@@ -408,10 +421,43 @@ fn sidestep_direction(blocked: Direction, here: (f32, f32), toggle: bool) -> Dir
     }
 }
 
-async fn goto(game: &Game<'_>, target: u64, allow_warning: bool) -> Result<String, String> {
+/// 인접 맵 문 쪽으로 한 걸음 걷는다. 문 근처면 경계를 넘는다.
+fn next_step_to_neighbor(here: nav::Pos, nb: nav::Neighbor, my_level: u64) -> (Direction, u32) {
+    let at_gate_edge = match nb.direction {
+        Direction::Left => here.u <= 0.12 && (here.v - nb.gate.1).abs() <= 0.18,
+        Direction::Right => here.u >= 0.88 && (here.v - nb.gate.1).abs() <= 0.18,
+        Direction::Up => here.v <= 0.12 && (here.u - nb.gate.0).abs() <= 0.18,
+        Direction::Down => here.v >= 0.88 && (here.u - nb.gate.0).abs() <= 0.18,
+    };
+    if at_gate_edge {
+        return (nb.direction, GATE_CROSS_MS);
+    }
+    if let Some(m) = nav::map(here.map) {
+        let gate_cell = m.cell_of(nb.gate.0, nb.gate.1);
+        if let Some(path) = nav::route_to_cell(here, gate_cell, my_level, false)
+            && let Some(&next) = path.first()
+            && let Some(&(dir, ms)) = nav::steps_to_cell(here, next).first()
+        {
+            return (dir, ms.min(GOTO_STEP_MS));
+        }
+    }
+    if let Some(&(dir, ms)) = nav::steps_to_uv(here, nb.gate).first() {
+        (dir, ms.min(GOTO_STEP_MS))
+    } else {
+        (nb.direction, GATE_CROSS_MS)
+    }
+}
+
+async fn goto(
+    game: &Game<'_>,
+    target: u64,
+    target_map_req: Option<u8>,
+    allow_warning_req: bool,
+) -> Result<String, String> {
     let mut log = Vec::new();
     let mut battles = 0;
     let mut unknowns = 0;
+    let mut missing_area = 0;
     let mut prev_image: Option<image::RgbaImage> = None;
     let mut stuck_count = 0u32;
     let mut sidestep_toggle = false;
@@ -420,7 +466,7 @@ async fn goto(game: &Game<'_>, target: u64, allow_warning: bool) -> Result<Strin
     for _ in 0..GOTO_MAX_STEPS {
         if started.elapsed() > FIGHT_BUDGET {
             return Err(format!(
-                "시간 한도라 {target} 지역 이동을 멈췄습니다(어림 위치 {:?}).\n{}",
+                "시간 한도라 {target} 지역 이동을 멈췄습니다(어림 위치 {:?}). 다시 irpg_goto를 부르세요.\n{}",
                 nav::position(),
                 log.join("\n")
             ));
@@ -444,18 +490,25 @@ async fn goto(game: &Game<'_>, target: u64, allow_warning: bool) -> Result<Strin
                 ));
             }
             battles += 1;
+            let my_lv = view.hud().level.unwrap_or(1);
+            let allow_warn = allow_warning_req || target > my_lv;
             let result = fight(
                 game,
                 1,
-                false,
-                allow_warning,
+                true,
+                allow_warn,
+                0,
                 [Direction::Left, Direction::Right],
             )
             .await;
-            log.push(format!(
-                "가는 길 전투: {}",
-                result.lines().next().unwrap_or("")
-            ));
+            let first_line = result.lines().next().unwrap_or("");
+            log.push(format!("가는 길 전투: {first_line}"));
+            if first_line.contains("패배") {
+                return Err(format!(
+                    "가는 길 전투에서 져 이동을 멈췄습니다.\n{}",
+                    log.join("\n")
+                ));
+            }
             prev_image = None;
             stuck_count = 0;
             view = game.look().await?;
@@ -468,19 +521,25 @@ async fn goto(game: &Game<'_>, target: u64, allow_warning: bool) -> Result<Strin
             ));
         }
         let hud = view.hud();
-        let observed = hud.area_level.ok_or("적정 LV을 읽지 못했습니다.")?;
-        if !nav::is_map1_level(observed) {
+        let Some(observed) = hud.area_level else {
+            // 경고 지역 빨간 테두리 깜빡임 때문에 한 프레임 적정 LV을 놓칠 수 있다.
+            if missing_area < 4 {
+                missing_area += 1;
+                sleep(400).await;
+                continue;
+            }
+            return Err("적정 LV을 읽지 못했습니다.".into());
+        };
+        missing_area = 0;
+        let here = nav::sync_position(nav::position(), observed).ok_or_else(|| {
             nav::set_position(None);
-            return Err(format!(
-                "맵 1이 아닌 곳(적정 LV {observed})이라 길을 모릅니다."
-            ));
-        }
-        let here = nav::position()
-            .and_then(|position| nav::corrected(position, observed))
-            .or_else(|| nav::guess(observed))
-            .ok_or("위치를 알 수 없습니다.")?;
+            format!("아직 길을 모르는 맵(적정 LV {observed})입니다.")
+        })?;
         nav::set_position(Some(here));
-        if observed == target {
+        let target_map = target_map_req
+            .or_else(|| nav::nearest_map_with_level(here.map, target))
+            .ok_or("목표 지역이 있는 맵을 찾지 못했습니다.")?;
+        if here.map == target_map && observed == target {
             // 방금 경계를 넘었으면 경계선에서 조금 안쪽으로 들어가 전투 중 이탈을 막는다.
             let final_hud = if let Some(dir) = last_dir {
                 game.walk(dir, GOTO_SETTLE_MS).await?;
@@ -495,7 +554,7 @@ async fn goto(game: &Game<'_>, target: u64, allow_warning: bool) -> Result<Strin
             } else {
                 hud.describe()
             };
-            log.push(format!("도착: {final_hud}"));
+            log.push(format!("도착(맵 {}): {final_hud}", here.map));
             return Ok(log.join("\n"));
         }
         let blocked = prev_image
@@ -508,13 +567,21 @@ async fn goto(game: &Game<'_>, target: u64, allow_warning: bool) -> Result<Strin
         }
         prev_image = Some(view.image.clone());
         let my_level = hud.level.unwrap_or(1);
-        let path = nav::route(here, target, my_level).ok_or("그 지역으로 가는 길이 없습니다.")?;
-        let Some(&next) = path.first() else {
-            log.push(format!("도착: {}", hud.describe()));
-            return Ok(log.join("\n"));
-        };
-        let Some(&(direction, millis)) = nav::steps_to(here, next).first() else {
-            continue;
+        let (direction, millis) = if here.map != target_map {
+            let nb = nav::map_path_next(here.map, target_map)
+                .ok_or_else(|| format!("맵 {}에서 맵 {target_map}로 걸어가는 길이 없습니다(보스 워프가 필요할 수 있습니다).", here.map))?;
+            next_step_to_neighbor(here, nb, my_level)
+        } else {
+            let path = nav::route_in_map(here, target, my_level)
+                .ok_or("그 지역으로 가는 길이 없습니다.")?;
+            let Some(&next) = path.first() else {
+                log.push(format!("도착(맵 {}): {}", here.map, hud.describe()));
+                return Ok(log.join("\n"));
+            };
+            let Some(&(dir, ms)) = nav::steps_to_cell(here, next).first() else {
+                continue;
+            };
+            (dir, ms.min(GOTO_STEP_MS))
         };
         if stuck_count >= 2 {
             // 연못·바위 등 장애물에 막혔으면 수직 방향으로 한 칸 우회한다.
@@ -527,7 +594,6 @@ async fn goto(game: &Game<'_>, target: u64, allow_warning: bool) -> Result<Strin
             sleep(300).await;
             continue;
         }
-        let millis = millis.min(GOTO_STEP_MS);
         game.walk(direction, millis).await?;
         nav::set_position(Some(nav::walked(here, direction, millis)));
         last_dir = Some(direction);
@@ -550,6 +616,7 @@ struct BossTool {
 struct BossInput {
     device: Option<String>,
     boss: u32,
+    heal_below_pct: Option<u8>,
 }
 
 #[async_trait]
@@ -557,12 +624,13 @@ impl Tool for BossTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: "irpg_boss".into(),
-            description: "보스 마법진 위치로 이동해 부딪혀 보스전을 치른다. 지금 지원: boss=0(맵 1 위쪽 710 지역, HP 3.2만, ATK 1,440). 가는 길에 일반 몹이 붙으면 싸우고, 보스를 이기면 `보스 N 격파`를 돌려준다. 약 100초 한도.".into(),
+            description: "보스 맵과 마법진 위치로 이동해 부딪혀 보스전을 치른다. 지원 보스: 0(맵1), 1(맵3), 2(맵5), 3(맵6), 4·5(맵9), 6(맵10), 7(맵11), 8(맵15), 20(맵59 오로치). 기본으로 전투 중 HP 40% 이하일 때 자동 회복을 시도한다. 보스를 이기면 `보스 N 격파`를 돌려준다. 약 100초 한도.".into(),
             input_schema: json!({
                 "type": "object",
                 "properties": {
                     "device": { "type": "string", "description": DEVICE_PROPERTY },
-                    "boss": { "type": "integer", "enum": [0], "description": "도전할 보스 번호. 0 = 맵 1 위쪽 보스." }
+                    "boss": { "type": "integer", "enum": [0, 1, 2, 3, 4, 5, 6, 7, 8, 20], "description": "도전할 보스 번호." },
+                    "heal_below_pct": { "type": "integer", "minimum": 0, "maximum": 80, "description": "전투 중 HP가 이 비율(%) 아래로 떨어지면 일시정지 → HP 회복을 산다. 0이면 끔. 기본 40." }
                 },
                 "required": ["boss"],
                 "additionalProperties": false
@@ -578,22 +646,34 @@ impl Tool for BossTool {
         let _turn = DEVICE_TURN.lock().await;
         let result = async {
             let input: BossInput = parse_input(input)?;
-            if input.boss != 0 {
-                return Err(ToolOutput::error("지금은 보스 0(맵 1)만 지원합니다."));
-            }
+            let Some(boss) = nav::boss(input.boss) else {
+                return Err(ToolOutput::error(format!(
+                    "보스 {}는 아직 지원하지 않습니다(지원: 0~8, 20).",
+                    input.boss
+                )));
+            };
+            let heal_below = input.heal_below_pct.unwrap_or(40).min(80);
             let device = device(&self.catalog, input.device.as_deref()).await?;
             let game = Game { device: &device };
-            fight_boss0(&game).await.map_err(ToolOutput::error)
+            fight_boss(&game, boss, heal_below)
+                .await
+                .map_err(ToolOutput::error)
         }
         .await;
         result.map_or_else(|error| error, ToolOutput::text)
     }
 }
 
-/// 맵 1 위쪽 보스 0(마법진)을 찾아가 부딪혀 싸운다.
-async fn fight_boss0(game: &Game<'_>) -> Result<String, String> {
+/// 보스 마법진을 찾아가 부딪혀 싸운다(인접 맵 이동 포함).
+async fn fight_boss(
+    game: &Game<'_>,
+    boss: &nav::BossDef,
+    heal_below_pct: u8,
+) -> Result<String, String> {
+    let boss_pos = boss.pos().ok_or("보스 맵 정의가 없습니다.")?;
     let mut log = Vec::new();
     let mut unknowns = 0;
+    let mut missing_area = 0;
     let mut prev_image: Option<image::RgbaImage> = None;
     let mut stuck_count = 0u32;
     let mut sidestep_toggle = false;
@@ -604,7 +684,10 @@ async fn fight_boss0(game: &Game<'_>) -> Result<String, String> {
 
     for _ in 0..GOTO_MAX_STEPS {
         if started.elapsed() > FIGHT_BUDGET {
-            log.push("시간 한도라 보스 접근을 멈췄습니다. 다시 irpg_boss를 부르세요.".into());
+            log.push(format!(
+                "시간 한도라 보스 {} 접근을 멈췄습니다. 다시 irpg_boss를 부르세요.",
+                boss.id
+            ));
             if let Ok(view) = game.look().await {
                 log.push(format!("지금: {}", describe(&view).replace('\n', " | ")));
             }
@@ -622,21 +705,36 @@ async fn fight_boss0(game: &Game<'_>) -> Result<String, String> {
             Screen::Encounter | Screen::Battle | Screen::Paused | Screen::Result
         ) {
             let before_bp = view.hud().battle_points.or(last_bp);
-            let result = fight(game, 1, true, true, [Direction::Left, Direction::Right]).await;
+            let heal_pct = if saw_circle { heal_below_pct } else { 0 };
+            let result = fight(
+                game,
+                1,
+                true,
+                true,
+                heal_pct,
+                [Direction::Left, Direction::Right],
+            )
+            .await;
             let first_line = result.lines().next().unwrap_or("");
             log.push(format!("전투: {first_line}"));
             let after = game.look().await?;
-            let after_bp = (after.screen == Screen::Map)
-                .then(|| after.hud().battle_points)
-                .flatten();
-            // 보스 0을 이기면 BP가 +3 반환되어 전투 전보다 BP가 늘고(+2), 마법진도 사라진다.
+            let after_hud = (after.screen == Screen::Map).then(|| after.hud());
+            let after_bp = after_hud.as_ref().and_then(|h| h.battle_points);
+            let after_area = after_hud.as_ref().and_then(|h| h.area_level);
+            // 보스를 이기면 BP가 반환되어 전투 전보다 BP가 늘거나, 마법진이 사라지거나, 다음 맵으로 워프한다.
             let won = first_line.contains("승리");
             let bp_increased = matches!((before_bp, after_bp), (Some(b), Some(a)) if a > b);
             let circle_gone =
                 saw_circle && after.screen == Screen::Map && after.magic_circle().is_none();
-            if won && (bp_increased || circle_gone) {
+            let warped =
+                after_area.is_some_and(|lv| nav::map(boss.map).is_some_and(|m| !m.has_level(lv)));
+            if won && (bp_increased || circle_gone || warped) {
+                if warped {
+                    nav::set_position(after_area.and_then(|lv| nav::sync_position(None, lv)));
+                }
                 log.push(format!(
-                    "보스 0 격파! 지금: {}",
+                    "보스 {} 격파! 지금: {}",
+                    boss.id,
                     describe(&after).replace('\n', " | ")
                 ));
                 return Ok(log.join("\n"));
@@ -660,15 +758,27 @@ async fn fight_boss0(game: &Game<'_>) -> Result<String, String> {
         }
         let hud = view.hud();
         last_bp = hud.battle_points.or(last_bp);
-        let observed = hud.area_level.ok_or("적정 LV을 읽지 못했습니다.")?;
-        if !nav::is_map1_level(observed) {
+        let Some(observed) = hud.area_level else {
+            if missing_area < 4 {
+                missing_area += 1;
+                sleep(400).await;
+                continue;
+            }
+            return Err("적정 LV을 읽지 못했습니다.".into());
+        };
+        missing_area = 0;
+        let here = nav::sync_position(nav::position(), observed).ok_or_else(|| {
             nav::set_position(None);
-            return Err(format!(
-                "맵 1이 아닌 곳(적정 LV {observed})이라 보스 0 위치를 모릅니다."
-            ));
-        }
-        // 화면에 보스 마법진이 보이면 그 중심을 직접 길게 눌러 곧장 부딪힌다.
-        if let Some((cx, cy)) = view.magic_circle() {
+            format!(
+                "아직 길을 모르는 맵(적정 LV {observed})이라 보스 {} 위치를 모릅니다.",
+                boss.id
+            )
+        })?;
+        nav::set_position(Some(here));
+        // 목표 보스의 맵에 있고 화면에 마법진이 보이면 그 중심을 직접 길게 눌러 곧장 부딪힌다.
+        if here.map == boss.map
+            && let Some((cx, cy)) = view.magic_circle()
+        {
             saw_circle = true;
             let dx = cx as f32 - 540.0;
             let dy = cy as f32 - 1030.0;
@@ -678,11 +788,6 @@ async fn fight_boss0(game: &Game<'_>) -> Result<String, String> {
             sleep(300).await;
             continue;
         }
-        let here = nav::position()
-            .and_then(|position| nav::corrected(position, observed))
-            .or_else(|| nav::guess(observed))
-            .ok_or("위치를 알 수 없습니다.")?;
-        nav::set_position(Some(here));
         let blocked = prev_image
             .as_ref()
             .is_some_and(|before| !game::map_changed(before, &view.image));
@@ -692,10 +797,34 @@ async fn fight_boss0(game: &Game<'_>) -> Result<String, String> {
             stuck_count = 0;
         }
         prev_image = Some(view.image.clone());
-        let path = nav::route_to_cell(here, nav::BOSS0_CELL, hud.level.unwrap_or(1), true)
-            .ok_or("보스 0으로 가는 길이 없습니다.")?;
-        if let Some(&next) = path.first()
-            && let Some(&(direction, millis)) = nav::steps_to(here, next).first()
+        let my_level = hud.level.unwrap_or(1);
+        if here.map != boss.map {
+            let nb = nav::map_path_next(here.map, boss.map).ok_or_else(|| {
+                format!(
+                    "맵 {}에서 보스 {}의 맵 {}로 걸어가는 길이 없습니다.",
+                    here.map, boss.id, boss.map
+                )
+            })?;
+            let (direction, millis) = next_step_to_neighbor(here, nb, my_level);
+            if stuck_count >= 2 {
+                let dodge = sidestep_direction(direction, here, sidestep_toggle);
+                sidestep_toggle = !sidestep_toggle;
+                stuck_count = 0;
+                game.walk(dodge, 550).await?;
+                nav::set_position(Some(nav::walked(here, dodge, 550)));
+                sleep(300).await;
+                continue;
+            }
+            game.walk(direction, millis).await?;
+            nav::set_position(Some(nav::walked(here, direction, millis)));
+            sleep(300).await;
+            continue;
+        }
+        let m = nav::map(boss.map).ok_or("보스 맵 정의가 없습니다.")?;
+        let boss_cell = m.cell_of(boss_pos.u, boss_pos.v);
+        if let Some(path) = nav::route_to_cell(here, boss_cell, my_level, true)
+            && let Some(&next) = path.first()
+            && let Some(&(direction, millis)) = nav::steps_to_cell(here, next).first()
         {
             if stuck_count >= 2 {
                 let dodge = sidestep_direction(direction, here, sidestep_toggle);
@@ -712,9 +841,12 @@ async fn fight_boss0(game: &Game<'_>) -> Result<String, String> {
             sleep(300).await;
             continue;
         }
-        // 보스 칸 근처인데 마법진이 아직 안 보이면 위·좌우로 조금 훑어 찾는다.
+        // 보스 칸 근처인데 마법진이 아직 안 보이면 주변을 조금 훑어 찾는다.
         if sweep_steps >= 6 {
-            log.push("보스 0 마법진이 보이지 않습니다(이번 판에서 이미 격파했거나 가로 위치가 벗어났을 수 있습니다).".into());
+            log.push(format!(
+                "보스 {} 마법진이 보이지 않습니다(이번 판에서 이미 격파했거나 위치가 벗어났을 수 있습니다).",
+                boss.id
+            ));
             log.push(format!("지금: {}", hud.describe()));
             return Ok(log.join("\n"));
         }
@@ -722,7 +854,7 @@ async fn fight_boss0(game: &Game<'_>) -> Result<String, String> {
             0 | 1 => Direction::Up,
             2 => Direction::Left,
             3 | 4 => Direction::Right,
-            _ => Direction::Left,
+            _ => Direction::Down,
         };
         sweep_steps += 1;
         game.walk(dir, 400).await?;
@@ -730,7 +862,8 @@ async fn fight_boss0(game: &Game<'_>) -> Result<String, String> {
         sleep(300).await;
     }
     Err(format!(
-        "보스 0에 닿지 못했습니다(어림 위치 {:?}).\n{}",
+        "보스 {}에 닿지 못했습니다(어림 위치 {:?}).\n{}",
+        boss.id,
         nav::position(),
         log.join("\n")
     ))
@@ -799,10 +932,9 @@ impl Tool for MoveTool {
                 .then(|| view.hud().area_level)
                 .flatten();
             let moved = nav::position().map(|position| nav::walked(position, direction, millis));
-            nav::set_position(match (moved, observed) {
-                (Some(moved), Some(observed)) => nav::corrected(moved, observed),
-                (moved, None) => moved,
-                (None, Some(_)) => None,
+            nav::set_position(match observed {
+                Some(observed) => nav::sync_position(moved, observed),
+                None => moved,
             });
             let mut text = describe(&view);
             if matches!(
@@ -831,6 +963,8 @@ struct FightInput {
     stop_on_loss: Option<bool>,
     #[serde(default)]
     allow_warning: bool,
+    #[serde(default)]
+    heal_below_pct: u8,
     sweep: Option<String>,
 }
 
@@ -839,7 +973,7 @@ impl Tool for FightTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: "irpg_fight".into(),
-            description: "지금 지역에서 싸운다: 적이 나올 때까지 제자리에서 오가고, 전투가 끝나면 결과를 읽고 지도로 돌아오기를 `battles`번 한다. 전투마다 결과(골드, EXP, 레벨, 스테이터스 포인트, BP)와 마지막 지도 정보를 돌려준다. 경고 지역은 `allow_warning: true`일 때만 싸운다. 약 100초가 지나면 남은 전투를 하지 않고 돌려준다.".into(),
+            description: "지금 지역에서 싸운다: 적이 나올 때까지 제자리에서 오가고, 전투가 끝나면 결과를 읽고 지도로 돌아오기를 `battles`번 한다. 전투마다 결과(골드, EXP, 레벨, 스테이터스 포인트, BP)와 마지막 지도 정보를 돌려준다. 경고 지역은 `allow_warning: true`일 때만 싸운다. `heal_below_pct`를 주면 전투 중 HP가 그 비율(%) 아래로 내려갔을 때 일시정지 → HP 회복을 산다. 약 100초가 지나면 남은 전투를 하지 않고 돌려준다.".into(),
             input_schema: json!({
                 "type": "object",
                 "properties": {
@@ -847,6 +981,7 @@ impl Tool for FightTool {
                     "battles": { "type": "integer", "minimum": 1, "maximum": MAX_BATTLES, "description": "기본 1." },
                     "stop_on_loss": { "type": "boolean", "description": "지면 멈춘다. 기본 true." },
                     "allow_warning": { "type": "boolean", "description": "경고 지역(적정 LV이 내 레벨보다 훨씬 높음)에서도 싸운다. 기본 false." },
+                    "heal_below_pct": { "type": "integer", "minimum": 0, "maximum": 80, "description": "전투 중 HP가 이 비율(%) 아래로 떨어지면 회복 구매. 0이면 끔(기본)." },
                     "sweep": { "type": "string", "enum": ["horizontal", "vertical"], "description": "적을 기다리며 좌우(기본) 또는 상하로 오간다." }
                 },
                 "additionalProperties": false
@@ -875,6 +1010,7 @@ impl Tool for FightTool {
                 battles,
                 input.stop_on_loss.unwrap_or(true),
                 input.allow_warning,
+                input.heal_below_pct.min(80),
                 sweep,
             )
             .await)
@@ -884,11 +1020,19 @@ impl Tool for FightTool {
     }
 }
 
+fn paused_button(view: &View, needle: &str, fallback: (u32, u32)) -> (u32, u32) {
+    view.placed()
+        .into_iter()
+        .find(|(text, _, y)| *y > 350.0 && *y < 1400.0 && parse::key(text).contains(needle))
+        .map_or(fallback, |(_, _, y)| (540, y as u32 + 25))
+}
+
 async fn fight(
     game: &Game<'_>,
     battles: u32,
     stop_on_loss: bool,
     allow_warning: bool,
+    heal_below_pct: u8,
     sweep: [Direction; 2],
 ) -> String {
     let mut log = Vec::new();
@@ -905,6 +1049,10 @@ async fn fight(
     // 전투 시작을 누른 직후에는 잠깐 지도처럼 보이므로 걷지 않는다.
     let mut pressed_start: Option<Instant> = None;
     let mut last_bp: Option<u64> = None;
+    let mut last_money: Option<u64> = None;
+    let mut want_heal = false;
+    let mut heals_used = 0u32;
+    let mut heal_failed = false;
     let fight_started = Instant::now();
     let stop = loop {
         if done >= battles {
@@ -926,6 +1074,7 @@ async fn fight(
                 }
                 let hud = view.hud();
                 last_bp = hud.battle_points.or(last_bp);
+                last_money = hud.money.or(last_money);
                 if battle_started.is_none() && fight_started.elapsed() > FIGHT_BUDGET {
                     break Some(format!(
                         "시간 한도(약 {}초)라 {done}전에서 멈췄습니다. 더 싸우려면 다시 부르세요.",
@@ -970,18 +1119,72 @@ async fn fight(
                 result
             }
             Screen::Encounter => {
+                last_money = view.hud().money.or(last_money);
                 battle_started.get_or_insert_with(Instant::now);
                 pressed_start = Some(Instant::now());
+                want_heal = false;
+                heals_used = 0;
+                heal_failed = false;
                 game.press(game::TEXT_BOX).await
             }
-            Screen::Paused => game.press(game::REOPEN).await,
+            Screen::Paused => {
+                if want_heal {
+                    want_heal = false;
+                    let texts = view.texts();
+                    let heal_cost = texts
+                        .iter()
+                        .filter(|line| {
+                            let k = parse::key(line);
+                            k.contains("hp돌아가기") || k.contains("회복")
+                        })
+                        .find_map(|line| parse::money_amount(line));
+                    let cant_afford = texts.iter().any(|l| parse::key(l).contains("돈이부족"))
+                        || matches!((heal_cost, last_money), (Some(cost), Some(money)) if money < cost);
+                    if cant_afford {
+                        heal_failed = true;
+                        let reopen = paused_button(&view, "전투로돌아가기", game::REOPEN);
+                        game.press(reopen).await
+                    } else {
+                        let heal_btn = paused_button(&view, "hp돌아가기", game::PAUSE_HEAL);
+                        if let Err(e) = game.press(heal_btn).await {
+                            Err(e)
+                        } else {
+                            heals_used += 1;
+                            sleep(700).await;
+                            // 회복 후 여전히 일시정지 화면이면 전투로 돌아간다.
+                            if let Ok(after) = game.look().await
+                                && after.screen == Screen::Paused
+                            {
+                                let reopen = paused_button(&after, "전투로돌아가기", game::REOPEN);
+                                game.press(reopen).await
+                            } else {
+                                Ok(())
+                            }
+                        }
+                    }
+                } else {
+                    let reopen = paused_button(&view, "전투로돌아가기", game::REOPEN);
+                    game.press(reopen).await
+                }
+            }
             Screen::Battle => {
                 let started = *battle_started.get_or_insert_with(Instant::now);
                 if started.elapsed() > BATTLE_TIMEOUT {
                     break Some("전투가 2분 안에 끝나지 않았습니다.".into());
                 }
-                sleep(1500).await;
-                Ok(())
+                if heal_below_pct > 0
+                    && !heal_failed
+                    && heals_used < 2
+                    && let Some(ratio) = view.battle_hp_ratio()
+                    && ratio > 0.0
+                    && ratio < f32::from(heal_below_pct) / 100.0
+                {
+                    want_heal = true;
+                    game.press(game::BATTLE_PAUSE).await
+                } else {
+                    sleep(1200).await;
+                    Ok(())
+                }
             }
             Screen::Result => {
                 // 결과 글은 한 줄씩 나온다. 마지막 줄(BP)까지 나올 때까지 기다린다.
@@ -1014,6 +1217,9 @@ async fn fight(
                 done += 1;
                 walks = 0;
                 offset = 0;
+                want_heal = false;
+                heals_used = 0;
+                heal_failed = false;
                 pressed_start = None;
                 battle_started = None;
                 log.push(format!("{done}. {}", summarize(&outcome, &view)));

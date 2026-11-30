@@ -32,6 +32,10 @@ pub const MENU_CLOSE: (u32, u32) = (540, 1453);
 pub const STATS_OK: (u32, u32) = (758, 1343);
 pub const STATS_BACK: (u32, u32) = (540, 1491);
 pub const TEXT_BOX: (u32, u32) = (540, 1500);
+/// 전투 중 일시정지를 열기 위해 누르는 전투 화면 가운데.
+pub const BATTLE_PAUSE: (u32, u32) = (540, 900);
+/// 일시정지 화면의 `HP돌아가기`(체력 회복) 기본 좌표.
+pub const PAUSE_HEAL: (u32, u32) = (540, 615);
 pub const REOPEN: (u32, u32) = (540, 1037);
 pub const HALF_X: u32 = 808;
 pub const ALL_X: u32 = 938;
@@ -283,6 +287,33 @@ impl View {
         let norm_x = ((sum_x / n) as f32 / sx).round() as u32;
         let norm_y = ((sum_y / n) as f32 / sy).round() as u32;
         Some((norm_x.clamp(40, BASE_W - 40), norm_y.clamp(380, 1640)))
+    }
+
+    /// 전투 중 플레이어 파란 HP 바(1080×2400 기준 x=254..824, y=1232..1244)의 남은 비율(0.0~1.0).
+    /// 바 위 숫자(`100/100`)가 가려도 가장 오른쪽 파란 픽셀로 정확한 비율을 구한다.
+    pub fn battle_hp_ratio(&self) -> Option<f32> {
+        let (sx, sy) = self.scale();
+        let x0 = (254.0 * sx) as u32;
+        let x1 = ((824.0 * sx) as u32).min(self.image.width());
+        let y0 = (1230.0 * sy) as u32;
+        let y1 = ((1246.0 * sy) as u32).min(self.image.height());
+        if x0 >= x1 || y0 >= y1 {
+            return None;
+        }
+        let mut max_blue: Option<u32> = None;
+        for y in (y0..y1).step_by(2) {
+            for x in (x0..x1).step_by(2) {
+                let [r, g, b, _] = self.image.get_pixel(x, y).0;
+                if b >= 180 && b >= r.saturating_add(50) && g >= 90 {
+                    max_blue = Some(max_blue.map_or(x, |cur| cur.max(x)));
+                }
+            }
+        }
+        let Some(right) = max_blue else {
+            return Some(0.0);
+        };
+        let span = (x1 - x0).max(1) as f32;
+        Some(((right.saturating_sub(x0) + 2) as f32 / span).clamp(0.0, 1.0))
     }
 
     /// 레벨보다 훨씬 높은 지역에서는 화면 테두리가 빨갛게 번쩍인다.
