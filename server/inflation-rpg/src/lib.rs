@@ -51,7 +51,12 @@ const INSTRUCTIONS: &str = "\
 - 인플레이션 RPG는 스크린샷 대신 이 도구들로 한다. 도구가 화면 글을 읽어 숫자로 돌려주므로, 스크린샷은 도구가 '알 수 없음' 화면을 알리거나 도구가 다루지 않는 일에만 찍는다.
 - `irpg_status`: 지금 화면 종류와 지도 정보(레벨, BP, 돈, 적정 LV, 지역 보너스, 경고).
 - `irpg_fight`: 제자리에서 걸어 적을 만나고, 싸우고, 결과를 읽고, 지도로 돌아오기를 `battles`번 한다. 지면(`stop_on_loss`가 false가 아니면), 게임 오버, 경고 지역(`allow_warning: true`가 아니면), 모르는 화면에서 일찍 멈춘다. 장비·능력치가 충분하면 `allow_warning: true`로 경고 지역에서도 싸운다. `heal_below_pct`(예: 40)를 주면 전투 중 HP가 그 비율 아래로 내려갔을 때 자동으로 일시정지 → HP 회복을 산다. 전투 하나에 30~45초 걸리고, 한 번 부르면 약 100초가 지난 뒤에는 남은 전투를 하지 않고 돌려준다. 더 싸우려면 다시 부른다.
-- `irpg_goto`: 맵 1~16·59·60 사이를 넘나들며 원하는 `area_level`(필요하면 `map` 지정) 지역까지 데려간다. 초반 성장 효율 핵심: 맵 1 LV 172·300에 오래 머물지 말고 Lv 250~300이 되면 **맵 4(왼쪽) LV 470(적 ATK 530~620, EXP 20만) → LV 630(적 ATK 700~750, EXP 37만) → LV 810**으로 넘어가면 3~4전 만에 Lv 700~1,000+까지 오른다. 돈벌이와 다음 단계는 **맵 3(오른쪽) LV 777·1222·1333·2222**(보스 1: BP +7, 777~2222에서 판당 10만~80만 G)와 **맵 5(보스 0 위쪽) → 맵 6(보스 3: EXP 보석, 맵 7 워프)**으로 이어간다.
+- `irpg_goto`: 맵 1~16·59·60 사이를 넘나들며 원하는 `area_level`(필요하면 `map` 지정) 지역까지 데려간다. 검증된 무패 성장 루트:
+  1) Lv 1 → `irpg_goto(25)` 1~2전(Lv 46~60) + 배분 (절대 Lv 1에 172 직행 금지)
+  2) Lv 55+ → `irpg_goto(172)` `allow_warning: true` 3전(Lv 215+) + 배분
+  3) Lv 215+ → `irpg_goto(470, map: 4)` `allow_warning: true` 4~5전(Lv 650~750+) + 배분 (절대 Lv 200 미만에서 맵 4 직행 금지)
+  4) Lv 650+ → `irpg_boss({boss: 0})`로 보스 0 격파(BP +3 반환·4000G·맵 5 개방)
+  5) 보스 0 격파 후 → 남은 BP로 맵 4 LV 630·810 또는 맵 3(오른쪽) LV 777·1222·2222(돈벌이 명당 + 보스 1 BP +7)·맵 5(보스 2)·맵 6(보스 3)으로 진출한다.
 - `irpg_boss`: 보스(0~8, 20) 맵과 마법진으로 이동해 부딪혀 보스전을 치른다. 기본으로 전투 중 HP 40% 이하일 때 자동 회복(`heal_below_pct: 40`)을 시도한다. **보스 0**(맵 1 위쪽 710, HP 3.2만, ATK 1,440, 격파 시 BP +3·맵 5 개방)은 맵 4 LV 470·630에서 **Lv 600+**(최종 DEF 3,200+·HP 3,000+)까지 올린 뒤 치르면 안정적으로 이긴다. 가는 길에 일반 몹과 싸웠으면 다시 부른다. 보스를 이기면 `보스 N 격파`를 돌려준다.
 - 게임 도구는 오래 걸린다. `exec`가 'Script running'으로 돌아오면 `wait`로 끝날 때까지 기다리고, 스크립트를 끊지(`terminate`) 않는다. 끊어도 도구는 기기에서 계속 돌고, 다음 도구는 그것이 끝날 때까지 기다린다. `exec` 하나에는 게임 도구를 하나만 넣는다.
 - 기기가 연결되지 않았다는 오류면 진행 기록에 남기지 않고 바로 끝낸다(예약이 다시 돌 때마다 같은 기록이 쌓인다).
@@ -1077,7 +1082,7 @@ async fn fight(
     stop_on_loss: bool,
     allow_warning: bool,
     heal_below_pct: u8,
-    sweep: [Direction; 2],
+    mut sweep: [Direction; 2],
 ) -> String {
     let mut log = Vec::new();
     let mut done = 0;
@@ -1129,6 +1134,14 @@ async fn fight(
                 if first_map && battle_started.is_none() {
                     first_map = false;
                     home = hud.area_level;
+                    if let Some(area) = home {
+                        let synced = nav::sync_position(nav::position(), area);
+                        nav::set_position(synced);
+                        if let Some(pos) = synced {
+                            sweep = nav::safe_sweep(pos, area, sweep, WALK_MS);
+                            last_walk = sweep[0];
+                        }
+                    }
                     if hud.warning && !allow_warning {
                         break Some(format!(
                             "경고 지역(적이 내 레벨보다 훨씬 강함)이라 싸우지 않았습니다. 이길 수 있으면 `allow_warning: true`로, 아니면 벗어나세요. {}",
@@ -1156,6 +1169,9 @@ async fn fight(
                     last_walk = direction;
                     offset += if direction == sweep[1] { 1 } else { -1 } * i64::from(WALK_MS);
                     result = game.walk(direction, WALK_MS).await;
+                    if let Some(pos) = nav::position() {
+                        nav::set_position(Some(nav::walked(pos, direction, WALK_MS)));
+                    }
                     if result.is_err() {
                         break;
                     }

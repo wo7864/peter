@@ -711,6 +711,19 @@ fn route_where(
         let lv = m.level_at(cell);
         if lv > my_level.max(1) && target_level != Some(lv) {
             c += DANGER_COST;
+        } else if target_level == Some(lv) {
+            // 목표 지역 안에서도 고레벨 위험 구역에 바짝 붙은 좁은 경계 칸(예: 맵1 (6,5))은 피한다.
+            let (x, y) = (cell.0 as i32, cell.1 as i32);
+            let touches_danger = [(x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)]
+                .into_iter()
+                .any(|(nx, ny)| {
+                    (0..cols as i32).contains(&nx)
+                        && (0..rows as i32).contains(&ny)
+                        && m.level_at((nx as usize, ny as usize)) > my_level.max(1).max(lv)
+                });
+            if touches_danger {
+                c += 2;
+            }
         }
         c
     };
@@ -792,6 +805,33 @@ pub fn steps_to_cell(pos: Pos, cell: (usize, usize)) -> Vec<(Direction, u32)> {
     steps_to_uv(pos, m.cell_center(cell))
 }
 
+/// 제자리 왕복 전투에서 첫 걸음(`sweep[1]`)이 옆 고레벨/다른 지역으로 넘어가지 않도록
+/// 안전한 방향이 `sweep[1]`에 오게 순서를 고른다.
+pub fn safe_sweep(pos: Pos, home: u64, sweep: [Direction; 2], step_ms: u32) -> [Direction; 2] {
+    let score = |dir: Direction| -> i32 {
+        let next = walked(pos, dir, step_ms);
+        if next.map != pos.map {
+            return -20;
+        }
+        let Some(m) = map(next.map) else {
+            return 0;
+        };
+        let lv = m.level_at(m.cell_of(next.u, next.v));
+        if lv == home {
+            10
+        } else if lv > home {
+            -30
+        } else {
+            -10
+        }
+    };
+    if score(sweep[0]) > score(sweep[1]) {
+        [sweep[1], sweep[0]]
+    } else {
+        sweep
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -857,5 +897,17 @@ mod tests {
             let bm = map(b.map).unwrap();
             assert_eq!(bm.level_at(bm.cell_of(bp.u, bp.v)), b.area_level);
         }
+    }
+
+    #[test]
+    fn safe_sweep_avoids_stepping_into_higher_zone() {
+        // 맵 1 LV 1 오른쪽 끝(바로 오른쪽이 LV 172)에서는 Left가 먼저 와야 한다.
+        let right_edge = Pos {
+            map: 1,
+            u: 5.85 / 9.0,
+            v: 4.5 / 9.0,
+        };
+        let ordered = safe_sweep(right_edge, 1, [Direction::Left, Direction::Right], 250);
+        assert_eq!(ordered[1], Direction::Left);
     }
 }
