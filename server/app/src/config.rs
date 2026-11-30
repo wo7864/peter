@@ -25,7 +25,7 @@ const DEFAULT_MAX_ITERATIONS: u32 = 100;
 /// 기본으로 켜는 툴셋. Gmail 인증값이 있으면 `gmail`도 자동으로 더한다.
 /// 필요할 때만 `AGENT_TOOLSETS`로 일부만 고르거나 `debug`를 켠다.
 const DEFAULT_TOOLSETS: &str =
-    "agent,android,windows,browser,playbook,rankingdak,inflation_rpg,calendar";
+    "agent,android,windows,browser,playbook,rankingdak,inflation_rpg,calendar,dynamic_tools";
 /// 저장소의 `playbooks/` 폴더(개발 실행 기준).
 const DEFAULT_PLAYBOOKS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../playbooks");
 /// 저장소 루트의 `.env`(개발 실행 기준, git에 올리지 않는다).
@@ -46,6 +46,8 @@ pub struct Config {
     pub playbooks: PathBuf,
     /// 세션 DB(SQLite) 파일.
     pub db: PathBuf,
+    /// 동적 스크립트 도구 디렉터리(`~/.agent/tools`).
+    pub tools_dir: PathBuf,
     /// Gmail OAuth 설정. `GOOGLE_*`가 있으면 그 값을, 없으면 `GMAIL_*` 값을 쓴다.
     pub gmail: Option<GmailConfig>,
     /// Google 캘린더 동기화 OAuth 설정. `GOOGLE_*` 세 값이 모두 있을 때만 있다(없으면 로컬 캘린더만).
@@ -181,6 +183,10 @@ impl Config {
             db: match env("AGENT_DB") {
                 Some(path) => PathBuf::from(path),
                 None => agent_home()?.join("agent.db"),
+            },
+            tools_dir: match env("AGENT_TOOLS_DIR") {
+                Some(path) => PathBuf::from(path),
+                None => agent_home()?.join("tools"),
             },
             gmail,
             google,

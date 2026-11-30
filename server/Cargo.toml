@@ -13,6 +13,7 @@ members = [
     "playbooks",
     "rankingdak",
     "inflation-rpg",
+    "dynamic-tools",
     "gmail",
     "calendar",
     "google-calendar",
@@ -39,6 +40,7 @@ cli-agents = { path = "cli-agents" }
 playbooks = { path = "playbooks" }
 rankingdak = { path = "rankingdak" }
 inflation-rpg = { path = "inflation-rpg" }
+dynamic-tools = { path = "dynamic-tools" }
 gmail = { path = "gmail" }
 calendar = { path = "calendar" }
 google-calendar = { path = "google-calendar" }

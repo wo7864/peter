@@ -25,9 +25,13 @@ use device_android::{AndroidCatalog, AndroidSdk};
 use device_browser::Browser;
 use device_windows::WindowsDesktop;
 use domain::{
-    calendar::CalendarRemote, provider::Provider, session::SessionStore, tool::Toolset,
+    calendar::CalendarRemote,
+    provider::Provider,
+    session::SessionStore,
+    tool::{DynamicToolSource, Toolset},
     usage::UsageSource,
 };
+use dynamic_tools::DynamicToolRegistry;
 use gmail::GmailClient;
 use google_calendar::GoogleCalendarClient;
 use llm::{anthropic::AnthropicProvider, ollama::OllamaProvider, openai::OpenAiProvider};
@@ -459,6 +463,9 @@ fn mcp_tools(tools: &ToolRegistry) -> anyhow::Result<ToolRegistry> {
             registry = registry.with_toolset(toolset.clone())?;
         }
     }
+    for source in tools.dynamic_sources() {
+        registry = registry.with_dynamic_source(Arc::clone(source));
+    }
     Ok(registry)
 }
 
@@ -472,6 +479,15 @@ fn build_tools(
     let playbooks = playbooks::load(&config.playbooks)
         .with_context(|| format!("failed to read playbooks in {}", config.playbooks.display()))?;
     tracing::info!(dir = %config.playbooks.display(), count = playbooks.len(), "playbooks");
+    let dynamic_registry = Arc::new(DynamicToolRegistry::new(
+        config.tools_dir.clone(),
+        Arc::clone(android),
+    ));
+    tracing::info!(
+        dir = %config.tools_dir.display(),
+        count = dynamic_registry.list_records().len(),
+        "dynamic script tools"
+    );
     let mut available = vec![
         // 기본 툴셋(Gmail은 아래에서 인증값이 있을 때 더하고, debug는 AGENT_TOOLSETS로 켠다).
         tools::agent_toolset(),
@@ -484,6 +500,7 @@ fn build_tools(
             Arc::clone(android),
             config.db.with_file_name("inflation-rpg-journal.md"),
         ),
+        dynamic_tools::toolset(Arc::clone(&dynamic_registry)),
         tools::debug_toolset(),
         calendar::toolset(Arc::clone(calendar)),
     ];
@@ -510,6 +527,10 @@ fn build_tools(
                 )
             })?;
         registry = registry.with_toolset(toolset.clone())?;
+    }
+    if config.toolsets.iter().any(|id| id == "dynamic_tools") {
+        let source: Arc<dyn DynamicToolSource> = dynamic_registry;
+        registry = registry.with_dynamic_source(source);
     }
     Ok(registry)
 }

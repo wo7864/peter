@@ -598,6 +598,10 @@ impl Game<'_> {
         Ok(())
     }
 
+    pub(crate) async fn read_raw_screen(&self) -> Result<View, String> {
+        self.read_screen().await
+    }
+
     async fn read_screen(&self) -> Result<View, String> {
         let image = self
             .device

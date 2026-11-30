@@ -329,7 +329,7 @@ impl Turn<'_> {
                 "INVALID_JSON: the tool input could not be parsed ({error}). Call the tool again with valid JSON."
             )),
             (None, None) => Err(format!("Unknown tool: {}", call.name)),
-            (None, Some(tool)) => Ok(Arc::clone(tool)),
+            (None, Some(tool)) => Ok(tool),
         };
         PreparedCall {
             id: call.id,

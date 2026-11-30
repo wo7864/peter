@@ -3,6 +3,7 @@
 //! 화면은 Windows OCR(일반 글꼴)과 세그먼트 숫자 해독(레벨·BP·능력치)으로 읽고,
 //! 걷기→전투→결과 넘기기, 능력치 배분 같은 반복 조작을 도구 한 번으로 처리한다.
 
+pub mod atomic;
 mod game;
 mod nav;
 mod ocr;
@@ -46,6 +47,16 @@ const FIGHT_BUDGET: Duration = Duration::from_secs(100);
 
 /// 기기를 조작하는 게임 도구는 이 잠금을 잡고 하나씩 돈다.
 static DEVICE_TURN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// 동적 스크립트 도구나 Maintainer 진단기가 `DEVICE_TURN`을 공유할 때 사용한다.
+pub async fn lock_device_turn() -> tokio::sync::MutexGuard<'static, ()> {
+    DEVICE_TURN.lock().await
+}
+
+/// 현재 `DEVICE_TURN`이 점유 중인지(비블로킹 확인).
+pub fn is_device_busy() -> bool {
+    DEVICE_TURN.try_lock().is_err()
+}
 
 const INSTRUCTIONS: &str = "\
 - 생각과 답은 모두 한국어로 한다. 게임도 한국어로 설정되어 있다.
@@ -121,7 +132,13 @@ pub fn toolset_with_rules(
     .with(BossTool {
         catalog: catalog.clone(),
     })
-    .with(NewRunTool { catalog })
+    .with(NewRunTool {
+        catalog: catalog.clone(),
+    })
+    .with(ObserveTool {
+        catalog: catalog.clone(),
+    })
+    .with(InputTool { catalog })
     .with(JournalTool { path: journal })
     .with(RulesGetTool {
         path: rules_path.clone(),
@@ -1887,6 +1904,161 @@ impl Tool for JournalTool {
         }
         .await;
         result.map_or_else(|error| error, ToolOutput::text)
+    }
+}
+
+// ---------- irpg_observe / irpg_input (저수준 원자 도구) ----------
+
+struct ObserveTool {
+    catalog: Arc<AndroidCatalog>,
+}
+
+#[async_trait]
+impl Tool for ObserveTool {
+    fn spec(&self) -> ToolSpec {
+        ToolSpec {
+            name: "irpg_observe".into(),
+            description: "저수준 원자 관찰 도구: DEVICE_TURN 잠금 하에 화면 캡처 + OCR(좌표 포함) + HUD + 마법진/HP바 + 지정 사각형 7-세그먼트 숫자(`seg_boxes`) + RGB 범위 픽셀 탐색(`pixel_queries`) + 선택적 스크린샷을 한 번에 돌려준다.".into(),
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "device": { "type": "string", "description": DEVICE_PROPERTY },
+                    "include_lines": { "type": "boolean", "description": "OCR 줄과 좌표(1080×2400 기준) 포함 여부. 기본 true." },
+                    "include_screenshot": { "type": "boolean", "description": "true면 PNG 스크린샷 이미지도 함께 반환한다. 기본 false." },
+                    "raw": { "type": "boolean", "description": "true면 팝업 자동 닫기를 건너뛰고 원시 화면을 읽는다. 기본 false." },
+                    "seg_boxes": {
+                        "type": "array", "maxItems": 24,
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "name": { "type": "string" },
+                                "x0": { "type": "integer", "minimum": 0, "maximum": 1080 },
+                                "y0": { "type": "integer", "minimum": 0, "maximum": 2400 },
+                                "x1": { "type": "integer", "minimum": 0, "maximum": 1080 },
+                                "y1": { "type": "integer", "minimum": 0, "maximum": 2400 },
+                                "red": { "type": "boolean" }
+                            },
+                            "required": ["name", "x0", "y0", "x1", "y1"],
+                            "additionalProperties": false
+                        }
+                    },
+                    "pixel_queries": {
+                        "type": "array", "maxItems": 24,
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "name": { "type": "string" },
+                                "x0": { "type": "integer", "minimum": 0, "maximum": 1080 },
+                                "y0": { "type": "integer", "minimum": 0, "maximum": 2400 },
+                                "x1": { "type": "integer", "minimum": 0, "maximum": 1080 },
+                                "y1": { "type": "integer", "minimum": 0, "maximum": 2400 },
+                                "r_min": { "type": "integer", "minimum": 0, "maximum": 255 },
+                                "r_max": { "type": "integer", "minimum": 0, "maximum": 255 },
+                                "g_min": { "type": "integer", "minimum": 0, "maximum": 255 },
+                                "g_max": { "type": "integer", "minimum": 0, "maximum": 255 },
+                                "b_min": { "type": "integer", "minimum": 0, "maximum": 255 },
+                                "b_max": { "type": "integer", "minimum": 0, "maximum": 255 },
+                                "step": { "type": "integer", "minimum": 1, "maximum": 32 }
+                            },
+                            "required": ["name", "x0", "y0", "x1", "y1"],
+                            "additionalProperties": false
+                        }
+                    }
+                },
+                "additionalProperties": false
+            }),
+        }
+    }
+
+    fn kind(&self) -> ToolKind {
+        ToolKind::Observe
+    }
+
+    async fn call(&self, input: Value, _ctx: &ToolContext<'_>) -> ToolOutput {
+        let _turn = DEVICE_TURN.lock().await;
+        let req: atomic::ObserveRequest = match parse_input(input) {
+            Ok(v) => v,
+            Err(err) => return err,
+        };
+        match atomic::observe(&self.catalog, req).await {
+            Ok((payload, screenshot)) => {
+                let text = serde_json::to_string_pretty(&payload).unwrap_or_default();
+                let mut content = vec![domain::message::ToolResultContent::Text { text }];
+                if let Some(data) = screenshot {
+                    content.push(domain::message::ToolResultContent::Image {
+                        media_type: "image/png".into(),
+                        data,
+                    });
+                }
+                ToolOutput {
+                    content,
+                    is_error: false,
+                }
+            }
+            Err(error) => ToolOutput::error(error),
+        }
+    }
+}
+
+struct InputTool {
+    catalog: Arc<AndroidCatalog>,
+}
+
+#[derive(Deserialize)]
+struct InputToolArgs {
+    device: Option<String>,
+    ops: Vec<atomic::InputOp>,
+}
+
+#[async_trait]
+impl Tool for InputTool {
+    fn spec(&self) -> ToolSpec {
+        ToolSpec {
+            name: "irpg_input".into(),
+            description: "저수준 원자 조작 도구: DEVICE_TURN 잠금 하에 1080×2400 기준 press / hold / swipe / sleep 시퀀스를 안전하게 실행한다(최대 15단계, 총 25초 이내).".into(),
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "device": { "type": "string", "description": DEVICE_PROPERTY },
+                    "ops": {
+                        "type": "array", "minItems": 1, "maxItems": 15,
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "op": { "type": "string", "enum": ["press", "hold", "swipe", "sleep"] },
+                                "x": { "type": "integer", "minimum": 0, "maximum": 1080 },
+                                "y": { "type": "integer", "minimum": 0, "maximum": 2400 },
+                                "from_x": { "type": "integer", "minimum": 0, "maximum": 1080 },
+                                "from_y": { "type": "integer", "minimum": 0, "maximum": 2400 },
+                                "to_x": { "type": "integer", "minimum": 0, "maximum": 1080 },
+                                "to_y": { "type": "integer", "minimum": 0, "maximum": 2400 },
+                                "duration_ms": { "type": "integer", "minimum": 50, "maximum": 5000 },
+                                "ms": { "type": "integer", "minimum": 0, "maximum": 10000 }
+                            },
+                            "required": ["op"]
+                        }
+                    }
+                },
+                "required": ["ops"],
+                "additionalProperties": false
+            }),
+        }
+    }
+
+    fn kind(&self) -> ToolKind {
+        ToolKind::Act
+    }
+
+    async fn call(&self, input: Value, _ctx: &ToolContext<'_>) -> ToolOutput {
+        let _turn = DEVICE_TURN.lock().await;
+        let args: InputToolArgs = match parse_input(input) {
+            Ok(v) => v,
+            Err(err) => return err,
+        };
+        match atomic::input_ops(&self.catalog, args.device.as_deref(), &args.ops).await {
+            Ok(text) => ToolOutput::text(text),
+            Err(error) => ToolOutput::error(error),
+        }
     }
 }
 

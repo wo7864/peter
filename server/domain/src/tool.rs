@@ -92,6 +92,13 @@ pub trait Tool: Send + Sync {
     async fn call(&self, input: Value, ctx: &ToolContext<'_>) -> ToolOutput;
 }
 
+/// 런타임에 핫 리로드되는 동적 도구 제공자(예: `~/.agent/tools/`의 스크립트 도구).
+pub trait DynamicToolSource: Send + Sync {
+    fn toolset_info(&self) -> ToolsetInfo;
+    fn tools(&self) -> Vec<Arc<dyn Tool>>;
+    fn get(&self, name: &str) -> Option<Arc<dyn Tool>>;
+}
+
 /// 관련 도구 묶음(카테고리). 켜고 끄는 단위이자, 시스템 프롬프트에 사용 지침을 붙이는 단위다.
 #[derive(Clone)]
 pub struct Toolset {

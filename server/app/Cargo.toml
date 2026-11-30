@@ -25,6 +25,7 @@ cli-agents.workspace = true
 playbooks.workspace = true
 rankingdak.workspace = true
 inflation-rpg.workspace = true
+dynamic-tools.workspace = true
 gmail.workspace = true
 calendar.workspace = true
 google-calendar.workspace = true
