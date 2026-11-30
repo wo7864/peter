@@ -1,20 +1,40 @@
-import { useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
+import { getJson, postJson } from '../../shared/api/http'
 import type { GameInfo } from '../../shared/types/GameInfo'
 import type { ScheduleInfo } from '../../shared/types/ScheduleInfo'
 import type { ToolsetInfo } from '../../shared/types/ToolsetInfo'
 import { repeatLabel, scheduleStatus } from '../schedules/model'
 import type { useSchedules } from '../schedules/useSchedules'
 import { sessionTime } from '../sessions/model'
+import { gamePlayState, gameSchedules } from './gameSchedules'
 import { milestoneDone } from './journal'
 import { useGameJournal, useGameStatus } from './useGuide'
 
-/** 이 게임의 도구를 부르라고 지시하는 예약. 예약에는 게임 표시가 없어 지시문으로 고른다. */
-function gameSchedules(schedules: ScheduleInfo[], toolset: ToolsetInfo | undefined): ScheduleInfo[] {
-  const tools = toolset?.tools.map((tool) => tool.name) ?? []
-  return schedules.filter((schedule) => tools.some((name) => schedule.prompt.includes(name)))
-}
-
 const number = (value: number | null) => (value === null ? '?' : value.toLocaleString('ko-KR'))
+
+interface SelfHealStatusResponse {
+  enabled: boolean
+  busy: boolean
+  draining: boolean
+  state: {
+    active_verification: {
+      incident_id: string
+      incident_key: string
+      passed_runs: number
+      target_runs: number
+      tier: string
+    } | null
+    circuit_breakers: Record<
+      string,
+      {
+        attempts: number
+        max_attempts: number
+        open: boolean
+        last_error: string | null
+      }
+    >
+  }
+}
 
 /** 지금 판과 자동 플레이. 실시간 화면은 오른쪽 기기 패널이 보여 준다. */
 export function GameOverview({
@@ -32,6 +52,7 @@ export function GameOverview({
 }) {
   return (
     <div className="overview-tab">
+      <SelfHealBanner token={token} />
       <StatusCard token={token} game={game} />
       <EndingCard token={token} game={game} />
       <AutoPlayCard
@@ -41,6 +62,63 @@ export function GameOverview({
         onOpenSession={onOpenSession}
       />
     </div>
+  )
+}
+
+function SelfHealBanner({ token }: { token: string }) {
+  const [status, setStatus] = useState<SelfHealStatusResponse | null>(null)
+  const [resetting, setResetting] = useState(false)
+
+  const load = useCallback(() => {
+    void getJson<SelfHealStatusResponse>('/api/self-heal/status', token)
+      .then(setStatus)
+      .catch(() => {})
+  }, [token])
+
+  useEffect(() => {
+    load()
+    const timer = window.setInterval(load, 15_000)
+    return () => window.clearInterval(timer)
+  }, [load])
+
+  if (!status) return null
+  const openCircuits = Object.entries(status.state.circuit_breakers).filter(([, entry]) => entry.open)
+  const verifying = status.state.active_verification
+  if (!status.busy && !verifying && openCircuits.length === 0) return null
+
+  const resetCircuit = async (key: string) => {
+    setResetting(true)
+    try {
+      await postJson('/api/self-heal/reset', token, { incident_key: key })
+      load()
+    } finally {
+      setResetting(false)
+    }
+  }
+
+  return (
+    <section className={`overview-card self-heal-banner ${openCircuits.length > 0 ? 'warn' : ''}`}>
+      <div className="overview-card-head">
+        <h3>셀프힐링 상태</h3>
+        {status.busy && <span className="screen-pill">진단·수정 중</span>}
+        {verifying && (
+          <span className="screen-pill">
+            검증 중 ({verifying.passed_runs}/{verifying.target_runs} · {verifying.tier})
+          </span>
+        )}
+        {openCircuits.length > 0 && <span className="screen-pill warn">서킷브레이커 열림</span>}
+      </div>
+      {openCircuits.map(([key, entry]) => (
+        <div key={key} className="self-heal-row">
+          <p className="overview-line">
+            반복 실패({entry.attempts}/{entry.max_attempts}회)로 자동 진행이 중지됐습니다: {entry.last_error ?? key}
+          </p>
+          <button type="button" disabled={resetting} onClick={() => void resetCircuit(key)}>
+            {resetting ? '해제 중…' : '서킷 해제'}
+          </button>
+        </div>
+      ))}
+    </section>
   )
 }
 
@@ -164,7 +242,19 @@ function AutoPlayCard({
 }) {
   const [pending, setPending] = useState<string | null>(null)
 
-  const run = async (schedule: ScheduleInfo) => {
+  const handleStart = async (schedule: ScheduleInfo) => {
+    setPending(schedule.id)
+    await schedules.start(schedule)
+    setPending(null)
+  }
+
+  const handlePause = async (schedule: ScheduleInfo) => {
+    setPending(schedule.id)
+    await schedules.pause(schedule)
+    setPending(null)
+  }
+
+  const runOnce = async (schedule: ScheduleInfo) => {
     setPending(schedule.id)
     await schedules.run(schedule.id)
     setPending(null)
@@ -182,49 +272,75 @@ function AutoPlayCard({
           넣어 만드세요.
         </p>
       )}
-      {list.map((schedule) => (
-        <div key={schedule.id} className="autoplay">
-          <div className="autoplay-head">
-            <span className="autoplay-name">
-              {schedule.running && <span className="running-dot" aria-hidden="true" />}
-              {schedule.name}
-            </span>
-            <label className="toggle" title={schedule.enabled ? '끄기' : '켜기'}>
-              <input
-                type="checkbox"
-                checked={schedule.enabled}
-                aria-label={`${schedule.name} 자동 플레이 켜기`}
-                onChange={(event) => void schedules.update(schedule.id, { enabled: event.target.checked })}
-              />
-              <span aria-hidden="true" />
-            </label>
+      {list.map((schedule) => {
+        const state = gamePlayState(schedule)
+        const isPending = pending === schedule.id
+        return (
+          <div key={schedule.id} className="autoplay">
+            <div className="autoplay-head">
+              <span className="autoplay-name">
+                {schedule.running && <span className="running-dot" aria-hidden="true" />}
+                {schedule.name}
+                <span className={`play-pill ${state.phase}`}>{state.label}</span>
+              </span>
+              <label className="toggle" title={schedule.enabled ? '자동 반복 끄기' : '자동 반복 켜기'}>
+                <input
+                  type="checkbox"
+                  checked={schedule.enabled}
+                  aria-label={`${schedule.name} 자동 플레이 켜기`}
+                  onChange={(event) => void schedules.update(schedule.id, { enabled: event.target.checked })}
+                />
+                <span aria-hidden="true" />
+              </label>
+            </div>
+            <dl className="autoplay-facts">
+              <dt>주기</dt>
+              <dd>{repeatLabel(schedule)}</dd>
+              <dt>상태</dt>
+              <dd>{scheduleStatus(schedule)}</dd>
+              <dt>마지막 실행</dt>
+              <dd>{schedule.last_run_at === null ? '없음' : sessionTime(schedule.last_run_at)}</dd>
+            </dl>
+            <div className="autoplay-actions">
+              {state.active ? (
+                <button
+                  type="button"
+                  className="btn-pause"
+                  disabled={isPending}
+                  onClick={() => void handlePause(schedule)}
+                >
+                  {isPending ? '일시정지 중…' : '⏸ 일시정지'}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="btn-start"
+                  disabled={isPending}
+                  onClick={() => void handleStart(schedule)}
+                >
+                  {isPending ? '시작하는 중…' : '▶ 진행 시작'}
+                </button>
+              )}
+              {!state.active && (
+                <button
+                  type="button"
+                  disabled={schedule.running || isPending}
+                  onClick={() => void runOnce(schedule)}
+                >
+                  한 번만 진행
+                </button>
+              )}
+              <button
+                type="button"
+                disabled={!schedule.last_session_id}
+                onClick={() => schedule.last_session_id && onOpenSession(schedule.last_session_id)}
+              >
+                마지막 세션 열기
+              </button>
+            </div>
           </div>
-          <dl className="autoplay-facts">
-            <dt>주기</dt>
-            <dd>{repeatLabel(schedule)}</dd>
-            <dt>상태</dt>
-            <dd>{scheduleStatus(schedule)}</dd>
-            <dt>마지막 실행</dt>
-            <dd>{schedule.last_run_at === null ? '없음' : sessionTime(schedule.last_run_at)}</dd>
-          </dl>
-          <div className="autoplay-actions">
-            <button
-              type="button"
-              disabled={schedule.running || pending === schedule.id}
-              onClick={() => void run(schedule)}
-            >
-              지금 한 판 진행
-            </button>
-            <button
-              type="button"
-              disabled={!schedule.last_session_id}
-              onClick={() => schedule.last_session_id && onOpenSession(schedule.last_session_id)}
-            >
-              마지막 세션 열기
-            </button>
-          </div>
-        </div>
-      ))}
+        )
+      })}
     </section>
   )
 }

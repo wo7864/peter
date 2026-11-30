@@ -31,6 +31,12 @@ export function SchedulePanel({ schedules, onOpenSession }: Props) {
     if (session) onOpenSession(session)
   }
 
+  const pause = async (schedule: ScheduleInfo) => {
+    setPending(schedule.id)
+    await schedules.pause(schedule)
+    setPending(null)
+  }
+
   const confirmDelete = (schedule: ScheduleInfo) => {
     if (window.confirm(`"${schedule.name}" 예약을 삭제할까요? 이미 실행한 대화는 남습니다.`)) {
       void schedules.remove(schedule.id)
@@ -91,18 +97,33 @@ export function SchedulePanel({ schedules, onOpenSession }: Props) {
                   />
                   <span aria-hidden="true" />
                 </label>
-                <button
-                  type="button"
-                  className="icon"
-                  aria-label="지금 실행"
-                  title="지금 실행"
-                  disabled={schedule.running || pending === schedule.id}
-                  onClick={() => void run(schedule)}
-                >
-                  <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-                    <path d="M7 4.5v15l13-7.5z" />
-                  </svg>
-                </button>
+                {schedule.running ? (
+                  <button
+                    type="button"
+                    className="icon"
+                    aria-label="일시정지"
+                    title="일시정지(실행 중 세션 중단)"
+                    disabled={pending === schedule.id}
+                    onClick={() => void pause(schedule)}
+                  >
+                    <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                      <path d="M6 5h4v14H6zm8 0h4v14h-4z" />
+                    </svg>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="icon"
+                    aria-label="지금 실행"
+                    title="지금 실행"
+                    disabled={pending === schedule.id}
+                    onClick={() => void run(schedule)}
+                  >
+                    <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                      <path d="M7 4.5v15l13-7.5z" />
+                    </svg>
+                  </button>
+                )}
                 <button
                   type="button"
                   className="icon delete"

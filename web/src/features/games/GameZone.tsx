@@ -1,11 +1,14 @@
+import { useState } from 'react'
 import type { GameInfo } from '../../shared/types/GameInfo'
 import type { PlaybookSummary } from '../../shared/types/PlaybookSummary'
+import type { ScheduleInfo } from '../../shared/types/ScheduleInfo'
 import type { ToolInfo } from '../../shared/types/ToolInfo'
 import type { ToolsetInfo } from '../../shared/types/ToolsetInfo'
 import { DevicePanel } from '../devices/DevicePanel'
 import type { useSchedules } from '../schedules/useSchedules'
 import { GameOverview } from './GameOverview'
 import { JournalTab, SessionsTab } from './GameRecords'
+import { gamePlayState, gameSchedules } from './gameSchedules'
 import { PlaybookBody } from './PlaybookBody'
 import type { GameTab, Route } from './route'
 import { usePlaybook, useGuide } from './useGuide'
@@ -41,6 +44,9 @@ export function GameZone({
 }) {
   const guide = useGuide(token)
   const game = guide.games.find((item) => item.id === route.game) ?? guide.games[0] ?? null
+  const toolset = game ? guide.toolsets.find((item) => item.id === game.toolset) : undefined
+  const linkedSchedules = gameSchedules(schedules.list, toolset)
+  const primarySchedule = linkedSchedules[0] ?? null
   const go = (change: Partial<GamesRoute>) => onNavigate({ ...route, game: game?.id ?? null, ...change })
 
   return (
@@ -71,15 +77,26 @@ export function GameZone({
         {game && (
           <>
             <header className="game-head">
-              <h2>{game.name}</h2>
-              <p>
-                {game.platform} · 목표: {game.goal}
-              </p>
-              {onOpenScreen && (
-                <button type="button" className="game-screen-btn" onClick={onOpenScreen}>
-                  화면 보기
-                </button>
-              )}
+              <div className="game-head-row">
+                <div className="game-head-title">
+                  <h2>{game.name}</h2>
+                  <p>
+                    {game.platform} · 목표: {game.goal}
+                  </p>
+                </div>
+                {primarySchedule && (
+                  <GamePlayControls
+                    schedule={primarySchedule}
+                    schedules={schedules}
+                    onOpenSession={onOpenSession}
+                  />
+                )}
+                {onOpenScreen && (
+                  <button type="button" className="game-screen-btn" onClick={onOpenScreen}>
+                    화면 보기
+                  </button>
+                )}
+              </div>
             </header>
             <div className="game-tabs" role="tablist" aria-label="게임 탭">
               {TABS.map((tab) => (
@@ -124,6 +141,69 @@ export function GameZone({
       </div>
 
       {!onOpenScreen && <DevicePanel token={token} />}
+    </div>
+  )
+}
+
+/** 헤더 상단의 게임 진행 시작 / 일시정지 컨트롤. 어느 탭에서나 바로 조작할 수 있다. */
+function GamePlayControls({
+  schedule,
+  schedules,
+  onOpenSession,
+}: {
+  schedule: ScheduleInfo
+  schedules: ReturnType<typeof useSchedules>
+  onOpenSession: (id: string) => void
+}) {
+  const [busy, setBusy] = useState<'starting' | 'pausing' | null>(null)
+  const state = gamePlayState(schedule)
+
+  const handleStart = async () => {
+    setBusy('starting')
+    await schedules.start(schedule)
+    setBusy(null)
+  }
+
+  const handlePause = async () => {
+    setBusy('pausing')
+    await schedules.pause(schedule)
+    setBusy(null)
+  }
+
+  return (
+    <div className="game-play-controls" aria-label="게임 진행 제어">
+      <span className={`play-pill ${state.phase}`}>
+        {state.phase === 'running' && <span className="running-dot" aria-hidden="true" />}
+        {state.label}
+      </span>
+      {state.active ? (
+        <button
+          type="button"
+          className="btn-pause"
+          disabled={busy !== null}
+          onClick={() => void handlePause()}
+        >
+          {busy === 'pausing' ? '일시정지 중…' : '⏸ 일시정지'}
+        </button>
+      ) : (
+        <button
+          type="button"
+          className="btn-start"
+          disabled={busy !== null}
+          onClick={() => void handleStart()}
+        >
+          {busy === 'starting' ? '시작하는 중…' : '▶ 진행 시작'}
+        </button>
+      )}
+      {schedule.last_session_id && (
+        <button
+          type="button"
+          className="btn-session"
+          onClick={() => schedule.last_session_id && onOpenSession(schedule.last_session_id)}
+        >
+          세션 보기
+        </button>
+      )}
     </div>
   )
 }

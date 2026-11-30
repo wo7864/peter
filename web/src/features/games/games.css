@@ -104,6 +104,102 @@
   gap: 2px;
 }
 
+.game-head-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+}
+
+.game-head-title {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.game-play-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.play-pill {
+  height: 24px;
+  padding: 0 9px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.play-pill.running {
+  background: color-mix(in srgb, var(--ok) 15%, transparent);
+  color: var(--ok);
+}
+
+.play-pill.waiting {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+
+.play-pill.pausing {
+  background: color-mix(in srgb, var(--warn) 15%, transparent);
+  color: var(--warn);
+}
+
+.btn-start {
+  height: 32px;
+  padding: 0 13px;
+  border-color: var(--accent);
+  background: var(--accent);
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.btn-start:hover:not(:disabled) {
+  filter: brightness(1.06);
+}
+
+.btn-pause {
+  height: 32px;
+  padding: 0 13px;
+  border-color: color-mix(in srgb, var(--warn) 55%, var(--border));
+  background: color-mix(in srgb, var(--warn) 14%, var(--panel));
+  color: var(--warn);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.btn-pause:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--warn) 22%, var(--panel));
+}
+
+.btn-session {
+  height: 32px;
+  padding: 0 11px;
+  font-size: 12.5px;
+}
+
+.self-heal-banner.warn {
+  border-color: color-mix(in srgb, var(--warn) 50%, var(--border));
+}
+
+.self-heal-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+
 .game-head h2 {
   margin: 0;
   font-size: 17px;
