@@ -227,8 +227,56 @@ pub struct ListRow {
     pub owned: Option<String>,
 }
 
-/// 목록 행 높이(1080×2400 기준).
+/// 목록 행 높이(1080×2400 기준, 게임 화면이 꽉 찰 때). 위에 광고 띠가 있으면 게임 화면이
+/// 줄어 행이 더 촘촘하다(약 152). 그래서 읽은 행 번호들로 실제 높이를 다시 잰다.
 pub const LIST_ROW: f32 = 169.0;
+
+/// 목록 한 화면의 행 배치: 번호 n인 행의 번호 글 y = n×`row` − `offset`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ListGeometry {
+    pub row: f32,
+    pub offset: f32,
+}
+
+impl ListGeometry {
+    /// 번호 n인 행의 번호 글 y.
+    pub fn number_y(self, number: u64) -> f32 {
+        number as f32 * self.row - self.offset
+    }
+
+    /// 1080×2400 기준 길이를 이 화면 배율로 바꾼다.
+    pub fn scaled(self, length: f32) -> f32 {
+        length * self.row / LIST_ROW
+    }
+
+    /// 번호 글 y가 보이는 범위 안인지.
+    pub fn visible(self, number: u64) -> bool {
+        (LIST_TOP..=LIST_BOTTOM).contains(&self.number_y(number))
+    }
+
+    /// 읽은 (번호, y)들로 행 높이와 offset을 잰다. 잘못 읽은 번호를 피하려고 중앙값을 쓴다.
+    fn measure(anchors: &[(u64, f32)]) -> Self {
+        let mut slopes: Vec<f32> = anchors
+            .iter()
+            .enumerate()
+            .flat_map(|(i, (n1, y1))| {
+                anchors[i + 1..]
+                    .iter()
+                    .filter(move |(n2, _)| n1 != n2)
+                    .map(move |(n2, y2)| (y2 - y1) / (*n2 as f32 - *n1 as f32))
+            })
+            .filter(|slope| (100.0..=220.0).contains(slope))
+            .collect();
+        slopes.sort_by(f32::total_cmp);
+        let row = slopes.get(slopes.len() / 2).copied().unwrap_or(LIST_ROW);
+        let mut offsets: Vec<f32> = anchors.iter().map(|(n, y)| *n as f32 * row - y).collect();
+        offsets.sort_by(f32::total_cmp);
+        Self {
+            row,
+            offset: offsets[offsets.len() / 2],
+        }
+    }
+}
 /// 행 번호 글의 y로 쓸 수 있는 범위. 이 밖의 행은 잘려 있다.
 pub const LIST_TOP: f32 = 380.0;
 pub const LIST_BOTTOM: f32 = 1880.0;
@@ -245,7 +293,7 @@ fn list_number(text: &str) -> Option<u64> {
 
 /// 목록 화면의 OCR 줄(글, x, y — 1080×2400 기준)을 행으로 묶는다.
 /// 번호 글을 기준으로 행 위치를 맞추고, 이름·가격·개수 줄은 위치로 그 행에 붙인다.
-pub fn list_rows(lines: &[(String, f32, f32)]) -> (Vec<ListRow>, Option<f32>) {
+pub fn list_rows(lines: &[(String, f32, f32)]) -> (Vec<ListRow>, Option<ListGeometry>) {
     let anchors: Vec<(u64, f32)> = lines
         .iter()
         .filter(|(_, x, y)| *x < 170.0 && *y >= LIST_TOP - 100.0)
@@ -254,18 +302,16 @@ pub fn list_rows(lines: &[(String, f32, f32)]) -> (Vec<ListRow>, Option<f32>) {
     if anchors.is_empty() {
         return (Vec::new(), None);
     }
-    // 번호 n인 행의 번호 글 y = n×행높이 − offset. 잘못 읽은 번호를 피하려고 중앙값을 쓴다.
-    let mut offsets: Vec<f32> = anchors
-        .iter()
-        .map(|(n, y)| *n as f32 * LIST_ROW - y)
-        .collect();
-    offsets.sort_by(f32::total_cmp);
-    let offset = offsets[offsets.len() / 2];
+    let geometry = ListGeometry::measure(&anchors);
     let row_of = |y: f32| -> Option<u64> {
-        let row = ((y + offset) / LIST_ROW).round();
-        let number_y = row * LIST_ROW - offset;
-        (row >= 1.0 && (LIST_TOP..=LIST_BOTTOM).contains(&number_y)).then_some(row as u64)
+        let row = ((y + geometry.offset) / geometry.row).round();
+        (row >= 1.0 && geometry.visible(row as u64)).then_some(row as u64)
     };
+    let (name_gap, cost_gap, owned_gap) = (
+        geometry.scaled(39.0),
+        geometry.scaled(40.0),
+        geometry.scaled(32.0),
+    );
     let mut rows: std::collections::BTreeMap<u64, ListRow> = std::collections::BTreeMap::new();
     fn row(rows: &mut std::collections::BTreeMap<u64, ListRow>, number: u64) -> &mut ListRow {
         rows.entry(number).or_insert_with(|| ListRow {
@@ -287,24 +333,24 @@ pub fn list_rows(lines: &[(String, f32, f32)]) -> (Vec<ListRow>, Option<f32>) {
         }
         if (170.0..300.0).contains(x) && !k.chars().all(|c| c.is_ascii_digit()) {
             // 이름은 번호 글보다 약 40 위에 있다. 모르는 물건의 `?` 그림은 숫자로 읽힌다.
-            if let Some(number) = row_of(y + 39.0) {
+            if let Some(number) = row_of(y + name_gap) {
                 row(&mut rows, number)
                     .name
                     .get_or_insert_with(|| text.trim().to_owned());
             }
         } else if *x > 550.0 && (k.contains("cos") || k.contains("가격")) {
-            if let Some(number) = row_of(y + 40.0) {
+            if let Some(number) = row_of(y + cost_gap) {
                 row(&mut rows, number).cost =
                     amount_before(text, 'G').or_else(|| numbers(text).last().copied());
             }
         } else if *x > 750.0
             && text.trim_start().starts_with(['x', 'X', '×'])
-            && let Some(number) = row_of(y - 32.0)
+            && let Some(number) = row_of(y - owned_gap)
         {
             row(&mut rows, number).owned = Some(text.trim().replace(['O', 'o'], "0"));
         }
     }
-    (rows.into_values().collect(), Some(offset))
+    (rows.into_values().collect(), Some(geometry))
 }
 
 /// 전투 결과 글에서 읽은 값.
@@ -589,5 +635,28 @@ Bronze Armor
         assert_eq!(rows[1].cost, Some(228_000));
         assert_eq!(rows[2].name, None);
         assert_eq!(rows[3].name.as_deref(), Some("la?ve"));
+    }
+
+    /// 위에 광고 띠가 있어 게임 화면이 줄면 행이 약 152마다 온다(실제 화면에서 잰 값).
+    #[test]
+    fn measures_a_shrunk_list() {
+        let placed = |text: &str, x: f32, y: f32| (text.to_owned(), x, y);
+        let lines = vec![
+            placed("15No", 50.0, 486.0),
+            placed("16No", 50.0, 638.0),
+            placed("19No", 50.0, 1094.0),
+            placed("2No", 50.0, 1246.0), // `20No`를 잘못 읽었다.
+            placed("22No", 50.0, 1550.0),
+            placed("24No", 50.0, 1854.0),
+            placed("AGI Gem", 200.0, 1094.0 - 35.0),
+        ];
+        let (rows, geometry) = list_rows(&lines);
+        let geometry = geometry.unwrap();
+        assert!((geometry.row - 152.0).abs() < 1.0, "{geometry:?}");
+        assert!((geometry.number_y(20) - 1246.0).abs() < 2.0);
+        assert!((geometry.number_y(31) - 2918.0).abs() < 5.0);
+        assert!(!geometry.visible(31));
+        let agi = rows.iter().find(|row| row.number == 19).unwrap();
+        assert_eq!(agi.name.as_deref(), Some("AGI Gem"));
     }
 }
