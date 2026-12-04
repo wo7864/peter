@@ -13,6 +13,8 @@ members = [
     "rankingdak",
     "inflation-rpg",
     "gmail",
+    "calendar",
+    "google-calendar",
     "api",
     "app",
 ]
@@ -35,6 +37,8 @@ playbooks = { path = "playbooks" }
 rankingdak = { path = "rankingdak" }
 inflation-rpg = { path = "inflation-rpg" }
 gmail = { path = "gmail" }
+calendar = { path = "calendar" }
+google-calendar = { path = "google-calendar" }
 api = { path = "api" }
 
 anyhow = "1"
@@ -42,14 +46,17 @@ async-stream = "0.3"
 async-trait = "0.1"
 base64 = "0.22"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+chrono-tz = "0.10"
 axum = { version = "0.8", features = ["ws"] }
 eventsource-stream = "0.2"
 futures-util = "0.3"
 getrandom = "0.3"
+iana-time-zone = "0.1"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 quick-xml = "0.37"
 rmcp = { version = "3.11", default-features = false, features = ["server", "transport-streamable-http-server"] }
 reqwest = { version = "0.12", features = ["json", "stream"] }
+rrule = "0.14"
 rusqlite = { version = "0.43", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

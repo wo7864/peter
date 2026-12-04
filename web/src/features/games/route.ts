@@ -8,11 +8,15 @@ const TABS: GameTab[] = ['overview', 'journal', 'sessions', 'guide', 'tools']
 export type Route =
   | { page: 'work' }
   | { page: 'games'; game: string | null; tab: GameTab; doc: string | null }
+  /** 캘린더 페이지. 보기·날짜는 캘린더 기능이 `#calendar/...` 해시에서 직접 읽는다. */
+  | { page: 'calendar' }
 
 const GAMES_PREFIX = '#games'
+const CALENDAR_PREFIX = '#calendar'
 
 /** `#games/<게임>/<탭>/<문서>` 해시를 읽는다. 다른 해시(`#token=` 등)는 작업 공간이다. */
 export function parseRoute(hash: string): Route {
+  if (hash.startsWith(CALENDAR_PREFIX)) return { page: 'calendar' }
   if (!hash.startsWith(GAMES_PREFIX)) return { page: 'work' }
   const [game, tab, doc] = hash
     .slice(GAMES_PREFIX.length)
@@ -29,6 +33,7 @@ export function parseRoute(hash: string): Route {
 
 export function routeHash(route: Route): string {
   if (route.page === 'work') return ''
+  if (route.page === 'calendar') return CALENDAR_PREFIX
   const parts = [route.game, route.game ? route.tab : null, route.game ? route.doc : null]
   const path = parts
     .filter((part): part is string => Boolean(part))
@@ -50,6 +55,8 @@ export function useRoute(): [Route, (next: Route) => void] {
   const navigate = (next: Route) => {
     const hash = routeHash(next)
     if (hash === window.location.hash) return
+    // 캘린더 안에서 보던 기간을 지키려고 이미 캘린더면 해시를 그대로 둔다.
+    if (next.page === 'calendar' && window.location.hash.startsWith(CALENDAR_PREFIX)) return
     if (hash) {
       window.location.hash = hash
     } else {

@@ -28,6 +28,10 @@ use crate::{
 const TITLE_CHARS: usize = 40;
 const INTERRUPTED_MESSAGE: &str = "서버가 재시작되어 진행 중이던 턴이 중단되었습니다.";
 
+/// 턴마다 사용자 메시지 앞에 붙일 현재 시각 줄을 만든다(예: `Current time: 2026-12-01 (Tue) 14:05 Asia/Seoul`).
+/// 시스템 프롬프트에 넣지 않는 것은 프롬프트 캐시를 깨지 않기 위해서다.
+pub type Clock = Arc<dyn Fn() -> String + Send + Sync>;
+
 pub struct Session {
     id: SessionId,
     log: Arc<EventLog>,
@@ -44,6 +48,7 @@ impl Session {
         conversation: Box<dyn Conversation>,
         log: Arc<EventLog>,
         store: Arc<dyn SessionStore>,
+        clock: Option<Clock>,
     ) -> Self {
         let (inbox, receiver) = mpsc::unbounded_channel();
         let session = Self {
@@ -63,6 +68,7 @@ impl Session {
                 store: Arc::clone(&session.store),
                 cancel_slot: Arc::clone(&session.cancel),
                 running: Arc::clone(&session.running),
+                clock,
             },
             receiver,
         ));
@@ -133,11 +139,18 @@ struct Actor {
     store: Arc<dyn SessionStore>,
     cancel_slot: Arc<Mutex<CancellationToken>>,
     running: Arc<AtomicBool>,
+    clock: Option<Clock>,
 }
 
 async fn run_actor(mut actor: Actor, mut inbox: mpsc::UnboundedReceiver<String>) {
     while let Some(first) = inbox.recv().await {
-        let mut texts = vec![first];
+        let mut texts: Vec<String> = actor
+            .clock
+            .as_ref()
+            .map(|clock| clock())
+            .into_iter()
+            .collect();
+        texts.push(first);
         texts.extend(inbox.drain());
 
         let cancel = CancellationToken::new();
@@ -148,6 +161,7 @@ async fn run_actor(mut actor: Actor, mut inbox: mpsc::UnboundedReceiver<String>)
             inbox: &mut inbox,
             sink: actor.log.as_ref(),
             cancel: &cancel,
+            session_id: &actor.id,
         };
         let reason = actor.conversation.run_turn(texts, context).await;
         tracing::debug!(?reason, "turn finished");
@@ -179,6 +193,7 @@ pub struct SessionManager {
     factory: Box<dyn ConversationFactory>,
     store: Arc<dyn SessionStore>,
     live: Mutex<HashMap<SessionId, Arc<Session>>>,
+    clock: Option<Clock>,
 }
 
 impl SessionManager {
@@ -187,7 +202,14 @@ impl SessionManager {
             factory: Box::new(factory),
             store,
             live: Mutex::new(HashMap::new()),
+            clock: None,
         }
+    }
+
+    /// 턴마다 사용자 메시지 앞에 현재 시각 줄을 붙인다.
+    pub fn with_clock(mut self, clock: Clock) -> Self {
+        self.clock = Some(clock);
+        self
     }
 
     pub fn create(&self) -> Result<Arc<Session>, StoreError> {
@@ -211,6 +233,7 @@ impl SessionManager {
             self.factory.create(),
             log,
             Arc::clone(&self.store),
+            self.clock.clone(),
         ));
         lock(&self.live).insert(id, Arc::clone(&session));
         Ok(session)
@@ -267,6 +290,7 @@ impl SessionManager {
             conversation,
             log,
             Arc::clone(&self.store),
+            self.clock.clone(),
         )))
     }
 

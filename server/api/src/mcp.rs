@@ -101,7 +101,11 @@ impl ServerHandler for McpServer {
         };
         let input = Value::Object(request.arguments.unwrap_or_default());
         tracing::info!(tool = %request.name, %input, "mcp tool call");
-        let output = tool.call(input, &ToolContext { sink: &NoSink }).await;
+        let ctx = ToolContext {
+            sink: &NoSink,
+            session_id: None,
+        };
+        let output = tool.call(input, &ctx).await;
         tracing::info!(tool = %request.name, is_error = output.is_error, "mcp tool done");
         Ok(to_result(output).into())
     }

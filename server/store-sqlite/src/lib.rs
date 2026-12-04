@@ -1,4 +1,4 @@
-//! SessionStore·ScheduleStore 어댑터(SQLite).
+//! SessionStore·ScheduleStore·CalendarStore 어댑터(SQLite).
 //!
 //! 연결 하나를 전용 스레드가 들고, 모든 작업을 채널로 받아 순서대로 처리한다.
 //! 이벤트 덧붙이기는 기다리지 않고, 한꺼번에 쌓인 것을 트랜잭션 하나로 묶어 쓴다.
@@ -19,7 +19,8 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::Value;
 
 // 모든 문장이 `IF NOT EXISTS`라 이전 버전 DB에 다시 실행해도 빠진 테이블만 생긴다.
-const SCHEMA_VERSION: i32 = 4;
+// 5: 캘린더 테이블(4는 events.at).
+const SCHEMA_VERSION: i32 = 5;
 
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS sessions (
@@ -123,6 +124,7 @@ fn migrate(connection: &Connection) -> rusqlite::Result<()> {
     let version: i32 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
     if version < SCHEMA_VERSION {
         connection.execute_batch(SCHEMA)?;
+        connection.execute_batch(calendar::SCHEMA)?;
         // v3이 두 갈래로 만들어졌다(events.at 또는 schedules.daily_at). 버전 대신 열이 있는지 보고 붙인다.
         if !has_column(connection, "events", "at")? {
             connection.execute_batch("ALTER TABLE events ADD COLUMN at INTEGER")?;
@@ -428,6 +430,13 @@ fn read_schedule(row: &rusqlite::Row<'_>) -> rusqlite::Result<Schedule> {
     })
 }
 
+fn now_millis() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX))
+        .unwrap_or_default()
+}
+
 fn to_u64(value: i64) -> u64 {
     u64::try_from(value).unwrap_or_default()
 }
@@ -450,5 +459,6 @@ fn store_error(error: rusqlite::Error) -> StoreError {
     StoreError(error.to_string())
 }
 
+mod calendar;
 #[cfg(test)]
 mod tests;

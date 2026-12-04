@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { AuthGate } from '../features/auth/AuthGate'
+import { CalendarPage } from '../features/calendar/CalendarPage'
+import { ReminderCenter } from '../features/calendar/ReminderCenter'
 import { ChatView } from '../features/chat/ChatView'
 import { useChatStore } from '../features/chat/store'
 import { GameZone } from '../features/games/GameZone'
@@ -130,6 +132,13 @@ function Workspace({ token }: { token: string }) {
             >
               게임존
             </button>
+            <button
+              type="button"
+              aria-current={route.page === 'calendar' ? 'page' : undefined}
+              onClick={() => navigate({ page: 'calendar' })}
+            >
+              캘린더
+            </button>
           </nav>
         </div>
         <div className="header-right">
@@ -146,7 +155,15 @@ function Workspace({ token }: { token: string }) {
           <UsageBadge usage={usage} />
         </div>
       </header>
-      {route.page === 'games' ? (
+      {route.page === 'calendar' ? (
+        <CalendarPage
+          token={token}
+          onOpenSession={(id) => {
+            navigate({ page: 'work' })
+            openScheduledSession(id)
+          }}
+        />
+      ) : route.page === 'games' ? (
         <GameZone
           token={token}
           route={route}
@@ -185,6 +202,7 @@ function Workspace({ token }: { token: string }) {
           </div>
         </>
       )}
+      <ReminderCenter token={token} />
     </main>
   )
 }
