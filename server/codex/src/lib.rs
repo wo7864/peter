@@ -11,3 +11,4 @@ mod protocol;
 mod rpc;
 
 pub use backend::{CodexBackend, CodexConfig};
+pub use home::resolve_default_model;

@@ -356,15 +356,20 @@ fn backend_from_env() -> anyhow::Result<Backend> {
     let model = env("AGENT_MODEL");
     let effort = env("AGENT_EFFORT");
     match env("AGENT_BACKEND").as_deref().unwrap_or("codex") {
-        "codex" => Ok(Backend::Codex(CodexConfig {
-            program: env("CODEX_BIN").map_or_else(find_codex, PathBuf::from),
-            home: match env("AGENT_CODEX_HOME") {
+        "codex" => {
+            let home = match env("AGENT_CODEX_HOME") {
                 Some(home) => PathBuf::from(home),
                 None => agent_home()?.join("codex-home"),
-            },
-            model: model.unwrap_or_else(|| CodexConfig::DEFAULT_MODEL.to_owned()),
-            effort: effort.unwrap_or_else(|| "medium".to_owned()),
-        })),
+            };
+            let resolved_model = model
+                .unwrap_or_else(|| codex::resolve_default_model(&home, CodexConfig::DEFAULT_MODEL));
+            Ok(Backend::Codex(CodexConfig {
+                program: env("CODEX_BIN").map_or_else(find_codex, PathBuf::from),
+                home,
+                model: resolved_model,
+                effort: effort.unwrap_or_else(|| "medium".to_owned()),
+            }))
+        }
         "anthropic" => Ok(Backend::Anthropic(AnthropicConfig {
             api_key: env("ANTHROPIC_API_KEY"),
             base_url: AnthropicConfig::DEFAULT_BASE_URL.to_owned(),

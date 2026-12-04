@@ -17,6 +17,8 @@ const TRANSIENT_ERROR_PATTERNS: &[&str] = &[
     "ratelimit",
     "app-server 연결이 끊겼",
     "서버가 재시작되어",
+    "not supported when using codex",
+    "model is not supported",
 ];
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
