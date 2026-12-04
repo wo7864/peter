@@ -1,3 +1,4 @@
+import { CalendarToolCard } from './CalendarToolCard'
 import { Markdown } from './MarkdownView'
 import { toolLabel, type ChatItem, type ToolStatus } from './model'
 
@@ -8,7 +9,7 @@ const TOOL_STATUS_LABEL = {
   error: '오류',
 } as const
 
-export function ChatItemView({ item }: { item: ChatItem }) {
+export function ChatItemView({ item, token }: { item: ChatItem; token: string }) {
   switch (item.kind) {
     case 'user':
       return (
@@ -31,6 +32,10 @@ export function ChatItemView({ item }: { item: ChatItem }) {
         </details>
       )
     case 'tool':
+      // 캘린더 도구는 성공하면 일반 도구 카드 대신 일정 카드로 보여 준다.
+      if (item.name.startsWith('calendar_') && item.status === 'done') {
+        return <CalendarToolCard name={item.name} summary={item.summary} token={token} />
+      }
       return (
         <details className="item tool" data-status={item.status}>
           <summary>

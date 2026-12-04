@@ -77,7 +77,10 @@ mod tests {
     #[tokio::test]
     async fn replaces_the_list_and_emits_it() {
         let sink = RecordingSink::default();
-        let ctx = ToolContext { sink: &sink };
+        let ctx = ToolContext {
+            sink: &sink,
+            session_id: None,
+        };
         let output = TodoWriteTool
             .call(
                 json!({ "todos": [
@@ -112,7 +115,10 @@ mod tests {
     #[tokio::test]
     async fn rejects_invalid_items_without_emitting() {
         let sink = RecordingSink::default();
-        let ctx = ToolContext { sink: &sink };
+        let ctx = ToolContext {
+            sink: &sink,
+            session_id: None,
+        };
         for input in [
             json!({ "todos": [{ "content": " ", "status": "pending" }] }),
             json!({ "todos": [{ "content": "a", "status": "done" }] }),

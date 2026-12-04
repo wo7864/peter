@@ -364,7 +364,10 @@ impl TurnFollower<'_, '_> {
                     name: name.clone(),
                     input: input.clone(),
                 });
-                let ctx = ToolContext { sink };
+                let ctx = ToolContext {
+                    sink,
+                    session_id: Some(self.context.session_id),
+                };
                 tokio::select! {
                     biased;
                     () = self.context.cancel.cancelled() => ToolOutput::error(CANCELLED_RESULT),

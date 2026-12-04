@@ -1,0 +1,138 @@
+import type { CSSProperties } from 'react'
+import type { CalendarView } from '../../shared/types/CalendarView'
+import type { SyncStatus } from '../../shared/types/SyncStatus'
+import { WEEKDAYS, addMonths, formatAgo, fromKey, monthWeeks, todayKey } from './dates'
+
+interface Props {
+  date: string
+  calendars: CalendarView[]
+  sync: SyncStatus | null
+  showSchedules: boolean
+  onAdd: () => void
+  onPickDate: (day: string) => void
+  onToggleCalendar: (calendar: CalendarView) => void
+  onToggleSchedules: () => void
+  onSyncNow: () => void
+  onOpenSettings: () => void
+}
+
+export function CalendarSidebar(props: Props) {
+  const { calendars, sync } = props
+  const local = calendars.filter((calendar) => calendar.source === 'local')
+  const google = calendars.filter((calendar) => calendar.source === 'google' && calendar.enabled)
+  return (
+    <aside className="cal-side">
+      <button type="button" className="cal-add" onClick={props.onAdd}>
+        + 일정 추가
+      </button>
+      <MiniMonth date={props.date} onPick={props.onPickDate} />
+      <h4>Peter</h4>
+      {local.map((calendar) => (
+        <Layer key={calendar.id} calendar={calendar} onToggle={props.onToggleCalendar} />
+      ))}
+      <h4>
+        <span>
+          <span className="g" aria-hidden="true">
+            G
+          </span>{' '}
+          Google
+        </span>
+        <button type="button" className="tiny" onClick={props.onOpenSettings}>
+          설정
+        </button>
+      </h4>
+      {google.map((calendar) => (
+        <Layer key={calendar.id} calendar={calendar} onToggle={props.onToggleCalendar} />
+      ))}
+      {google.length === 0 && <p className="cal-note">{googleHint(sync)}</p>}
+      <SyncLine sync={sync} onSyncNow={props.onSyncNow} />
+      <h4>겹쳐 보기</h4>
+      <label className="layer">
+        <input type="checkbox" checked={props.showSchedules} onChange={props.onToggleSchedules} />
+        <span className="chk dashed" />
+        예약 실행
+      </label>
+    </aside>
+  )
+}
+
+function googleHint(sync: SyncStatus | null): string {
+  if (sync?.state === 'not_configured') return 'Google 캘린더가 연결되지 않았습니다. 설정에서 연결 방법을 확인하세요.'
+  if (sync?.state === 'needs_reconnect') return '다시 연결이 필요합니다.'
+  return '가져온 캘린더가 없습니다.'
+}
+
+function Layer({ calendar, onToggle }: { calendar: CalendarView; onToggle: (calendar: CalendarView) => void }) {
+  return (
+    <label className="layer" style={{ '--c': calendar.color } as CSSProperties}>
+      <input type="checkbox" checked={calendar.visible} onChange={() => onToggle(calendar)} />
+      <span className="chk" />
+      <span className="layer-name">{calendar.name}</span>
+      {calendar.agent_default && <span className="pill">에이전트 기본</span>}
+      {calendar.read_only && <span className="pill">읽기 전용</span>}
+    </label>
+  )
+}
+
+function SyncLine({ sync, onSyncNow }: { sync: SyncStatus | null; onSyncNow: () => void }) {
+  if (!sync || sync.state === 'not_configured') return null
+  const text = {
+    idle: sync.last_synced_at ? `${formatAgo(sync.last_synced_at)} 동기화` : '동기화 대기',
+    syncing: '동기화 중…',
+    error: '동기화 실패',
+    needs_reconnect: '다시 연결 필요',
+  }[sync.state]
+  return (
+    <div className={`sync ${sync.state}`} title={sync.message ?? undefined}>
+      <span className="dot" />
+      {text} ·{' '}
+      <button type="button" className="link" onClick={onSyncNow} disabled={sync.state === 'syncing'}>
+        지금 동기화
+      </button>
+    </div>
+  )
+}
+
+function MiniMonth({ date, onPick }: { date: string; onPick: (day: string) => void }) {
+  const month = date.slice(0, 7)
+  const today = todayKey()
+  const first = fromKey(`${month}-01`)
+  return (
+    <div className="mini-wrap">
+      <div className="mini-head">
+        <button type="button" className="tiny" onClick={() => onPick(addMonths(date, -1))} aria-label="이전 달">
+          ‹
+        </button>
+        <span>
+          {first.getFullYear()}년 {first.getMonth() + 1}월
+        </span>
+        <button type="button" className="tiny" onClick={() => onPick(addMonths(date, 1))} aria-label="다음 달">
+          ›
+        </button>
+      </div>
+      <div className="mini">
+        {WEEKDAYS.map((day) => (
+          <span key={day} className="w">
+            {day}
+          </span>
+        ))}
+        {monthWeeks(date)
+          .flat()
+          .map((day) => (
+            <button
+              type="button"
+              key={day}
+              className={[
+                day.slice(0, 7) !== month ? 'o' : '',
+                day === today ? 'td' : '',
+                day === date ? 'sel' : '',
+              ].join(' ')}
+              onClick={() => onPick(day)}
+            >
+              {fromKey(day).getDate()}
+            </button>
+          ))}
+      </div>
+    </div>
+  )
+}

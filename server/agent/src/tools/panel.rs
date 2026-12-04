@@ -222,7 +222,10 @@ mod tests {
     #[tokio::test]
     async fn opens_browser_and_emulator_tabs() {
         let sink = RecordingSink::default();
-        let ctx = ToolContext { sink: &sink };
+        let ctx = ToolContext {
+            sink: &sink,
+            session_id: None,
+        };
 
         let out = PanelOpenTool
             .call(
@@ -263,7 +266,10 @@ mod tests {
     #[tokio::test]
     async fn rejects_invalid_browser_url() {
         let sink = RecordingSink::default();
-        let ctx = ToolContext { sink: &sink };
+        let ctx = ToolContext {
+            sink: &sink,
+            session_id: None,
+        };
         let out = PanelOpenTool
             .call(
                 json!({ "kind": "browser", "url": "javascript:alert(1)" }),
@@ -277,7 +283,10 @@ mod tests {
     #[tokio::test]
     async fn closes_single_or_all_tabs() {
         let sink = RecordingSink::default();
-        let ctx = ToolContext { sink: &sink };
+        let ctx = ToolContext {
+            sink: &sink,
+            session_id: None,
+        };
 
         let err = PanelCloseTool.call(json!({}), &ctx).await;
         assert!(err.is_error);

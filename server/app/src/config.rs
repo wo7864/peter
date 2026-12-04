@@ -6,6 +6,7 @@ use anyhow::{Context, bail};
 use codex::CodexConfig;
 use device_browser::BrowserConfig;
 use gmail::GmailConfig;
+use google_calendar::GoogleCalendarConfig;
 use llm::anthropic::AnthropicConfig;
 
 const DEFAULT_PORT: u16 = 7878;
@@ -14,7 +15,8 @@ const DEFAULT_MAX_TOKENS: u32 = 64_000;
 const DEFAULT_MAX_ITERATIONS: u32 = 100;
 /// 기본으로 켜는 툴셋. Gmail 인증값이 있으면 `gmail`도 자동으로 더한다.
 /// 필요할 때만 `AGENT_TOOLSETS`로 일부만 고르거나 `debug`를 켠다.
-const DEFAULT_TOOLSETS: &str = "agent,android,windows,browser,playbook,rankingdak,inflation_rpg";
+const DEFAULT_TOOLSETS: &str =
+    "agent,android,windows,browser,playbook,rankingdak,inflation_rpg,calendar";
 /// 저장소의 `playbooks/` 폴더(개발 실행 기준).
 const DEFAULT_PLAYBOOKS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../playbooks");
 /// 저장소 루트의 `.env`(개발 실행 기준, git에 올리지 않는다).
@@ -31,8 +33,12 @@ pub struct Config {
     pub playbooks: PathBuf,
     /// 세션 DB(SQLite) 파일.
     pub db: PathBuf,
-    /// Gmail OAuth 설정. 세 값이 모두 있을 때만 있다.
+    /// Gmail OAuth 설정. `GOOGLE_*`가 있으면 그 값을, 없으면 `GMAIL_*` 값을 쓴다.
     pub gmail: Option<GmailConfig>,
+    /// Google 캘린더 동기화 OAuth 설정. `GOOGLE_*` 세 값이 모두 있을 때만 있다(없으면 로컬 캘린더만).
+    pub google: Option<GoogleCalendarConfig>,
+    /// 사용자의 시간대. 현재 시각 줄과 캘린더 계산에 쓴다.
+    pub time_zone: chrono_tz::Tz,
     /// 내장 브라우저(`browser` 툴셋) 실행 설정.
     pub browser: BrowserConfig,
     pub backend: Backend,
@@ -63,6 +69,9 @@ impl Config {
     /// - `AGENT_CODEX_HOME`: 에이전트 전용 CODEX_HOME (기본 `~/.agent/codex-home`)
     /// - `ANTHROPIC_API_KEY`: Anthropic API 키
     /// - `GMAIL_CLIENT_ID`, `GMAIL_CLIENT_SECRET`, `GMAIL_REFRESH_TOKEN`: `gmail` 툴셋의 OAuth 값
+    /// - `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REFRESH_TOKEN`: Gmail과 같은 OAuth 클라이언트로
+    ///   `gmail.modify`와 `calendar` 범위를 함께 승인해 받은 값. 있으면 Gmail도 이 값을 쓰고 캘린더 동기화를 켠다
+    /// - `AGENT_TIMEZONE`: 사용자의 IANA 시간대 (기본: 이 PC의 시간대)
     ///
     /// 저장소 루트의 `.env`(`AGENT_ENV_FILE`로 바꿀 수 있다)에 같은 이름으로 적어 둘 수도 있다.
     /// 환경 변수가 있으면 그쪽이 우선이다.
@@ -72,7 +81,17 @@ impl Config {
             Some(value) => value,
             None => random_token()?,
         };
-        let gmail = gmail_from_env()?;
+        let google = google_from_env()?;
+        let gmail = match &google {
+            Some(google) => Some(GmailConfig {
+                client_id: google.client_id.clone(),
+                client_secret: google.client_secret.clone(),
+                refresh_token: google.refresh_token.clone(),
+                api_base: GmailConfig::DEFAULT_API_BASE.to_owned(),
+                token_url: GmailConfig::DEFAULT_TOKEN_URL.to_owned(),
+            }),
+            None => gmail_from_env()?,
+        };
         let default_toolsets = match gmail {
             Some(_) => format!("{DEFAULT_TOOLSETS},gmail"),
             None => DEFAULT_TOOLSETS.to_owned(),
@@ -96,6 +115,8 @@ impl Config {
                 None => agent_home()?.join("agent.db"),
             },
             gmail,
+            google,
+            time_zone: time_zone_from_env()?,
             browser: browser_from_env()?,
             backend: backend_from_env()?,
         })
@@ -129,6 +150,46 @@ fn gmail_from_env() -> anyhow::Result<Option<GmailConfig>> {
         })),
         (None, None, None) => Ok(None),
         _ => bail!("set all of GMAIL_CLIENT_ID, GMAIL_CLIENT_SECRET and GMAIL_REFRESH_TOKEN"),
+    }
+}
+
+/// 셋 다 없으면 `None`, 일부만 있으면 오류다.
+fn google_from_env() -> anyhow::Result<Option<GoogleCalendarConfig>> {
+    match (
+        env("GOOGLE_CLIENT_ID"),
+        env("GOOGLE_CLIENT_SECRET"),
+        env("GOOGLE_REFRESH_TOKEN"),
+    ) {
+        (Some(client_id), Some(client_secret), Some(refresh_token)) => {
+            Ok(Some(GoogleCalendarConfig {
+                client_id,
+                client_secret,
+                refresh_token,
+                api_base: GoogleCalendarConfig::DEFAULT_API_BASE.to_owned(),
+                token_url: GoogleCalendarConfig::DEFAULT_TOKEN_URL.to_owned(),
+            }))
+        }
+        (None, None, None) => Ok(None),
+        _ => bail!("set all of GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET and GOOGLE_REFRESH_TOKEN"),
+    }
+}
+
+/// `AGENT_TIMEZONE`, 없으면 이 PC의 시간대, 그것도 모르면 UTC.
+fn time_zone_from_env() -> anyhow::Result<chrono_tz::Tz> {
+    if let Some(name) = env("AGENT_TIMEZONE") {
+        return name.parse().map_err(|_| {
+            anyhow::anyhow!("AGENT_TIMEZONE `{name}` is not an IANA time zone such as Asia/Seoul")
+        });
+    }
+    match iana_time_zone::get_timezone()
+        .ok()
+        .and_then(|name| name.parse().ok())
+    {
+        Some(zone) => Ok(zone),
+        None => {
+            tracing::warn!("cannot detect the local time zone; using UTC (set AGENT_TIMEZONE)");
+            Ok(chrono_tz::UTC)
+        }
     }
 }
 

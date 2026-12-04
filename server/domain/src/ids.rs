@@ -47,3 +47,19 @@ string_id!(
     /// 예약 실행 ID.
     ScheduleId
 );
+string_id!(
+    /// 캘린더 ID.
+    CalendarId
+);
+string_id!(
+    /// 저장된 일정(단일 일정, 반복 원본, 반복 예외) ID.
+    EventId
+);
+string_id!(
+    /// 에이전트 일정 작업 하나를 되돌리는 기록 ID.
+    UndoId
+);
+string_id!(
+    /// 보낸 일정 알림 ID.
+    ReminderId
+);

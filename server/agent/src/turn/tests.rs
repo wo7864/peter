@@ -64,6 +64,7 @@ impl Harness {
             config: &self.config,
             sink: &self.sink,
             cancel: &self.cancel,
+            session_id: None,
         };
         turn.run(&mut self.history, inbox).await
     }

@@ -239,7 +239,10 @@ mod tests {
         let toolset = toolset(dir.clone(), &playbooks);
         assert!(toolset.instructions.unwrap().contains("- `b-task`: second"));
         let tool = &toolset.tools[0];
-        let ctx = ToolContext { sink: &NoSink };
+        let ctx = ToolContext {
+            sink: &NoSink,
+            session_id: None,
+        };
         let read = tool.call(json!({ "name": "b-task" }), &ctx).await;
         assert_eq!(read, ToolOutput::text("B body"));
         assert!(

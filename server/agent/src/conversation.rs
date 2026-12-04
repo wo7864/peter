@@ -6,6 +6,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use domain::{
     event::{EventSink, TurnEndReason},
+    ids::SessionId,
     message::{ContentBlock, Message, Role, ToolResultContent},
     provider::Provider,
 };
@@ -23,6 +24,8 @@ pub struct TurnContext<'a> {
     pub inbox: &'a mut (dyn Inbox + Send),
     pub sink: &'a dyn EventSink,
     pub cancel: &'a CancellationToken,
+    /// 이 대화의 세션. 도구가 출처 기록 등에 쓴다.
+    pub session_id: &'a SessionId,
 }
 
 /// 세션 하나의 대화 상태와 턴 실행.
@@ -111,6 +114,7 @@ impl Conversation for NativeConversation {
             config: &self.config,
             sink: context.sink,
             cancel: context.cancel,
+            session_id: Some(context.session_id),
         };
         turn.run(&mut self.history, context.inbox).await
     }

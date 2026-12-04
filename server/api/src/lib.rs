@@ -1,6 +1,7 @@
 //! 인바운드 어댑터: REST, WebSocket (이후 MCP).
 
 mod browser;
+mod calendar;
 mod devices;
 mod guard;
 mod guide;
@@ -12,7 +13,7 @@ mod ws;
 
 use std::{future::Future, sync::Arc};
 
-use agent::{Scheduler, SessionManager};
+use agent::{Scheduler, SessionManager, calendar::CalendarService};
 use axum::{
     Json, Router,
     extract::State,
@@ -26,6 +27,7 @@ use domain::{
 use serde::Serialize;
 use tokio::net::TcpListener;
 
+pub use calendar::{EventUpdateRequest, SnoozeRequest};
 pub use devices::DeviceInput;
 pub use guard::GuardConfig;
 pub use guide::{GameJournal, Guide, PlaySession, Playbook, PlaybookSummary};
@@ -40,6 +42,8 @@ pub struct Services {
     pub sessions: Arc<SessionManager>,
     /// 예약 실행(방치형 게임 보상 수령 등).
     pub schedules: Arc<Scheduler>,
+    /// 캘린더(로컬 + Google 동기화)와 비서 알림.
+    pub calendar: Arc<CalendarService>,
     pub devices: Arc<dyn DeviceCatalog>,
     pub emulators: Arc<dyn EmulatorControl>,
     /// 내장 브라우저. `browser` 툴셋을 켜지 않았으면 `None`.
@@ -84,6 +88,35 @@ pub fn router(guard: GuardConfig, services: Services) -> Router {
             patch(schedules::update).delete(schedules::delete),
         )
         .route("/api/schedules/{id}/run", post(schedules::run))
+        .route("/api/calendar/calendars", get(calendar::calendars))
+        .route(
+            "/api/calendar/calendars/{id}",
+            patch(calendar::update_calendar),
+        )
+        .route(
+            "/api/calendar/events",
+            get(calendar::events).post(calendar::create_event),
+        )
+        .route(
+            "/api/calendar/events/{id}",
+            get(calendar::event)
+                .patch(calendar::update_event)
+                .delete(calendar::delete_event),
+        )
+        .route("/api/calendar/undo/{id}", post(calendar::undo))
+        .route("/api/calendar/sync", post(calendar::sync))
+        .route(
+            "/api/calendar/settings",
+            get(calendar::settings).put(calendar::update_settings),
+        )
+        .route(
+            "/api/calendar/reminders/missed",
+            get(calendar::missed_reminders),
+        )
+        .route(
+            "/api/calendar/reminders/{id}/snooze",
+            post(calendar::snooze),
+        )
         .route("/api/usage", get(usage))
         .route("/api/games", get(guide::games))
         .route("/api/games/{id}/status", get(guide::game_status))
@@ -103,6 +136,7 @@ pub fn router(guard: GuardConfig, services: Services) -> Router {
         .route("/api/browser/focus", post(browser::focus))
         .route("/ws/events", get(ws::events))
         .route("/ws/screen", get(screen::screen))
+        .route("/ws/calendar", get(calendar::socket))
         .with_state(services)
         .layer(middleware::from_fn_with_state(
             Arc::new(guard),

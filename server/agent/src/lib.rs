@@ -1,5 +1,6 @@
 //! 에이전트 유스케이스: 루프, 컨텍스트 관리. `domain`에만 의존한다.
 
+pub mod calendar;
 mod conversation;
 mod event_log;
 mod prompt;
@@ -18,5 +19,5 @@ pub use event_log::EventLog;
 pub use prompt::{SYSTEM_PROMPT, system_prompt};
 pub use registry::{RegistryError, ToolRegistry};
 pub use scheduler::{ScheduleError, ScheduleStatus, Scheduler};
-pub use session::{Session, SessionManager, SessionSummary};
+pub use session::{Clock, Session, SessionManager, SessionSummary};
 pub use turn::{AgentConfig, Inbox};

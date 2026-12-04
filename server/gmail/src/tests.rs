@@ -153,7 +153,14 @@ async fn call(toolset: &Toolset, name: &str, input: Value) -> ToolOutput {
         .iter()
         .find(|tool| tool.spec().name == name)
         .unwrap();
-    tool.call(input, &ToolContext { sink: &NoSink }).await
+    tool.call(
+        input,
+        &ToolContext {
+            sink: &NoSink,
+            session_id: None,
+        },
+    )
+    .await
 }
 
 #[tokio::test]

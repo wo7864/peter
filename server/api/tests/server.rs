@@ -6,10 +6,16 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use agent::{AgentConfig, AgentRuntime, BackendInfo, Scheduler, SessionManager, ToolRegistry};
+use agent::{
+    AgentConfig, AgentRuntime, BackendInfo, Scheduler, SessionManager, ToolRegistry,
+    calendar::CalendarService,
+};
 use api::{GuardConfig, ScheduleInfo, ServerMessage, Services, SessionInfo, WS_PROTOCOL};
 use async_trait::async_trait;
 use domain::{
+    calendar::{
+        CalendarNotice, CalendarSettingsView, CalendarView, EventChange, EventList, SyncState,
+    },
     device::{
         CaptureOptions, Device, DeviceCatalog, DeviceError, DeviceInfo, EmulatorControl, Frame,
         Platform, Point,
@@ -146,7 +152,17 @@ async fn spawn_server_full(devices: Arc<FakeDevices>, guide: Arc<api::Guide>) ->
         },
         Arc::clone(&store) as _,
     ));
+    let calendar = Arc::new(
+        CalendarService::new(
+            Arc::clone(&store) as _,
+            Arc::clone(&store) as _,
+            None,
+            chrono_tz::Asia::Seoul,
+        )
+        .unwrap(),
+    );
     let services = Services {
+        calendar,
         schedules: Arc::new(Scheduler::new(Arc::clone(&sessions), store)),
         sessions,
         devices: Arc::clone(&devices) as _,
@@ -614,4 +630,144 @@ async fn game_journal_and_sessions() {
         .unwrap();
     assert!(sessions.is_empty());
     std::fs::remove_file(journal).unwrap();
+}
+
+async fn connect_calendar(
+    address: SocketAddr,
+) -> tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>> {
+    let mut request = format!("ws://{address}/ws/calendar")
+        .into_client_request()
+        .unwrap();
+    request.headers_mut().insert(
+        "sec-websocket-protocol",
+        HeaderValue::from_str(&format!("{WS_PROTOCOL}, bearer.{TOKEN}")).unwrap(),
+    );
+    tokio_tungstenite::connect_async(request).await.unwrap().0
+}
+
+async fn next_notice<S>(socket: &mut S) -> CalendarNotice
+where
+    S: StreamExt<Item = Result<Message, tokio_tungstenite::tungstenite::Error>> + Unpin,
+{
+    loop {
+        if let Message::Text(text) = socket.next().await.unwrap().unwrap() {
+            return serde_json::from_str(&text).unwrap();
+        }
+    }
+}
+
+#[tokio::test]
+async fn calendar_events_are_created_listed_changed_and_deleted() {
+    let address = spawn_server().await;
+    let http = reqwest::Client::new();
+    let base = format!("http://{address}");
+    let mut socket = connect_calendar(address).await;
+    assert!(matches!(
+        next_notice(&mut socket).await,
+        CalendarNotice::SyncStatus { status } if status.state == SyncState::NotConfigured
+    ));
+
+    let calendars: Vec<CalendarView> = http
+        .get(format!("{base}/api/calendar/calendars"))
+        .bearer_auth(TOKEN)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(calendars.len(), 1);
+    assert!(calendars[0].agent_default);
+
+    let response = http
+        .post(format!("{base}/api/calendar/events"))
+        .bearer_auth(TOKEN)
+        .json(&serde_json::json!({
+            "title": "운동",
+            "start": "2026-12-01T09:00:00+09:00",
+            "recurrence": ["FREQ=WEEKLY;BYDAY=TU"]
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 201);
+    let created: EventChange = response.json().await.unwrap();
+    assert!(created.undo_id.is_none());
+    assert!(matches!(
+        next_notice(&mut socket).await,
+        CalendarNotice::EventsChanged
+    ));
+
+    let list = |from: &'static str, to: &'static str| {
+        let http = http.clone();
+        let base = base.clone();
+        async move {
+            http.get(format!(
+                "{base}/api/calendar/events?from={from}&to={to}&schedules=true"
+            ))
+            .bearer_auth(TOKEN)
+            .send()
+            .await
+            .unwrap()
+            .json::<EventList>()
+            .await
+            .unwrap()
+        }
+    };
+    assert_eq!(list("2026-12-01", "2026-12-16").await.events.len(), 3);
+
+    let second = format!("{}@2026-12-08T00:00:00Z", created.events[0].event_id);
+    let encoded = second.replace(':', "%3A").replace('@', "%40");
+    let response = http
+        .patch(format!("{base}/api/calendar/events/{encoded}"))
+        .bearer_auth(TOKEN)
+        .json(&serde_json::json!({ "title": "늦은 운동" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 400);
+    let changed: EventChange = http
+        .patch(format!("{base}/api/calendar/events/{encoded}"))
+        .bearer_auth(TOKEN)
+        .json(&serde_json::json!({ "title": "늦은 운동", "scope": "this" }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(changed.events[0].title, "늦은 운동");
+
+    let response = http
+        .delete(format!(
+            "{base}/api/calendar/events/{encoded}?scope=following"
+        ))
+        .bearer_auth(TOKEN)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 200);
+    assert_eq!(list("2026-12-01", "2026-12-31").await.events.len(), 1);
+
+    let settings: CalendarSettingsView = http
+        .put(format!("{base}/api/calendar/settings"))
+        .bearer_auth(TOKEN)
+        .json(&serde_json::json!({ "default_calendar": null, "sync_minutes": 15, "agent_edit": "all" }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(settings.settings.sync_minutes, 15);
+    let missed: Vec<serde_json::Value> = http
+        .get(format!("{base}/api/calendar/reminders/missed"))
+        .bearer_auth(TOKEN)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(missed.is_empty());
 }

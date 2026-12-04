@@ -8,6 +8,7 @@ use agent::{
 };
 use domain::{
     event::{AgentEvent, EventSink},
+    ids::SessionId,
     todo::{TodoItem, TodoStatus},
     tool::Toolset,
 };
@@ -113,6 +114,7 @@ async fn run(
                 inbox: &mut inbox,
                 sink,
                 cancel,
+                session_id: &SessionId::new("test"),
             },
         )
         .await

@@ -89,7 +89,7 @@ export function ChatView({ token, sessionId, onSessionLost }: Props) {
           </div>
         )}
         {items.filter(isVisible).map((item) => (
-          <ChatItemView key={item.key} item={item} />
+          <ChatItemView key={item.key} item={item} token={token} />
         ))}
         <div ref={endRef} />
       </div>

@@ -21,9 +21,14 @@ playbooks.workspace = true
 rankingdak.workspace = true
 inflation-rpg.workspace = true
 gmail.workspace = true
+calendar.workspace = true
+google-calendar.workspace = true
 api.workspace = true
 
 anyhow.workspace = true
+chrono.workspace = true
+chrono-tz.workspace = true
+iana-time-zone.workspace = true
 async-trait.workspace = true
 getrandom.workspace = true
 tokio.workspace = true

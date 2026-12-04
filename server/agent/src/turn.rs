@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use domain::{
     event::{AgentEvent, EventSink, TurnEndReason},
-    ids::ToolCallId,
+    ids::{SessionId, ToolCallId},
     message::{ContentBlock, Message, Role, ToolUse},
     provider::{ChatRequest, Provider, StopReason, StreamEvent},
     tool::{Tool, ToolContext, ToolKind, ToolOutput},
@@ -36,6 +36,8 @@ pub struct Turn<'a> {
     pub config: &'a AgentConfig,
     pub sink: &'a dyn EventSink,
     pub cancel: &'a CancellationToken,
+    /// 도구에 넘길 현재 세션.
+    pub session_id: Option<&'a SessionId>,
 }
 
 enum Interrupt {
@@ -249,8 +251,11 @@ impl Turn<'_> {
                     name: call.name.to_owned(),
                     input: call.input.clone(),
                 });
-                tool.call(call.input.clone(), &ToolContext { sink: self.sink })
-                    .await
+                let ctx = ToolContext {
+                    sink: self.sink,
+                    session_id: self.session_id,
+                };
+                tool.call(call.input.clone(), &ctx).await
             }
         }
     }

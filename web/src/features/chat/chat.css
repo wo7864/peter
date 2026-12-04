@@ -388,3 +388,98 @@ button.send {
   align-items: center;
   justify-content: center;
 }
+
+/* 캘린더 도구 결과 카드 */
+.calendar-tool {
+  overflow: hidden;
+}
+
+.calendar-tool-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 12px;
+  color: var(--muted);
+  min-width: 0;
+}
+
+.calendar-tool-head code {
+  font-size: 11.5px;
+  color: var(--text);
+}
+
+.calendar-tool-sub {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.calendar-tool-head .tag {
+  margin-left: auto;
+  flex-shrink: 0;
+  color: var(--ok);
+}
+
+.calendar-tool-head .tag.warn {
+  color: var(--warn);
+}
+
+.calendar-tool .evcard {
+  display: flex;
+  gap: 10px;
+  padding: 10px 12px;
+  border-top: 1px solid var(--border);
+}
+
+.calendar-tool .date {
+  width: 46px;
+  flex: none;
+  text-align: center;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--c) 13%, transparent);
+  color: var(--c);
+  padding: 4px 0;
+  line-height: 1.2;
+  font-size: 12px;
+}
+
+.calendar-tool .date b {
+  display: block;
+  font-size: 18px;
+}
+
+.evcard-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.evcard-body .nm {
+  font-weight: 600;
+  font-size: 13px;
+}
+
+.evcard-body .nm.gone {
+  text-decoration: line-through;
+}
+
+.evcard-body .ag {
+  color: #7c3aed;
+}
+
+.evcard-body .muted {
+  color: var(--muted);
+}
+
+.evcard-body .acts {
+  display: flex;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.evcard-body .acts button {
+  height: auto;
+  padding: 2px 8px;
+  font-size: 11px;
+  border-radius: 6px;
+}

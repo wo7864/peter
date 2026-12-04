@@ -10,6 +10,7 @@ use ts_rs::TS;
 use crate::{
     event::EventSink,
     game::{GameInfo, GameStatusSource},
+    ids::SessionId,
     message::ToolResultContent,
     provider::ToolSpec,
 };
@@ -60,6 +61,8 @@ impl ToolOutput {
 pub struct ToolContext<'a> {
     /// 이 세션의 이벤트 싱크. 도구가 UI로 상태를 알릴 때 쓴다.
     pub sink: &'a dyn EventSink,
+    /// 도구를 부른 대화. 세션 밖(테스트 등)에서 부르면 없다.
+    pub session_id: Option<&'a SessionId>,
 }
 
 #[async_trait]

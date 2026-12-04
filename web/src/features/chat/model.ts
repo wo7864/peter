@@ -181,6 +181,16 @@ export function toolLabel(name: string, input: unknown): string | null {
   }
 
   switch (name) {
+    case 'calendar_list_calendars':
+      return '캘린더 목록'
+    case 'calendar_list_events':
+      return `일정 조회${text('from') ? ` · ${text('from')} – ${text('to') ?? ''}` : ''}`
+    case 'calendar_create_event':
+      return `일정 추가 ${quoted(text('title'))}`.trim()
+    case 'calendar_update_event':
+      return '일정 수정'
+    case 'calendar_delete_event':
+      return '일정 삭제'
     case 'android_launch_app':
       return `앱 실행${text('package') ? ` · ${text('package')}` : ''}`
     case 'android_tap':

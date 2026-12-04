@@ -10,16 +10,18 @@ use std::{
 };
 
 use agent::{
-    AgentConfig, AgentRuntime, BackendInfo, Scheduler, SessionManager, ToolRegistry, system_prompt,
-    tools,
+    AgentConfig, AgentRuntime, BackendInfo, Clock, Scheduler, SessionManager, ToolRegistry,
+    calendar::{CalendarService, current_time_line},
+    system_prompt, tools,
 };
 use anyhow::Context;
 use codex::CodexBackend;
 use device_android::{AndroidCatalog, AndroidSdk};
 use device_browser::Browser;
 use device_windows::WindowsDesktop;
-use domain::{session::SessionStore, tool::Toolset, usage::UsageSource};
+use domain::{calendar::CalendarRemote, session::SessionStore, tool::Toolset, usage::UsageSource};
 use gmail::GmailClient;
+use google_calendar::GoogleCalendarClient;
 use llm::anthropic::AnthropicProvider;
 use store_sqlite::SqliteStore;
 use tracing_subscriber::EnvFilter;
@@ -31,6 +33,8 @@ use crate::{
 
 /// 예약 실행 시각이 되었는지 확인하는 주기.
 const SCHEDULE_CHECK_PERIOD: Duration = Duration::from_secs(30);
+/// 일정 알림 시각이 되었는지 확인하는 주기.
+const REMINDER_CHECK_PERIOD: Duration = Duration::from_secs(60);
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
@@ -73,7 +77,8 @@ async fn main() -> anyhow::Result<()> {
     let store: Arc<dyn SessionStore> = Arc::clone(&db) as _;
     tracing::info!(path = %config.db.display(), "session db");
     let browser = Arc::new(Browser::new(config.browser.clone()));
-    let tools = build_tools(&config, &android, &browser)?;
+    let calendar = build_calendar(&config, &db, &store)?;
+    let tools = build_tools(&config, &android, &browser, &calendar)?;
     let toolsets: Vec<_> = tools.toolsets().iter().map(Toolset::info).collect();
     let guide = Arc::new(api::Guide {
         playbooks: config.playbooks.clone(),
@@ -110,7 +115,10 @@ async fn main() -> anyhow::Result<()> {
     let sessions = Arc::new(sessions);
     let schedules = Arc::new(Scheduler::new(Arc::clone(&sessions), db));
     tokio::spawn(Arc::clone(&schedules).run(SCHEDULE_CHECK_PERIOD));
+    tokio::spawn(Arc::clone(&calendar).run_sync());
+    tokio::spawn(Arc::clone(&calendar).run_reminders(REMINDER_CHECK_PERIOD));
     let services = api::Services {
+        calendar,
         sessions,
         schedules,
         devices: Arc::new(Devices {
@@ -138,13 +146,18 @@ fn build_sessions(
     store: Arc<dyn SessionStore>,
 ) -> anyhow::Result<(SessionManager, Option<Arc<dyn UsageSource>>)> {
     let instructions = system_prompt(&tools);
+    let zone = config.time_zone;
+    let clock: Clock = Arc::new(move || current_time_line(zone, chrono::Utc::now()));
     Ok(match config.backend {
         Backend::Codex(codex) => {
             let home = codex.home.clone();
             let backend = CodexBackend::new(codex, tools, instructions)
                 .with_context(|| format!("failed to prepare CODEX_HOME {}", home.display()))?;
             let usage = backend.usage_source();
-            (SessionManager::new(backend, store), Some(usage))
+            (
+                SessionManager::new(backend, store).with_clock(clock),
+                Some(usage),
+            )
         }
         Backend::Anthropic(anthropic) => {
             let info = BackendInfo {
@@ -160,9 +173,36 @@ fn build_sessions(
                 },
                 info,
             };
-            (SessionManager::new(runtime, store), None)
+            (SessionManager::new(runtime, store).with_clock(clock), None)
         }
     })
+}
+
+/// 캘린더. `GOOGLE_*` 인증값이 있으면 Google과 동기화하고, 없으면 로컬 캘린더로만 동작한다.
+fn build_calendar(
+    config: &Config,
+    db: &Arc<SqliteStore>,
+    sessions: &Arc<dyn SessionStore>,
+) -> anyhow::Result<Arc<CalendarService>> {
+    let remote = config
+        .google
+        .clone()
+        .map(|google| Arc::new(GoogleCalendarClient::new(google)) as Arc<dyn CalendarRemote>);
+    match &remote {
+        Some(_) => tracing::info!(zone = %config.time_zone, "calendar: Google sync on"),
+        None => tracing::info!(
+            zone = %config.time_zone,
+            "calendar: local only (set GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET and GOOGLE_REFRESH_TOKEN to sync Google Calendar)"
+        ),
+    }
+    let service = CalendarService::new(
+        Arc::clone(db) as _,
+        Arc::clone(sessions),
+        remote,
+        config.time_zone,
+    )
+    .context("failed to open the calendar")?;
+    Ok(Arc::new(service))
 }
 
 /// 설정에서 켠 툴셋만 등록한다.
@@ -170,6 +210,7 @@ fn build_tools(
     config: &Config,
     android: &Arc<AndroidCatalog>,
     browser: &Arc<Browser>,
+    calendar: &Arc<CalendarService>,
 ) -> anyhow::Result<ToolRegistry> {
     let playbooks = playbooks::load(&config.playbooks)
         .with_context(|| format!("failed to read playbooks in {}", config.playbooks.display()))?;
@@ -187,11 +228,12 @@ fn build_tools(
             config.db.with_file_name("inflation-rpg-journal.md"),
         ),
         tools::debug_toolset(),
+        calendar::toolset(Arc::clone(calendar)),
     ];
     match &config.gmail {
         Some(gmail) => available.push(gmail::toolset(Arc::new(GmailClient::new(gmail.clone())))),
         None if config.toolsets.iter().any(|id| id == "gmail") => anyhow::bail!(
-            "the gmail toolset needs GMAIL_CLIENT_ID, GMAIL_CLIENT_SECRET and GMAIL_REFRESH_TOKEN"
+            "the gmail toolset needs GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET and GOOGLE_REFRESH_TOKEN (or the GMAIL_* values)"
         ),
         None => {}
     }
