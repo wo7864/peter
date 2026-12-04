@@ -677,13 +677,13 @@
   line-height: 1.5;
 }
 
-/* 게임존의 기기 화면은 폰 크기에 맞춰 위에 붙이고, 버튼을 폰 바로 아래 둔다. */
+/* 게임존의 기기 화면은 패널 영역을 채워 ResizeObserver가 0으로 접히지 않게 한다. */
 .game-zone .screen {
-  flex: 0 1 auto;
+  flex: 1;
 }
 
 .game-zone .screen-frame[data-platform='android'] {
-  flex: 0 1 auto;
+  flex: 1;
   padding: 0;
   background: none;
 }
@@ -694,7 +694,7 @@
 
 .game-zone .screen-frame[data-platform='android'] img,
 .game-zone .screen-frame[data-platform='android'] canvas {
-  max-height: calc(100dvh - 240px);
+  max-height: calc(100dvh - 180px);
 }
 
 .overview-count {
