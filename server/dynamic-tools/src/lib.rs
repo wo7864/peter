@@ -436,7 +436,13 @@ mod tests {
 
         let tool = registry.get("irpg_calc_helper").expect("tool hot-reloaded");
         let out1 = tool
-            .call(json!({ "x": 7 }), &ToolContext { sink: &NoSink })
+            .call(
+                json!({ "x": 7 }),
+                &ToolContext {
+                    sink: &NoSink,
+                    session_id: None,
+                },
+            )
             .await;
         assert!(!out1.is_error, "v1 run failed: {out1:?}");
         assert_eq!(out1.summary(), "v1:14:s1");
@@ -455,7 +461,13 @@ mod tests {
         let out2 = registry
             .get("irpg_calc_helper")
             .unwrap()
-            .call(json!({ "x": 7 }), &ToolContext { sink: &NoSink })
+            .call(
+                json!({ "x": 7 }),
+                &ToolContext {
+                    sink: &NoSink,
+                    session_id: None,
+                },
+            )
             .await;
         assert_eq!(out2.summary(), "v2:21");
 
@@ -464,7 +476,13 @@ mod tests {
         let out3 = registry
             .get("irpg_calc_helper")
             .unwrap()
-            .call(json!({ "x": 7 }), &ToolContext { sink: &NoSink })
+            .call(
+                json!({ "x": 7 }),
+                &ToolContext {
+                    sink: &NoSink,
+                    session_id: None,
+                },
+            )
             .await;
         assert_eq!(out3.summary(), "v1:14:s1");
 

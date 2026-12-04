@@ -25,10 +25,15 @@ const TIER3_CODEX_TIMEOUT: Duration = Duration::from_secs(300);
 const CARGO_CHECK_TIMEOUT: Duration = Duration::from_secs(240);
 
 #[derive(Debug, Clone)]
+pub enum Tier3Runner {
+    Agy { bin: PathBuf, model: String },
+    Codex { bin: PathBuf, home: PathBuf },
+}
+
+#[derive(Debug, Clone)]
 pub struct Tier3Config {
     pub repo_root: PathBuf,
-    pub codex_bin: PathBuf,
-    pub codex_home: PathBuf,
+    pub runner: Tier3Runner,
     pub enabled: bool,
 }
 
@@ -271,27 +276,58 @@ async fn execute_in_worktree(
         bundle.bundle_dir.join("bundle.json").display()
     );
 
-    let mut cmd = Command::new(&tier3.codex_bin);
-    cmd.args([
-        "exec",
-        "--cd",
-        &wt_dir.to_string_lossy(),
-        "--sandbox",
-        "workspace-write",
-        &prompt,
-    ])
-    .env("CODEX_HOME", &tier3.codex_home)
-    .stdout(Stdio::piped())
-    .stderr(Stdio::piped())
-    .kill_on_drop(true);
+    let (runner_label, mut cmd) = match &tier3.runner {
+        Tier3Runner::Agy { bin, model } => {
+            let mut c = Command::new(bin);
+            c.current_dir(wt_dir)
+                .args([
+                    "-p",
+                    &prompt,
+                    "--model",
+                    model,
+                    "--dangerously-skip-permissions",
+                    "--disable-slash-commands",
+                    "--output-format",
+                    "json",
+                    "--print-timeout",
+                    "5m",
+                ])
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .kill_on_drop(true);
+            ("agy -p", c)
+        }
+        Tier3Runner::Codex { bin, home } => {
+            let mut c = Command::new(bin);
+            c.args([
+                "exec",
+                "--cd",
+                &wt_dir.to_string_lossy(),
+                "--sandbox",
+                "workspace-write",
+                &prompt,
+            ])
+            .env("CODEX_HOME", home)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true);
+            ("codex exec", c)
+        }
+    };
 
     let output = tokio::time::timeout(TIER3_CODEX_TIMEOUT, cmd.output())
         .await
-        .map_err(|_| "Tier 3 codex exec 시간 초과(5분)".to_owned())?
-        .map_err(|error| format!("Tier 3 codex exec 실행 실패: {error}"))?;
+        .map_err(|_| format!("Tier 3 {runner_label} 시간 초과(5분)"))?
+        .map_err(|error| format!("Tier 3 {runner_label} 실행 실패: {error}"))?;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(format!("Tier 3 codex exec 실패:\n{}", stderr.trim()));
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let detail = if !stderr.trim().is_empty() {
+            stderr.trim()
+        } else {
+            stdout.trim()
+        };
+        return Err(format!("Tier 3 {runner_label} 실패:\n{detail}"));
     }
 
     // 테스트로 자동 생성된 `web/src/shared/types` 변경은 항상 복원한다.

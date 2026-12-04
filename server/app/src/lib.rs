@@ -37,7 +37,8 @@ use google_calendar::GoogleCalendarClient;
 use llm::{anthropic::AnthropicProvider, ollama::OllamaProvider, openai::OpenAiProvider};
 use self_heal::{
     SelfHealService, WATCHDOG_PERIOD, default_config as default_self_heal_config,
-    maintainer::Tier3Config, state::DrainController,
+    maintainer::{Tier3Config, Tier3Runner},
+    state::DrainController,
 };
 use store_sqlite::SqliteStore;
 use tokio::sync::oneshot;
@@ -200,8 +201,21 @@ pub async fn start(config: Config) -> anyhow::Result<RunningServer> {
     let repo_root = config.repo_root.clone();
     let journal_path = config.db.with_file_name("inflation-rpg-journal.md");
     let rules_path = config.db.with_file_name("inflation-rpg-rules.json");
-    let (codex_bin, codex_home) = match &config.backend {
-        Backend::Codex(codex) => (Some(codex.program.clone()), codex.home.clone()),
+    let (tier3_runner, codex_home) = match &config.backend {
+        Backend::Gemini(gemini) | Backend::Router { gemini, .. } => (
+            Some(Tier3Runner::Agy {
+                bin: gemini.program.clone(),
+                model: gemini.model.clone(),
+            }),
+            config.db.with_file_name("codex-home"),
+        ),
+        Backend::Codex(codex) => (
+            Some(Tier3Runner::Codex {
+                bin: codex.program.clone(),
+                home: codex.home.clone(),
+            }),
+            codex.home.clone(),
+        ),
         _ => (None, config.db.with_file_name("codex-home")),
     };
 
@@ -211,10 +225,9 @@ pub async fn start(config: Config) -> anyhow::Result<RunningServer> {
     let schedule_loop = tokio::spawn(Arc::clone(&schedules).run(SCHEDULE_CHECK_PERIOD));
 
     let drain = Arc::new(DrainController::new());
-    let tier3 = codex_bin.map(|program| Tier3Config {
+    let tier3 = tier3_runner.map(|runner| Tier3Config {
         repo_root,
-        codex_bin: program,
-        codex_home: codex_home.clone(),
+        runner,
         enabled: self_heal_rust,
     });
     let mut sh_config =

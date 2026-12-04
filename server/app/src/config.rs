@@ -126,7 +126,7 @@ impl Config {
     /// - `AGENT_CHROME`: 내장 브라우저 실행 파일 (기본: Chrome 기본 설치 경로 → Edge)
     /// - `AGENT_BROWSER_PROFILE`: 내장 브라우저 프로필 폴더 (기본 `~/.agent/browser-profile`). 서버를 둘 띄울 때 나눈다.
     /// - `AGENT_BROWSER_HEADLESS`: `true`면 창 없이(헤드리스) 띄운다 (기본 `false`: 실제 Chrome 창)
-    /// - `AGENT_BACKEND`: `codex` | `anthropic` | `openai` | `ollama` | `claude` | `gemini` | `router` (기본 `codex`)
+    /// - `AGENT_BACKEND`: `codex` | `anthropic` | `openai` | `ollama` | `claude` | `gemini`(`agy`) | `router` (기본 `gemini`)
     ///   `claude`·`gemini`는 각 CLI가 루프를 돈다. `router`는 메시지마다 둘 중 하나를 고른다
     ///   (생각·계획은 Claude, 코딩·가벼운 일은 Gemini. 메시지 앞에 `/think`·`/code`로 직접 고를 수 있다).
     /// - `CLAUDE_BIN`: claude 실행 파일 (기본: PATH, npm 설치 폴더 순서로 찾음)
@@ -355,7 +355,7 @@ fn time_zone_from_env() -> anyhow::Result<chrono_tz::Tz> {
 fn backend_from_env() -> anyhow::Result<Backend> {
     let model = env("AGENT_MODEL");
     let effort = env("AGENT_EFFORT");
-    match env("AGENT_BACKEND").as_deref().unwrap_or("codex") {
+    match env("AGENT_BACKEND").as_deref().unwrap_or("gemini") {
         "codex" => {
             let home = match env("AGENT_CODEX_HOME") {
                 Some(home) => PathBuf::from(home),
@@ -402,7 +402,7 @@ fn backend_from_env() -> anyhow::Result<Backend> {
             vision: vision_env()?,
         })),
         "claude" => Ok(Backend::Claude(claude_from_env(model, effort)?)),
-        "gemini" => Ok(Backend::Gemini(gemini_from_env(model)?)),
+        "gemini" | "agy" => Ok(Backend::Gemini(gemini_from_env(model)?)),
         "router" => {
             let default = env("AGENT_ROUTER_DEFAULT").unwrap_or_else(|| "gemini".to_owned());
             Ok(Backend::Router {

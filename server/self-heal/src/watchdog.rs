@@ -19,6 +19,11 @@ const TRANSIENT_ERROR_PATTERNS: &[&str] = &[
     "서버가 재시작되어",
     "not supported when using codex",
     "model is not supported",
+    "authentication required",
+    "quota exceeded",
+    "resource_exhausted",
+    "agy를 실행하지 못했습니다",
+    "model is not recognized",
 ];
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
