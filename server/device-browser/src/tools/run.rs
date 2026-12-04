@@ -65,8 +65,9 @@ async fn dispatch(instance: &Instance, action: Action, input: Value) -> Outcome 
                 .max_elements
                 .unwrap_or(DEFAULT_MAX_ELEMENTS)
                 .clamp(1, MAX_ELEMENTS);
+            let range = page_range(snapshot.elements.len(), input.start.unwrap_or(1), limit);
             Ok(ToolOutput::text(
-                describe_tree(instance, &tab, &session, &snapshot, limit).await,
+                describe_tree(instance, &tab, &session, &snapshot, range).await,
             ))
         }
         Action::WaitFor => {
@@ -208,6 +209,7 @@ struct TabRequired {
 struct TreeInput {
     tab: Option<u32>,
     max_elements: Option<usize>,
+    start: Option<usize>,
 }
 
 #[derive(Deserialize)]
@@ -414,14 +416,38 @@ fn to_viewport(x: u32, y: u32) -> Result<Point, ToolOutput> {
     })
 }
 
+/// `start`(1부터 매긴 요소 번호)부터 `limit`개를 보여 줄 범위(0부터 매긴 인덱스).
+/// 앞부분을 다시 보내지 않고 이어서 읽게 하려는 것이다.
+fn page_range(total: usize, start: usize, limit: usize) -> std::ops::Range<usize> {
+    let from = start.saturating_sub(1).min(total);
+    from..from.saturating_add(limit).min(total)
+}
+
+/// 보여 준 범위 밖에 남은 요소를 알려 주는 끝줄. 다음 `start`를 바로 쓸 수 있게 적는다.
+fn omitted_note(total: usize, range: &std::ops::Range<usize>) -> Option<String> {
+    let mut notes = Vec::new();
+    if range.start > 0 {
+        notes.push(format!("{} elements before [{}] omitted.", range.start, range.start + 1));
+    }
+    if range.end < total {
+        notes.push(format!(
+            "{} more elements after [{}]. Pass `start: {}` to continue; a larger `start` skips unread elements.",
+            total - range.end,
+            range.end,
+            range.end + 1
+        ));
+    }
+    (!notes.is_empty()).then(|| format!("… {}", notes.join(" ")))
+}
+
 async fn describe_tree(
     instance: &Instance,
     tab: &Tab,
     session: &str,
     snapshot: &PageSnapshot,
-    limit: usize,
+    range: std::ops::Range<usize>,
 ) -> String {
-    let shown: Vec<&PageElement> = snapshot.elements.iter().take(limit).collect();
+    let shown: Vec<&PageElement> = snapshot.elements[range.clone()].iter().collect();
     let (width, height) = image_size();
     let mut text = format!(
         "Page \"{}\" {} (tab {}): {} elements. `@x,y` is the element center in screenshot image pixels ({width}x{height}); `@outside` is outside the viewport. Pass `element_id` to browser_click / browser_type_text / browser_scroll.\n",
@@ -431,11 +457,9 @@ async fn describe_tree(
         snapshot.elements.len(),
     );
     text.push_str(&format_elements(instance, session, &shown, true).await);
-    if snapshot.elements.len() > shown.len() {
-        text.push_str(&format!(
-            "\n… {} more elements omitted. Pass a larger `max_elements` to see them.",
-            snapshot.elements.len() - shown.len()
-        ));
+    if let Some(note) = omitted_note(snapshot.elements.len(), &range) {
+        text.push('\n');
+        text.push_str(&note);
     }
     text
 }
@@ -616,4 +640,30 @@ async fn screenshot(instance: &Instance, tab: &Tab, message: Option<String>) -> 
         ],
         is_error: false,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pages_continue_from_start_without_repeating() {
+        assert_eq!(page_range(500, 1, 300), 0..300);
+        assert_eq!(page_range(500, 301, 300), 300..500);
+        assert_eq!(page_range(500, 900, 300), 500..500);
+        assert_eq!(page_range(0, 1, 300), 0..0);
+    }
+
+    #[test]
+    fn omitted_note_says_where_to_continue() {
+        assert_eq!(omitted_note(300, &(0..300)), None);
+        assert_eq!(
+            omitted_note(500, &(0..300)).unwrap(),
+            "… 200 more elements after [300]. Pass `start: 301` to continue; a larger `start` skips unread elements."
+        );
+        assert_eq!(
+            omitted_note(500, &(300..500)).unwrap(),
+            "… 300 elements before [301] omitted."
+        );
+    }
 }

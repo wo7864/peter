@@ -6,14 +6,20 @@ use domain::{
     event::{AgentEvent, EventSink, TurnEndReason},
     ids::{SessionId, ToolCallId},
     message::{ContentBlock, Message, Role, ToolUse},
-    provider::{ChatRequest, Provider, StopReason, StreamEvent},
+    provider::{ChatRequest, Provider, ProviderError, StopReason, StreamEvent, Usage},
     tool::{Tool, ToolContext, ToolKind, ToolOutput},
 };
 use futures_util::{StreamExt, future::join_all};
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 
-use crate::registry::ToolRegistry;
+use crate::{
+    compaction::{
+        CompactionConfig, ContextTracker, estimate_overhead, prune_images, split_point,
+        summary_message, summary_request, summary_text, without_images,
+    },
+    registry::ToolRegistry,
+};
 
 const CANCELLED_RESULT: &str = "The user cancelled this tool call.";
 const REPEAT_LIMIT: u32 = 3;
@@ -23,6 +29,8 @@ pub struct AgentConfig {
     pub system_prompt: String,
     /// 한 턴에서 모델을 호출할 수 있는 최대 횟수.
     pub max_iterations: u32,
+    /// 컨텍스트 관리(자동 압축) 설정.
+    pub compaction: CompactionConfig,
 }
 
 /// 턴 진행 중에 도착한 사용자 메시지를 꺼내는 쪽.
@@ -42,6 +50,8 @@ pub struct Turn<'a> {
 
 enum Interrupt {
     Cancelled,
+    /// 요청이 컨텍스트 윈도우를 넘음. 압축한 뒤 다시 보낼 수 있다.
+    ContextOverflow(String),
     Failed(String),
 }
 
@@ -67,16 +77,40 @@ impl Turn<'_> {
         inbox: &mut (dyn Inbox + Send),
     ) -> TurnEndReason {
         let mut repeats = RepeatDetector::default();
+        let mut context = ContextTracker::default();
+        let mut overflow_retried = false;
 
         for _ in 0..self.config.max_iterations {
-            let (message, stop) = match self.request(history).await {
+            match self.manage_context(history, &mut context, false).await {
+                Ok(_) => {}
+                Err(Interrupt::Cancelled) => return TurnEndReason::Cancelled,
+                // 압축하지 못해도 요청은 들어갈 수 있으니 그대로 진행한다.
+                Err(Interrupt::ContextOverflow(error) | Interrupt::Failed(error)) => {
+                    tracing::warn!(%error, "context compaction failed");
+                }
+            }
+
+            let (message, stop, usage) = match self.request(history).await {
                 Ok(response) => response,
                 Err(Interrupt::Cancelled) => return TurnEndReason::Cancelled,
-                Err(Interrupt::Failed(error)) => {
+                Err(Interrupt::ContextOverflow(error)) if !overflow_retried => {
+                    overflow_retried = true;
+                    match self.manage_context(history, &mut context, true).await {
+                        Ok(true) => continue,
+                        Err(Interrupt::Cancelled) => return TurnEndReason::Cancelled,
+                        Ok(false) | Err(_) => {
+                            self.sink.emit(AgentEvent::Error { message: error });
+                            return TurnEndReason::Error;
+                        }
+                    }
+                }
+                Err(Interrupt::ContextOverflow(error) | Interrupt::Failed(error)) => {
                     self.sink.emit(AgentEvent::Error { message: error });
                     return TurnEndReason::Error;
                 }
             };
+            // 이 사용량은 응답 메시지까지 포함한 이력을 덮는다.
+            context.observe(history.len() + 1, &usage);
 
             match stop {
                 StopReason::ToolUse => {
@@ -138,12 +172,66 @@ impl Turn<'_> {
         TurnEndReason::MaxIterations
     }
 
-    async fn request(&self, history: &[Message]) -> Result<(Message, StopReason), Interrupt> {
-        let mut stream = self.provider.stream(ChatRequest {
-            system: self.config.system_prompt.clone(),
-            messages: history.to_vec(),
-            tools: self.tools.specs(),
+    /// 요청 전에 이력을 정리한다. 이미지가 쌓였으면 오래된 것을 지우고, 추정 토큰이 임계치를
+    /// 넘거나 `force`면 오래된 구간을 요약 하나로 바꾼다. 요약했으면 `true`.
+    async fn manage_context(
+        &self,
+        history: &mut Vec<Message>,
+        context: &mut ContextTracker,
+        force: bool,
+    ) -> Result<bool, Interrupt> {
+        let settings = &self.config.compaction;
+        if prune_images(history, settings.keep_images, settings.image_slack) > 0 {
+            context.reset();
+        }
+        let overhead = estimate_overhead(&self.config.system_prompt, &self.tools.specs());
+        if !force && context.estimate(overhead, history) <= settings.threshold() {
+            return Ok(false);
+        }
+        let Some(split) = split_point(history, settings.keep_recent) else {
+            return Ok(false);
+        };
+
+        // 시스템 프롬프트·도구·이력 앞부분을 그대로 보내 프롬프트 캐시를 살린다.
+        let request = self.chat_request(summary_request(&history[..split]));
+        let (response, _, _) = self.stream_response(request, false).await?;
+        let summary = summary_text(&response)
+            .ok_or_else(|| Interrupt::Failed("압축 요약이 비어 있습니다.".into()))?;
+
+        let replaced: Vec<Message> = history.drain(..split).collect();
+        let message = summary_message(&summary, &replaced, history);
+        history.insert(0, message);
+        context.reset();
+        self.sink.emit(AgentEvent::Compacted {
+            summary,
+            replaced: replaced.iter().map(without_images).collect(),
         });
+        Ok(true)
+    }
+
+    fn chat_request(&self, messages: Vec<Message>) -> ChatRequest {
+        ChatRequest {
+            system: self.config.system_prompt.clone(),
+            messages,
+            tools: self.tools.specs(),
+        }
+    }
+
+    async fn request(
+        &self,
+        history: &[Message],
+    ) -> Result<(Message, StopReason, Usage), Interrupt> {
+        self.stream_response(self.chat_request(history.to_vec()), true)
+            .await
+    }
+
+    /// 응답 하나를 끝까지 받는다. `forward`면 텍스트·사고 과정·도구 호출 시작을 UI로 보낸다.
+    async fn stream_response(
+        &self,
+        request: ChatRequest,
+        forward: bool,
+    ) -> Result<(Message, StopReason, Usage), Interrupt> {
+        let mut stream = self.provider.stream(request);
 
         loop {
             let next = tokio::select! {
@@ -157,15 +245,24 @@ impl Turn<'_> {
                         "응답 스트림이 완료 전에 끊겼습니다.".into(),
                     ));
                 }
+                Some(Err(error)) if is_context_overflow(&error) => {
+                    return Err(Interrupt::ContextOverflow(error.to_string()));
+                }
                 Some(Err(error)) => return Err(Interrupt::Failed(error.to_string())),
                 Some(Ok(StreamEvent::TextDelta(text))) => {
-                    self.sink.emit(AgentEvent::TextDelta { text });
+                    if forward {
+                        self.sink.emit(AgentEvent::TextDelta { text });
+                    }
                 }
                 Some(Ok(StreamEvent::ThinkingDelta(text))) => {
-                    self.sink.emit(AgentEvent::ThinkingDelta { text });
+                    if forward {
+                        self.sink.emit(AgentEvent::ThinkingDelta { text });
+                    }
                 }
                 Some(Ok(StreamEvent::ToolCallStarted { id, name })) => {
-                    self.sink.emit(AgentEvent::ToolCallStarted { id, name });
+                    if forward {
+                        self.sink.emit(AgentEvent::ToolCallStarted { id, name });
+                    }
                 }
                 Some(Ok(StreamEvent::Completed {
                     message,
@@ -176,7 +273,7 @@ impl Turn<'_> {
                         stop: stop.clone(),
                         usage,
                     });
-                    return Ok((message, stop));
+                    return Ok((message, stop, usage));
                 }
             }
         }
@@ -265,6 +362,7 @@ impl Turn<'_> {
             id: id.clone(),
             summary: output.summary(),
             is_error: output.is_error,
+            size: Some(output.size()),
         });
         ContentBlock::ToolResult {
             tool_use_id: id.clone(),
@@ -283,6 +381,27 @@ impl Turn<'_> {
             role: Role::User,
             content,
         })
+    }
+}
+
+/// 제공자가 컨텍스트 윈도우 초과로 거절했는지.
+fn is_context_overflow(error: &ProviderError) -> bool {
+    const PATTERNS: [&str; 5] = [
+        "prompt is too long",
+        "context length",
+        "context_length_exceeded",
+        "context window",
+        "too many tokens",
+    ];
+    match error {
+        ProviderError::Http {
+            status: 400 | 413,
+            message,
+        } => {
+            let message = message.to_lowercase();
+            PATTERNS.iter().any(|pattern| message.contains(pattern))
+        }
+        _ => false,
     }
 }
 

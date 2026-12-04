@@ -4,4 +4,8 @@ import type { AgentEvent } from "./AgentEvent";
 /**
  * 세션 이벤트 로그의 한 항목. `seq`는 세션 안에서 1부터 증가한다.
  */
-export type SessionEvent = { seq: number, event: AgentEvent, };
+export type SessionEvent = { seq: number, 
+/**
+ * 기록 시각(Unix 밀리초). 이전 버전 이벤트에는 없다.
+ */
+at_ms?: number, event: AgentEvent, };

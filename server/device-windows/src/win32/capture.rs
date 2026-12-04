@@ -1,12 +1,15 @@
-//! GDI BitBlt로 화면 영역을 캡처한다. 화면에 보이는 그대로(위에 덮인 창 포함) 찍힌다.
+//! 화면 영역은 GDI BitBlt로 화면에 보이는 그대로(위에 덮인 창 포함) 찍는다.
+//! 창 하나는 PrintWindow(PW_RENDERFULLCONTENT)로 가려져 있어도 그 창만 찍는다.
 
 use windows::Win32::{
-    Foundation::HWND,
+    Foundation::{HWND, RECT},
     Graphics::Gdi::{
         BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BitBlt, CAPTUREBLT, CreateCompatibleBitmap,
         CreateCompatibleDC, DIB_RGB_COLORS, DeleteDC, DeleteObject, GetDC, GetDIBits, HBITMAP,
         HDC, HGDIOBJ, ReleaseDC, SRCCOPY, SelectObject,
     },
+    Storage::Xps::{PRINT_WINDOW_FLAGS, PrintWindow},
+    UI::WindowsAndMessaging::{GetWindowRect, PW_RENDERFULLCONTENT},
 };
 
 use crate::geometry::Rect;
@@ -48,8 +51,68 @@ impl Drop for Bitmap {
     }
 }
 
+/// 화면 영역을 찍는다.
 pub fn capture(rect: Rect) -> Result<Bgra, String> {
-    let (width, height) = (rect.width(), rect.height());
+    render(rect.width(), rect.height(), |memory, screen, w, h| {
+        // SAFETY: 두 DC는 `render`가 살려 둔 유효한 DC다.
+        unsafe { BitBlt(memory, 0, 0, w, h, Some(screen), rect.left, rect.top, SRCCOPY | CAPTUREBLT) }
+            .map_err(|error| format!("BitBlt failed: {error}"))
+    })
+}
+
+/// 창 하나를 PrintWindow로 찍어 `rect`(화면 좌표, 창 안쪽) 부분만 잘라 낸다.
+/// 다른 창에 가려져 있어도 그 창의 내용이 찍힌다. 빈 이미지가 오면 에러.
+pub fn capture_window(handle: isize, rect: Rect) -> Result<Bgra, String> {
+    let target = super::hwnd(handle);
+    let mut full = RECT::default();
+    // SAFETY: `full`은 이 호출 동안 살아 있는 지역 변수다.
+    unsafe { GetWindowRect(target, &raw mut full) }
+        .map_err(|error| format!("window {handle:#x} is gone: {error}"))?;
+    let full = Rect {
+        left: full.left,
+        top: full.top,
+        right: full.right,
+        bottom: full.bottom,
+    };
+    let image = render(full.width(), full.height(), |memory, _, _, _| {
+        // SAFETY: 창 핸들과 `render`가 살려 둔 메모리 DC를 넘긴다.
+        let printed = unsafe { PrintWindow(target, memory, PRINT_WINDOW_FLAGS(PW_RENDERFULLCONTENT)) };
+        if printed.as_bool() {
+            Ok(())
+        } else {
+            Err("PrintWindow failed".into())
+        }
+    })?;
+    if image.pixels.chunks_exact(4).all(|pixel| pixel[..3] == [0, 0, 0]) {
+        return Err("PrintWindow returned a blank image".into());
+    }
+    let area = rect
+        .intersect(full)
+        .ok_or_else(|| format!("window {handle:#x} does not cover the requested area"))?;
+    Ok(crop(&image, area.left.abs_diff(full.left), area.top.abs_diff(full.top), area.width(), area.height()))
+}
+
+/// 이미지의 일부를 잘라 낸다. 호출하는 쪽이 범위를 이미지 안으로 맞춘다.
+fn crop(image: &Bgra, x: u32, y: u32, width: u32, height: u32) -> Bgra {
+    let stride = image.width as usize * 4;
+    let mut pixels = Vec::with_capacity(width as usize * height as usize * 4);
+    for row in y..y + height {
+        let start = row as usize * stride + x as usize * 4;
+        pixels.extend_from_slice(&image.pixels[start..start + width as usize * 4]);
+    }
+    Bgra {
+        width,
+        height,
+        pixels,
+    }
+}
+
+/// `width`x`height` 비트맵을 만들어 `draw(메모리 DC, 화면 DC, 너비, 높이)`로 그린 뒤 픽셀을 읽는다.
+fn render(
+    width: u32,
+    height: u32,
+    draw: impl FnOnce(HDC, HDC, i32, i32) -> Result<(), String>,
+) -> Result<Bgra, String> {
     let (Ok(w), Ok(h)) = (i32::try_from(width), i32::try_from(height)) else {
         return Err("capture area is too large".into());
     };
@@ -72,19 +135,9 @@ pub fn capture(rect: Rect) -> Result<Bgra, String> {
             return Err("CreateCompatibleDC failed".into());
         }
         let previous = SelectObject(memory.0, HGDIOBJ::from(bitmap.0));
-        let copied = BitBlt(
-            memory.0,
-            0,
-            0,
-            w,
-            h,
-            Some(screen.0),
-            rect.left,
-            rect.top,
-            SRCCOPY | CAPTUREBLT,
-        );
+        let drawn = draw(memory.0, screen.0, w, h);
         SelectObject(memory.0, previous);
-        copied.map_err(|error| format!("BitBlt failed: {error}"))?;
+        drawn?;
 
         let mut info = BITMAPINFO {
             bmiHeader: BITMAPINFOHEADER {

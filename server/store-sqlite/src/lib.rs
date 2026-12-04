@@ -19,7 +19,8 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::Value;
 
 // 모든 문장이 `IF NOT EXISTS`라 이전 버전 DB에 다시 실행해도 빠진 테이블만 생긴다.
-const SCHEMA_VERSION: i32 = 4;
+// 5: 캘린더 테이블(4는 events.at).
+const SCHEMA_VERSION: i32 = 5;
 
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS sessions (
@@ -34,6 +35,7 @@ CREATE TABLE IF NOT EXISTS events (
     session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
     seq INTEGER NOT NULL,
     event TEXT NOT NULL,
+    at INTEGER,
     PRIMARY KEY (session_id, seq)
 ) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS schedules (
@@ -56,6 +58,7 @@ enum Command {
     Append {
         session: String,
         seq: u64,
+        at: Option<u64>,
         event: String,
     },
     Run(Job),
@@ -122,13 +125,27 @@ fn migrate(connection: &Connection) -> rusqlite::Result<()> {
     if version < SCHEMA_VERSION {
         connection.execute_batch(SCHEMA)?;
         connection.execute_batch(calendar::SCHEMA)?;
-        // v2의 schedules 테이블은 위 문장으로 바뀌지 않으므로 v3 열을 따로 붙인다.
-        if version == 2 {
+        // v3이 두 갈래로 만들어졌다(events.at 또는 schedules.daily_at). 버전 대신 열이 있는지 보고 붙인다.
+        if !has_column(connection, "events", "at")? {
+            connection.execute_batch("ALTER TABLE events ADD COLUMN at INTEGER")?;
+        }
+        if !has_column(connection, "schedules", "daily_at")? {
             connection.execute_batch("ALTER TABLE schedules ADD COLUMN daily_at INTEGER")?;
         }
         connection.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     }
     Ok(())
+}
+
+fn has_column(connection: &Connection, table: &str, column: &str) -> rusqlite::Result<bool> {
+    let mut query = connection.prepare(&format!("PRAGMA table_info({table})"))?;
+    let names = query.query_map([], |row| row.get::<_, String>(1))?;
+    for name in names {
+        if name? == column {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 fn run(mut connection: Connection, commands: &Receiver<Command>) {
@@ -139,8 +156,14 @@ fn run(mut connection: Connection, commands: &Receiver<Command>) {
                 Command::Append {
                     session,
                     seq,
+                    at,
                     event,
-                } => appends.push((session, seq, event)),
+                } => appends.push(Appended {
+                    session,
+                    seq,
+                    at,
+                    event,
+                }),
                 Command::Run(job) => {
                     write_events(&mut connection, &mut appends);
                     job(&mut connection);
@@ -151,7 +174,14 @@ fn run(mut connection: Connection, commands: &Receiver<Command>) {
     }
 }
 
-fn write_events(connection: &mut Connection, appends: &mut Vec<(String, u64, String)>) {
+struct Appended {
+    session: String,
+    seq: u64,
+    at: Option<u64>,
+    event: String,
+}
+
+fn write_events(connection: &mut Connection, appends: &mut Vec<Appended>) {
     if appends.is_empty() {
         return;
     }
@@ -159,11 +189,18 @@ fn write_events(connection: &mut Connection, appends: &mut Vec<(String, u64, Str
         let tx = connection.transaction()?;
         {
             let mut insert = tx.prepare_cached(
-                "INSERT INTO events (session_id, seq, event) VALUES (?1, ?2, ?3)",
+                "INSERT INTO events (session_id, seq, event, at) VALUES (?1, ?2, ?3, ?4)",
             )?;
             // 한 행이 실패해도(예: 지운 세션의 늦은 이벤트) 나머지는 저장한다.
-            for (session, seq, event) in appends.iter() {
-                if let Err(error) = insert.execute(params![session, to_i64(*seq), event]) {
+            for Appended {
+                session,
+                seq,
+                at,
+                event,
+            } in appends.iter()
+            {
+                let at = at.map(to_i64);
+                if let Err(error) = insert.execute(params![session, to_i64(*seq), event, at]) {
                     tracing::warn!(%error, %session, seq, "failed to save a session event");
                 }
             }
@@ -238,6 +275,7 @@ impl SessionStore for SqliteStore {
         let command = Command::Append {
             session: id.as_str().to_owned(),
             seq: event.seq,
+            at: event.at_ms,
             event: json,
         };
         if self.commands.send(command).is_err() {
@@ -252,19 +290,24 @@ impl SessionStore for SqliteStore {
         let id = id.as_str().to_owned();
         let rows = self.call(move |connection| {
             let mut query = connection
-                .prepare("SELECT seq, event FROM events WHERE session_id = ?1 ORDER BY seq")?;
+                .prepare("SELECT seq, event, at FROM events WHERE session_id = ?1 ORDER BY seq")?;
             query
                 .query_map([id], |row| {
-                    Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+                    Ok((
+                        row.get::<_, i64>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, Option<i64>>(2)?,
+                    ))
                 })?
                 .collect::<rusqlite::Result<Vec<_>>>()
         })?;
         rows.into_iter()
-            .map(|(seq, json)| {
+            .map(|(seq, json, at)| {
                 let event = serde_json::from_str(&json)
                     .map_err(|error| StoreError(format!("event {seq} cannot be read: {error}")))?;
                 Ok(SessionEvent {
                     seq: u64::try_from(seq).unwrap_or_default(),
+                    at_ms: at.map(to_u64),
                     event,
                 })
             })

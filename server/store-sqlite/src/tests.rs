@@ -49,7 +49,11 @@ fn meta(id: &str, created_at: u64) -> SessionMeta {
 }
 
 fn event(seq: u64, event: AgentEvent) -> SessionEvent {
-    SessionEvent { seq, event }
+    SessionEvent {
+        seq,
+        at_ms: Some(1_000 + seq),
+        event,
+    }
 }
 
 #[test]
@@ -155,6 +159,32 @@ fn saves_updates_and_deletes_schedules() {
 }
 
 #[test]
+fn upgrades_v2_events_without_timestamps() {
+    let db = TempDb::new();
+    std::fs::create_dir_all(db.0.parent().unwrap()).unwrap();
+    {
+        let connection = Connection::open(&db.0).unwrap();
+        connection
+            .execute_batch(
+                "CREATE TABLE sessions (id TEXT PRIMARY KEY, created_at INTEGER NOT NULL, title TEXT, backend TEXT NOT NULL, model TEXT NOT NULL, state TEXT);
+                 CREATE TABLE events (session_id TEXT NOT NULL, seq INTEGER NOT NULL, event TEXT NOT NULL, PRIMARY KEY (session_id, seq)) WITHOUT ROWID;
+                 INSERT INTO sessions VALUES ('a', 1, NULL, 'codex', 'm', NULL);
+                 INSERT INTO events VALUES ('a', 1, '{\"type\":\"turn_started\"}');
+                 PRAGMA user_version = 2;",
+            )
+            .unwrap();
+    }
+
+    let store = SqliteStore::open(&db.0).unwrap();
+    let a = SessionId::new("a");
+    store.append_event(&a, &event(2, AgentEvent::TurnStarted));
+    store.flush();
+    let events = store.events(&a).unwrap();
+    assert_eq!(events[0].at_ms, None);
+    assert_eq!(events[1].at_ms, Some(1_002));
+}
+
+#[test]
 fn upgrades_v2_schedules_with_daily_at() {
     let db = TempDb::new();
     std::fs::create_dir_all(db.0.parent().unwrap()).unwrap();
@@ -180,4 +210,37 @@ fn upgrades_v2_schedules_with_daily_at() {
     schedule.daily_at = Some(540);
     store.save_schedule(&schedule).unwrap();
     assert_eq!(store.list_schedules().unwrap(), [schedule]);
+}
+
+/// 게임존 쪽 v3 DB(schedules.daily_at만 있고 events.at은 없음)도 v4로 올린다. 실제 DB가 이 모양이다.
+#[test]
+fn upgrades_v3_with_daily_at_but_no_event_timestamps() {
+    let db = TempDb::new();
+    std::fs::create_dir_all(db.0.parent().unwrap()).unwrap();
+    {
+        let connection = Connection::open(&db.0).unwrap();
+        connection
+            .execute_batch(
+                "CREATE TABLE sessions (id TEXT PRIMARY KEY, created_at INTEGER NOT NULL, title TEXT, backend TEXT NOT NULL, model TEXT NOT NULL, state TEXT);
+                 CREATE TABLE events (session_id TEXT NOT NULL, seq INTEGER NOT NULL, event TEXT NOT NULL, PRIMARY KEY (session_id, seq)) WITHOUT ROWID;
+                 CREATE TABLE schedules (
+                    id TEXT PRIMARY KEY, name TEXT NOT NULL, prompt TEXT NOT NULL,
+                    interval_minutes INTEGER NOT NULL, daily_at INTEGER, enabled INTEGER NOT NULL,
+                    created_at INTEGER NOT NULL, next_run_at INTEGER NOT NULL,
+                    last_run_at INTEGER, last_session_id TEXT
+                 );
+                 INSERT INTO sessions VALUES ('a', 1, NULL, 'codex', 'm', NULL);
+                 INSERT INTO schedules VALUES ('g', '보상', 'p', 60, 540, 1, 1, 2, NULL, NULL);
+                 PRAGMA user_version = 3;",
+            )
+            .unwrap();
+    }
+
+    let store = SqliteStore::open(&db.0).unwrap();
+    let a = SessionId::new("a");
+    store.append_event(&a, &event(1, AgentEvent::TurnStarted));
+    store.flush();
+    assert_eq!(store.events(&a).unwrap()[0].at_ms, Some(1_001));
+    let schedule = store.get_schedule(&ScheduleId::new("g")).unwrap().unwrap();
+    assert_eq!(schedule.daily_at, Some(540));
 }

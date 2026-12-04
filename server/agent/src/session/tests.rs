@@ -10,6 +10,7 @@ use store_sqlite::SqliteStore;
 
 use super::*;
 use crate::{
+    compaction::CompactionConfig,
     conversation::{AgentRuntime, BackendInfo},
     registry::ToolRegistry,
     testing::{MockProvider, text_response},
@@ -21,6 +22,14 @@ fn store() -> Arc<dyn SessionStore> {
 }
 
 fn manager(provider: MockProvider, store: &Arc<dyn SessionStore>) -> SessionManager {
+    manager_with(provider, store, CompactionConfig::default())
+}
+
+fn manager_with(
+    provider: MockProvider,
+    store: &Arc<dyn SessionStore>,
+    compaction: CompactionConfig,
+) -> SessionManager {
     SessionManager::new(
         AgentRuntime {
             provider: Arc::new(provider),
@@ -28,6 +37,7 @@ fn manager(provider: MockProvider, store: &Arc<dyn SessionStore>) -> SessionMana
             config: AgentConfig {
                 system_prompt: "test".into(),
                 max_iterations: 5,
+                compaction,
             },
             info: BackendInfo {
                 backend: "test".into(),
@@ -112,6 +122,61 @@ async fn a_new_manager_restores_events_and_history() {
 }
 
 #[tokio::test]
+async fn compacted_history_is_saved_and_restored() {
+    let store = store();
+    let compaction = CompactionConfig {
+        context_window: 1000,
+        keep_recent: 1,
+        ..CompactionConfig::default()
+    };
+    let provider = MockProvider::new(vec![
+        text_response("a1"),
+        text_response("a2"),
+        text_response("SUMMARY"),
+        text_response("a3"),
+    ]);
+    let first = manager_with(provider.clone(), &store, compaction.clone());
+    let session = first.create().unwrap();
+    let id = session.id().clone();
+    session.send("hi".into());
+    wait_for_turns(&session, 1).await;
+    // 임계치를 넘지만 요약할 이전 구간이 아직 없다.
+    session.send("x".repeat(3000));
+    wait_for_turns(&session, 2).await;
+    session.send("third".into());
+    let events = wait_for_turns(&session, 3).await;
+    assert_eq!(provider.request_count(), 4);
+    assert!(events.iter().any(
+        |e| matches!(&e.event, AgentEvent::Compacted { replaced, .. } if replaced.len() == 3)
+    ));
+    drop(session);
+    drop(first);
+
+    let provider = MockProvider::new(vec![text_response("again")]);
+    let second = manager_with(provider.clone(), &store, compaction);
+    let restored = second.get(&id).expect("restored session");
+    restored.send("next".into());
+    wait_for_turns(&restored, 4).await;
+
+    let request = &provider.requests.lock().unwrap()[0];
+    let roles: Vec<Role> = request.messages.iter().map(|m| m.role).collect();
+    assert_eq!(
+        roles,
+        [
+            Role::User,
+            Role::Assistant,
+            Role::User,
+            Role::Assistant,
+            Role::User
+        ]
+    );
+    assert!(matches!(
+        &request.messages[0].content[0],
+        domain::message::ContentBlock::Text { text } if text.contains("SUMMARY")
+    ));
+}
+
+#[tokio::test]
 async fn restoring_closes_a_turn_cut_off_by_a_restart() {
     let store = store();
     let id = SessionId::new("s");
@@ -139,6 +204,7 @@ async fn restoring_closes_a_turn_cut_off_by_a_restart() {
             &id,
             &SessionEvent {
                 seq: seq as u64 + 1,
+                at_ms: None,
                 event,
             },
         );

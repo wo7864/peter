@@ -54,6 +54,7 @@ getrandom = "0.3"
 iana-time-zone = "0.1"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 quick-xml = "0.37"
+rmcp = { version = "3.11", default-features = false, features = ["server", "transport-streamable-http-server"] }
 reqwest = { version = "0.12", features = ["json", "stream"] }
 rrule = "0.14"
 rusqlite = { version = "0.43", features = ["bundled"] }
@@ -76,7 +77,10 @@ windows = { version = "0.62", features = [
     "Win32_Foundation",
     "Win32_Graphics_Dwm",
     "Win32_Graphics_Gdi",
+    "Win32_Storage_Xps",
     "Win32_System_Com",
+    "Win32_System_DataExchange",
+    "Win32_System_Memory",
     "Win32_System_Ole",
     "Win32_System_Threading",
     "Win32_System_Variant",

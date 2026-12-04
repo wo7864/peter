@@ -5,9 +5,10 @@ use std::{collections::HashMap, path::PathBuf, str::FromStr, sync::OnceLock};
 use anyhow::{Context, bail};
 use codex::CodexConfig;
 use device_browser::BrowserConfig;
+use device_windows::InputMode;
 use gmail::GmailConfig;
 use google_calendar::GoogleCalendarConfig;
-use llm::anthropic::AnthropicConfig;
+use llm::{anthropic::AnthropicConfig, ollama::OllamaConfig, openai::OpenAiConfig};
 
 const DEFAULT_PORT: u16 = 7878;
 const DEFAULT_WEB_ORIGIN: &str = "http://localhost:5173";
@@ -42,6 +43,8 @@ pub struct Config {
     /// 내장 브라우저(`browser` 툴셋) 실행 설정.
     pub browser: BrowserConfig,
     pub backend: Backend,
+    /// Windows 툴셋의 입력 방식.
+    pub windows_input: InputMode,
 }
 
 /// 에이전트 루프를 누가 돌리는지.
@@ -50,6 +53,10 @@ pub enum Backend {
     Codex(CodexConfig),
     /// 우리 루프가 Anthropic Messages API를 호출한다.
     Anthropic(AnthropicConfig),
+    /// 우리 루프가 OpenAI Chat Completions API를 호출한다.
+    OpenAi(OpenAiConfig),
+    /// 우리 루프가 Ollama의 OpenAI 호환 API를 호출한다.
+    Ollama(OllamaConfig),
 }
 
 impl Config {
@@ -60,14 +67,20 @@ impl Config {
     /// - `AGENT_TOOLSETS`: 켤 툴셋, 쉼표로 구분 (기본: `agent,android,windows,playbook,rankingdak,inflation_rpg`, Gmail 인증값이 있으면 `gmail` 포함)
     /// - `AGENT_PLAYBOOKS`: 플레이북 폴더 (기본: 저장소의 `playbooks/`)
     /// - `AGENT_DB`: 세션 DB 파일 (기본 `~/.agent/agent.db`)
+    /// - `AGENT_WINDOWS_INPUT`: Windows 입력 방식 `auto` | `background` | `foreground` (기본 `auto`)
     /// - `AGENT_CHROME`: 내장 브라우저 실행 파일 (기본: Chrome 기본 설치 경로 → Edge)
+    /// - `AGENT_BROWSER_PROFILE`: 내장 브라우저 프로필 폴더 (기본 `~/.agent/browser-profile`). 서버를 둘 띄울 때 나눈다.
     /// - `AGENT_BROWSER_HEADLESS`: `true`면 창 없이(헤드리스) 띄운다 (기본 `false`: 실제 Chrome 창)
-    /// - `AGENT_BACKEND`: `codex` | `anthropic` (기본 `codex`)
-    /// - `AGENT_MODEL`: 모델 ID (기본: codex `gpt-6.1-terra`, anthropic `claude-opus-5-5`)
-    /// - `AGENT_EFFORT`: 추론 강도 (기본: codex `medium`, anthropic `high`)
+    /// - `AGENT_BACKEND`: `codex` | `anthropic` | `openai` | `ollama` (기본 `codex`)
+    /// - `AGENT_MODEL`: 모델 ID (기본: codex `gpt-6.1-terra`, anthropic `claude-opus-5-5`; openai·ollama는 필수)
+    /// - `AGENT_EFFORT`: 추론 강도 (기본: codex `medium`, anthropic `high`, openai 보내지 않음)
+    /// - `AGENT_VISION`: 모델의 비전 지원 여부 `true` | `false` (기본: openai `true`, ollama는 서버에 물어봄)
     /// - `CODEX_BIN`: codex 실행 파일 (기본: PATH, 설치된 Codex 앱 순서로 찾음)
     /// - `AGENT_CODEX_HOME`: 에이전트 전용 CODEX_HOME (기본 `~/.agent/codex-home`)
     /// - `ANTHROPIC_API_KEY`: Anthropic API 키
+    /// - `OPENAI_API_KEY`: OpenAI API 키
+    /// - `OPENAI_BASE_URL`: OpenAI 호환 API 주소, `/v1`까지 (기본 `https://api.openai.com/v1`)
+    /// - `OLLAMA_HOST`: Ollama 서버 주소 (기본 `http://localhost:11434`)
     /// - `GMAIL_CLIENT_ID`, `GMAIL_CLIENT_SECRET`, `GMAIL_REFRESH_TOKEN`: `gmail` 툴셋의 OAuth 값
     /// - `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REFRESH_TOKEN`: Gmail과 같은 OAuth 클라이언트로
     ///   `gmail.modify`와 `calendar` 범위를 함께 승인해 받은 값. 있으면 Gmail도 이 값을 쓰고 캘린더 동기화를 켠다
@@ -119,6 +132,12 @@ impl Config {
             time_zone: time_zone_from_env()?,
             browser: browser_from_env()?,
             backend: backend_from_env()?,
+            windows_input: match env("AGENT_WINDOWS_INPUT") {
+                Some(value) => value
+                    .parse()
+                    .map_err(|error: String| anyhow::anyhow!("AGENT_WINDOWS_INPUT: {error}"))?,
+                None => InputMode::default(),
+            },
         })
     }
 
@@ -213,7 +232,33 @@ fn backend_from_env() -> anyhow::Result<Backend> {
             effort: effort.unwrap_or_else(|| "high".to_owned()),
             max_tokens: DEFAULT_MAX_TOKENS,
         })),
-        other => bail!("AGENT_BACKEND must be `codex` or `anthropic`, got `{other}`"),
+        "openai" => Ok(Backend::OpenAi(OpenAiConfig {
+            api_key: env("OPENAI_API_KEY"),
+            base_url: env("OPENAI_BASE_URL")
+                .unwrap_or_else(|| OpenAiConfig::DEFAULT_BASE_URL.to_owned()),
+            model: model.context("AGENT_MODEL is required for the openai backend")?,
+            effort,
+            max_tokens: None,
+            vision: vision_env()?.unwrap_or(true),
+        })),
+        "ollama" => Ok(Backend::Ollama(OllamaConfig {
+            base_url: env("OLLAMA_HOST").map_or_else(
+                || OllamaConfig::DEFAULT_BASE_URL.to_owned(),
+                |host| {
+                    // Ollama는 `127.0.0.1:11434`처럼 스킴 없는 값도 받는다.
+                    if host.contains("://") {
+                        host
+                    } else {
+                        format!("http://{host}")
+                    }
+                },
+            ),
+            model: model.context("AGENT_MODEL is required for the ollama backend")?,
+            vision: vision_env()?,
+        })),
+        other => {
+            bail!("AGENT_BACKEND must be `codex`, `anthropic`, `openai` or `ollama`, got `{other}`")
+        }
     }
 }
 
@@ -277,9 +322,20 @@ fn browser_from_env() -> anyhow::Result<BrowserConfig> {
     Ok(BrowserConfig {
         program: env("AGENT_CHROME").map(PathBuf::from),
         headless: parse_env("AGENT_BROWSER_HEADLESS", false)?,
-        profile: home.join("browser-profile"),
+        profile: env("AGENT_BROWSER_PROFILE")
+            .map_or_else(|| home.join("browser-profile"), PathBuf::from),
         downloads: home.join("downloads"),
     })
+}
+
+fn vision_env() -> anyhow::Result<Option<bool>> {
+    env("AGENT_VISION")
+        .map(|value| {
+            value
+                .parse()
+                .with_context(|| format!("AGENT_VISION must be `true` or `false`, got `{value}`"))
+        })
+        .transpose()
 }
 
 /// 에이전트 데이터 폴더 `~/.agent`. 전용 CODEX_HOME(사용자의 `~/.codex`와 분리)과 세션 DB를 둔다.

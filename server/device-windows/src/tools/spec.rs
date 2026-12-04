@@ -16,7 +16,7 @@ pub fn spec(action: Action) -> ToolSpec {
         ),
         Action::Screenshot => (
             "windows_screenshot",
-            "Capture the primary monitor, or one window (brought to the front first). Coordinates for other windows tools are pixels of this image.",
+            "Capture the whole screen (all monitors), or one window (brought to the front first). Coordinates for other windows tools are pixels of this image.",
             json!({ "window": window() }),
             &[],
         ),
@@ -31,27 +31,30 @@ pub fn spec(action: Action) -> ToolSpec {
         ),
         Action::Click => (
             "windows_click",
-            "Click an element from the latest UI tree (`element_id`) or a point (`x`, `y`).",
+            "Click an element from the latest UI tree (`element_id`) or a point (`x`, `y`). Elements are pressed through UI Automation when they support it; otherwise the click is sent to the window without moving the user's cursor.",
             json!({
                 "window": window(), "element_id": element_id(),
                 "x": coordinate("X"), "y": coordinate("Y"),
                 "button": { "type": "string", "enum": ["left", "right", "middle"], "description": "Default left." },
                 "double": { "type": "boolean", "description": "Double-click. Default false." },
-                "screenshot": screenshot()
+                "screenshot": screenshot(), "foreground": foreground()
             }),
             &[],
         ),
         Action::TypeText => (
             "windows_type_text",
-            "Type text into the focused control. Any language works. Newlines press Enter.",
-            json!({ "window": window(), "text": { "type": "string" }, "screenshot": screenshot() }),
+            "Type text into the focused control, or into `element_id`, whose whole text is replaced when it supports it. Any language works. Newlines press Enter.",
+            json!({
+                "window": window(), "element_id": element_id(), "text": { "type": "string" },
+                "screenshot": screenshot(), "foreground": foreground()
+            }),
             &["text"],
         ),
         Action::PressKey => (
             "windows_press_key",
-            "Press a key, optionally with modifiers held (e.g. key `s` with modifiers [`ctrl`]).",
+            "Press a key, optionally with modifiers held (e.g. key `s` with modifiers [`ctrl`]). Goes to the focused control of `window`, or to `element_id`.",
             json!({
-                "window": window(),
+                "window": window(), "element_id": element_id(),
                 "key": {
                     "type": "string",
                     "description": format!(
@@ -60,21 +63,29 @@ pub fn spec(action: Action) -> ToolSpec {
                     )
                 },
                 "modifiers": { "type": "array", "items": { "type": "string", "enum": MODIFIERS } },
-                "screenshot": screenshot()
+                "screenshot": screenshot(), "foreground": foreground()
             }),
             &["key"],
         ),
         Action::Scroll => (
             "windows_scroll",
-            "Scroll the mouse wheel over a point. Positive `dy` scrolls down, positive `dx` scrolls right.",
+            "Scroll an element from the latest UI tree (`element_id`) or the point (`x`, `y`) by wheel notches. Positive `dy` scrolls down, positive `dx` scrolls right.",
             json!({
-                "window": window(),
+                "window": window(), "element_id": element_id(),
                 "x": coordinate("X"), "y": coordinate("Y"),
                 "dx": notches("Horizontal wheel notches. Default 0."),
                 "dy": notches("Vertical wheel notches. Default 0."),
-                "screenshot": screenshot()
+                "screenshot": screenshot(), "foreground": foreground()
             }),
-            &["x", "y"],
+            &[],
+        ),
+        Action::ReadClipboard => (
+            "windows_read_clipboard",
+            "Read the text on the clipboard. Long text is cut and its full length reported.",
+            json!({
+                "tail": { "type": "boolean", "description": "Show the end of long text instead of the beginning. Default false." }
+            }),
+            &[],
         ),
     };
     ToolSpec {
@@ -96,7 +107,11 @@ fn object(properties: Value, required: &[&str]) -> Value {
 }
 
 fn window() -> Value {
-    json!({ "type": "string", "description": "Window title substring or handle (e.g. 0x1a2b) from windows_list_windows. The window is brought to the front and coordinates are relative to its screenshot. Omit for the primary monitor." })
+    json!({ "type": "string", "description": "Window title substring or handle (e.g. 0x1a2b) from windows_list_windows. Coordinates are relative to its screenshot, which shows the window even when it is covered. Omit for the whole screen (all monitors)." })
+}
+
+fn foreground() -> Value {
+    json!({ "type": "boolean", "description": "Use the real mouse and keyboard: brings the window to the front and moves the user's cursor. Only when the background action had no effect. Default false." })
 }
 
 fn element_id() -> Value {

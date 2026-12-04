@@ -11,10 +11,10 @@ use windows::{
             PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
         },
         UI::WindowsAndMessaging::{
-            BringWindowToTop, EnumWindows, GWL_EXSTYLE, GetForegroundWindow, GetSystemMetrics,
+            BringWindowToTop, EnumWindows, GA_ROOT, GetAncestor, GWL_EXSTYLE, GetForegroundWindow, GetSystemMetrics,
             GetWindowLongPtrW, GetWindowRect, GetWindowTextLengthW, GetWindowTextW,
-            GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible, SM_CXSCREEN,
-            SM_CXVIRTUALSCREEN, SM_CYSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SW_RESTORE,
+            GetWindowThreadProcessId, IsIconic, IsWindow, IsWindowVisible,
+            SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SW_RESTORE,
             SetForegroundWindow, ShowWindow, WS_EX_TOOLWINDOW,
         },
     },
@@ -34,11 +34,11 @@ pub struct WindowInfo {
     pub minimized: bool,
 }
 
-fn hwnd(handle: isize) -> HWND {
+pub(super) fn hwnd(handle: isize) -> HWND {
     HWND(handle as *mut c_void)
 }
 
-fn handle(hwnd: HWND) -> isize {
+pub(super) fn handle(hwnd: HWND) -> isize {
     hwnd.0 as isize
 }
 
@@ -53,18 +53,6 @@ pub fn virtual_screen() -> Rect {
         top,
         right: left + metric(SM_CXVIRTUALSCREEN),
         bottom: top + metric(SM_CYVIRTUALSCREEN),
-    }
-}
-
-/// 주 모니터. 원점은 항상 (0, 0)이다.
-pub fn primary_screen() -> Rect {
-    // SAFETY: 인자가 상수뿐인 조회 함수다.
-    let metric = |index| unsafe { GetSystemMetrics(index) };
-    Rect {
-        left: 0,
-        top: 0,
-        right: metric(SM_CXSCREEN),
-        bottom: metric(SM_CYSCREEN),
     }
 }
 
@@ -152,7 +140,13 @@ pub fn info(handle: isize) -> Result<WindowInfo, String> {
 pub fn foreground() -> Option<isize> {
     // SAFETY: 조회 함수다.
     let hwnd = unsafe { GetForegroundWindow() };
-    (!hwnd.is_invalid()).then(|| handle(hwnd))
+    if hwnd.is_invalid() {
+        return None;
+    }
+    // 자식 창(Chromium의 콘텐츠 창 등)이 올 때가 있어 최상위 창으로 맞춘다.
+    // SAFETY: 위에서 얻은 핸들의 조회다.
+    let root = unsafe { GetAncestor(hwnd, GA_ROOT) };
+    Some(handle(if root.is_invalid() { hwnd } else { root }))
 }
 
 fn title(hwnd: HWND) -> String {
@@ -226,8 +220,17 @@ fn process_name(hwnd: HWND) -> String {
 
 /// 창을 맨 앞으로 가져온다. 최소화되어 있으면 복원한다.
 pub fn activate(handle: isize) -> Result<(), String> {
-    let target = hwnd(handle);
     info(handle)?;
+    bring_to_front(handle)
+}
+
+/// 창을 맨 앞으로 가져온다. 제목 없는 창(사용자가 쓰던 팝업 등)도 받는다.
+pub fn bring_to_front(handle: isize) -> Result<(), String> {
+    let target = hwnd(handle);
+    // SAFETY: 아무 값이나 넘겨도 되는 확인 함수다.
+    if !unsafe { IsWindow(Some(target)) }.as_bool() {
+        return Err(format!("window {handle:#x} no longer exists"));
+    }
     // SAFETY: 아래 호출은 모두 창 핸들과 스레드 id만 받는다. 창이 그 사이 닫혀도 실패를 돌려줄 뿐이다.
     unsafe {
         if IsIconic(target).as_bool() {

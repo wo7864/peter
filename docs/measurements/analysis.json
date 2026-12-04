@@ -1,0 +1,824 @@
+[
+ {
+  "label": "after",
+  "run": 1,
+  "start_ms": 1794894394705,
+  "duration_s": 39.021,
+  "reason": "completed",
+  "driver_cancel": null,
+  "requests": 2,
+  "dup_usage": 0,
+  "input": 17411,
+  "output": 253,
+  "cache_read": 8448,
+  "tools": [
+   "rankingdak_ranking"
+  ],
+  "tool_errors": 0,
+  "errors": [],
+  "top3": {
+   "1": "[랭커] 스팀 닭가슴살 6종",
+   "2": "[맛있닭] NEW 닭가슴살 스테이크 2종",
+   "3": "[맛있닭] 닭가슴살 스테이크 4종"
+  },
+  "basis": null,
+  "ref": [
+   "after",
+   "2026.11.17 13시",
+   [
+    "[랭커] 스팀 닭가슴살 6종",
+    "[맛있닭] NEW 닭가슴살 스테이크 2종",
+    "[맛있닭] 닭가슴살 스테이크 4종"
+   ]
+  ],
+  "success": true
+ },
+ {
+  "label": "after",
+  "run": 10,
+  "start_ms": 1794895261410,
+  "duration_s": 41.728,
+  "reason": "completed",
+  "driver_cancel": null,
+  "requests": 3,
+  "dup_usage": 0,
+  "input": 26107,
+  "output": 285,
+  "cache_read": 25472,
+  "tools": [
+   "rankingdak_ranking"
+  ],
+  "tool_errors": 0,
+  "errors": [],
+  "top3": {
+   "1": "[랭커] 스팀 닭가슴살 6종",
+   "2": "[맛있닭] NEW 닭가슴살 스테이크 2종",
+   "3": "[맛있닭] 닭가슴살 스테이크 4종"
+  },
+  "basis": null,
+  "ref": [
+   "after",
+   "2026.11.17 13시",
+   [
+    "[랭커] 스팀 닭가슴살 6종",
+    "[맛있닭] NEW 닭가슴살 스테이크 2종",
+    "[맛있닭] 닭가슴살 스테이크 4종"
+   ]
+  ],
+  "success": true
+ },
+ {
+  "label": "after",
+  "run": 2,
+  "start_ms": 1794894438573,
+  "duration_s": 41.295,
+  "reason": "completed",
+  "driver_cancel": null,
+  "requests": 3,
+  "dup_usage": 0,
+  "input": 26107,
+  "output": 298,
+  "cache_read": 8576,
+  "tools": [
+   "rankingdak_ranking"
+  ],
+  "tool_errors": 0,
+  "errors": [],
+  "top3": {
+   "1": "[랭커] 스팀 닭가슴살 6종",
+   "2": "[맛있닭] NEW 닭가슴살 스테이크 2종",
+   "3": "[맛있닭] 닭가슴살 스테이크 4종"
+  },
+  "basis": null,
+  "ref": [
+   "after",
+   "2026.11.17 13시",
+   [
+    "[랭커] 스팀 닭가슴살 6종",
+    "[맛있닭] NEW 닭가슴살 스테이크 2종",
+    "[맛있닭] 닭가슴살 스테이크 4종"
+   ]
+  ],
+  "success": true
+ },
+ {
+  "label": "after",
+  "run": 3,
+  "start_ms": 1794894589928,
+  "duration_s": 40.163,
+  "reason": "completed",
+  "driver_cancel": null,
+  "requests": 3,
+  "dup_usage": 0,
+  "input": 26107,
+  "output": 283,
+  "cache_read": 17024,
+  "tools": [
+   "rankingdak_ranking"
+  ],
+  "tool_errors": 0,
+  "errors": [],
+  "top3": {
+   "1": "[랭커] 스팀 닭가슴살 6종",
+   "2": "[맛있닭] NEW 닭가슴살 스테이크 2종",
+   "3": "[맛있닭] 닭가슴살 스테이크 4종"
+  },
+  "basis": null,
+  "ref": [
+   "after",
+   "2026.11.17 13시",
+   [
+    "[랭커] 스팀 닭가슴살 6종",
+    "[맛있닭] NEW 닭가슴살 스테이크 2종",
+    "[맛있닭] 닭가슴살 스테이크 4종"
+   ]
+  ],
+  "success": true
+ },
+ {
+  "label": "after",
+  "run": 4,
+  "start_ms": 1794894635670,
+  "duration_s": 42.839,
+  "reason": "completed",
+  "driver_cancel": null,
+  "requests": 3,
+  "dup_usage": 0,
+  "input": 26107,
+  "output": 311,
+  "cache_read": 25472,
+  "tools": [
+   "rankingdak_ranking"
+  ],
+  "tool_errors": 0,
+  "errors": [],
+  "top3": {
+   "1": "[랭커] 스팀 닭가슴살 6종",
+   "2": "[맛있닭] NEW 닭가슴살 스테이크 2종",
+   "3": "[맛있닭] 닭가슴살 스테이크 4종"
+  },
+  "basis": null,
+  "ref": [
+   "after",
+   "2026.11.17 13시",
+   [
+    "[랭커] 스팀 닭가슴살 6종",
+    "[맛있닭] NEW 닭가슴살 스테이크 2종",
+    "[맛있닭] 닭가슴살 스테이크 4종"
+   ]
+  ],
+  "success": true
+ },
+ {
+  "label": "after",
+  "run": 5,
+  "start_ms": 1794894792166,
+  "duration_s": 42.186,
+  "reason": "completed",
+  "driver_cancel": null,
+  "requests": 3,
+  "dup_usage": 0,
+  "input": 26107,
+  "output": 304,
+  "cache_read": 17024,
+  "tools": [
+   "rankingdak_ranking"
+  ],
+  "tool_errors": 0,
+  "errors": [],
+  "top3": {
+   "1": "[랭커] 스팀 닭가슴살 6종",
+   "2": "[맛있닭] NEW 닭가슴살 스테이크 2종",
+   "3": "[맛있닭] 닭가슴살 스테이크 4종"
+  },
+  "basis": null,
+  "ref": [
+   "after",
+   "2026.11.17 13시",
+   [
+    "[랭커] 스팀 닭가슴살 6종",
+    "[맛있닭] NEW 닭가슴살 스테이크 2종",
+    "[맛있닭] 닭가슴살 스테이크 4종"
+   ]
+  ],
+  "success": true
+ },
+ {
+  "label": "after",
+  "run": 6,
+  "start_ms": 1794894840006,
+  "duration_s": 41.723,
+  "reason": "completed",
+  "driver_cancel": null,
+  "requests": 3,
+  "dup_usage": 0,
+  "input": 26107,
+  "output": 302,
+  "cache_read": 16896,
+  "tools": [
+   "rankingdak_ranking"
+  ],
+  "tool_errors": 0,
+  "errors": [],
+  "top3": {
+   "1": "[랭커] 스팀 닭가슴살 6종",
+   "2": "[맛있닭] NEW 닭가슴살 스테이크 2종",
+   "3": "[맛있닭] 닭가슴살 스테이크 4종"
+  },
+  "basis": null,
+  "ref": [
+   "after",
+   "2026.11.17 13시",
+   [
+    "[랭커] 스팀 닭가슴살 6종",
+    "[맛있닭] NEW 닭가슴살 스테이크 2종",
+    "[맛있닭] 닭가슴살 스테이크 4종"
+   ]
+  ],
+  "success": true
+ },
+ {
+  "label": "after",
+  "run": 7,
+  "start_ms": 1794895001473,
+  "duration_s": 41.03,
+  "reason": "completed",
+  "driver_cancel": null,
+  "requests": 3,
+  "dup_usage": 0,
+  "input": 26107,
+  "output": 301,
+  "cache_read": 25472,
+  "tools": [
+   "rankingdak_ranking"
+  ],
+  "tool_errors": 0,
+  "errors": [],
+  "top3": {
+   "1": "[랭커] 스팀 닭가슴살 6종",
+   "2": "[맛있닭] NEW 닭가슴살 스테이크 2종",
+   "3": "[맛있닭] 닭가슴살 스테이크 4종"
+  },
+  "basis": null,
+  "ref": [
+   "after",
+   "2026.11.17 13시",
+   [
+    "[랭커] 스팀 닭가슴살 6종",
+    "[맛있닭] NEW 닭가슴살 스테이크 2종",
+    "[맛있닭] 닭가슴살 스테이크 4종"
+   ]
+  ],
+  "success": true
+ },
+ {
+  "label": "after",
+  "run": 8,
+  "start_ms": 1794895047577,
+  "duration_s": 43.178,
+  "reason": "completed",
+  "driver_cancel": null,
+  "requests": 3,
+  "dup_usage": 0,
+  "input": 26107,
+  "output": 307,
+  "cache_read": 16896,
+  "tools": [
+   "rankingdak_ranking"
+  ],
+  "tool_errors": 0,
+  "errors": [],
+  "top3": {
+   "1": "[랭커] 스팀 닭가슴살 6종",
+   "2": "[맛있닭] NEW 닭가슴살 스테이크 2종",
+   "3": "[맛있닭] 닭가슴살 스테이크 4종"
+  },
+  "basis": null,
+  "ref": [
+   "after",
+   "2026.11.17 13시",
+   [
+    "[랭커] 스팀 닭가슴살 6종",
+    "[맛있닭] NEW 닭가슴살 스테이크 2종",
+    "[맛있닭] 닭가슴살 스테이크 4종"
+   ]
+  ],
+  "success": true
+ },
+ {
+  "label": "after",
+  "run": 9,
+  "start_ms": 1794895209447,
+  "duration_s": 46.33,
+  "reason": "completed",
+  "driver_cancel": null,
+  "requests": 3,
+  "dup_usage": 0,
+  "input": 26107,
+  "output": 301,
+  "cache_read": 25472,
+  "tools": [
+   "rankingdak_ranking"
+  ],
+  "tool_errors": 0,
+  "errors": [],
+  "top3": {
+   "1": "[랭커] 스팀 닭가슴살 6종",
+   "2": "[맛있닭] NEW 닭가슴살 스테이크 2종",
+   "3": "[맛있닭] 닭가슴살 스테이크 4종"
+  },
+  "basis": null,
+  "ref": [
+   "after",
+   "2026.11.17 13시",
+   [
+    "[랭커] 스팀 닭가슴살 6종",
+    "[맛있닭] NEW 닭가슴살 스테이크 2종",
+    "[맛있닭] 닭가슴살 스테이크 4종"
+   ]
+  ],
+  "success": true
+ },
+ {
+  "label": "before",
+  "run": 1,
+  "start_ms": 1794894330855,
+  "duration_s": 58.886,
+  "reason": "completed",
+  "driver_cancel": null,
+  "requests": 7,
+  "dup_usage": 0,
+  "input": 89567,
+  "output": 539,
+  "cache_read": 59136,
+  "tools": [
+   "playbook_read",
+   "android_get_ui_tree",
+   "android_launch_app",
+   "android_wait_for",
+   "android_get_ui_tree",
+   "android_tap",
+   "android_wait_for",
+   "android_get_ui_tree",
+   "android_tap",
+   "android_get_ui_tree",
+   "android_tap",
+   "android_wait_for",
+   "android_get_ui_tree",
+   "android_swipe",
+   "android_get_ui_tree"
+  ],
+  "tool_errors": 1,
+  "errors": [],
+  "top3": {
+   "1": "[랭커] 스팀 닭가슴살 6종",
+   "2": "[맛있닭] NEW 닭가슴살 스테이크 2종",
+   "3": "[맛있닭] 닭가슴살 스테이크 4종"
+  },
+  "basis": null,
+  "ref": [
+   "before",
+   "2026.11.17 13시",
+   [
+    "[랭커] 스팀 닭가슴살 6종",
+    "[맛있닭] NEW 닭가슴살 스테이크 2종",
+    "[맛있닭] 닭가슴살 스테이크 4종"
+   ]
+  ],
+  "success": true
+ },
+ {
+  "label": "before",
+  "run": 10,
+  "start_ms": 1794895308455,
+  "duration_s": 56.902,
+  "reason": "completed",
+  "driver_cancel": null,
+  "requests": 7,
+  "dup_usage": 0,
+  "input": 89455,
+  "output": 551,
+  "cache_read": 77952,
+  "tools": [
+   "playbook_read",
+   "android_get_ui_tree",
+   "android_launch_app",
+   "android_wait_for",
+   "android_get_ui_tree",
+   "android_tap",
+   "android_wait_for",
+   "android_get_ui_tree",
+   "android_tap",
+   "android_get_ui_tree",
+   "android_tap",
+   "android_wait_for",
+   "android_get_ui_tree",
+   "android_swipe",
+   "android_get_ui_tree"
+  ],
+  "tool_errors": 1,
+  "errors": [],
+  "top3": {
+   "1": "[랭커] 스팀 닭가슴살 6종",
+   "2": "[맛있닭] NEW 닭가슴살 스테이크 2종",
+   "3": "[맛있닭] 닭가슴살 스테이크 4종"
+  },
+  "basis": null,
+  "ref": [
+   "before",
+   "2026.11.17 13시",
+   [
+    "[랭커] 스팀 닭가슴살 6종",
+    "[맛있닭] NEW 닭가슴살 스테이크 2종",
+    "[맛있닭] 닭가슴살 스테이크 4종"
+   ]
+  ],
+  "success": true
+ },
+ {
+  "label": "before",
+  "run": 2,
+  "start_ms": 1794894485317,
+  "duration_s": 47.967,
+  "reason": "completed",
+  "driver_cancel": null,
+  "requests": 7,
+  "dup_usage": 0,
+  "input": 87081,
+  "output": 527,
+  "cache_read": 59392,
+  "tools": [
+   "playbook_read",
+   "android_get_ui_tree",
+   "android_launch_app",
+   "android_wait_for",
+   "android_tap",
+   "android_wait_for",
+   "android_get_ui_tree",
+   "android_tap",
+   "android_get_ui_tree",
+   "android_tap",
+   "android_get_ui_tree",
+   "android_swipe",
+   "android_get_ui_tree"
+  ],
+  "tool_errors": 0,
+  "errors": [],
+  "top3": {
+   "1": "[랭커] 스팀 닭가슴살 6종",
+   "2": "[맛있닭] NEW 닭가슴살 스테이크 2종",
+   "3": "[맛있닭] 닭가슴살 스테이크 4종"
+  },
+  "basis": null,
+  "ref": [
+   "before",
+   "2026.11.17 13시",
+   [
+    "[랭커] 스팀 닭가슴살 6종",
+    "[맛있닭] NEW 닭가슴살 스테이크 2종",
+    "[맛있닭] 닭가슴살 스테이크 4종"
+   ]
+  ],
+  "success": true
+ },
+ {
+  "label": "before",
+  "run": 3,
+  "start_ms": 1794894538207,
+  "duration_s": 46.456,
+  "reason": "completed",
+  "driver_cancel": null,
+  "requests": 6,
+  "dup_usage": 0,
+  "input": 71216,
+  "output": 521,
+  "cache_read": 52992,
+  "tools": [
+   "playbook_read",
+   "android_get_ui_tree",
+   "android_launch_app",
+   "android_wait_for",
+   "android_tap",
+   "android_wait_for",
+   "android_get_ui_tree",
+   "android_tap",
+   "android_get_ui_tree",
+   "android_tap",
+   "android_get_ui_tree",
+   "android_swipe",
+   "android_get_ui_tree"
+  ],
+  "tool_errors": 0,
+  "errors": [],
+  "top3": {
+   "1": "[랭커] 스팀 닭가슴살 6종",
+   "2": "[맛있닭] NEW 닭가슴살 스테이크 2종",
+   "3": "[맛있닭] 닭가슴살 스테이크 4종"
+  },
+  "basis": "2026.11.17 13시 기준",
+  "ref": [
+   "before",
+   "2026.11.17 13시",
+   [
+    "[랭커] 스팀 닭가슴살 6종",
+    "[맛있닭] NEW 닭가슴살 스테이크 2종",
+    "[맛있닭] 닭가슴살 스테이크 4종"
+   ]
+  ],
+  "success": true
+ },
+ {
+  "label": "before",
+  "run": 4,
+  "start_ms": 1794894683586,
+  "duration_s": 51.631,
+  "reason": "completed",
+  "driver_cancel": null,
+  "requests": 7,
+  "dup_usage": 0,
+  "input": 86903,
+  "output": 547,
+  "cache_read": 52864,
+  "tools": [
+   "playbook_read",
+   "android_get_ui_tree",
+   "android_launch_app",
+   "android_wait_for",
+   "android_tap",
+   "android_wait_for",
+   "android_get_ui_tree",
+   "android_tap",
+   "android_get_ui_tree",
+   "android_tap",
+   "android_get_ui_tree",
+   "android_swipe",
+   "android_get_ui_tree"
+  ],
+  "tool_errors": 0,
+  "errors": [],
+  "top3": {
+   "1": "[랭커] 스팀 닭가슴살 6종",
+   "2": "[맛있닭] NEW 닭가슴살 스테이크 2종",
+   "3": "[맛있닭] 닭가슴살 스테이크 4종"
+  },
+  "basis": null,
+  "ref": [
+   "before",
+   "2026.11.17 13시",
+   [
+    "[랭커] 스팀 닭가슴살 6종",
+    "[맛있닭] NEW 닭가슴살 스테이크 2종",
+    "[맛있닭] 닭가슴살 스테이크 4종"
+   ]
+  ],
+  "success": true
+ },
+ {
+  "label": "before",
+  "run": 5,
+  "start_ms": 1794894740285,
+  "duration_s": 46.451,
+  "reason": "completed",
+  "driver_cancel": null,
+  "requests": 6,
+  "dup_usage": 0,
+  "input": 69796,
+  "output": 531,
+  "cache_read": 51840,
+  "tools": [
+   "playbook_read",
+   "android_get_ui_tree",
+   "android_launch_app",
+   "android_wait_for",
+   "android_tap",
+   "android_wait_for",
+   "android_get_ui_tree",
+   "android_tap",
+   "android_get_ui_tree",
+   "android_tap",
+   "android_wait_for",
+   "android_swipe",
+   "android_get_ui_tree"
+  ],
+  "tool_errors": 0,
+  "errors": [],
+  "top3": {
+   "1": "[랭커] 스팀 닭가슴살 6종",
+   "2": "[맛있닭] NEW 닭가슴살 스테이크 2종",
+   "3": "[맛있닭] 닭가슴살 스테이크 4종"
+  },
+  "basis": null,
+  "ref": [
+   "before",
+   "2026.11.17 13시",
+   [
+    "[랭커] 스팀 닭가슴살 6종",
+    "[맛있닭] NEW 닭가슴살 스테이크 2종",
+    "[맛있닭] 닭가슴살 스테이크 4종"
+   ]
+  ],
+  "success": true
+ },
+ {
+  "label": "before",
+  "run": 6,
+  "start_ms": 1794894886740,
+  "duration_s": 46.927,
+  "reason": "completed",
+  "driver_cancel": null,
+  "requests": 6,
+  "dup_usage": 0,
+  "input": 71137,
+  "output": 520,
+  "cache_read": 39040,
+  "tools": [
+   "playbook_read",
+   "android_get_ui_tree",
+   "android_launch_app",
+   "android_wait_for",
+   "android_tap",
+   "android_wait_for",
+   "android_get_ui_tree",
+   "android_tap",
+   "android_get_ui_tree",
+   "android_tap",
+   "android_get_ui_tree",
+   "android_swipe",
+   "android_get_ui_tree"
+  ],
+  "tool_errors": 0,
+  "errors": [],
+  "top3": {
+   "1": "[랭커] 스팀 닭가슴살 6종",
+   "2": "[맛있닭] NEW 닭가슴살 스테이크 2종",
+   "3": "[맛있닭] 닭가슴살 스테이크 4종"
+  },
+  "basis": null,
+  "ref": [
+   "before",
+   "2026.11.17 13시",
+   [
+    "[랭커] 스팀 닭가슴살 6종",
+    "[맛있닭] NEW 닭가슴살 스테이크 2종",
+    "[맛있닭] 닭가슴살 스테이크 4종"
+   ]
+  ],
+  "success": true
+ },
+ {
+  "label": "before",
+  "run": 7,
+  "start_ms": 1794894938630,
+  "duration_s": 57.398,
+  "reason": "completed",
+  "driver_cancel": null,
+  "requests": 7,
+  "dup_usage": 0,
+  "input": 89710,
+  "output": 537,
+  "cache_read": 77952,
+  "tools": [
+   "playbook_read",
+   "android_get_ui_tree",
+   "android_launch_app",
+   "android_wait_for",
+   "android_get_ui_tree",
+   "android_tap",
+   "android_wait_for",
+   "android_get_ui_tree",
+   "android_tap",
+   "android_get_ui_tree",
+   "android_tap",
+   "android_wait_for",
+   "android_get_ui_tree",
+   "android_swipe",
+   "android_get_ui_tree"
+  ],
+  "tool_errors": 1,
+  "errors": [],
+  "top3": {
+   "1": "[랭커] 스팀 닭가슴살 6종",
+   "2": "[맛있닭] NEW 닭가슴살 스테이크 2종",
+   "3": "[맛있닭] 닭가슴살 스테이크 4종"
+  },
+  "basis": null,
+  "ref": [
+   "before",
+   "2026.11.17 13시",
+   [
+    "[랭커] 스팀 닭가슴살 6종",
+    "[맛있닭] NEW 닭가슴살 스테이크 2종",
+    "[맛있닭] 닭가슴살 스테이크 4종"
+   ]
+  ],
+  "success": true
+ },
+ {
+  "label": "before",
+  "run": 8,
+  "start_ms": 1794895096444,
+  "duration_s": 51.192,
+  "reason": "completed",
+  "driver_cancel": null,
+  "requests": 7,
+  "dup_usage": 0,
+  "input": 86803,
+  "output": 531,
+  "cache_read": 77440,
+  "tools": [
+   "playbook_read",
+   "android_get_ui_tree",
+   "android_launch_app",
+   "android_wait_for",
+   "android_tap",
+   "android_wait_for",
+   "android_get_ui_tree",
+   "android_tap",
+   "android_get_ui_tree",
+   "android_tap",
+   "android_get_ui_tree",
+   "android_swipe",
+   "android_get_ui_tree"
+  ],
+  "tool_errors": 0,
+  "errors": [],
+  "top3": {
+   "1": "[랭커] 스팀 닭가슴살 6종",
+   "2": "[맛있닭] NEW 닭가슴살 스테이크 2종",
+   "3": "[맛있닭] 닭가슴살 스테이크 4종"
+  },
+  "basis": null,
+  "ref": [
+   "before",
+   "2026.11.17 13시",
+   [
+    "[랭커] 스팀 닭가슴살 6종",
+    "[맛있닭] NEW 닭가슴살 스테이크 2종",
+    "[맛있닭] 닭가슴살 스테이크 4종"
+   ]
+  ],
+  "success": true
+ },
+ {
+  "label": "before",
+  "run": 9,
+  "start_ms": 1794895153500,
+  "duration_s": 50.469,
+  "reason": "completed",
+  "driver_cancel": null,
+  "requests": 6,
+  "dup_usage": 0,
+  "input": 71276,
+  "output": 514,
+  "cache_read": 52992,
+  "tools": [
+   "playbook_read",
+   "android_get_ui_tree",
+   "android_launch_app",
+   "android_wait_for",
+   "android_tap",
+   "android_wait_for",
+   "android_get_ui_tree",
+   "android_tap",
+   "android_get_ui_tree",
+   "android_tap",
+   "android_get_ui_tree",
+   "android_swipe",
+   "android_get_ui_tree"
+  ],
+  "tool_errors": 0,
+  "errors": [],
+  "top3": {
+   "1": "[랭커] 스팀 닭가슴살 6종",
+   "2": "[맛있닭] NEW 닭가슴살 스테이크 2종",
+   "3": "[맛있닭] 닭가슴살 스테이크 4종"
+  },
+  "basis": null,
+  "ref": [
+   "before",
+   "2026.11.17 13시",
+   [
+    "[랭커] 스팀 닭가슴살 6종",
+    "[맛있닭] NEW 닭가슴살 스테이크 2종",
+    "[맛있닭] 닭가슴살 스테이크 4종"
+   ]
+  ],
+  "success": true
+ }
+]
+
+SUMMARY
+before n= 10 success= 10
+  requests: mean=6.6 sd=0.5 min=6 max=7
+  input: mean=81294.4 sd=9058.3 min=69796 max=89710
+  output: mean=531.8 sd=11.9 min=514 max=551
+  cache_read: mean=60160.0 sd=13352.6 min=39040 max=77952
+  duration_s: mean=51.4 sd=4.8 min=46.451 max=58.886
+  tools: mean=13.6 sd=1.0 min=13 max=15
+after n= 10 success= 10
+  requests: mean=2.9 sd=0.3 min=2 max=3
+  input: mean=25237.4 sd=2749.9 min=17411 max=26107
+  output: mean=294.5 sd=17.1 min=253 max=311
+  cache_read: mean=18675.2 sd=6692.9 min=8448 max=25472
+  duration_s: mean=41.9 sd=2.0 min=39.021 max=46.33
+  tools: mean=1.0 sd=0.0 min=1 max=1

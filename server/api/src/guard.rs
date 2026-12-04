@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use axum::{
+    Json,
     extract::{Request, State},
     http::{HeaderMap, StatusCode, header},
     middleware::Next,
@@ -30,6 +31,32 @@ pub async fn check(
         Ok(()) => next.run(request).await,
         Err(rejection) => rejection.into_response(),
     }
+}
+
+/// 웹 UI가 주소에 토큰 없이 열렸을 때 토큰을 받아 가는 곳(`POST /api/token`).
+/// 등록된 웹 주소의 `Origin`이 붙은 요청에만 준다. 다른 사이트의 페이지는 `Origin`을 바꿀 수 없다.
+/// 브라우저는 같은 출처 GET에는 `Origin`을 붙이지 않아 POST로 받는다.
+pub async fn issue_token(State(config): State<Arc<GuardConfig>>, request: Request) -> Response {
+    match web_token(&config, request.headers()) {
+        Ok(token) => Json(serde_json::json!({ "token": token })).into_response(),
+        Err(rejection) => rejection.into_response(),
+    }
+}
+
+fn web_token<'a>(config: &'a GuardConfig, headers: &HeaderMap) -> Result<&'a str, Rejection> {
+    let host = header_str(headers, header::HOST.as_str()).ok_or(Rejection::BadHost)?;
+    if !config.allowed_hosts.iter().any(|allowed| allowed == host) {
+        return Err(Rejection::BadHost);
+    }
+    let origin = header_str(headers, header::ORIGIN.as_str()).ok_or(Rejection::BadOrigin)?;
+    if !config
+        .allowed_origins
+        .iter()
+        .any(|allowed| allowed == origin)
+    {
+        return Err(Rejection::BadOrigin);
+    }
+    Ok(&config.token)
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -128,6 +155,19 @@ mod tests {
             (header::SEC_WEBSOCKET_PROTOCOL, "agent.v1, bearer.secret"),
         ]);
         assert_eq!(verify(&config(), &h), Ok(()));
+    }
+
+    #[test]
+    fn gives_the_token_only_to_the_web_origin() {
+        let config = config();
+        let mut headers = HeaderMap::new();
+        headers.insert(header::HOST, "127.0.0.1:7878".parse().unwrap());
+        // Origin이 없는 요청(브라우저가 아닌 것, 같은 출처 GET)에는 주지 않는다.
+        assert_eq!(web_token(&config, &headers), Err(Rejection::BadOrigin));
+        headers.insert(header::ORIGIN, "http://evil.example".parse().unwrap());
+        assert_eq!(web_token(&config, &headers), Err(Rejection::BadOrigin));
+        headers.insert(header::ORIGIN, "http://localhost:5173".parse().unwrap());
+        assert_eq!(web_token(&config, &headers), Ok("secret"));
     }
 
     #[test]

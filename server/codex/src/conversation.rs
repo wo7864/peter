@@ -379,6 +379,7 @@ impl TurnFollower<'_, '_> {
             id,
             summary: output.summary(),
             is_error: output.is_error,
+            size: Some(output.size()),
         });
         output
     }

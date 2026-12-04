@@ -250,3 +250,36 @@ fn reminders_are_recorded_once_and_tracked() {
         Some(delivered)
     );
 }
+
+/// main의 v4(events.at까지 있는 DB)에서 열어도 캘린더 테이블이 생긴다.
+#[test]
+fn upgrades_v4_database_with_calendar_tables() {
+    let dir = std::env::temp_dir().join(format!(
+        "store-sqlite-calendar-v4-{}-{}",
+        std::process::id(),
+        line!()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("agent.db");
+    {
+        let store = SqliteStore::open(&path).unwrap();
+        drop(store);
+        let connection = Connection::open(&path).unwrap();
+        connection
+            .execute_batch(
+                "DROP TABLE calendar_events; DROP TABLE calendars; DROP TABLE calendar_undo;
+                 DROP TABLE calendar_settings; DROP TABLE calendar_reminders; DROP TABLE calendar_event_log;
+                 PRAGMA user_version = 4;",
+            )
+            .unwrap();
+    }
+    let store = SqliteStore::open(&path).unwrap();
+    store.save_calendar(&Calendar::local()).unwrap();
+    store
+        .save_event(&event("e", "local"), span(10, 20))
+        .unwrap();
+    assert!(store.get_event(&EventId::new("e")).unwrap().is_some());
+    drop(store);
+    let _ = std::fs::remove_dir_all(&dir);
+}

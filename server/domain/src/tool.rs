@@ -8,7 +8,7 @@ use serde_json::Value;
 use ts_rs::TS;
 
 use crate::{
-    event::EventSink,
+    event::{EventSink, OutputSize},
     game::{GameInfo, GameStatusSource},
     ids::SessionId,
     message::ToolResultContent,
@@ -54,6 +54,25 @@ impl ToolOutput {
             })
             .collect::<Vec<_>>()
             .join("\n")
+    }
+
+    /// 모델에 보내는 결과의 크기.
+    pub fn size(&self) -> OutputSize {
+        let mut size = OutputSize::default();
+        for part in &self.content {
+            match part {
+                ToolResultContent::Text { text } => {
+                    let chars = u32::try_from(text.chars().count()).unwrap_or(u32::MAX);
+                    size.text_chars = size.text_chars.saturating_add(chars);
+                }
+                ToolResultContent::Image { data, .. } => {
+                    size.images += 1;
+                    // base64 4글자가 3바이트다.
+                    size.image_bytes += data.len() as u64 / 4 * 3;
+                }
+            }
+        }
+        size
     }
 }
 

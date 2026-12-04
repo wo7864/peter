@@ -4,6 +4,7 @@
 //! 걷기→전투→결과 넘기기, 능력치 배분 같은 반복 조작을 도구 한 번으로 처리한다.
 
 mod game;
+mod nav;
 mod ocr;
 mod parse;
 mod seg;
@@ -53,8 +54,9 @@ const INSTRUCTIONS: &str = "\
 - 게임 도구는 오래 걸린다. `exec`가 'Script running'으로 돌아오면 `wait`로 끝날 때까지 기다리고, 스크립트를 끊지(`terminate`) 않는다. 끊어도 도구는 기기에서 계속 돌고, 다음 도구는 그것이 끝날 때까지 기다린다. `exec` 하나에는 게임 도구를 하나만 넣는다.
 - 기기가 연결되지 않았다는 오류면 진행 기록에 남기지 않고 바로 끝낸다(예약이 다시 돌 때마다 같은 기록이 쌓인다).
 - `irpg_move`: 한 방향으로 걸어 다른 지역으로 가고 새 적정 LV을 알려 준다. 걷다가 전투가 시작되면 `irpg_fight`로 끝낸다.
+- `irpg_goto`: 맵 1에서 적정 LV이 1·25·72·172·300·710인 가장 가까운 지역까지 데려간다. 지역을 찾아 헤매지 말고 이것을 쓴다. 맵 1 배치: 시작점(LV 1) 바로 오른쪽이 172, 아래가 25 다음 72, 왼쪽이 25 다음 300, 위가 710(보스 0 지역).
 - `irpg_allocate`: Half/All 버튼을 순서대로 눌러 스테이터스 포인트를 배분하고 결과 능력치를 돌려준다. ATK 2 : DEF 1 : HP 1은 [half atk, half def, all hp].
-- `irpg_shop`: 지도나 게임 오버 화면에서 쓴다. slot 없이 부르면 장비 상태, slot만 주면 그 칸의 아이템 목록(행 번호 = inflation-rpg-items 표 그 종류의 아이템 ID + 1, 가진 개수), slot과 number를 주면 그 아이템 대화창을 열고 `buy`번 사거나 `equip`으로 장비한다. 목록의 OCR 이름은 첫 글자가 자주 빠지고 대화창 이름은 정확하므로, `expect`에 아이템 이름을 넣어 맞는 행인지 확인하고 산다.
+- `irpg_shop`: 지도나 게임 오버 화면에서 쓴다. slot 없이 부르면 장비 상태, slot만 주면 그 칸의 아이템 목록(행 번호 `No`, OCR 이름, 가격, 가진 개수. 행 번호는 아이템 표의 ID와 다를 수 있다. 예: Play Gem은 ID 44지만 31번 행), slot과 number를 주면 그 아이템 대화창을 열고 `buy`번 사거나 `equip`으로 장비한다. 목록의 OCR 이름은 첫 글자가 자주 빠지고 대화창 이름은 정확하므로, `expect`에 아이템 이름을 넣어 맞는 행인지 확인하고 산다.
 - `irpg_new_run`: 게임 오버(또는 타이틀·캐릭터 선택)에서 고른 캐릭터로 새 판 지도까지 간다. 끝나지 않은 판이 있으면 '계속 하기'로 그 판을 이어 간다.
 - `irpg_journal`: 판과 세션을 넘는 진행 기록. 시작할 때 읽고, 판이 끝날 때(결과, 산 것, 보스, 배운 점) 짧게 남긴다. 보스를 이기면 그 항목에 `보스 N 격파`(N은 보스 번호, 예: `보스 0 격파`)를 꼭 적는다. 게임존 엔딩 체크리스트가 이 글로 진행을 표시한다.
 - 규칙·지도·전략은 inflation-rpg 플레이북을 따른다.";
@@ -93,6 +95,9 @@ pub fn toolset(catalog: Arc<AndroidCatalog>, journal: PathBuf) -> Toolset {
         catalog: catalog.clone(),
     })
     .with(ShopTool {
+        catalog: catalog.clone(),
+    })
+    .with(GotoTool {
         catalog: catalog.clone(),
     })
     .with(NewRunTool { catalog })
@@ -309,6 +314,145 @@ impl GameStatusSource for StatusSource {
     }
 }
 
+// ---------- irpg_goto ----------
+
+struct GotoTool {
+    catalog: Arc<AndroidCatalog>,
+}
+
+#[derive(Deserialize)]
+struct GotoInput {
+    device: Option<String>,
+    area_level: u64,
+}
+
+/// 길을 가다 만나는 전투는 이만큼까지 치르고, 넘으면 멈춘다.
+const GOTO_MAX_BATTLES: u32 = 4;
+/// 한 번에 걷는 최대 시간. Movement Gem을 끼면 걸음이 빨라져 칸 수 어림이 틀리므로,
+/// 반 칸쯤씩 걷고 매번 적정 LV을 보고 목표가 보이면 바로 멈춘다.
+const GOTO_STEP_MS: u32 = 300;
+/// 걷고 보기를 이만큼까지 한다(반 칸씩이라 맵 1 끝에서 끝까지도 넉넉하다).
+const GOTO_MAX_STEPS: u32 = 40;
+
+#[async_trait]
+impl Tool for GotoTool {
+    fn spec(&self) -> ToolSpec {
+        ToolSpec {
+            name: "irpg_goto".into(),
+            description: "맵 1에서 적정 LV이 `area_level`인 가장 가까운 지역까지 걸어간다(맵 1 지역 LV: 1, 25, 72, 172, 300, 710). 내 레벨보다 높은 지역은 되도록 돌아가고, 걷다 만난 전투는 치른다. 새 판을 시작한 뒤(irpg_new_run)에는 위치를 정확히 안다.".into(),
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "device": { "type": "string", "description": DEVICE_PROPERTY },
+                    "area_level": { "type": "integer", "enum": [1, 25, 72, 172, 300, 710], "description": "가고 싶은 지역의 적정 LV." }
+                },
+                "required": ["area_level"],
+                "additionalProperties": false
+            }),
+        }
+    }
+
+    fn kind(&self) -> ToolKind {
+        ToolKind::Act
+    }
+
+    async fn call(&self, input: Value, _ctx: &ToolContext<'_>) -> ToolOutput {
+        let _turn = DEVICE_TURN.lock().await;
+        let result = async {
+            let input: GotoInput = parse_input(input)?;
+            if !nav::is_map1_level(input.area_level) {
+                return Err(ToolOutput::error(
+                    "`area_level`은 맵 1의 지역 LV(1, 25, 72, 172, 300, 710) 중 하나다.",
+                ));
+            }
+            let device = device(&self.catalog, input.device.as_deref()).await?;
+            let game = Game { device: &device };
+            goto(&game, input.area_level)
+                .await
+                .map_err(ToolOutput::error)
+        }
+        .await;
+        result.map_or_else(|error| error, ToolOutput::text)
+    }
+}
+
+async fn goto(game: &Game<'_>, target: u64) -> Result<String, String> {
+    let mut log = Vec::new();
+    let mut battles = 0;
+    let mut unknowns = 0;
+    for _ in 0..GOTO_MAX_STEPS {
+        let mut view = game.look().await?;
+        // 전투가 붙는 순간처럼 화면이 바뀌는 중이면 잠깐 알 수 없게 읽힌다.
+        if view.screen == Screen::Unknown && unknowns < 5 {
+            unknowns += 1;
+            sleep(1000).await;
+            continue;
+        }
+        unknowns = 0;
+        if matches!(
+            view.screen,
+            Screen::Encounter | Screen::Battle | Screen::Paused | Screen::Result
+        ) {
+            if battles >= GOTO_MAX_BATTLES {
+                return Err(format!(
+                    "가는 길에 전투가 {battles}번 붙어 멈췄습니다.\n{}",
+                    log.join("\n")
+                ));
+            }
+            battles += 1;
+            let result = fight(game, 1, false, [Direction::Left, Direction::Right]).await;
+            log.push(format!(
+                "가는 길 전투: {}",
+                result.lines().next().unwrap_or("")
+            ));
+            view = game.look().await?;
+        }
+        if view.screen != Screen::Map {
+            return Err(format!(
+                "지도 화면이 아니라 멈췄습니다.\n{}\n{}",
+                log.join("\n"),
+                describe(&view)
+            ));
+        }
+        let hud = view.hud();
+        let observed = hud.area_level.ok_or("적정 LV을 읽지 못했습니다.")?;
+        if !nav::is_map1_level(observed) {
+            nav::set_position(None);
+            return Err(format!(
+                "맵 1이 아닌 곳(적정 LV {observed})이라 길을 모릅니다."
+            ));
+        }
+        let here = nav::position()
+            .and_then(|position| nav::corrected(position, observed))
+            .or_else(|| nav::guess(observed))
+            .ok_or("위치를 알 수 없습니다.")?;
+        nav::set_position(Some(here));
+        if observed == target {
+            log.push(format!("도착: {}", hud.describe()));
+            return Ok(log.join("\n"));
+        }
+        let my_level = hud.level.unwrap_or(1);
+        let path = nav::route(here, target, my_level).ok_or("그 지역으로 가는 길이 없습니다.")?;
+        let Some(&next) = path.first() else {
+            log.push(format!("도착: {}", hud.describe()));
+            return Ok(log.join("\n"));
+        };
+        // 다음 칸 쪽으로 반 칸쯤만 걷고 다시 본다. 다음 바퀴에서 적정 LV로 위치를 바로잡는다.
+        let Some(&(direction, millis)) = nav::steps_to(here, next).first() else {
+            continue;
+        };
+        let millis = millis.min(GOTO_STEP_MS);
+        game.walk(direction, millis).await?;
+        nav::set_position(Some(nav::walked(here, direction, millis)));
+        sleep(300).await;
+    }
+    Err(format!(
+        "{target} 지역에 닿지 못했습니다(어림 위치 {:?}).\n{}",
+        nav::position(),
+        log.join("\n")
+    ))
+}
+
 // ---------- irpg_move ----------
 
 struct MoveTool {
@@ -368,6 +512,15 @@ impl Tool for MoveTool {
                 .map_err(ToolOutput::error)?;
             sleep(400).await;
             let view = game.look().await.map_err(ToolOutput::error)?;
+            let observed = (view.screen == Screen::Map)
+                .then(|| view.hud().area_level)
+                .flatten();
+            let moved = nav::position().map(|position| nav::walked(position, direction, millis));
+            nav::set_position(match (moved, observed) {
+                (Some(moved), Some(observed)) => nav::corrected(moved, observed),
+                (moved, None) => moved,
+                (None, Some(_)) => None,
+            });
             let mut text = describe(&view);
             if matches!(
                 view.screen,
@@ -887,9 +1040,8 @@ async fn shop_flow(
         for row in rows {
             match &row.name {
                 Some(name) => known.push(format!(
-                    "No {} (ID {}) | 가진 수 {} | OCR 이름: {}{}",
+                    "No {} | 가진 수 {} | OCR 이름: {}{}",
                     row.number,
-                    row.number - 1,
                     row.owned.as_deref().unwrap_or("?"),
                     name,
                     row.cost
@@ -899,7 +1051,7 @@ async fn shop_flow(
             }
         }
         let mut text = format!(
-            "돈: {}\n아이템(No = inflation-rpg-items 표 그 종류의 ID + 1. OCR 이름과 가격은 대략이고 대화창이 정확하다):\n{}",
+            "돈: {}\n아이템(No는 목록에 보이는 번호로 아이템 표 ID와 다를 수 있다. 가격과 OCR 이름으로 고르고 `expect`로 확인한다. 대화창이 정확하다):\n{}",
             gold(money),
             known.join("\n")
         );
@@ -1008,6 +1160,11 @@ impl Tool for NewRunTool {
             let game = Game { device: &device };
             shop::new_run(&game, input.character)
                 .await
+                .inspect(|view| {
+                    // 새 판(Lv 1)은 맵 1 가운데에서 시작한다. 이어 간 판은 위치를 모른다.
+                    let fresh = view.hud().level == Some(1);
+                    nav::set_position(fresh.then_some(nav::SPAWN));
+                })
                 .map(|view| {
                     format!(
                         "지도에 도착했습니다(새 판이거나 이어 간 판).\n{}",

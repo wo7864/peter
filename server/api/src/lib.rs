@@ -1,4 +1,4 @@
-//! 인바운드 어댑터: REST, WebSocket (이후 MCP).
+//! 인바운드 어댑터: REST, WebSocket, MCP.
 
 mod browser;
 mod calendar;
@@ -6,6 +6,7 @@ mod devices;
 mod guard;
 mod guide;
 mod h264;
+mod mcp;
 mod schedules;
 mod screen;
 mod sessions;
@@ -13,7 +14,7 @@ mod ws;
 
 use std::{future::Future, sync::Arc};
 
-use agent::{Scheduler, SessionManager, calendar::CalendarService};
+use agent::{Scheduler, SessionManager, ToolRegistry, calendar::CalendarService};
 use axum::{
     Json, Router,
     extract::State,
@@ -50,6 +51,8 @@ pub struct Services {
     pub browser: Option<Arc<dyn BrowserControl>>,
     /// 계정 사용량(예: Codex 플랜 한도). 없는 백엔드면 `None`.
     pub usage: Option<Arc<dyn UsageSource>>,
+    /// `/mcp`로 노출할 도구. 세션에 묶인 `agent` 툴셋은 빼고 넘긴다.
+    pub mcp_tools: ToolRegistry,
     /// 게임존이 읽는 게임·툴셋·플레이북 안내.
     pub guide: Arc<Guide>,
 }
@@ -70,6 +73,8 @@ pub async fn serve(
 
 /// 서버 전체 라우터. 모든 경로는 Host/Origin 검증과 토큰 인증을 거친다.
 pub fn router(guard: GuardConfig, services: Services) -> Router {
+    let guard = Arc::new(guard);
+    let mcp = mcp::service(services.mcp_tools.clone(), guard.allowed_hosts.clone());
     Router::new()
         .route("/api/health", get(health))
         .route("/api/sessions", get(sessions::list).post(sessions::create))
@@ -137,11 +142,18 @@ pub fn router(guard: GuardConfig, services: Services) -> Router {
         .route("/ws/events", get(ws::events))
         .route("/ws/screen", get(screen::screen))
         .route("/ws/calendar", get(calendar::socket))
+        .route_service("/mcp", mcp)
         .with_state(services)
         .layer(middleware::from_fn_with_state(
-            Arc::new(guard),
+            Arc::clone(&guard),
             guard::check,
         ))
+        // 토큰 검사 밖: 웹 UI가 주소에 토큰 없이 열렸을 때 토큰을 받는다(Origin으로 검사).
+        .merge(
+            Router::new()
+                .route("/api/token", post(guard::issue_token))
+                .with_state(guard),
+        )
 }
 
 #[derive(Serialize)]

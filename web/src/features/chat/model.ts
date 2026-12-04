@@ -105,6 +105,14 @@ export function reduceChat(state: ChatState, { seq, event }: SessionEvent): Chat
       }
     case 'todo_updated':
       return { ...next, todos: event.todos }
+    case 'compacted':
+      return {
+        ...next,
+        items: [
+          ...state.items,
+          { kind: 'notice', key, level: 'info', text: `이전 대화 ${event.replaced.length}개 메시지를 요약해 압축했습니다.` },
+        ],
+      }
     case 'tab_opened':
       return {
         ...next,
@@ -112,7 +120,7 @@ export function reduceChat(state: ChatState, { seq, event }: SessionEvent): Chat
         activeTabId: event.tab.id,
       }
     case 'tab_closed': {
-      const closed = removeWorkspaceTab(state.tabs, state.activeTabId, event.id)
+      const closed = removeWorkspaceTab(state.tabs, state.activeTabId, event.id ?? undefined)
       return { ...next, ...closed }
     }
     case 'response_finished':

@@ -7,7 +7,8 @@ use crate::{
     parse::{self, ListRow, Screen},
 };
 
-const WAIT: Duration = Duration::from_secs(5);
+/// 화면 전환을 기다리는 시간. 에뮬레이터가 느릴 때 목록이 5초 넘게 걸려 열린 적이 있다.
+const WAIT: Duration = Duration::from_secs(8);
 const MENU_EQUIPMENT: (u32, u32) = (540, 739);
 const GAME_OVER_EQUIPMENT: (u32, u32) = (853, 1140);
 const GAME_OVER_TITLE: (u32, u32) = (838, 1560);
@@ -157,10 +158,31 @@ fn rows(view: &View) -> Vec<ListRow> {
 
 /// 목록의 돈(`Money 1234G`).
 pub fn list_money(view: &View) -> Option<u64> {
-    view.texts_in(0, 280, 700, 380)
+    // `Money 8450G`가 한 줄로, 또는 `Money`와 `8450G` 두 줄로 읽힌다. 광고 띠가 있으면 아래로 밀린다.
+    let texts = view.texts_in(0, 240, 760, 420);
+    let at = texts
         .iter()
-        .find(|text| parse::key(text).starts_with("money"))
-        .and_then(|text| parse::amount_before(text, 'G'))
+        .position(|text| parse::key(text).starts_with("money"))?;
+    texts[at..]
+        .iter()
+        .take(3)
+        .find_map(|text| money_amount(text))
+}
+
+/// `8450G`. 도트 글꼴의 G를 OCR이 6으로 읽으면(`Money 84506`) 끝의 6을 G로 본다.
+fn money_amount(text: &str) -> Option<u64> {
+    parse::amount_before(text, 'G').or_else(|| {
+        let digits = text.trim().strip_suffix('6')?;
+        let digits: String = digits
+            .chars()
+            .rev()
+            .take_while(char::is_ascii_digit)
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .collect();
+        digits.parse().ok()
+    })
 }
 
 /// 목록을 끝까지 넘기며 모든 행을 모은다.
@@ -197,18 +219,13 @@ pub async fn open_row(game: &Game<'_>, number: u64) -> Result<View, String> {
                 crate::describe(&view)
             ));
         }
-        let (visible, offset) = parse::list_rows(&view.placed());
-        // 번호 n인 행의 번호 글 y = n×행높이 − offset. 그 번호 글을 OCR이 못 읽어도(특히 `1No`)
-        // 다른 행으로 구한 offset으로 화면 안에 있는지 안다.
-        let number_y = offset.map(|offset| number as f32 * parse::LIST_ROW - offset);
-        let on_screen =
-            number_y.is_some_and(|y| (parse::LIST_TOP..=parse::LIST_BOTTOM).contains(&y));
-        if let (Some(number_y), true) = (
-            number_y,
-            on_screen || visible.iter().any(|row| row.number == number),
-        ) {
+        let (visible, geometry) = parse::list_rows(&view.placed());
+        // 그 번호 글을 OCR이 못 읽어도(특히 `1No`) 다른 행 번호들로 잰 배치로 화면 안에 있는지 안다.
+        if let Some(geometry) = geometry.filter(|geometry| {
+            geometry.visible(number) || visible.iter().any(|row| row.number == number)
+        }) {
             // 행 가운데 = 번호 글 y + 약 20.
-            let y = number_y + 20.0;
+            let y = geometry.number_y(number) + geometry.scaled(20.0);
             game.press((540, y as u32)).await?;
             let dialog = game.wait_for(&[Screen::ItemDialog], WAIT).await?;
             if dialog.screen == Screen::ItemDialog {
@@ -371,4 +388,19 @@ pub async fn new_run(game: &Game<'_>, character: usize) -> Result<View, String> 
         "이 화면에서 새 판을 시작하지 못했습니다.\n{}",
         crate::describe(&view)
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::money_amount;
+
+    #[test]
+    fn reads_money_even_when_g_looks_like_6() {
+        assert_eq!(money_amount("Money 8450G"), Some(8450));
+        assert_eq!(money_amount("8450G"), Some(8450));
+        // 실제로 읽힌 글: 8450G, 9650G.
+        assert_eq!(money_amount("Money 84506"), Some(8450));
+        assert_eq!(money_amount("Money 96506"), Some(9650));
+        assert_eq!(money_amount("Money"), None);
+    }
 }

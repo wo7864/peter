@@ -1,7 +1,10 @@
 //! 세션 이벤트 로그. 모든 이벤트에 순번을 붙여 보관하고, 구독자에게 실시간으로 보낸다.
 //! 저장소를 붙이면 이벤트를 저장소에도 남긴다.
 
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::{
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    time::{SystemTime, UNIX_EPOCH},
+};
 
 use domain::{
     event::{AgentEvent, EventSink, SessionEvent},
@@ -67,6 +70,7 @@ impl EventSink for EventLog {
         let mut events = self.lock();
         let entry = SessionEvent {
             seq: events.len() as u64 + 1,
+            at_ms: Some(now_ms()),
             event,
         };
         if let Some((id, store)) = &self.store {
@@ -76,6 +80,12 @@ impl EventSink for EventLog {
         // 구독자가 없으면 실패하지만, 로그에는 남았으므로 무시한다.
         let _ = self.live.send(entry);
     }
+}
+
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |elapsed| u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX))
 }
 
 #[cfg(test)]

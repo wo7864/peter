@@ -20,6 +20,7 @@ fn scheduler() -> (Scheduler, Arc<SqliteStore>) {
             config: AgentConfig {
                 system_prompt: "test".into(),
                 max_iterations: 5,
+                compaction: crate::CompactionConfig::default(),
             },
             info: BackendInfo {
                 backend: "test".into(),

@@ -25,7 +25,8 @@ pub fn spec(action: Action) -> ToolSpec {
             "List page elements (role, name, value, state, center) with numbered ids. The first line has the URL and title. Cheaper and more precise than a screenshot.",
             json!({
                 "tab": tab(),
-                "max_elements": { "type": "integer", "minimum": 1, "maximum": 2000, "description": "Maximum elements to list. Default 300." }
+                "max_elements": { "type": "integer", "minimum": 1, "maximum": 2000, "description": "Maximum elements to list. Default 300." },
+                "start": { "type": "integer", "minimum": 1, "description": "Element id to start listing from. Default 1. To read further down the same page, pass exactly the `start` from the previous tree's last line instead of a larger `max_elements`; a larger value skips unread elements." }
             }),
             &[],
         ),

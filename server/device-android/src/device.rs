@@ -3,6 +3,7 @@
 use std::{
     io::Cursor,
     sync::{Mutex, PoisonError},
+    time::Duration,
 };
 
 use async_trait::async_trait;
@@ -25,6 +26,13 @@ use crate::{
 const JPEG_QUALITY: u8 = 80;
 const ADB_KEYBOARD: &str = "com.android.adbkeyboard/.AdbIME";
 const UI_DUMP_PATH: &str = "/sdcard/agent_ui_dump.xml";
+const UI_DUMP_RETRY_DELAY: Duration = Duration::from_millis(700);
+
+fn unreadable_ui(detail: String) -> DeviceError {
+    DeviceError::Failed(format!(
+        "Could not read the UI tree ({detail}). The screen may be animating or protected; use android_screenshot instead."
+    ))
+}
 
 pub struct AndroidDevice {
     adb: Adb,
@@ -74,29 +82,46 @@ impl AndroidDevice {
     }
 
     /// UI 트리를 읽기만 한다. `element_id`가 가리키는 마지막 트리는 그대로 둔다.
+    /// 화면 전환 중에는 덤프가 실패할 수 있어 잠깐 기다린 뒤 한 번 더 시도한다.
     pub async fn read_ui_tree(&self) -> Result<UiSnapshot, DeviceError> {
-        // 이전 덤프가 남아 있으면 실패를 성공으로 착각하므로 먼저 지운다.
-        let command = format!(
-            "rm -f {UI_DUMP_PATH}; uiautomator dump {UI_DUMP_PATH} >/dev/null 2>&1; cat {UI_DUMP_PATH}"
-        );
-        let unreadable = |detail: String| {
-            DeviceError::Failed(format!(
-                "Could not read the UI tree ({detail}). The screen may be animating or protected; use android_screenshot instead."
-            ))
+        let xml = match self.dump_ui().await {
+            Ok(xml) => xml,
+            Err(first) => {
+                tracing::debug!(serial = %self.serial, error = %first, "ui dump failed; retrying");
+                tokio::time::sleep(UI_DUMP_RETRY_DELAY).await;
+                self.dump_ui().await.map_err(unreadable_ui)?
+            }
         };
-        let xml = self
-            .adb
-            .shell(&self.serial, &command)
-            .await
-            .map_err(|error| unreadable(error.to_string()))?;
-        if !xml.contains("<hierarchy") {
-            return Err(unreadable("uiautomator produced no dump".into()));
-        }
-        let snapshot = ui_tree::parse(&xml).map_err(unreadable)?;
+        let snapshot = ui_tree::parse(&xml).map_err(unreadable_ui)?;
         if let Some(size) = snapshot.screen {
             self.remember_size(size);
         }
         Ok(snapshot)
+    }
+
+    /// `uiautomator dump` XML. 실패하면 uiautomator가 출력한 사유를 돌려준다.
+    async fn dump_ui(&self) -> Result<String, String> {
+        // 이전 덤프가 남아 있으면 실패를 성공으로 착각하므로 먼저 지운다.
+        // uiautomator의 메시지를 XML 앞에 함께 받아, 실패하면 그 사유를 보여 준다.
+        let command = format!(
+            "rm -f {UI_DUMP_PATH}; uiautomator dump {UI_DUMP_PATH} 2>&1; cat {UI_DUMP_PATH} 2>/dev/null; true"
+        );
+        let output = self
+            .adb
+            .shell(&self.serial, &command)
+            .await
+            .map_err(|error| error.to_string())?;
+        match output.find("<?xml").or_else(|| output.find("<hierarchy")) {
+            Some(start) if output[start..].contains("<hierarchy") => Ok(output[start..].to_owned()),
+            _ => {
+                let reason = output.trim();
+                Err(if reason.is_empty() {
+                    "uiautomator produced no dump".to_owned()
+                } else {
+                    format!("uiautomator: {reason}")
+                })
+            }
+        }
     }
 
     /// 마지막 UI 트리의 요소.

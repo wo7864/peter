@@ -12,7 +12,16 @@ const MESSAGE: Record<Exclude<AuthState, 'ok'>, string> = {
 const RETRY_MS = 2_000
 
 /** 토큰으로 서버 인증을 확인한 뒤에만 `children`을 보여준다. 서버가 아직 없으면 주기적으로 다시 확인한다. */
-export function AuthGate({ token, children }: { token: string; children: ReactNode }) {
+export function AuthGate({
+  token,
+  children,
+  onUnauthorized,
+}: {
+  token: string
+  children: ReactNode
+  /** 토큰이 틀렸을 때(서버가 다시 켜져 바뀜). 있으면 메시지 대신 이것을 부른다. */
+  onUnauthorized?: () => void
+}) {
   const [state, setState] = useState<AuthState>('checking')
 
   useEffect(() => {
@@ -24,6 +33,10 @@ export function AuthGate({ token, children }: { token: string; children: ReactNo
         .catch((error: unknown) => {
           if (cancelled) return
           const unauthorized = error instanceof HttpError && error.status === 401
+          if (unauthorized && onUnauthorized) {
+            onUnauthorized()
+            return
+          }
           setState(unauthorized ? 'unauthorized' : 'unreachable')
           if (!unauthorized) timer = window.setTimeout(check, RETRY_MS)
         })
@@ -32,7 +45,7 @@ export function AuthGate({ token, children }: { token: string; children: ReactNo
       cancelled = true
       window.clearTimeout(timer)
     }
-  }, [token])
+  }, [token, onUnauthorized])
 
   if (state === 'ok') return children
   return <p className={state === 'checking' ? 'hint' : 'hint error'}>{MESSAGE[state]}</p>

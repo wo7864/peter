@@ -1,6 +1,7 @@
 //! 에이전트 유스케이스: 루프, 컨텍스트 관리. `domain`에만 의존한다.
 
 pub mod calendar;
+mod compaction;
 mod conversation;
 mod event_log;
 mod prompt;
@@ -14,6 +15,7 @@ pub mod tools;
 #[cfg(test)]
 mod testing;
 
+pub use compaction::CompactionConfig;
 pub use conversation::{AgentRuntime, BackendInfo, Conversation, ConversationFactory, TurnContext};
 pub use event_log::EventLog;
 pub use prompt::{SYSTEM_PROMPT, system_prompt};

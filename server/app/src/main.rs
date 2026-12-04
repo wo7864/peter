@@ -10,7 +10,8 @@ use std::{
 };
 
 use agent::{
-    AgentConfig, AgentRuntime, BackendInfo, Clock, Scheduler, SessionManager, ToolRegistry,
+    AgentConfig, AgentRuntime, BackendInfo, Clock, CompactionConfig, Scheduler, SessionManager,
+    ToolRegistry,
     calendar::{CalendarService, current_time_line},
     system_prompt, tools,
 };
@@ -19,10 +20,13 @@ use codex::CodexBackend;
 use device_android::{AndroidCatalog, AndroidSdk};
 use device_browser::Browser;
 use device_windows::WindowsDesktop;
-use domain::{calendar::CalendarRemote, session::SessionStore, tool::Toolset, usage::UsageSource};
+use domain::{
+    calendar::CalendarRemote, provider::Provider, session::SessionStore, tool::Toolset,
+    usage::UsageSource,
+};
 use gmail::GmailClient;
 use google_calendar::GoogleCalendarClient;
-use llm::anthropic::AnthropicProvider;
+use llm::{anthropic::AnthropicProvider, ollama::OllamaProvider, openai::OpenAiProvider};
 use store_sqlite::SqliteStore;
 use tracing_subscriber::EnvFilter;
 
@@ -61,6 +65,15 @@ async fn main() -> anyhow::Result<()> {
                 tracing::warn!("ANTHROPIC_API_KEY is not set; chat requests will fail until it is");
             }
             tracing::info!(model = %anthropic.model, effort = %anthropic.effort, "Peter backend: anthropic");
+        }
+        Backend::OpenAi(openai) => {
+            if openai.api_key.is_none() {
+                tracing::warn!("OPENAI_API_KEY is not set; chat requests will fail until it is");
+            }
+            tracing::info!(model = %openai.model, base_url = %openai.base_url, vision = openai.vision, "agent backend: openai");
+        }
+        Backend::Ollama(ollama) => {
+            tracing::info!(model = %ollama.model, base_url = %ollama.base_url, "agent backend: ollama");
         }
     }
     tracing::info!("Peter listening on http://{address}");
@@ -111,7 +124,9 @@ async fn main() -> anyhow::Result<()> {
         .iter()
         .any(|id| id == "browser")
         .then_some(browser);
-    let (sessions, usage) = build_sessions(config, tools, Arc::clone(&store))?;
+    let mcp_tools = mcp_tools(&tools)?;
+    tracing::info!(tools = mcp_tools.specs().len(), "mcp endpoint: /mcp");
+    let (sessions, usage) = build_sessions(config, tools, Arc::clone(&store)).await?;
     let sessions = Arc::new(sessions);
     let schedules = Arc::new(Scheduler::new(Arc::clone(&sessions), db));
     tokio::spawn(Arc::clone(&schedules).run(SCHEDULE_CHECK_PERIOD));
@@ -128,6 +143,7 @@ async fn main() -> anyhow::Result<()> {
         emulators: android as _,
         browser: browser.map(|browser| browser as _),
         usage,
+        mcp_tools,
         guide,
     };
     let shutdown = async {
@@ -140,7 +156,13 @@ async fn main() -> anyhow::Result<()> {
     result
 }
 
-fn build_sessions(
+/// 비전 미지원 모델에 알리는 글(기획서 부록 A.2). 도구가 돌려준 이미지는 어댑터가 안내 글로 바꾼다.
+const NO_VISION_PROMPT: &str = "
+# Environment
+Your model cannot see images. Screenshots come back as a placeholder; rely on the UI tree tools to observe the screen, and pass `screenshot: false` to action tools.
+";
+
+async fn build_sessions(
     config: Config,
     tools: ToolRegistry,
     store: Arc<dyn SessionStore>,
@@ -148,34 +170,66 @@ fn build_sessions(
     let instructions = system_prompt(&tools);
     let zone = config.time_zone;
     let clock: Clock = Arc::new(move || current_time_line(zone, chrono::Utc::now()));
-    Ok(match config.backend {
+    let (sessions, usage) = match config.backend {
         Backend::Codex(codex) => {
             let home = codex.home.clone();
             let backend = CodexBackend::new(codex, tools, instructions)
                 .with_context(|| format!("failed to prepare CODEX_HOME {}", home.display()))?;
             let usage = backend.usage_source();
-            (
-                SessionManager::new(backend, store).with_clock(clock),
-                Some(usage),
-            )
+            (SessionManager::new(backend, store), Some(usage))
         }
         Backend::Anthropic(anthropic) => {
             let info = BackendInfo {
                 backend: "anthropic".into(),
                 model: anthropic.model.clone(),
             };
-            let runtime = AgentRuntime {
-                provider: Arc::new(AnthropicProvider::new(anthropic)),
+            let provider = Arc::new(AnthropicProvider::new(anthropic));
+            native(
+                provider,
                 tools,
-                config: AgentConfig {
-                    system_prompt: instructions,
-                    max_iterations: config.max_iterations,
-                },
+                instructions,
+                config.max_iterations,
                 info,
-            };
-            (SessionManager::new(runtime, store).with_clock(clock), None)
+                store,
+            )
         }
-    })
+        Backend::OpenAi(openai) => {
+            let info = BackendInfo {
+                backend: "openai".into(),
+                model: openai.model.clone(),
+            };
+            let provider = OpenAiProvider::new(openai);
+            let instructions = with_vision_note(instructions, provider.vision());
+            let provider = Arc::new(provider);
+            native(
+                provider,
+                tools,
+                instructions,
+                config.max_iterations,
+                info,
+                store,
+            )
+        }
+        Backend::Ollama(ollama) => {
+            let info = BackendInfo {
+                backend: "ollama".into(),
+                model: ollama.model.clone(),
+            };
+            let provider = OllamaProvider::new(ollama).await;
+            tracing::info!(vision = provider.vision(), "ollama model capabilities");
+            let instructions = with_vision_note(instructions, provider.vision());
+            let provider = Arc::new(provider);
+            native(
+                provider,
+                tools,
+                instructions,
+                config.max_iterations,
+                info,
+                store,
+            )
+        }
+    };
+    Ok((sessions.with_clock(clock), usage))
 }
 
 /// 캘린더. `GOOGLE_*` 인증값이 있으면 Google과 동기화하고, 없으면 로컬 캘린더로만 동작한다.
@@ -205,6 +259,46 @@ fn build_calendar(
     Ok(Arc::new(service))
 }
 
+/// 우리 루프로 도는 세션 관리자.
+fn native(
+    provider: Arc<dyn Provider>,
+    tools: ToolRegistry,
+    system_prompt: String,
+    max_iterations: u32,
+    info: BackendInfo,
+    store: Arc<dyn SessionStore>,
+) -> (SessionManager, Option<Arc<dyn UsageSource>>) {
+    let runtime = AgentRuntime {
+        provider,
+        tools,
+        config: AgentConfig {
+            system_prompt,
+            max_iterations,
+            compaction: CompactionConfig::default(),
+        },
+        info,
+    };
+    (SessionManager::new(runtime, store), None)
+}
+
+fn with_vision_note(mut instructions: String, vision: bool) -> String {
+    if !vision {
+        instructions.push_str(NO_VISION_PROMPT);
+    }
+    instructions
+}
+
+/// MCP로 노출할 도구. `agent` 툴셋(할 일, 서브에이전트)은 에이전트 세션 안에서만 의미가 있어 뺀다.
+fn mcp_tools(tools: &ToolRegistry) -> anyhow::Result<ToolRegistry> {
+    let mut registry = ToolRegistry::new();
+    for toolset in tools.toolsets() {
+        if toolset.id != "agent" {
+            registry = registry.with_toolset(toolset.clone())?;
+        }
+    }
+    Ok(registry)
+}
+
 /// 설정에서 켠 툴셋만 등록한다.
 fn build_tools(
     config: &Config,
@@ -219,7 +313,7 @@ fn build_tools(
         // 기본 툴셋(Gmail은 아래에서 인증값이 있을 때 더하고, debug는 AGENT_TOOLSETS로 켠다).
         tools::agent_toolset(),
         device_android::toolset(Arc::clone(android)),
-        device_windows::toolset(Arc::new(WindowsDesktop::new())),
+        device_windows::toolset(Arc::new(WindowsDesktop::new(config.windows_input))),
         device_browser::toolset(Arc::clone(browser)),
         playbooks::toolset(config.playbooks.clone(), &playbooks),
         rankingdak::toolset(Arc::clone(android)),

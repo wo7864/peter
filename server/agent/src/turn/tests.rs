@@ -12,6 +12,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::{AgentConfig, Inbox, Turn};
 use crate::{
+    compaction::CompactionConfig,
     registry::ToolRegistry,
     testing::{
         FakeTool, MockProvider, RecordingSink, completed, text_response, tool_response,
@@ -33,6 +34,7 @@ fn config(max_iterations: u32) -> AgentConfig {
     AgentConfig {
         system_prompt: "test".into(),
         max_iterations,
+        compaction: CompactionConfig::default(),
     }
 }
 
@@ -396,4 +398,108 @@ async fn todo_write_emits_the_plan_while_the_tool_runs() {
     })
     .unwrap();
     assert!(running < updated && updated < finished);
+}
+
+fn echo_tools() -> ToolRegistry {
+    ToolRegistry::new()
+        .with_toolset(Toolset::new("test", "Test", "").with(crate::tools::EchoTool))
+        .unwrap()
+}
+
+fn first_text(message: &Message) -> &str {
+    match &message.content[0] {
+        ContentBlock::Text { text } => text,
+        other => panic!("not text: {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn compacts_old_history_once_over_the_threshold() {
+    let provider = MockProvider::new(vec![
+        tool_response(&[("t1", "echo", json!({ "text": "a" }))]),
+        tool_response(&[("t2", "echo", json!({ "text": "b" }))]),
+        text_response("SUMMARY"),
+        text_response("done"),
+    ]);
+    let mut h = Harness::new(provider.clone(), echo_tools());
+    h.config.compaction = CompactionConfig {
+        context_window: 1000,
+        keep_recent: 1,
+        ..CompactionConfig::default()
+    };
+    // 임계치(800토큰)를 넘는 첫 메시지.
+    h.history = vec![Message::user_text("x".repeat(3000))];
+
+    let reason = h.run(&mut VecInbox::default()).await;
+
+    assert_eq!(reason, TurnEndReason::Completed);
+    // 앞의 두 요청은 요약할 구간이 없어 그대로 보낸다. 세 번째가 요약 요청이다.
+    let requests = provider.requests.lock().unwrap().clone();
+    assert_eq!(requests.len(), 4);
+    let summary_request = &requests[2].messages;
+    assert_eq!(summary_request.len(), 3);
+    assert!(matches!(
+        summary_request[2].content.last(),
+        Some(ContentBlock::Text { text }) if text == crate::compaction::SUMMARY_REQUEST
+    ));
+
+    // 요약 메시지 + 남긴 최근 응답과 그 결과로 다시 요청한다.
+    let after = &requests[3].messages;
+    let roles: Vec<Role> = after.iter().map(|m| m.role).collect();
+    assert_eq!(roles, [Role::User, Role::Assistant, Role::User]);
+    assert!(first_text(&after[0]).contains("SUMMARY"));
+    assert!(matches!(
+        &after[1].content[0],
+        ContentBlock::ToolUse { id, .. } if id.to_string() == "t2"
+    ));
+    assert_eq!(h.history.len(), 4);
+
+    let events = h.sink.events();
+    let compacted: Vec<_> = events
+        .iter()
+        .filter_map(|e| match e {
+            AgentEvent::Compacted { summary, replaced } => Some((summary, replaced)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(compacted.len(), 1);
+    assert_eq!(compacted[0].0, "SUMMARY");
+    assert_eq!(compacted[0].1.len(), 3);
+    // 요약 응답은 UI로 흘려보내지 않는다.
+    assert!(
+        !events
+            .iter()
+            .any(|e| matches!(e, AgentEvent::TextDelta { text } if text == "SUMMARY"))
+    );
+}
+
+#[tokio::test]
+async fn context_overflow_error_compacts_and_retries() {
+    let overflow = domain::provider::ProviderError::Http {
+        status: 400,
+        message: "prompt is too long: 210000 tokens > 200000 maximum".into(),
+    };
+    let ok = |events: Vec<domain::provider::StreamEvent>| events.into_iter().map(Ok).collect();
+    let provider = MockProvider::from_results(vec![
+        ok(tool_response(&[("t1", "echo", json!({ "text": "a" }))])),
+        ok(tool_response(&[("t2", "echo", json!({ "text": "b" }))])),
+        vec![Err(overflow)],
+        ok(text_response("SUMMARY")),
+        ok(text_response("done")),
+    ]);
+    let mut h = Harness::new(provider.clone(), echo_tools());
+    h.config.compaction.keep_recent = 1;
+
+    let reason = h.run(&mut VecInbox::default()).await;
+
+    assert_eq!(reason, TurnEndReason::Completed);
+    assert_eq!(provider.request_count(), 5);
+    assert!(first_text(&h.history[0]).contains("SUMMARY"));
+    let events = h.sink.events();
+    assert!(
+        events
+            .iter()
+            .any(|e| matches!(e, AgentEvent::Compacted { .. }))
+    );
+    assert!(!events.iter().any(|e| matches!(e, AgentEvent::Error { .. })));
 }

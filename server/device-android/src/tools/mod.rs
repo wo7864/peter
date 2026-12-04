@@ -15,7 +15,8 @@ use serde_json::Value;
 use crate::catalog::AndroidCatalog;
 
 const INSTRUCTIONS: &str = "\
-- 먼저 `android_get_ui_tree`로 본다. 화면 요소를 `[id] Class \"text\" ... @x,y`로 보여 주며 스크린샷보다 토큰이 훨씬 적게 든다.
+- 이미 아는 앱을 열 때는 지금 화면을 먼저 읽지 말고 바로 `android_launch_app`을 부른다.
+- 화면 요소를 다루기 전에 `android_get_ui_tree`로 본다. 화면 요소를 `[id] Class \"text\" ... @x,y`로 보여 주며 스크린샷보다 토큰이 훨씬 적게 든다.
 - 요소는 최근 UI 트리의 `element_id`로 다룬다. id는 트리마다 바뀌니 화면이 바뀌면 트리를 다시 읽는다.
 - UI 트리로 확인할 때는 행동 도구에 `screenshot: false`를 준다. `android_screenshot`은 트리로 부족할 때만 쓴다: 이미지, 지도, 게임, 캔버스, 비었거나 실패한 트리.
 - 무언가를 불러오는 행동 뒤에는 스크린샷으로 확인을 반복하지 말고 기대하는 글로 `android_wait_for`를 쓴다.
