@@ -49,7 +49,9 @@ export function ReminderCenter({ token }: { token: string }) {
         if (notice.type !== 'reminder') return
         const { reminder } = notice
         setActive((list) => [...list.filter((item) => item.id !== reminder.id), reminder])
-        if (document.hidden && 'Notification' in window && Notification.permission === 'granted') {
+        // 다른 탭에 있거나, 창이 보이더라도 다른 앱을 쓰고 있으면(포커스 없음) 브라우저 알림도 띄운다.
+        const away = document.hidden || !document.hasFocus()
+        if (away && 'Notification' in window && Notification.permission === 'granted') {
           const notification = new Notification('Peter 일정 알림', { body: reminderText(reminder), tag: reminder.id })
           notification.onclick = () => {
             window.focus()

@@ -1,4 +1,4 @@
-import type { CSSProperties } from 'react'
+import { useState, type CSSProperties } from 'react'
 import type { CalendarView } from '../../shared/types/CalendarView'
 import type { SyncStatus } from '../../shared/types/SyncStatus'
 import { WEEKDAYS, addMonths, formatAgo, fromKey, monthWeeks, todayKey } from './dates'
@@ -52,7 +52,32 @@ export function CalendarSidebar(props: Props) {
         <span className="chk dashed" />
         예약 실행
       </label>
+      <BrowserNotice />
     </aside>
+  )
+}
+
+/**
+ * 백그라운드 탭의 비서 알림에 쓰는 브라우저 알림 권한.
+ * Chrome은 클릭 없이 한 권한 요청을 조용히 넘기는 일이 많아 버튼으로 켠다.
+ */
+function BrowserNotice() {
+  const supported = 'Notification' in window
+  const [permission, setPermission] = useState(() => (supported ? Notification.permission : 'denied'))
+  if (!supported) return null
+  return (
+    <>
+      <h4>브라우저 알림</h4>
+      {permission === 'granted' && <p className="cal-note">켜짐 · 다른 탭에 있어도 알려 드립니다.</p>}
+      {permission === 'default' && (
+        <button type="button" onClick={() => void Notification.requestPermission().then(setPermission)}>
+          브라우저 알림 켜기
+        </button>
+      )}
+      {permission === 'denied' && (
+        <p className="cal-note">차단됨 · 주소창 왼쪽의 사이트 설정에서 알림을 허용하세요.</p>
+      )}
+    </>
   )
 }
 
