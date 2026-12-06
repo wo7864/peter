@@ -12,7 +12,7 @@ const SOCKET_LABEL = { connecting: '연결 중', open: '연결됨', closed: '연
 export interface ChatHeaderProps {
   title: string
   model: string | null
-  usage: AccountUsage | null
+  usage: AccountUsage[]
   /** 열려 있는 화면·브라우저 패널 탭 수. */
   panelCount: number
   onBack: () => void
@@ -79,9 +79,9 @@ export function ChatHeader({
               입력 {tokens.input.toLocaleString()} · 출력 {tokens.output.toLocaleString()}
             </dd>
           </dl>
-          {usage && (
+          {usage.length > 0 && (
             <div className="chat-info-usage">
-              <UsageBadge usage={usage} />
+              <UsageBadge usages={usage} />
             </div>
           )}
           <div className="chat-info-actions">

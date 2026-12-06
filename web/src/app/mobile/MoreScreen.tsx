@@ -18,7 +18,7 @@ interface Props {
   token: string
   section: MoreSection | null
   schedules: ReturnType<typeof useSchedules>
-  usage: AccountUsage | null
+  usage: AccountUsage[]
   scrollRef: RefObject<HTMLDivElement | null>
   onOpenSession: (id: string) => void
 }
@@ -82,11 +82,11 @@ export function MoreScreen({ token, section, schedules, usage, scrollRef, onOpen
           <MoreRow icon="globe" label="브라우저" onClick={() => openPanel('browser')} />
           <MoreRow icon="bell" label="알림" onClick={() => pushHash('#more/notify')} />
         </ul>
-        {usage && (
+        {usage.length > 0 && (
           <>
             <h2 className="m-section-title">계정 사용량</h2>
             <div className="more-card">
-              <UsageBadge usage={usage} />
+              <UsageBadge usages={usage} />
             </div>
           </>
         )}

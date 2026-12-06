@@ -30,7 +30,7 @@ interface Props {
   route: Route
   sessions: ReturnType<typeof useSessions>
   schedules: ReturnType<typeof useSchedules>
-  usage: AccountUsage | null
+  usage: AccountUsage[]
   /** 예약·일정이 만든 대화를 연다(목록에 아직 없을 수 있어 다시 읽는다). */
   onOpenScheduledSession: (id: string) => void
 }
