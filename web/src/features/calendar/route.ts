@@ -1,4 +1,6 @@
 import { useEffect, useState } from 'react'
+import { pushHash, replaceHash } from '../../shared/navigation/history'
+import { isNarrowScreen } from '../../shared/platform/viewport'
 import { isDateKey, todayKey, type ViewMode } from './dates'
 
 /** 캘린더 페이지 주소: `#calendar/<보기>/<날짜>/<일정 id>`. */
@@ -11,16 +13,21 @@ export interface CalendarRoute {
 }
 
 export const CALENDAR_PREFIX = '#calendar'
-const VIEWS: ViewMode[] = ['month', 'week', 'list']
+const VIEWS: ViewMode[] = ['month', 'week', 'list', 'day']
 
-export function parseCalendarHash(hash: string, today: string = todayKey()): CalendarRoute {
+export function parseCalendarHash(
+  hash: string,
+  today: string = todayKey(),
+  /** 보기를 고르지 않았을 때: 월(휴대폰은 월 + 선택한 날의 일정). */
+  fallback: ViewMode = 'month',
+): CalendarRoute {
   const [view, date, event] = hash
     .slice(CALENDAR_PREFIX.length)
     .split('/')
     .filter(Boolean)
     .map(decodeURIComponent)
   return {
-    view: VIEWS.find((name) => name === view) ?? 'month',
+    view: VIEWS.find((name) => name === view) ?? fallback,
     date: date && isDateKey(date) ? date : today,
     event: event ?? null,
   }
@@ -45,7 +52,11 @@ export function useCalendarRoute(): [CalendarRoute, (next: CalendarRoute) => voi
 
   const navigate = (next: CalendarRoute) => {
     const hash = calendarHash(next)
-    if (hash !== window.location.hash) window.location.hash = hash
+    if (hash === window.location.hash) return
+    if (!isNarrowScreen()) window.location.hash = hash
+    // 휴대폰: 일정 상세만 하위 화면으로 쌓고, 날짜·보기 이동은 기록을 쌓지 않는다.
+    else if (next.event && next.event !== route.event) pushHash(hash)
+    else replaceHash(hash)
   }
   return [route, navigate]
 }

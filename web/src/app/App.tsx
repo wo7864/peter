@@ -15,7 +15,11 @@ import { SessionList } from '../features/sessions/SessionList'
 import { useSessions } from '../features/sessions/useSessions'
 import { UsageBadge } from '../features/usage/UsageBadge'
 import { useAccountUsage } from '../features/usage/useAccountUsage'
-import { clearToken, loadToken, requestToken } from '../shared/api/token'
+import { clearToken, loadToken, requestToken, saveToken } from '../shared/api/token'
+import { initServerConnection } from '../shared/platform/server'
+import { useNarrowScreen } from '../shared/platform/viewport'
+import { ConnectScreen } from './mobile/ConnectScreen'
+import { MobileShell } from './mobile/MobileShell'
 import './App.css'
 
 /** 주소에 토큰이 없으면 서버에서 받는 동안의 상태. */
@@ -25,6 +29,7 @@ type TokenState = { token: string } | { token: null; requesting: boolean }
 const TOKEN_RETRY_MS = 2_000
 
 export function App() {
+  const narrow = useNarrowScreen()
   const [state, setState] = useState<TokenState>(() => {
     const token = loadToken()
     return token ? { token } : { token: null, requesting: true }
@@ -47,18 +52,29 @@ export function App() {
     setState({ token: null, requesting: true })
   }, [])
 
-  // 주소에 토큰 없이 열었으면 서버에서 받는다. 서버가 아직 꺼져 있으면 잠시 뒤 다시 묻는다.
+  // 주소에 토큰 없이 열었거나 Tauri에서 서버 연결 정보를 초기화해야 하면 서버에서 받는다.
+  // 서버가 아직 꺼져 있으면 잠시 뒤 다시 묻는다.
   useEffect(() => {
-    if (!requesting) return
     let cancelled = false
     let timer: number | undefined
-    const ask = () =>
-      requestToken().then((token) => {
-        if (cancelled) return
-        if (token) setState({ token })
-        else timer = window.setTimeout(ask, TOKEN_RETRY_MS)
-      })
-    void ask()
+    const connect = async () => {
+      const connection = await initServerConnection()
+      if (cancelled) return
+      if (connection.token) {
+        saveToken(connection.token)
+        setState({ token: connection.token })
+        return
+      }
+      if (!requesting) return
+      const ask = () =>
+        requestToken().then((token) => {
+          if (cancelled) return
+          if (token) setState({ token })
+          else timer = window.setTimeout(ask, TOKEN_RETRY_MS)
+        })
+      void ask()
+    }
+    void connect()
     return () => {
       cancelled = true
       window.clearTimeout(timer)
@@ -66,6 +82,7 @@ export function App() {
   }, [requesting])
 
   if (state.token === null) {
+    if (narrow) return <ConnectScreen />
     return (
       <main className="app">
         <h1>Peter</h1>
@@ -76,13 +93,19 @@ export function App() {
 
   return (
     // 토큰이 바뀌면 이전 연결 상태를 버리고 새로 시작한다.
-    <AuthGate key={state.token} token={state.token} onUnauthorized={renew}>
+    <AuthGate
+      key={state.token}
+      token={state.token}
+      onUnauthorized={renew}
+      waiting={narrow ? <ConnectScreen /> : undefined}
+    >
       <Workspace token={state.token} />
     </AuthGate>
   )
 }
 
 function Workspace({ token }: { token: string }) {
+  const narrow = useNarrowScreen()
   const sessions = useSessions(token)
   const schedules = useSchedules(token)
   const running = useChatStore((state) => state.running)
@@ -91,7 +114,9 @@ function Workspace({ token }: { token: string }) {
   const usage = useAccountUsage(token, running)
   const { refresh } = sessions
   const { refresh: refreshSchedules } = schedules
-  const [route, navigate] = useRoute()
+  const [fullRoute, navigate] = useRoute()
+  // 대화 목록·더보기는 휴대폰 전용 화면이다. 넓은 화면은 작업 공간으로 보여 준다.
+  const route = narrow || (fullRoute.page !== 'sessions' && fullRoute.page !== 'more') ? fullRoute : { page: 'work' as const }
 
   // 턴이 시작·끝날 때 목록(제목, 진행 상태)을 다시 읽는다.
   useEffect(() => {
@@ -103,6 +128,19 @@ function Workspace({ token }: { token: string }) {
   const openScheduledSession = (id: string) => {
     void refresh()
     sessions.open(id)
+  }
+
+  if (narrow) {
+    return (
+      <MobileShell
+        token={token}
+        route={route}
+        sessions={sessions}
+        schedules={schedules}
+        usage={usage}
+        onOpenScheduledSession={openScheduledSession}
+      />
+    )
   }
 
   return (
@@ -186,7 +224,10 @@ function Workspace({ token }: { token: string }) {
                 onCreate={() => void sessions.create()}
                 onDelete={(id) => void sessions.remove(id)}
               />
-              <SchedulePanel schedules={schedules} onOpenSession={openScheduledSession} />
+              <SchedulePanel
+                schedules={schedules}
+                onOpenSession={openScheduledSession}
+              />
             </div>
             {sessions.current ? (
               <ChatView

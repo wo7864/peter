@@ -1,9 +1,25 @@
-import { useState, type CSSProperties } from 'react'
+import { useEffect, useState, type CSSProperties } from 'react'
+import {
+  getNotificationPermission,
+  requestNotificationPermission,
+  sendTestNotification,
+  type NotificationPermissionState,
+} from '../../shared/platform/notify'
+import {
+  disablePush,
+  enablePush,
+  getPushState,
+  pushSupported,
+  sendTestPush,
+  type PushState,
+} from '../../shared/platform/push'
+import { isTauri } from '../../shared/platform/runtime'
 import type { CalendarView } from '../../shared/types/CalendarView'
 import type { SyncStatus } from '../../shared/types/SyncStatus'
 import { WEEKDAYS, addMonths, formatAgo, fromKey, monthWeeks, todayKey } from './dates'
 
 interface Props {
+  token: string
   date: string
   calendars: CalendarView[]
   sync: SyncStatus | null
@@ -52,31 +68,147 @@ export function CalendarSidebar(props: Props) {
         <span className="chk dashed" />
         예약 실행
       </label>
-      <BrowserNotice />
+      <NotificationSettings token={props.token} />
     </aside>
   )
 }
 
+/** 비서 알림 설정(Web Push 또는 브라우저·데스크톱 알림). 휴대폰은 더보기 > 알림에서도 연다. */
+export function NotificationSettings({ token }: { token: string }) {
+  return pushSupported() || isPushInstallable() ? <PushNotice token={token} /> : <BrowserNotice />
+}
+
 /**
- * 백그라운드 탭의 비서 알림에 쓰는 브라우저 알림 권한.
+ * 백그라운드 탭·트레이 상주 시 비서 알림에 쓰는 OS/브라우저 알림 상태.
  * Chrome은 클릭 없이 한 권한 요청을 조용히 넘기는 일이 많아 버튼으로 켠다.
  */
 function BrowserNotice() {
-  const supported = 'Notification' in window
-  const [permission, setPermission] = useState(() => (supported ? Notification.permission : 'denied'))
-  if (!supported) return null
+  const desktop = isTauri()
+  const [permission, setPermission] = useState<NotificationPermissionState>(() =>
+    desktop ? 'granted' : 'Notification' in window ? Notification.permission : 'unsupported',
+  )
+
+  useEffect(() => {
+    let cancelled = false
+    void getNotificationPermission().then((state) => {
+      if (!cancelled) setPermission(state)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  if (permission === 'unsupported') return null
   return (
     <>
-      <h4>브라우저 알림</h4>
-      {permission === 'granted' && <p className="cal-note">켜짐 · 다른 탭에 있어도 알려 드립니다.</p>}
+      <h4>{desktop ? '데스크톱 알림' : '브라우저 알림'}</h4>
+      {permission === 'granted' && (
+        <>
+          <p className="cal-note">
+            {desktop
+              ? '켜짐 · 창을 닫아 트레이에 두어도 OS 알림으로 알려 드립니다.'
+              : '켜짐 · 다른 탭에 있어도 알려 드립니다.'}
+          </p>
+          {desktop && (
+            <button type="button" onClick={() => void sendTestNotification(todayKey())}>
+              테스트 알림 보내기
+            </button>
+          )}
+        </>
+      )}
       {permission === 'default' && (
-        <button type="button" onClick={() => void Notification.requestPermission().then(setPermission)}>
-          브라우저 알림 켜기
+        <button type="button" onClick={() => void requestNotificationPermission().then(setPermission)}>
+          {desktop ? '데스크톱 알림 켜기' : '브라우저 알림 켜기'}
         </button>
       )}
       {permission === 'denied' && (
-        <p className="cal-note">차단됨 · 주소창 왼쪽의 사이트 설정에서 알림을 허용하세요.</p>
+        <p className="cal-note">
+          {desktop
+            ? '차단됨 · Windows 알림 설정에서 Peter 알림을 허용하세요.'
+            : '차단됨 · 주소창 왼쪽의 사이트 설정에서 알림을 허용하세요.'}
+        </p>
       )}
+    </>
+  )
+}
+
+/** iOS Safari 탭처럼 홈 화면에 추가하면 푸시를 받을 수 있는 경우. */
+function isPushInstallable(): boolean {
+  return !isTauri() && typeof window !== 'undefined' && !('PushManager' in window) && /iPhone|iPad|iPod/.test(navigator.userAgent)
+}
+
+/**
+ * 홈 화면 앱(아이폰 PWA)·Web Push를 지원하는 브라우저의 알림. 서버가 비서 알림을 푸시로 보내
+ * 앱을 닫아 두거나 잠금화면이어도 OS 알림으로 받는다.
+ */
+function PushNotice({ token }: { token: string }) {
+  const [state, setState] = useState<PushState | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [message, setMessage] = useState<string | null>(null)
+
+  useEffect(() => {
+    let cancelled = false
+    void getPushState().then((next) => {
+      if (!cancelled) setState(next)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  const run = async (action: () => Promise<void>) => {
+    setBusy(true)
+    setMessage(null)
+    try {
+      await action()
+    } catch (cause) {
+      setMessage(`실패했습니다: ${cause instanceof Error ? cause.message : String(cause)}`)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  if (state === null) return null
+  // 서비스 워커가 없는 환경(개발 서버 등)은 기존 브라우저 알림을 쓴다.
+  if (state === 'unsupported') return <BrowserNotice />
+  return (
+    <>
+      <h4>푸시 알림</h4>
+      {state === 'needs-install' && (
+        <p className="cal-note">
+          공유 버튼 → <b>홈 화면에 추가</b>로 설치한 Peter 앱에서 알림을 켤 수 있어요.
+        </p>
+      )}
+      {state === 'off' && (
+        <>
+          <p className="cal-note">앱을 닫아 두거나 잠금화면이어도 일정 알림을 받습니다.</p>
+          <button type="button" disabled={busy} onClick={() => void run(async () => setState(await enablePush(token)))}>
+            알림 켜기
+          </button>
+        </>
+      )}
+      {state === 'on' && (
+        <>
+          <p className="cal-note">켜짐 · 이 기기로 일정 알림을 보냅니다.</p>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() =>
+              void run(async () => {
+                const sent = await sendTestPush(token)
+                setMessage(sent > 0 ? '테스트 알림을 보냈습니다.' : '보내지 못했습니다. 알림을 껐다 다시 켜 보세요.')
+              })
+            }
+          >
+            테스트 알림 보내기
+          </button>
+          <button type="button" disabled={busy} onClick={() => void run(async () => setState(await disablePush(token)))}>
+            알림 끄기
+          </button>
+        </>
+      )}
+      {state === 'denied' && <p className="cal-note">차단됨 · 설정 → 알림 → Peter에서 알림을 허용하세요.</p>}
+      {message && <p className="cal-note">{message}</p>}
     </>
   )
 }

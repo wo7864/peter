@@ -417,7 +417,7 @@
   box-shadow: 0 1px 2px rgb(0 0 0 / 0.08);
 }
 
-@media (max-width: 899px) {
+@media (max-width: 899px), (max-height: 500px) and (pointer: coarse) {
   .game-zone {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: none;
@@ -439,6 +439,25 @@
 
   .game-rail h2 {
     display: none;
+  }
+
+  /* 게임 탭은 줄바꿈 없이 가로로 넘긴다. */
+  .game-tabs {
+    gap: 20px;
+    overflow-x: auto;
+    padding: 0 16px;
+    scrollbar-width: none;
+  }
+
+  .game-tabs button {
+    flex-shrink: 0;
+    height: 44px;
+    white-space: nowrap;
+  }
+
+  .game-head {
+    padding-right: 16px;
+    padding-left: 16px;
   }
 
   .guide-tab {

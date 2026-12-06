@@ -88,23 +88,18 @@
   min-height: 0;
 }
 
-@media (max-width: 899px) {
-  .app.wide {
-    height: auto;
-    min-height: 100dvh;
-  }
+/* 휴대폰 화면은 `mobile/MobileShell`이 따로 그린다(헤더·서랍 대신 상단 바·하단 탭 바). */
+.drawer-toggle,
+.drawer-backdrop {
+  display: none;
+}
 
-  .workspace,
-  .workspace.with-panel {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .workspace .chat {
-    min-height: 70dvh;
-  }
-
-  .screen-frame img,
-  .screen-frame canvas {
-    max-height: 80dvh;
+@media (max-width: 899px), (max-height: 500px) and (pointer: coarse) {
+  /* iOS는 16px보다 작은 입력창에 초점이 가면 화면을 확대한다. */
+  input:not([type='checkbox']):not([type='radio']),
+  select,
+  textarea,
+  .composer textarea {
+    font-size: 16px;
   }
 }

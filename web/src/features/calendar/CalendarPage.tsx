@@ -1,19 +1,27 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { goBack } from '../../shared/navigation/history'
+import { getNotificationPermission, requestNotificationPermission } from '../../shared/platform/notify'
+import { pushSupported } from '../../shared/platform/push'
+import { isStandalone, useNarrowScreen } from '../../shared/platform/viewport'
 import type { EditScope } from '../../shared/types/EditScope'
 import type { EventView } from '../../shared/types/EventView'
 import type { ScheduleRun } from '../../shared/types/ScheduleRun'
+import { TopBar } from '../../shared/ui/TopBar'
+import { useEdgeSwipeBack } from '../../shared/ui/useEdgeSwipeBack'
 import { calendarApi } from './api'
 import { EventEditor, ScopeDialog, SettingsDialog, type EditorResult } from './Dialogs'
 import { EventDetail, RunDetail } from './EventDetail'
+import { MobileCalendar } from './MobileCalendar'
 import { CalendarSidebar } from './Sidebar'
 import { ListView, MonthView, WeekView } from './Views'
 import { shiftView, todayKey, viewRange, viewTitle, type ViewMode } from './dates'
 import { itemsOf, startDay, type CalendarItem } from './model'
-import { useCalendarRoute } from './route'
+import { calendarHash, useCalendarRoute } from './route'
 import { useCalendar } from './useCalendar'
 import './calendar.css'
 
-const VIEW_LABEL: Record<ViewMode, string> = { month: '월', week: '주', list: '목록' }
+/** 넓은 화면의 보기 선택. 하루 시간표(`day`)는 휴대폰에서만 고른다. */
+const VIEW_LABEL: Record<Exclude<ViewMode, 'day'>, string> = { month: '월', week: '주', list: '목록' }
 
 type Editor = { event: EventView | null; day: string; hour?: number }
 type PendingScope =
@@ -27,8 +35,11 @@ interface Props {
 
 /** 캘린더 페이지: 왼쪽 목록·작은 달력, 가운데 월·주·목록 보기, 오른쪽 상세. */
 export function CalendarPage({ token, onOpenSession }: Props) {
+  const narrow = useNarrowScreen()
   const [route, navigate] = useCalendarRoute()
-  const range = useMemo(() => viewRange(route.view, route.date), [route.view, route.date])
+  // 휴대폰은 주 보기 주소(비서 알림·대화 카드가 연다)를 월로 보여 주므로 월 기간을 읽는다.
+  const shownView: ViewMode = narrow && route.view === 'week' ? 'month' : route.view
+  const range = useMemo(() => viewRange(shownView, route.date), [shownView, route.date])
   const data = useCalendar(token, range)
   const [editor, setEditor] = useState<Editor | null>(null)
   const [pending, setPending] = useState<PendingScope | null>(null)
@@ -36,9 +47,13 @@ export function CalendarPage({ token, onOpenSession }: Props) {
   const [selectedRun, setSelectedRun] = useState<ScheduleRun | null>(null)
   const [fetched, setFetched] = useState<EventView | null>(null)
 
-  // 처음 열 때 브라우저 알림 권한을 묻는다(백그라운드 탭에서 비서 알림을 띄우기 위해).
+  // 처음 열 때 알림 권한이 미결정이면 요청한다(백그라운드/트레이 비서 알림용).
+  // Web Push 기기(아이폰 PWA)는 사용자 탭에서만 권한을 물을 수 있어 사이드바의 "알림 켜기"로 켠다.
   useEffect(() => {
-    if ('Notification' in window && Notification.permission === 'default') void Notification.requestPermission()
+    if (pushSupported()) return
+    void getNotificationPermission().then((permission) => {
+      if (permission === 'default') void requestNotificationPermission()
+    })
   }, [])
 
   const hidden = useMemo(
@@ -110,9 +125,18 @@ export function CalendarPage({ token, onOpenSession }: Props) {
 
   const defaultCalendar = data.calendars.find((calendar) => calendar.agent_default)?.id ?? null
 
-  return (
-    <div className="calendar-page">
-      <CalendarSidebar
+  const errorLine = data.error && (
+    <p className="hint error cal-error">
+      {data.error}{' '}
+      <button type="button" className="tiny" onClick={() => data.setError(null)}>
+        닫기
+      </button>
+    </p>
+  )
+
+  const sidebar = (
+    <CalendarSidebar
+        token={token}
         date={route.date}
         calendars={data.calendars}
         sync={data.sync}
@@ -124,6 +148,30 @@ export function CalendarPage({ token, onOpenSession }: Props) {
         onSyncNow={() => void data.syncNow()}
         onOpenSettings={() => setSettingsOpen(true)}
       />
+  )
+
+  // 휴대폰: 상세는 하위 화면이라 닫으면 들어오기 전 화면으로 돌아간다.
+  const closeDetail = () => {
+    if (narrow && route.event) goBack(calendarHash({ ...route, event: null }))
+    else go({ event: null })
+  }
+
+  return (
+    <div className={narrow ? 'calendar-page mobile' : 'calendar-page'}>
+      {narrow ? (
+        <MobileCalendar
+          route={route}
+          items={items}
+          error={errorLine}
+          sidebar={sidebar}
+          onGo={go}
+          onSelect={select}
+          onAdd={(day, hour) => setEditor({ event: null, day, hour })}
+          onRefresh={data.reload}
+        />
+      ) : (
+        <>
+      {sidebar}
       <section className="cal-main">
         <div className="bar">
           <button type="button" onClick={() => go({ date: todayKey() })}>
@@ -137,7 +185,7 @@ export function CalendarPage({ token, onOpenSession }: Props) {
           </button>
           <span className="t">{viewTitle(route.view, route.date)}</span>
           <div className="seg" role="tablist" aria-label="보기">
-            {(Object.keys(VIEW_LABEL) as ViewMode[]).map((view) => (
+            {(Object.keys(VIEW_LABEL) as (keyof typeof VIEW_LABEL)[]).map((view) => (
               <button
                 type="button"
                 key={view}
@@ -150,14 +198,7 @@ export function CalendarPage({ token, onOpenSession }: Props) {
             ))}
           </div>
         </div>
-        {data.error && (
-          <p className="hint error cal-error">
-            {data.error}{' '}
-            <button type="button" className="tiny" onClick={() => data.setError(null)}>
-              닫기
-            </button>
-          </p>
-        )}
+        {errorLine}
         {(() => {
           const props = {
             date: route.date,
@@ -168,20 +209,27 @@ export function CalendarPage({ token, onOpenSession }: Props) {
             onOpenDay: (day: string) => go({ date: day, view: route.view === 'month' ? 'week' : 'list' }),
           }
           if (route.view === 'week') return <WeekView {...props} />
+          if (route.view === 'day') return <WeekView {...props} dayCount={1} />
           if (route.view === 'list') return <ListView {...props} />
           return <MonthView {...props} />
         })()}
       </section>
+        </>
+      )}
       {selected ? (
-        <EventDetail
-          event={selected}
-          onEdit={() => setEditor({ event: selected, day: startDay(selected) })}
-          onDelete={() => askDelete(selected)}
-          onOpenSession={onOpenSession}
-          onClose={() => go({ event: null })}
-        />
+        <DetailScreen narrow={narrow} title="일정" onClose={closeDetail}>
+          <EventDetail
+            event={selected}
+            onEdit={() => setEditor({ event: selected, day: startDay(selected) })}
+            onDelete={() => askDelete(selected)}
+            onOpenSession={onOpenSession}
+            onClose={closeDetail}
+          />
+        </DetailScreen>
       ) : selectedRun ? (
-        <RunDetail run={selectedRun} onClose={() => setSelectedRun(null)} />
+        <DetailScreen narrow={narrow} title="예약 실행" onClose={() => setSelectedRun(null)}>
+          <RunDetail run={selectedRun} onClose={() => setSelectedRun(null)} />
+        </DetailScreen>
       ) : (
         <aside className="cal-det empty">
           <p className="cal-note">일정을 누르면 여기에 자세한 내용이 보입니다. 빈 칸을 두 번 누르면 일정을 추가합니다.</p>
@@ -222,6 +270,19 @@ export function CalendarPage({ token, onOpenSession }: Props) {
           onClose={() => setSettingsOpen(false)}
         />
       )}
+    </div>
+  )
+}
+
+/** 휴대폰에서 상세를 전체 화면으로 띄운다: 상단 바의 ‹ 캘린더, 가장자리 스와이프로 닫힌다. */
+function DetailScreen({ narrow, title, onClose, children }: { narrow: boolean; title: string; onClose: () => void; children: ReactNode }) {
+  const screen = useRef<HTMLDivElement>(null)
+  useEdgeSwipeBack(screen, narrow && isStandalone() ? onClose : null)
+  if (!narrow) return children
+  return (
+    <div className="cal-m-detail" ref={screen}>
+      <TopBar title={title} back={{ label: '캘린더', onBack: onClose }} />
+      {children}
     </div>
   )
 }

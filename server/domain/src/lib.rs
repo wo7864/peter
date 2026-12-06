@@ -8,6 +8,7 @@ pub mod ids;
 pub mod message;
 pub mod panel;
 pub mod provider;
+pub mod push;
 pub mod schedule;
 pub mod session;
 pub mod todo;

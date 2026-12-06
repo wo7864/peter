@@ -1,3 +1,4 @@
+import { wsUrl } from '../platform/server'
 import type { ScreenMessage } from '../types/ScreenMessage'
 import { PROTOCOL, type SocketStatus } from './events'
 
@@ -35,10 +36,9 @@ export class ScreenSocket {
   }
 
   private connect(): void {
-    const scheme = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
     const query = new URLSearchParams({ device: this.options.device })
     if (this.options.codec) query.set('codec', this.options.codec)
-    const socket = new WebSocket(`${scheme}//${window.location.host}/ws/screen?${query}`, [
+    const socket = new WebSocket(wsUrl(`/ws/screen?${query}`), [
       PROTOCOL,
       `bearer.${this.options.token}`,
     ])

@@ -28,7 +28,17 @@ export function useChatSession(token: string, sessionId: string, onSessionLost: 
         }
       },
     })
-    return () => socket.dispose()
+    // 휴대폰은 백그라운드에서 소켓이 끊긴다. 앱이 다시 보이거나 온라인이 되면 바로 다시 붙는다.
+    const resume = () => {
+      if (document.visibilityState === 'visible') socket.reconnectNow()
+    }
+    document.addEventListener('visibilitychange', resume)
+    window.addEventListener('online', resume)
+    return () => {
+      document.removeEventListener('visibilitychange', resume)
+      window.removeEventListener('online', resume)
+      socket.dispose()
+    }
   }, [token, sessionId])
 
   const send = useCallback(

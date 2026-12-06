@@ -103,7 +103,7 @@
   visibility: visible;
 }
 
-@media (max-width: 899px) {
+@media (max-width: 899px), (max-height: 500px) and (pointer: coarse) {
   .session-list {
     border-right: none;
     border-bottom: 1px solid var(--border);
@@ -112,4 +112,94 @@
   .session-list ul {
     max-height: 30dvh;
   }
+}
+
+/* 휴대폰 대화 목록(SessionScreen) */
+.m-session {
+  position: relative;
+  overflow: hidden;
+  border-bottom: 1px solid var(--border);
+  background: var(--error);
+}
+
+.m-session-delete {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 88px;
+  height: auto;
+  border: none;
+  border-radius: 0;
+  background: var(--error);
+  color: #fff;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.m-session-row {
+  position: relative;
+  box-sizing: border-box;
+  width: 100%;
+  height: auto;
+  min-height: 64px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 3px;
+  padding: 10px 16px;
+  border: none;
+  border-radius: 0;
+  background: var(--panel);
+  color: var(--text);
+  text-align: left;
+  transition: transform 0.2s ease;
+}
+
+.m-session[data-open='true'] .m-session-row {
+  transform: translateX(-88px);
+}
+
+.m-session-row[data-active='true'] {
+  background: var(--accent-soft);
+}
+
+.m-session-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-size: 16px;
+  font-weight: 500;
+}
+
+.m-session-title > span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.m-session-meta {
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 400;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .m-session-row {
+    transition: none;
+  }
+}
+
+/* 공통 누름 피드백(반투명 배경·축소)이 밑의 빨간 삭제 칸을 드러내지 않게 한다. */
+.m-shell .m-session-row:not(:disabled):active {
+  background-color: var(--surface);
+  transform: none;
+}
+
+.m-shell .m-session[data-open='true'] .m-session-row:active {
+  transform: translateX(-88px);
 }

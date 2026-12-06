@@ -1,4 +1,5 @@
 import { PROTOCOL } from '../../shared/api/events'
+import { wsUrl } from '../../shared/platform/server'
 import type { CalendarNotice } from '../../shared/types/CalendarNotice'
 
 const RETRY_MIN_MS = 1_000
@@ -21,6 +22,19 @@ class CalendarSocket {
 
   constructor(token: string) {
     this.token = token
+    // 휴대폰은 백그라운드에서 소켓이 끊긴다. 앱이 다시 보이거나 온라인이 되면 재시도를 기다리지 않는다.
+    const resume = () => {
+      if (document.visibilityState === 'visible') this.reconnectNow()
+    }
+    document.addEventListener('visibilitychange', resume)
+    window.addEventListener('online', resume)
+  }
+
+  private reconnectNow() {
+    if (!this.reconnecting || this.listeners.size === 0) return
+    window.clearTimeout(this.retryTimer)
+    this.retryMs = RETRY_MIN_MS
+    this.connect()
   }
 
   subscribe(listener: Listener): () => void {
@@ -37,8 +51,7 @@ class CalendarSocket {
   }
 
   private connect() {
-    const scheme = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
-    const socket = new WebSocket(`${scheme}//${window.location.host}/ws/calendar`, [PROTOCOL, `bearer.${this.token}`])
+    const socket = new WebSocket(wsUrl('/ws/calendar'), [PROTOCOL, `bearer.${this.token}`])
     this.socket = socket
     socket.onopen = () => {
       this.retryMs = RETRY_MIN_MS

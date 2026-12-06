@@ -16,9 +16,12 @@ export function AuthGate({
   token,
   children,
   onUnauthorized,
+  waiting,
 }: {
   token: string
   children: ReactNode
+  /** 확인 중이거나 서버에 닿지 않을 때 문구 대신 보여 줄 화면(휴대폰 연결 화면). */
+  waiting?: ReactNode
   /** 토큰이 틀렸을 때(서버가 다시 켜져 바뀜). 있으면 메시지 대신 이것을 부른다. */
   onUnauthorized?: () => void
 }) {
@@ -48,5 +51,6 @@ export function AuthGate({
   }, [token, onUnauthorized])
 
   if (state === 'ok') return children
+  if (waiting && state !== 'unauthorized') return waiting
   return <p className={state === 'checking' ? 'hint' : 'hint error'}>{MESSAGE[state]}</p>
 }

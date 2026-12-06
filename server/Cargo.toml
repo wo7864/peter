@@ -15,6 +15,7 @@ members = [
     "gmail",
     "calendar",
     "google-calendar",
+    "web-push",
     "api",
     "app",
 ]
@@ -39,6 +40,7 @@ inflation-rpg = { path = "inflation-rpg" }
 gmail = { path = "gmail" }
 calendar = { path = "calendar" }
 google-calendar = { path = "google-calendar" }
+web-push = { path = "web-push" }
 api = { path = "api" }
 
 anyhow = "1"
@@ -51,6 +53,7 @@ axum = { version = "0.8", features = ["ws"] }
 eventsource-stream = "0.2"
 futures-util = "0.3"
 getrandom = "0.3"
+http = "1"
 iana-time-zone = "0.1"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 quick-xml = "0.37"
@@ -64,10 +67,13 @@ thiserror = "2"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "signal", "sync", "time", "process", "io-util"] }
 tokio-tungstenite = "0.26"
 tokio-util = "0.7"
+tower = { version = "0.5", features = ["util"] }
+tower-http = { version = "0.6", features = ["fs"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 ts-rs = { version = "11", features = ["serde-json-impl"] }
 uuid = { version = "1", features = ["v4"] }
+web-push-native = "0.5"
 windows = { version = "0.62", features = [
     "Foundation",
     "Globalization",

@@ -314,3 +314,49 @@
   flex: 1;
   min-width: 0;
 }
+
+/* 휴대폰(더보기 > 화면): 화면을 폭·높이에 맞춰 크게, 조작 버튼은 44pt. */
+@media (max-width: 899px), (max-height: 500px) and (pointer: coarse) {
+  .more-panel .device-panel {
+    padding: 8px 10px calc(8px + env(safe-area-inset-bottom));
+  }
+
+  .more-panel .screen-frame {
+    padding: 6px;
+  }
+
+  .more-panel .screen-frame[data-platform='android'] img,
+  .more-panel .screen-frame[data-platform='android'] canvas {
+    border-width: 5px;
+    border-radius: 20px;
+  }
+
+  .more-panel .screen-keys button,
+  .more-panel .browser-bar button,
+  .more-panel .launcher button {
+    min-width: 56px;
+    height: 44px;
+    font-size: 18px;
+  }
+
+  .more-panel .browser-bar input {
+    height: 44px;
+  }
+}
+
+/* 가로로 돌리면 화면을 높이에 맞추고 조작 버튼을 오른쪽 세로 줄로 둔다. */
+@media (orientation: landscape) and (max-height: 500px) and (pointer: coarse) {
+  .more-panel .device-header,
+  .more-panel .agent-status,
+  .more-panel .screen-status {
+    display: none;
+  }
+
+  .more-panel .screen {
+    flex-direction: row;
+  }
+
+  .more-panel .screen-keys {
+    flex-direction: column;
+  }
+}

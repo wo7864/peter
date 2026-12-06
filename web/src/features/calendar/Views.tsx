@@ -8,12 +8,11 @@ import {
   monthWeeks,
   shortTime,
   startOfWeek,
-  toKey,
   todayKey,
   viewRange,
 } from './dates'
 import { hiddenPerDay, layoutDay, layoutWeek } from './layout'
-import { itemKey, itemSpan, type CalendarItem } from './model'
+import { itemKey, itemSpan, itemsByDay, type CalendarItem } from './model'
 
 /** 월 보기에서 하루 칸에 보이는 최대 줄 수. */
 const MAX_LANES = 3
@@ -131,8 +130,10 @@ export function MonthView({ date, items, selected, onSelect, onCreate, onOpenDay
   )
 }
 
-export function WeekView({ date, items, selected, onSelect, onCreate, onOpenDay }: ViewProps) {
-  const days = Array.from({ length: 7 }, (_, index) => addDays(startOfWeek(date), index))
+/** 주 시간표. `dayCount={1}`이면 그날 하루 시간표(휴대폰 일 보기). */
+export function WeekView({ date, items, selected, onSelect, onCreate, onOpenDay, dayCount = 7 }: ViewProps & { dayCount?: number }) {
+  const first = dayCount === 7 ? startOfWeek(date) : date
+  const days = Array.from({ length: dayCount }, (_, index) => addDays(first, index))
   const today = todayKey()
   const allDay = items.filter((item) => {
     const span = itemSpan(item)
@@ -149,7 +150,7 @@ export function WeekView({ date, items, selected, onSelect, onCreate, onOpenDay 
   }, [])
 
   return (
-    <div className="week">
+    <div className="week" style={{ '--days': dayCount } as CSSProperties}>
       <div className="week-head">
         <div />
         {days.map((day) => (
@@ -247,15 +248,7 @@ function useNowMinutes(): number {
 
 export function ListView({ date, items, selected, onSelect }: ViewProps) {
   const { from, to } = viewRange('list', date)
-  const byDay = new Map<string, CalendarItem[]>()
-  for (const item of items) {
-    const span = itemSpan(item)
-    const days = item.kind === 'event' ? eventDays(item.event) : [toKey(span.start)]
-    for (const day of days) {
-      if (day < from || day >= to) continue
-      byDay.set(day, [...(byDay.get(day) ?? []), item])
-    }
-  }
+  const byDay = itemsByDay(items, from, to)
   const days = [...byDay.keys()].sort()
   if (days.length === 0) return <p className="cal-empty">이 기간에 일정이 없습니다.</p>
   return (
@@ -265,29 +258,33 @@ export function ListView({ date, items, selected, onSelect }: ViewProps) {
           <h3 className={day === todayKey() ? 'today' : ''}>
             {fromKey(day).getMonth() + 1}월 {fromKey(day).getDate()}일 ({WEEKDAYS[fromKey(day).getDay()]})
           </h3>
-          {(byDay.get(day) ?? [])
-            .sort((a, b) => itemSpan(a).start.getTime() - itemSpan(b).start.getTime())
-            .map((item) => (
-              <button
-                type="button"
-                key={itemKey(item)}
-                className={`cal-list-row${item.kind === 'event' && item.event.id === selected ? ' sel' : ''}${item.kind === 'run' ? ' sch' : ''}`}
-                style={itemColor(item)}
-                onClick={() => onSelect(item)}
-              >
-                <span className="when">{listTime(item)}</span>
-                <span className="chk" />
-                <span className="what">
-                  <ItemLabel item={item} withTime={false} />
-                </span>
-                <span className="where">
-                  {item.kind === 'event' ? [item.event.location, item.event.calendar_name].filter(Boolean).join(' · ') : '예약 실행'}
-                </span>
-              </button>
-            ))}
+          {(byDay.get(day) ?? []).map((item) => (
+            <ListRow key={itemKey(item)} item={item} selected={selected} onSelect={onSelect} />
+          ))}
         </section>
       ))}
     </div>
+  )
+}
+
+/** 목록 한 줄: 시각, 색 표시, 제목, 장소·캘린더. 휴대폰 선택일 목록도 쓴다. */
+export function ListRow({ item, selected, onSelect }: { item: CalendarItem; selected: string | null; onSelect: (item: CalendarItem) => void }) {
+  return (
+    <button
+      type="button"
+      className={`cal-list-row${item.kind === 'event' && item.event.id === selected ? ' sel' : ''}${item.kind === 'run' ? ' sch' : ''}`}
+      style={itemColor(item)}
+      onClick={() => onSelect(item)}
+    >
+      <span className="when">{listTime(item)}</span>
+      <span className="chk" />
+      <span className="what">
+        <ItemLabel item={item} withTime={false} />
+      </span>
+      <span className="where">
+        {item.kind === 'event' ? [item.event.location, item.event.calendar_name].filter(Boolean).join(' · ') : '예약 실행'}
+      </span>
+    </button>
   )
 }
 

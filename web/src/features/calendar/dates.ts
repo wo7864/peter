@@ -1,7 +1,8 @@
 import type { EventView } from '../../shared/types/EventView'
 
 /** 날짜는 이 PC 시간대의 `YYYY-MM-DD`로 다룬다(서버가 같은 PC에서 돈다). */
-export type ViewMode = 'month' | 'week' | 'list'
+/** `day`(하루 시간표)는 휴대폰에서만 고를 수 있다. */
+export type ViewMode = 'month' | 'week' | 'list' | 'day'
 
 export const WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토']
 const DAY_MS = 86_400_000
@@ -77,6 +78,8 @@ export function viewRange(view: ViewMode, key: string): { from: string; to: stri
     }
     case 'list':
       return { from: key, to: addDays(key, LIST_DAYS) }
+    case 'day':
+      return { from: key, to: addDays(key, 1) }
   }
 }
 
@@ -89,12 +92,15 @@ export function shiftView(view: ViewMode, key: string, step: number): string {
       return addDays(key, 7 * step)
     case 'list':
       return addDays(key, LIST_DAYS * step)
+    case 'day':
+      return addDays(key, step)
   }
 }
 
 export function viewTitle(view: ViewMode, key: string): string {
   const date = fromKey(key)
   if (view === 'month') return `${date.getFullYear()}년 ${date.getMonth() + 1}월`
+  if (view === 'day') return formatDay(date)
   const { from, to } = viewRange(view, key)
   const start = fromKey(from)
   const end = fromKey(addDays(to, -1))

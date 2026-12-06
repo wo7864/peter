@@ -4,6 +4,10 @@ version.workspace = true
 edition.workspace = true
 publish.workspace = true
 
+[lib]
+name = "app"
+path = "src/lib.rs"
+
 [[bin]]
 name = "agent-server"
 path = "src/main.rs"
@@ -23,6 +27,7 @@ inflation-rpg.workspace = true
 gmail.workspace = true
 calendar.workspace = true
 google-calendar.workspace = true
+web-push.workspace = true
 api.workspace = true
 
 anyhow.workspace = true
@@ -31,6 +36,8 @@ chrono-tz.workspace = true
 iana-time-zone.workspace = true
 async-trait.workspace = true
 getrandom.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true

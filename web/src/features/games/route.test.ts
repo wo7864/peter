@@ -1,0 +1,21 @@
+import { describe, expect, it } from 'vitest'
+import { parseRoute, routeHash } from './route'
+
+describe('app route', () => {
+  it('reads the phone-only sessions and more screens', () => {
+    expect(parseRoute('#sessions')).toEqual({ page: 'sessions' })
+    expect(parseRoute('#more')).toEqual({ page: 'more', section: null })
+    expect(parseRoute('#more/schedules')).toEqual({ page: 'more', section: 'schedules' })
+    expect(parseRoute('#more/unknown')).toEqual({ page: 'more', section: null })
+    // `#more`로 시작하는 다른 주소를 더보기로 오해하지 않는다.
+    expect(parseRoute('#moreover')).toEqual({ page: 'work' })
+  })
+
+  it('round-trips hashes and keeps the workspace hash empty', () => {
+    for (const hash of ['#sessions', '#more', '#more/panel', '#more/notify', '#games/irpg/guide/intro']) {
+      expect(routeHash(parseRoute(hash))).toBe(hash)
+    }
+    expect(routeHash({ page: 'work' })).toBe('')
+    expect(parseRoute('#token=abc')).toEqual({ page: 'work' })
+  })
+})
