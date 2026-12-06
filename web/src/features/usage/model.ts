@@ -1,4 +1,5 @@
 import type { AccountUsage } from '../../shared/types/AccountUsage'
+import type { TokenTally } from '../../shared/types/TokenTally'
 import type { UsageWindow } from '../../shared/types/UsageWindow'
 
 /** 이 사용률 이상이면 경고로 보여 준다. */
@@ -43,4 +44,30 @@ export function usageLines(usage: AccountUsage, now: Date = new Date()): UsageLi
   return [usage.primary, usage.secondary]
     .filter((window): window is UsageWindow => window !== null)
     .map((window) => line(window, reached && window.used_percent >= 100, now))
+}
+
+const PROVIDER_NAMES: Record<string, string> = { codex: 'Codex', claude: 'Claude', gemini: 'Gemini' }
+
+/** 공급자 이름. 모르면 `null`(하나뿐인 백엔드). */
+export function providerLabel(usage: AccountUsage): string | null {
+  if (usage.provider === null) return null
+  return PROVIDER_NAMES[usage.provider] ?? usage.provider
+}
+
+/** 1234 → `1.2k`, 1234567 → `1.2M`. */
+export function compactNumber(n: number): string {
+  if (n < 1000) return String(n)
+  if (n < 1_000_000) return `${(n / 1000).toFixed(1)}k`
+  return `${(n / 1_000_000).toFixed(1)}M`
+}
+
+/** 서버 실행 뒤 누적 토큰·비용 한 줄(입력은 캐시 읽기 포함). 아직 쓴 적이 없으면 `null`. */
+export function tokenText(tally: TokenTally | null): string | null {
+  if (tally === null || tally.turns === 0) return null
+  const parts = [
+    `입력 ${compactNumber(tally.input_tokens + tally.cache_read_tokens)}`,
+    `출력 ${compactNumber(tally.output_tokens)}`,
+  ]
+  if (tally.cost_usd !== null) parts.push(`$${tally.cost_usd.toFixed(2)}`)
+  return parts.join(' · ')
 }

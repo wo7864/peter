@@ -19,6 +19,7 @@ use agent::{
     system_prompt, tools,
 };
 use anyhow::Context;
+use cli_agents::{ClaudeCli, CliBackend, GeminiCli, RouterBackend, ToolBridge};
 use codex::CodexBackend;
 use device_android::{AndroidCatalog, AndroidSdk};
 use device_browser::Browser;
@@ -118,6 +119,9 @@ pub async fn start(config: Config) -> anyhow::Result<RunningServer> {
         Backend::Ollama(ollama) => {
             tracing::info!(model = %ollama.model, base_url = %ollama.base_url, "agent backend: ollama");
         }
+        Backend::Claude(_) => tracing::info!("Peter backend: claude cli"),
+        Backend::Gemini(_) => tracing::info!("Peter backend: gemini cli (agy)"),
+        Backend::Router { .. } => tracing::info!("Peter backend: router (claude cli + gemini cli)"),
     }
     tracing::info!("Peter listening on http://{bound_address}");
     tracing::info!("web UI: {}/#token={}", config.web_origin, config.token);
@@ -339,8 +343,56 @@ async fn build_sessions(
                 store,
             )
         }
+        Backend::Claude(claude) => {
+            let bridge = Arc::new(ToolBridge::new(tools));
+            let backend = CliBackend::new(claude_cli(claude, &instructions)?, bridge);
+            let usage = backend.usage_source();
+            (SessionManager::new(backend, store), Some(usage))
+        }
+        Backend::Gemini(gemini) => {
+            let bridge = Arc::new(ToolBridge::new(tools));
+            let backend = CliBackend::new(gemini_cli(gemini, &instructions)?, bridge);
+            let usage = backend.usage_source();
+            (SessionManager::new(backend, store), Some(usage))
+        }
+        Backend::Router {
+            claude,
+            gemini,
+            default,
+        } => {
+            let bridge = Arc::new(ToolBridge::new(tools));
+            let claude = CliBackend::new(claude_cli(claude, &instructions)?, Arc::clone(&bridge));
+            let gemini = CliBackend::new(gemini_cli(gemini, &instructions)?, bridge);
+            let claude_usage = claude.usage_source();
+            let gemini_usage = gemini.usage_source();
+            let router = RouterBackend::new(
+                (Arc::new(claude), claude_usage),
+                (Arc::new(gemini), gemini_usage),
+                default,
+            );
+            tracing::info!(
+                ?default,
+                "router backend: thinking/planning -> claude, coding/easy -> gemini"
+            );
+            let usage = router.usage_source();
+            (SessionManager::new(router, store), Some(usage))
+        }
     };
     Ok((sessions.with_clock(clock), usage))
+}
+
+fn claude_cli(config: cli_agents::ClaudeConfig, instructions: &str) -> anyhow::Result<ClaudeCli> {
+    let dir = config.work_dir.clone();
+    tracing::info!(program = %config.program.display(), model = %config.model, effort = %config.effort, "claude cli");
+    ClaudeCli::new(config, instructions)
+        .with_context(|| format!("failed to prepare the claude work dir {}", dir.display()))
+}
+
+fn gemini_cli(config: cli_agents::GeminiConfig, instructions: &str) -> anyhow::Result<GeminiCli> {
+    let dir = config.root.clone();
+    tracing::info!(program = %config.program.display(), model = %config.model, "gemini cli (agy)");
+    GeminiCli::new(config, instructions)
+        .with_context(|| format!("failed to prepare the gemini work dir {}", dir.display()))
 }
 
 /// 캘린더. `GOOGLE_*` 인증값이 있으면 Google과 동기화하고, 없으면 로컬 캘린더로만 동작한다.

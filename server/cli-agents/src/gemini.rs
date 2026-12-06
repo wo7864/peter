@@ -1,0 +1,434 @@
+//! Google Antigravity CLI(`agy`, Gemini 모델). 턴마다 프로세스를 하나 띄우고 `--conversation`으로 잇는다.
+//!
+//! - `agy`는 MCP 서버를 명령줄로 받지 않고 `~/.gemini/config/mcp_config.json`에서만 읽는다.
+//!   그래서 대화마다 전용 홈 폴더(`USERPROFILE`/`HOME`)를 두고 그 안에 도구 다리 주소를 쓴다.
+//!   대화 기록도 그 홈에 쌓이므로 대화를 지울 때 홈 폴더째 지운다.
+//! - 시스템 프롬프트 옵션이 없어 작업 폴더의 `AGENTS.md`로 지침을 준다(`agy`가 읽는 것을 확인함).
+//! - 우리 도구(MCP) 호출은 `--settings`의 허용 규칙으로 승인한다. 그 밖의 내장 도구 중 승인이 필요한 것은
+//!   헤드리스 모드에서 자동으로 거부된다.
+
+use std::{
+    collections::HashSet,
+    ffi::OsString,
+    path::PathBuf,
+    sync::Mutex,
+    time::{Duration, Instant},
+};
+
+use async_trait::async_trait;
+use domain::{
+    event::{AgentEvent, EventSink},
+    ids::ToolCallId,
+    usage::UsageWindow,
+};
+use serde_json::{Value, json};
+
+use crate::{
+    bridge::SERVER_NAME,
+    cli::{Cli, CliParser, LaunchInput, TurnResult},
+    meter::{Quota, TurnUsage, lock},
+    run::{Launch, StreamParser},
+};
+
+/// `agy usage`를 다시 부르는 최소 간격.
+const QUOTA_REFRESH: Duration = Duration::from_secs(60);
+/// 우리 도구 호출은 이 이름으로 온다. 이벤트는 도구 다리가 따로 내므로 여기서는 건너뛴다.
+const MCP_TOOL: &str = "call_mcp_tool";
+
+#[derive(Debug, Clone)]
+pub struct GeminiConfig {
+    /// agy 실행 파일.
+    pub program: PathBuf,
+    /// 추론 강도가 붙은 모델 id(예: `gemini-4-hydrogen-medium`). `agy models`로 목록을 본다.
+    pub model: String,
+    /// 대화별 홈 폴더와 작업 폴더를 둘 곳.
+    pub root: PathBuf,
+}
+
+impl GeminiConfig {
+    pub const DEFAULT_MODEL: &str = "gemini-4-hydrogen-medium";
+}
+
+pub struct GeminiCli {
+    config: GeminiConfig,
+    workspace: PathBuf,
+    quota: Mutex<Option<(Instant, Option<Quota>)>>,
+}
+
+impl GeminiCli {
+    pub fn new(config: GeminiConfig, instructions: &str) -> std::io::Result<Self> {
+        let workspace = config.root.join("workspace");
+        std::fs::create_dir_all(&workspace)?;
+        std::fs::write(workspace.join("AGENTS.md"), instructions)?;
+        std::fs::create_dir_all(config.root.join("homes"))?;
+        Ok(Self {
+            config,
+            workspace,
+            quota: Mutex::new(None),
+        })
+    }
+
+    fn home(&self, key: &str) -> PathBuf {
+        self.config.root.join("homes").join(key)
+    }
+}
+
+#[async_trait]
+impl Cli for GeminiCli {
+    fn provider(&self) -> &'static str {
+        "gemini"
+    }
+
+    fn model(&self) -> &str {
+        &self.config.model
+    }
+
+    fn launch(&self, input: LaunchInput<'_>) -> Result<Launch, String> {
+        let home = self.home(input.key);
+        let config_dir = home.join(".gemini").join("config");
+        std::fs::create_dir_all(&config_dir)
+            .map_err(|error| format!("agy 홈 폴더를 만들지 못했습니다: {error}"))?;
+        let mcp = json!({ "mcpServers": { SERVER_NAME: { "serverUrl": input.url } } });
+        std::fs::write(config_dir.join("mcp_config.json"), mcp.to_string())
+            .map_err(|error| format!("agy MCP 설정을 쓰지 못했습니다: {error}"))?;
+
+        let settings = json!({ "permissions": { "allow": [format!("mcp({SERVER_NAME}/*)")] } });
+        let mut args: Vec<OsString> = vec![
+            "--output-format".into(),
+            "stream-json".into(),
+            "--input-format".into(),
+            "stream-json".into(),
+            "--model".into(),
+            self.config.model.clone().into(),
+            "--settings".into(),
+            settings.to_string().into(),
+        ];
+        if let Some(session) = input.session {
+            args.push("--conversation".into());
+            args.push(session.into());
+        }
+        // `-p` 뒤에 값이 없으면 다음 인자를 프롬프트로 먹으므로 빈 값을 붙여 쓴다. 프롬프트는 표준 입력으로 준다.
+        args.push("-p=".into());
+        let message =
+            json!({ "event": "user", "message": { "role": "user", "content": input.prompt } });
+        Ok(Launch {
+            program: self.config.program.clone(),
+            args,
+            envs: vec![
+                ("USERPROFILE".into(), home.clone().into_os_string()),
+                ("HOME".into(), home.into_os_string()),
+            ],
+            cwd: self.workspace.clone(),
+            stdin: format!("{message}\n"),
+        })
+    }
+
+    fn parser(&self) -> Box<dyn CliParser> {
+        Box::new(GeminiParser::default())
+    }
+
+    async fn read_quota(&self) -> Option<Quota> {
+        if let Some((at, quota)) = lock(&self.quota).as_ref()
+            && at.elapsed() < QUOTA_REFRESH
+        {
+            return quota.clone();
+        }
+        let mut command = tokio::process::Command::new(&self.config.program);
+        command.arg("usage").kill_on_drop(true);
+        #[cfg(windows)]
+        command.creation_flags(0x0800_0000);
+        let output = tokio::time::timeout(Duration::from_secs(20), command.output()).await;
+        let quota = match output {
+            Ok(Ok(output)) => parse_usage(&String::from_utf8_lossy(&output.stdout)),
+            Ok(Err(error)) => {
+                tracing::debug!(%error, "agy usage failed");
+                None
+            }
+            Err(_) => None,
+        };
+        *lock(&self.quota) = Some((Instant::now(), quota.clone()));
+        quota
+    }
+
+    fn discard(&self, key: &str, _session: Option<&str>) {
+        let home = self.home(key);
+        if home.is_dir()
+            && let Err(error) = std::fs::remove_dir_all(&home)
+        {
+            tracing::warn!(%error, home = %home.display(), "failed to remove the agy home");
+        }
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct GeminiParser {
+    result: TurnResult,
+    conversation: String,
+    /// 마지막으로 글을 낸 단계. 단계가 바뀌면 빈 줄을 넣는다.
+    text_step: Option<u64>,
+    /// 실행 이벤트를 낸 내장 도구 단계.
+    running: HashSet<u64>,
+}
+
+impl StreamParser for GeminiParser {
+    fn line(&mut self, line: &Value, sink: &dyn EventSink) {
+        match line["event"].as_str() {
+            Some("init") => {
+                if let Some(id) = line["conversation_id"].as_str() {
+                    self.conversation = id.to_owned();
+                    self.result.session_id = Some(id.to_owned());
+                }
+            }
+            Some("step_update") => self.step(&line["step_update"], sink),
+            Some("result") => self.finish_line(&line["result"], sink),
+            _ => {}
+        }
+    }
+}
+
+impl GeminiParser {
+    fn step(&mut self, step: &Value, sink: &dyn EventSink) {
+        let index = step["step_index"].as_u64().unwrap_or(0);
+        match step["step_type"].as_str() {
+            Some("agent_response") => {
+                if let Some(text) = step["thinking_delta"].as_str().filter(|t| !t.is_empty()) {
+                    sink.emit(AgentEvent::ThinkingDelta { text: text.into() });
+                }
+                let Some(text) = step["text_delta"].as_str().filter(|t| !t.is_empty()) else {
+                    return;
+                };
+                if self.text_step.is_some_and(|last| last != index) {
+                    sink.emit(AgentEvent::TextDelta {
+                        text: "\n\n".into(),
+                    });
+                }
+                self.text_step = Some(index);
+                sink.emit(AgentEvent::TextDelta { text: text.into() });
+            }
+            Some("tool") => {
+                let name = step["tool_name"].as_str().unwrap_or_default();
+                let info = &step["tool_info"];
+                // 우리 도구 호출은 도구 다리가 이벤트를 낸다. agy가 우리 도구 스키마 파일을 읽는 것도 숨긴다.
+                if name == MCP_TOOL || reads_tool_schema(&info["parameters"]) {
+                    return;
+                }
+                let id = ToolCallId::new(format!("agy-{}-{index}", self.conversation));
+                if self.running.insert(index) {
+                    sink.emit(AgentEvent::ToolCallRunning {
+                        id: id.clone(),
+                        name: name.to_owned(),
+                        input: info["parameters"].clone(),
+                    });
+                }
+                match step["state"].as_str() {
+                    Some("DONE") => sink.emit(AgentEvent::ToolCallFinished {
+                        id,
+                        summary: info["output"].as_str().unwrap_or_default().to_owned(),
+                        is_error: false,
+                        size: None,
+                    }),
+                    Some("ERROR") => sink.emit(AgentEvent::ToolCallFinished {
+                        id,
+                        summary: info["error"]["message"]
+                            .as_str()
+                            .unwrap_or("error")
+                            .to_owned(),
+                        is_error: true,
+                        size: None,
+                    }),
+                    _ => {}
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn finish_line(&mut self, result: &Value, sink: &dyn EventSink) {
+        if let Some(id) = result["conversation_id"].as_str() {
+            self.result.session_id = Some(id.to_owned());
+        }
+        let usage = &result["usage"];
+        let n = |value: &Value| value.as_u64().unwrap_or(0);
+        self.result.usage = TurnUsage {
+            input_tokens: n(&usage["input_tokens"]),
+            output_tokens: n(&usage["output_tokens"]),
+            cache_read_tokens: n(&usage["cache_read_tokens"]),
+            cost_usd: None,
+        };
+        if let Some(denied) = result["denied_actions"]
+            .as_array()
+            .filter(|d| !d.is_empty())
+        {
+            let names: Vec<&str> = denied
+                .iter()
+                .filter_map(|action| {
+                    action["display_name"]
+                        .as_str()
+                        .or(action["action"].as_str())
+                })
+                .collect();
+            sink.emit(AgentEvent::Error {
+                message: format!(
+                    "Gemini CLI가 승인이 필요한 내장 기능을 쓰려다 거부됐습니다: {}",
+                    names.join(", ")
+                ),
+            });
+        }
+        if result["status"] == "SUCCESS" {
+            self.result.completed = true;
+        } else {
+            self.result.error = Some(
+                result["error"]
+                    .as_str()
+                    .filter(|error| !error.is_empty())
+                    .map_or_else(
+                        || {
+                            format!(
+                                "Gemini CLI 턴이 실패했습니다({}).",
+                                result["status"].as_str().unwrap_or("unknown")
+                            )
+                        },
+                        str::to_owned,
+                    ),
+            );
+        }
+    }
+}
+
+impl CliParser for GeminiParser {
+    fn finish(&mut self) -> TurnResult {
+        std::mem::take(&mut self.result)
+    }
+}
+
+/// agy는 MCP 도구 스키마를 `<홈>/.gemini/antigravity-cli/mcp/<서버>/<도구>.json`으로 풀어 두고 읽는다.
+fn reads_tool_schema(parameters: &Value) -> bool {
+    parameters["Path"].as_str().is_some_and(|path| {
+        let path = path.replace('\\', "/");
+        path.contains(&format!("/antigravity-cli/mcp/{SERVER_NAME}/"))
+    })
+}
+
+/// `agy usage` 출력에서 Gemini 모델 한도를 읽는다. 한 줄은 `묶음\t창\t남은%\t초기화 시각`이다.
+fn parse_usage(output: &str) -> Option<Quota> {
+    let mut quota = Quota::default();
+    for line in output.lines() {
+        let fields: Vec<&str> = line.split('\t').map(str::trim).collect();
+        let [group, label, remaining, resets] = fields.as_slice() else {
+            continue;
+        };
+        if !group.starts_with("Gemini") {
+            continue;
+        }
+        let Some(remaining) = remaining
+            .strip_suffix('%')
+            .and_then(|n| n.parse::<f64>().ok())
+        else {
+            continue;
+        };
+        let resets_at = chrono::DateTime::parse_from_rfc3339(resets)
+            .ok()
+            .and_then(|at| u64::try_from(at.timestamp()).ok())
+            .filter(|at| *at > 0);
+        let window = |minutes| UsageWindow {
+            used_percent: (100.0 - remaining).clamp(0.0, 100.0),
+            window_minutes: Some(minutes),
+            resets_at,
+        };
+        if label.starts_with("Five Hour") {
+            quota.primary = Some(window(300));
+        } else if label.starts_with("Weekly") {
+            quota.secondary = Some(window(10080));
+        }
+    }
+    let reached = [&quota.primary, &quota.secondary]
+        .into_iter()
+        .flatten()
+        .any(|window| window.used_percent >= 100.0);
+    if reached {
+        quota.limit_reached = Some("rate_limit_reached".into());
+    }
+    (quota.primary.is_some() || quota.secondary.is_some()).then_some(quota)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[derive(Default)]
+    struct Collect(std::sync::Mutex<Vec<AgentEvent>>);
+
+    impl EventSink for Collect {
+        fn emit(&self, event: AgentEvent) {
+            if let Ok(mut events) = self.0.lock() {
+                events.push(event);
+            }
+        }
+    }
+
+    #[test]
+    fn parses_agy_stream() {
+        let sink = Collect::default();
+        let mut parser = GeminiParser::default();
+        let lines = [
+            json!({"event":"init","conversation_id":"c1","init":{}}),
+            json!({"event":"step_update","step_update":{"step_index":1,"state":"ACTIVE","step_type":"agent_response","text_delta":"a"}}),
+            json!({"event":"step_update","step_update":{"step_index":2,"state":"ACTIVE","step_type":"tool","tool_name":"read_file","tool_info":{"parameters":{"Path":"x"}}}}),
+            json!({"event":"step_update","step_update":{"step_index":2,"state":"DONE","step_type":"tool","tool_name":"read_file","tool_info":{"parameters":{"Path":"x"},"output":"1 lines"}}}),
+            json!({"event":"step_update","step_update":{"step_index":3,"state":"DONE","step_type":"tool","tool_name":"call_mcp_tool","tool_info":{}}}),
+            json!({"event":"step_update","step_update":{"step_index":3,"state":"DONE","step_type":"tool","tool_name":"read_file","tool_info":{"parameters":{"Path":"C:\\h\\.gemini\\antigravity-cli\\mcp\\peter\\x.json"}}}}),
+            json!({"event":"step_update","step_update":{"step_index":4,"state":"ACTIVE","step_type":"agent_response","text_delta":"b"}}),
+            json!({"event":"result","result":{"conversation_id":"c1","status":"SUCCESS","usage":{"input_tokens":10,"output_tokens":2,"cache_read_tokens":5}}}),
+        ];
+        for line in &lines {
+            parser.line(line, &sink);
+        }
+        let events = sink.0.into_inner().unwrap_or_default();
+        let id = ToolCallId::new("agy-c1-2");
+        assert_eq!(
+            events,
+            vec![
+                AgentEvent::TextDelta { text: "a".into() },
+                AgentEvent::ToolCallRunning {
+                    id: id.clone(),
+                    name: "read_file".into(),
+                    input: json!({"Path":"x"})
+                },
+                AgentEvent::ToolCallFinished {
+                    id,
+                    summary: "1 lines".into(),
+                    is_error: false,
+                    size: None
+                },
+                AgentEvent::TextDelta {
+                    text: "\n\n".into()
+                },
+                AgentEvent::TextDelta { text: "b".into() },
+            ]
+        );
+        let result = parser.finish();
+        assert!(result.completed);
+        assert_eq!(result.session_id.as_deref(), Some("c1"));
+        assert_eq!(result.usage.input_tokens, 10);
+        assert_eq!(result.usage.cache_read_tokens, 5);
+    }
+
+    #[test]
+    fn reads_gemini_quota_from_agy_usage() {
+        let output = "Gemini Models\tWeekly Limit Remaining\t98%\t2026-12-13T10:13:37Z\n\
+                      Gemini Models\tFive Hour Limit Remaining\t92%\t2026-12-06T15:13:37Z\n\
+                      Claude and GPT models\tWeekly Limit Remaining\t50%\t2026-12-06T20:15:21Z\n\
+                      Claude and GPT models\tFive Hour Limit Remaining\t100%\t1970-01-01T00:00:00Z\n";
+        let quota = parse_usage(output).unwrap_or_default();
+        let primary = quota.primary.unwrap_or(UsageWindow {
+            used_percent: -1.0,
+            window_minutes: None,
+            resets_at: None,
+        });
+        assert!((primary.used_percent - 8.0).abs() < 1e-9);
+        assert_eq!(primary.window_minutes, Some(300));
+        assert_eq!(primary.resets_at, Some(1_796_570_017));
+        assert!((quota.secondary.map_or(-1.0, |w| w.used_percent) - 2.0).abs() < 1e-9);
+        assert_eq!(quota.limit_reached, None);
+    }
+}

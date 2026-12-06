@@ -122,6 +122,7 @@ pub fn account_usage(snapshot: &Value) -> AccountUsage {
         primary: usage_window(&snapshot["primary"]),
         secondary: usage_window(&snapshot["secondary"]),
         limit_reached: snapshot["rateLimitReachedType"].as_str().map(str::to_owned),
+        ..AccountUsage::default()
     }
 }
 
@@ -133,6 +134,7 @@ pub fn merge_usage(current: &AccountUsage, update: &Value) -> AccountUsage {
         primary: next.primary.or_else(|| current.primary.clone()),
         secondary: next.secondary.or_else(|| current.secondary.clone()),
         limit_reached: next.limit_reached,
+        ..current.clone()
     }
 }
 

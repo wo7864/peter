@@ -56,3 +56,19 @@
 .usage-badge [data-level='full'] .usage-percent {
   color: var(--error);
 }
+
+.usage-provider {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.usage-provider .provider {
+  font-weight: 600;
+  color: var(--text);
+}
+
+.usage-tokens {
+  font-variant-numeric: tabular-nums;
+}

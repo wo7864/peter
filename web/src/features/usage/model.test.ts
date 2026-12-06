@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { AccountUsage } from '../../shared/types/AccountUsage'
-import { resetText, usageLines, windowLabel } from './model'
+import { compactNumber, providerLabel, resetText, tokenText, usageLines, windowLabel } from './model'
 
 const now = new Date(2026, 10, 17, 15, 0)
 const seconds = (date: Date) => date.getTime() / 1000
@@ -24,6 +24,9 @@ describe('resetText', () => {
 
 describe('usageLines', () => {
   const usage: AccountUsage = {
+    provider: null,
+    model: null,
+    tokens: null,
     plan: 'plus',
     primary: { used_percent: 12.4, window_minutes: 300, resets_at: seconds(new Date(2026, 10, 17, 18, 30)) },
     secondary: { used_percent: 85, window_minutes: 10080, resets_at: null },
@@ -45,5 +48,33 @@ describe('usageLines', () => {
       limit_reached: 'rate_limit_reached',
     }
     expect(usageLines(reached, now)).toEqual([{ label: '5시간', percent: 100, resets: null, level: 'full' }])
+  })
+})
+
+describe('provider usage', () => {
+  const base: AccountUsage = {
+    provider: 'claude',
+    model: 'claude-opus-5-5',
+    plan: null,
+    primary: null,
+    secondary: null,
+    limit_reached: null,
+    tokens: null,
+  }
+
+  it('names known providers', () => {
+    expect(providerLabel(base)).toBe('Claude')
+    expect(providerLabel({ ...base, provider: 'other' })).toBe('other')
+    expect(providerLabel({ ...base, provider: null })).toBeNull()
+  })
+
+  it('summarizes tokens and cost', () => {
+    expect(compactNumber(999)).toBe('999')
+    expect(compactNumber(12_345)).toBe('12.3k')
+    expect(compactNumber(2_500_000)).toBe('2.5M')
+    expect(tokenText(null)).toBeNull()
+    const tally = { turns: 2, input_tokens: 1000, output_tokens: 500, cache_read_tokens: 11_000, cost_usd: 0.4213 }
+    expect(tokenText(tally)).toBe('입력 12.0k · 출력 500 · $0.42')
+    expect(tokenText({ ...tally, cost_usd: null })).toBe('입력 12.0k · 출력 500')
   })
 })

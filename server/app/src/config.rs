@@ -3,6 +3,7 @@
 use std::{collections::HashMap, path::PathBuf, str::FromStr, sync::OnceLock};
 
 use anyhow::{Context, bail};
+use cli_agents::{ClaudeConfig, GeminiConfig, Route};
 use codex::CodexConfig;
 use device_browser::BrowserConfig;
 use device_windows::InputMode;
@@ -85,6 +86,17 @@ pub enum Backend {
     OpenAi(OpenAiConfig),
     /// 우리 루프가 Ollama의 OpenAI 호환 API를 호출한다.
     Ollama(OllamaConfig),
+    /// Claude Code CLI가 루프를 돌리고, 도구는 MCP 다리로 우리가 실행한다.
+    Claude(ClaudeConfig),
+    /// Antigravity CLI(Gemini 모델)가 루프를 돌리고, 도구는 MCP 다리로 우리가 실행한다.
+    Gemini(GeminiConfig),
+    /// 메시지마다 생각·계획은 Claude CLI로, 코딩·가벼운 일은 Gemini CLI로 보낸다.
+    Router {
+        claude: ClaudeConfig,
+        gemini: GeminiConfig,
+        /// 규칙에 걸리지 않은 메시지를 보낼 곳.
+        default: Route,
+    },
 }
 
 impl Config {
@@ -104,7 +116,14 @@ impl Config {
     /// - `AGENT_CHROME`: 내장 브라우저 실행 파일 (기본: Chrome 기본 설치 경로 → Edge)
     /// - `AGENT_BROWSER_PROFILE`: 내장 브라우저 프로필 폴더 (기본 `~/.agent/browser-profile`). 서버를 둘 띄울 때 나눈다.
     /// - `AGENT_BROWSER_HEADLESS`: `true`면 창 없이(헤드리스) 띄운다 (기본 `false`: 실제 Chrome 창)
-    /// - `AGENT_BACKEND`: `codex` | `anthropic` | `openai` | `ollama` (기본 `codex`)
+    /// - `AGENT_BACKEND`: `codex` | `anthropic` | `openai` | `ollama` | `claude` | `gemini` | `router` (기본 `codex`)
+    ///   `claude`·`gemini`는 각 CLI가 루프를 돈다. `router`는 메시지마다 둘 중 하나를 고른다
+    ///   (생각·계획은 Claude, 코딩·가벼운 일은 Gemini. 메시지 앞에 `/think`·`/code`로 직접 고를 수 있다).
+    /// - `CLAUDE_BIN`: claude 실행 파일 (기본: PATH, npm 설치 폴더 순서로 찾음)
+    /// - `AGENT_CLAUDE_MODEL`, `AGENT_CLAUDE_EFFORT`: Claude CLI 모델·추론 강도 (기본 `claude-opus-5-5`, `high`)
+    /// - `AGENT_GEMINI_BIN`: Antigravity CLI(`agy`) 실행 파일 (기본: PATH, `%LOCALAPPDATA%\agy\bin` 순서로 찾음)
+    /// - `AGENT_GEMINI_MODEL`: Gemini 모델 (기본 `gemini-4-hydrogen-medium`, 목록은 `agy models`)
+    /// - `AGENT_ROUTER_DEFAULT`: 라우터가 규칙에 걸리지 않은 메시지를 보낼 곳 `gemini` | `claude` (기본 `gemini`)
     /// - `AGENT_MODEL`: 모델 ID (기본: codex `gpt-6.1-terra`, anthropic `claude-opus-5-5`; openai·ollama는 필수)
     /// - `AGENT_EFFORT`: 추론 강도 (기본: codex `medium`, anthropic `high`, openai 보내지 않음)
     /// - `AGENT_VISION`: 모델의 비전 지원 여부 `true` | `false` (기본: openai `true`, ollama는 서버에 물어봄)
@@ -353,10 +372,93 @@ fn backend_from_env() -> anyhow::Result<Backend> {
             model: model.context("AGENT_MODEL is required for the ollama backend")?,
             vision: vision_env()?,
         })),
+        "claude" => Ok(Backend::Claude(claude_from_env(model, effort)?)),
+        "gemini" => Ok(Backend::Gemini(gemini_from_env(model)?)),
+        "router" => {
+            let default = env("AGENT_ROUTER_DEFAULT").unwrap_or_else(|| "gemini".to_owned());
+            Ok(Backend::Router {
+                claude: claude_from_env(None, None)?,
+                gemini: gemini_from_env(None)?,
+                default: Route::parse(&default).with_context(|| {
+                    format!("AGENT_ROUTER_DEFAULT must be `gemini` or `claude`, got `{default}`")
+                })?,
+            })
+        }
         other => {
-            bail!("AGENT_BACKEND must be `codex`, `anthropic`, `openai` or `ollama`, got `{other}`")
+            bail!(
+                "AGENT_BACKEND must be `codex`, `anthropic`, `openai`, `ollama`, `claude`, `gemini` or `router`, got `{other}`"
+            )
         }
     }
+}
+
+/// `model`·`effort`는 단독 백엔드일 때의 `AGENT_MODEL`·`AGENT_EFFORT`. 없으면 Claude 전용 값, 그다음 기본값.
+fn claude_from_env(model: Option<String>, effort: Option<String>) -> anyhow::Result<ClaudeConfig> {
+    Ok(ClaudeConfig {
+        program: env("CLAUDE_BIN").map_or_else(find_claude, PathBuf::from),
+        model: model
+            .or_else(|| env("AGENT_CLAUDE_MODEL"))
+            .unwrap_or_else(|| ClaudeConfig::DEFAULT_MODEL.to_owned()),
+        effort: effort
+            .or_else(|| env("AGENT_CLAUDE_EFFORT"))
+            .unwrap_or_else(|| ClaudeConfig::DEFAULT_EFFORT.to_owned()),
+        work_dir: agent_home()?.join("claude-cli"),
+    })
+}
+
+fn gemini_from_env(model: Option<String>) -> anyhow::Result<GeminiConfig> {
+    Ok(GeminiConfig {
+        program: env("AGENT_GEMINI_BIN").map_or_else(find_agy, PathBuf::from),
+        model: model
+            .or_else(|| env("AGENT_GEMINI_MODEL"))
+            .unwrap_or_else(|| GeminiConfig::DEFAULT_MODEL.to_owned()),
+        root: agent_home()?.join("gemini-cli"),
+    })
+}
+
+/// PATH에서 실행 파일을 찾는다.
+fn on_path(name: &str) -> Option<PathBuf> {
+    std::env::var_os("PATH")
+        .into_iter()
+        .flat_map(|paths| std::env::split_paths(&paths).collect::<Vec<_>>())
+        .map(|dir| dir.join(name))
+        .find(|path| path.is_file())
+}
+
+/// claude 실행 파일. npm 설치는 PATH에 `claude.cmd`만 두므로 그 옆 패키지 안의 `claude.exe`를 쓴다
+/// (`.cmd`를 거치면 cmd.exe의 인자 처리와 길이 제한을 받는다).
+fn find_claude() -> PathBuf {
+    let found = if cfg!(windows) {
+        on_path("claude.exe")
+            .or_else(|| {
+                on_path("claude.cmd").and_then(|cmd| {
+                    let exe = cmd
+                        .parent()?
+                        .join(r"node_modules\@anthropic-ai\claude-code\bin\claude.exe");
+                    exe.is_file().then_some(exe)
+                })
+            })
+            .or_else(|| {
+                let exe = PathBuf::from(env("USERPROFILE")?).join(r".local\bin\claude.exe");
+                exe.is_file().then_some(exe)
+            })
+    } else {
+        on_path("claude")
+    };
+    found.unwrap_or_else(|| PathBuf::from("claude"))
+}
+
+/// Antigravity CLI(`agy`) 실행 파일.
+fn find_agy() -> PathBuf {
+    let found = if cfg!(windows) {
+        on_path("agy.exe").or_else(|| {
+            let exe = PathBuf::from(env("LOCALAPPDATA")?).join(r"agy\bin\agy.exe");
+            exe.is_file().then_some(exe)
+        })
+    } else {
+        on_path("agy")
+    };
+    found.unwrap_or_else(|| PathBuf::from("agy"))
 }
 
 /// `CODEX_BIN`이 없을 때 codex 실행 파일을 찾는다. PATH, 설치된 Codex 앱, 앱이 풀어 둔 CLI 순서다.
