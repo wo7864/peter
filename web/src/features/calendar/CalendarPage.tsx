@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import { getNotificationPermission, requestNotificationPermission } from '../../shared/platform/notify'
 import type { EditScope } from '../../shared/types/EditScope'
 import type { EventView } from '../../shared/types/EventView'
 import type { ScheduleRun } from '../../shared/types/ScheduleRun'
@@ -36,9 +37,11 @@ export function CalendarPage({ token, onOpenSession }: Props) {
   const [selectedRun, setSelectedRun] = useState<ScheduleRun | null>(null)
   const [fetched, setFetched] = useState<EventView | null>(null)
 
-  // 처음 열 때 브라우저 알림 권한을 묻는다(백그라운드 탭에서 비서 알림을 띄우기 위해).
+  // 처음 열 때 알림 권한이 미결정이면 요청한다(백그라운드/트레이 비서 알림용).
   useEffect(() => {
-    if ('Notification' in window && Notification.permission === 'default') void Notification.requestPermission()
+    void getNotificationPermission().then((permission) => {
+      if (permission === 'default') void requestNotificationPermission()
+    })
   }, [])
 
   const hidden = useMemo(

@@ -15,7 +15,8 @@ import { SessionList } from '../features/sessions/SessionList'
 import { useSessions } from '../features/sessions/useSessions'
 import { UsageBadge } from '../features/usage/UsageBadge'
 import { useAccountUsage } from '../features/usage/useAccountUsage'
-import { clearToken, loadToken, requestToken } from '../shared/api/token'
+import { clearToken, loadToken, requestToken, saveToken } from '../shared/api/token'
+import { initServerConnection } from '../shared/platform/server'
 import './App.css'
 
 /** 주소에 토큰이 없으면 서버에서 받는 동안의 상태. */
@@ -47,18 +48,29 @@ export function App() {
     setState({ token: null, requesting: true })
   }, [])
 
-  // 주소에 토큰 없이 열었으면 서버에서 받는다. 서버가 아직 꺼져 있으면 잠시 뒤 다시 묻는다.
+  // 주소에 토큰 없이 열었거나 Tauri에서 서버 연결 정보를 초기화해야 하면 서버에서 받는다.
+  // 서버가 아직 꺼져 있으면 잠시 뒤 다시 묻는다.
   useEffect(() => {
-    if (!requesting) return
     let cancelled = false
     let timer: number | undefined
-    const ask = () =>
-      requestToken().then((token) => {
-        if (cancelled) return
-        if (token) setState({ token })
-        else timer = window.setTimeout(ask, TOKEN_RETRY_MS)
-      })
-    void ask()
+    const connect = async () => {
+      const connection = await initServerConnection()
+      if (cancelled) return
+      if (connection.token) {
+        saveToken(connection.token)
+        setState({ token: connection.token })
+        return
+      }
+      if (!requesting) return
+      const ask = () =>
+        requestToken().then((token) => {
+          if (cancelled) return
+          if (token) setState({ token })
+          else timer = window.setTimeout(ask, TOKEN_RETRY_MS)
+        })
+      void ask()
+    }
+    void connect()
     return () => {
       cancelled = true
       window.clearTimeout(timer)

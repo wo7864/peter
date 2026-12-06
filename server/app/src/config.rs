@@ -12,6 +12,13 @@ use llm::{anthropic::AnthropicConfig, ollama::OllamaConfig, openai::OpenAiConfig
 
 const DEFAULT_PORT: u16 = 7878;
 const DEFAULT_WEB_ORIGIN: &str = "http://localhost:5173";
+/// 기본으로 함께 허용할 개발/Tauri WebView Origin 목록.
+const DEFAULT_EXTRA_ORIGINS: &[&str] = &[
+    "http://127.0.0.1:5173",
+    "http://tauri.localhost",
+    "https://tauri.localhost",
+    "tauri://localhost",
+];
 const DEFAULT_MAX_TOKENS: u32 = 64_000;
 const DEFAULT_MAX_ITERATIONS: u32 = 100;
 /// 기본으로 켜는 툴셋. Gmail 인증값이 있으면 `gmail`도 자동으로 더한다.
@@ -27,6 +34,8 @@ pub struct Config {
     pub port: u16,
     pub token: String,
     pub web_origin: String,
+    /// `guard`와 CORS가 허용할 전체 Origin 목록.
+    pub web_origins: Vec<String>,
     pub max_iterations: u32,
     /// 켤 툴셋 id 목록.
     pub toolsets: Vec<String>,
@@ -109,10 +118,13 @@ impl Config {
             Some(_) => format!("{DEFAULT_TOOLSETS},gmail"),
             None => DEFAULT_TOOLSETS.to_owned(),
         };
+        let web_origin = env("AGENT_WEB_ORIGIN").unwrap_or_else(|| DEFAULT_WEB_ORIGIN.to_owned());
+        let web_origins = parse_web_origins(&web_origin, env("AGENT_WEB_ORIGINS").as_deref());
         Ok(Self {
             port: parse_env("AGENT_PORT", DEFAULT_PORT)?,
             token,
-            web_origin: env("AGENT_WEB_ORIGIN").unwrap_or_else(|| DEFAULT_WEB_ORIGIN.to_owned()),
+            web_origin,
+            web_origins,
             max_iterations: parse_env("AGENT_MAX_ITERATIONS", DEFAULT_MAX_ITERATIONS)?,
             playbooks: env("AGENT_PLAYBOOKS")
                 .map_or_else(|| PathBuf::from(DEFAULT_PLAYBOOKS), PathBuf::from),
@@ -148,9 +160,33 @@ impl Config {
                 format!("127.0.0.1:{}", self.port),
                 format!("localhost:{}", self.port),
             ],
-            allowed_origins: vec![self.web_origin.clone()],
+            allowed_origins: self.web_origins.clone(),
         }
     }
+}
+
+fn parse_web_origins(primary: &str, configured: Option<&str>) -> Vec<String> {
+    let mut origins = Vec::new();
+    let push_unique = |list: &mut Vec<String>, value: &str| {
+        let trimmed = value.trim();
+        if !trimmed.is_empty() && !list.iter().any(|existing| existing == trimmed) {
+            list.push(trimmed.to_owned());
+        }
+    };
+    if let Some(raw) = configured {
+        for item in raw.split(',') {
+            push_unique(&mut origins, item);
+        }
+        if origins.is_empty() {
+            push_unique(&mut origins, primary);
+        }
+        return origins;
+    }
+    push_unique(&mut origins, primary);
+    for extra in DEFAULT_EXTRA_ORIGINS {
+        push_unique(&mut origins, extra);
+    }
+    origins
 }
 
 /// 셋 다 없으면 `None`, 일부만 있으면 오류다.
@@ -350,10 +386,21 @@ fn agent_home() -> anyhow::Result<PathBuf> {
 /// `.env` 파일에서 읽은 값. `Config::from_env`가 한 번 채운다.
 static ENV_FILE: OnceLock<HashMap<String, String>> = OnceLock::new();
 
-/// `AGENT_ENV_FILE`(기본: 저장소 루트의 `.env`)을 읽어 둔다. 파일이 없으면 빈 목록이다.
+/// `AGENT_ENV_FILE`(기본: 저장소 루트의 `.env`, 없으면 `~/.agent/.env`)을 읽어 둔다. 파일이 없으면 빈 목록이다.
 fn load_env_file() -> anyhow::Result<()> {
-    let path = std::env::var_os("AGENT_ENV_FILE")
-        .map_or_else(|| PathBuf::from(DEFAULT_ENV_FILE), PathBuf::from);
+    let path = match std::env::var_os("AGENT_ENV_FILE") {
+        Some(path) => PathBuf::from(path),
+        None => {
+            let repo_env = PathBuf::from(DEFAULT_ENV_FILE);
+            if repo_env.is_file() {
+                repo_env
+            } else if let Ok(home) = agent_home() {
+                home.join(".env")
+            } else {
+                repo_env
+            }
+        }
+    };
     let vars = match std::fs::read_to_string(&path) {
         Ok(text) => parse_env_file(&text),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => HashMap::new(),
@@ -425,7 +472,7 @@ fn random_token() -> anyhow::Result<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::parse_env_file;
+    use super::{parse_env_file, parse_web_origins};
 
     #[test]
     fn parses_env_file_lines() {
@@ -436,5 +483,26 @@ mod tests {
         assert_eq!(vars["GMAIL_CLIENT_ID"], "abc.apps");
         assert_eq!(vars["AGENT_TOOLSETS"], "agent,gmail");
         assert_eq!(vars["QUOTED"], "x=y");
+    }
+
+    #[test]
+    fn builds_default_and_explicit_web_origins() {
+        let defaults = parse_web_origins("http://localhost:5173", None);
+        assert!(defaults.contains(&"http://localhost:5173".to_owned()));
+        assert!(defaults.contains(&"http://tauri.localhost".to_owned()));
+        assert!(defaults.contains(&"https://tauri.localhost".to_owned()));
+        assert!(defaults.contains(&"tauri://localhost".to_owned()));
+
+        let custom = parse_web_origins(
+            "http://localhost:5173",
+            Some("http://localhost:5173, http://tauri.localhost, http://localhost:5173"),
+        );
+        assert_eq!(
+            custom,
+            vec![
+                "http://localhost:5173".to_owned(),
+                "http://tauri.localhost".to_owned()
+            ]
+        );
     }
 }

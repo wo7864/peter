@@ -1,4 +1,6 @@
 import { useEffect, useState } from 'react'
+import { onNativeReminderClick, sendReminderNotification } from '../../shared/platform/notify'
+import { isAppFocused } from '../../shared/platform/window'
 import type { Reminder } from '../../shared/types/Reminder'
 import { calendarApi } from './api'
 import { eventStart, formatDay, formatTime, formatUntil, toKey } from './dates'
@@ -24,6 +26,10 @@ function openInCalendar(reminder: Reminder) {
   window.location.hash = calendarHash({ view: 'week', date: toKey(eventStart(reminder)), event: reminder.instance_id })
 }
 
+function openReminderTarget(date: string, instanceId: string) {
+  window.location.hash = calendarHash({ view: 'week', date, event: instanceId || null })
+}
+
 /**
  * 모든 페이지 공통 비서 알림. `/ws/calendar`의 `reminder`를 받아 오른쪽 아래에 카드로 띄우고,
  * 탭이 백그라운드면 브라우저 알림도 띄운다. 접속할 때 놓친 알림을 모아 보여 준다.
@@ -43,22 +49,36 @@ export function ReminderCenter({ token }: { token: string }) {
     )
   }, [token])
 
+  // Windows WinRT 토스트 등 OS 네이티브 알림을 클릭했을 때 해당 일정으로 이동한다.
+  useEffect(
+    () =>
+      onNativeReminderClick(({ date, instanceId }) => {
+        if (date) openReminderTarget(date, instanceId)
+      }),
+    [],
+  )
+
   useEffect(
     () =>
       subscribeCalendar(token, (notice) => {
         if (notice.type !== 'reminder') return
         const { reminder } = notice
         setActive((list) => [...list.filter((item) => item.id !== reminder.id), reminder])
-        // 다른 탭에 있거나, 창이 보이더라도 다른 앱을 쓰고 있으면(포커스 없음) 브라우저 알림도 띄운다.
-        const away = document.hidden || !document.hasFocus()
-        if (away && 'Notification' in window && Notification.permission === 'granted') {
-          const notification = new Notification('Peter 일정 알림', { body: reminderText(reminder), tag: reminder.id })
-          notification.onclick = () => {
-            window.focus()
-            openInCalendar(reminder)
-            notification.close()
-          }
-        }
+        // 창이 트레이에 숨어 있거나 다른 앱을 쓰고 있으면(포커스 없음) OS/브라우저 알림도 띄운다.
+        void isAppFocused().then((focused) => {
+          if (focused) return
+          const date = toKey(eventStart(reminder))
+          void sendReminderNotification(
+            {
+              id: reminder.id,
+              instanceId: reminder.instance_id,
+              date,
+              title: 'Peter 일정 알림',
+              body: reminderText(reminder),
+            },
+            () => openInCalendar(reminder),
+          )
+        })
       }),
     [token],
   )

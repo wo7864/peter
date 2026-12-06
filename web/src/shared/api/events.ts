@@ -1,3 +1,4 @@
+import { wsUrl } from '../platform/server'
 import type { ClientMessage } from '../types/ClientMessage'
 import type { ServerMessage } from '../types/ServerMessage'
 
@@ -47,14 +48,13 @@ export class EventSocket {
   }
 
   private url(): string {
-    const scheme = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
     const params = new URLSearchParams()
     if (this.options.session) {
       params.set('session', this.options.session)
       params.set('last_seq', String(this.options.lastSeq?.() ?? 0))
     }
     const query = params.size > 0 ? `?${params}` : ''
-    return `${scheme}//${window.location.host}/ws/events${query}`
+    return wsUrl(`/ws/events${query}`)
   }
 
   private connect(): void {

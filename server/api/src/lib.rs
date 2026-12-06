@@ -152,8 +152,10 @@ pub fn router(guard: GuardConfig, services: Services) -> Router {
         .merge(
             Router::new()
                 .route("/api/token", post(guard::issue_token))
-                .with_state(guard),
+                .with_state(Arc::clone(&guard)),
         )
+        // 가장 바깥 계층: 허용된 Origin(Tauri WebView 등)의 교차 출처 요청과 OPTIONS 프리플라이트 처리.
+        .layer(middleware::from_fn_with_state(guard, guard::cors))
 }
 
 #[derive(Serialize)]

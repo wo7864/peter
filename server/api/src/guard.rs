@@ -5,7 +5,7 @@ use std::sync::Arc;
 use axum::{
     Json,
     extract::{Request, State},
-    http::{HeaderMap, StatusCode, header},
+    http::{HeaderMap, HeaderValue, Method, StatusCode, header},
     middleware::Next,
     response::{IntoResponse, Response},
 };
@@ -20,6 +20,66 @@ pub struct GuardConfig {
     pub allowed_hosts: Vec<String>,
     /// 허용할 `Origin` 헤더 값 (예: `http://localhost:5173`). Origin이 없는 요청(비브라우저)은 허용한다.
     pub allowed_origins: Vec<String>,
+}
+
+/// 허용된 Origin에 대해서만 CORS 헤더를 붙이고 `OPTIONS` 프리플라이트를 처리한다.
+/// `guard::check` 바깥 계층에서 실행되어 인증 헤더가 없는 프리플라이트 요청도 처리한다.
+pub async fn cors(
+    State(config): State<Arc<GuardConfig>>,
+    request: Request,
+    next: Next,
+) -> Response {
+    let allowed_origin = matched_origin(&config, request.headers());
+    if request.method() == Method::OPTIONS {
+        if !is_allowed_host(&config, request.headers()) {
+            return Rejection::BadHost.into_response();
+        }
+        let Some(origin) = allowed_origin else {
+            return Rejection::BadOrigin.into_response();
+        };
+        let mut response = StatusCode::NO_CONTENT.into_response();
+        let headers = response.headers_mut();
+        headers.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, origin);
+        headers.insert(
+            header::ACCESS_CONTROL_ALLOW_METHODS,
+            HeaderValue::from_static("GET, POST, PUT, PATCH, DELETE, OPTIONS"),
+        );
+        headers.insert(
+            header::ACCESS_CONTROL_ALLOW_HEADERS,
+            HeaderValue::from_static("Authorization, Content-Type"),
+        );
+        headers.insert(
+            header::ACCESS_CONTROL_MAX_AGE,
+            HeaderValue::from_static("600"),
+        );
+        headers.insert(header::VARY, HeaderValue::from_static("Origin"));
+        return response;
+    }
+
+    let mut response = next.run(request).await;
+    if let Some(origin) = allowed_origin
+        && response.status() != StatusCode::SWITCHING_PROTOCOLS
+    {
+        let headers = response.headers_mut();
+        headers.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, origin);
+        headers.insert(header::VARY, HeaderValue::from_static("Origin"));
+    }
+    response
+}
+
+fn is_allowed_host(config: &GuardConfig, headers: &HeaderMap) -> bool {
+    header_str(headers, header::HOST.as_str())
+        .is_some_and(|host| config.allowed_hosts.iter().any(|allowed| allowed == host))
+}
+
+fn matched_origin(config: &GuardConfig, headers: &HeaderMap) -> Option<HeaderValue> {
+    let raw = headers.get(header::ORIGIN)?;
+    let text = raw.to_str().ok()?;
+    config
+        .allowed_origins
+        .iter()
+        .any(|allowed| allowed == text)
+        .then(|| raw.clone())
 }
 
 pub async fn check(
@@ -199,5 +259,98 @@ mod tests {
             (header::AUTHORIZATION, "Bearer secret"),
         ]);
         assert_eq!(verify(&config(), &h), Err(Rejection::BadOrigin));
+    }
+
+    #[tokio::test]
+    async fn cors_allows_tauri_preflight_and_token_and_rejects_foreign_origin() {
+        use axum::{
+            Router, middleware,
+            routing::{get, post},
+        };
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let guard = Arc::new(GuardConfig {
+            token: "secret".into(),
+            allowed_hosts: vec![addr.to_string()],
+            allowed_origins: vec![
+                "http://localhost:5173".into(),
+                "http://tauri.localhost".into(),
+            ],
+        });
+        let router = Router::new()
+            .route("/api/ping", get(|| async { "pong" }))
+            .layer(middleware::from_fn_with_state(Arc::clone(&guard), check))
+            .merge(
+                Router::new()
+                    .route("/api/token", post(issue_token))
+                    .with_state(Arc::clone(&guard)),
+            )
+            .layer(middleware::from_fn_with_state(guard, cors));
+        let server = tokio::spawn(async move {
+            let _ = axum::serve(listener, router).await;
+        });
+
+        let client = reqwest::Client::new();
+        let base = format!("http://{addr}");
+
+        // 1. 허용된 Tauri Origin의 OPTIONS 프리플라이트는 토큰 없이도 204와 CORS 헤더를 돌려준다.
+        let preflight = client
+            .request(reqwest::Method::OPTIONS, format!("{base}/api/ping"))
+            .header(header::ORIGIN, "http://tauri.localhost")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(preflight.status(), StatusCode::NO_CONTENT);
+        assert_eq!(
+            preflight.headers().get(header::ACCESS_CONTROL_ALLOW_ORIGIN),
+            Some(&HeaderValue::from_static("http://tauri.localhost"))
+        );
+
+        // 2. 허용되지 않은 Origin의 OPTIONS 프리플라이트는 403.
+        let bad_preflight = client
+            .request(reqwest::Method::OPTIONS, format!("{base}/api/ping"))
+            .header(header::ORIGIN, "https://evil.example")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(bad_preflight.status(), StatusCode::FORBIDDEN);
+        assert!(
+            bad_preflight
+                .headers()
+                .get(header::ACCESS_CONTROL_ALLOW_ORIGIN)
+                .is_none()
+        );
+
+        // 3. Tauri Origin에서 POST /api/token 요청 시 토큰과 CORS 헤더가 함께 돌아온다.
+        let token_res = client
+            .post(format!("{base}/api/token"))
+            .header(header::ORIGIN, "http://tauri.localhost")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(token_res.status(), StatusCode::OK);
+        assert_eq!(
+            token_res.headers().get(header::ACCESS_CONTROL_ALLOW_ORIGIN),
+            Some(&HeaderValue::from_static("http://tauri.localhost"))
+        );
+        let body: serde_json::Value = token_res.json().await.unwrap();
+        assert_eq!(body["token"], "secret");
+
+        // 4. 인증된 GET 요청에도 CORS 헤더가 붙는다.
+        let ping_res = client
+            .get(format!("{base}/api/ping"))
+            .header(header::ORIGIN, "http://tauri.localhost")
+            .header(header::AUTHORIZATION, "Bearer secret")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(ping_res.status(), StatusCode::OK);
+        assert_eq!(
+            ping_res.headers().get(header::ACCESS_CONTROL_ALLOW_ORIGIN),
+            Some(&HeaderValue::from_static("http://tauri.localhost"))
+        );
+
+        server.abort();
     }
 }

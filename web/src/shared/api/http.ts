@@ -1,3 +1,5 @@
+import { apiUrl } from '../platform/server'
+
 export class HttpError extends Error {
   readonly status: number
 
@@ -8,7 +10,7 @@ export class HttpError extends Error {
 }
 
 async function request(path: string, token: string, init: RequestInit = {}): Promise<Response> {
-  const response = await fetch(path, {
+  const response = await fetch(apiUrl(path), {
     ...init,
     headers: {
       Authorization: `Bearer ${token}`,

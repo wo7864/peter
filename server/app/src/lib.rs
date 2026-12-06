@@ -1,0 +1,423 @@
+//! 컴포지션 루트: 설정을 읽고 의존성을 조립해 Peter 서버를 띄운다.
+//! CLI 실행 파일(`agent-server`)과 Tauri 데스크톱 앱(내장 서버)이 이 라이브러리를 함께 쓴다.
+
+pub mod config;
+mod devices;
+
+use std::{
+    future::Future,
+    net::{Ipv4Addr, SocketAddr},
+    sync::Arc,
+    time::Duration,
+};
+
+use agent::{
+    AgentConfig, AgentRuntime, BackendInfo, Clock, CompactionConfig, Scheduler, SessionManager,
+    ToolRegistry,
+    calendar::{CalendarService, current_time_line},
+    system_prompt, tools,
+};
+use anyhow::Context;
+use codex::CodexBackend;
+use device_android::{AndroidCatalog, AndroidSdk};
+use device_browser::Browser;
+use device_windows::WindowsDesktop;
+use domain::{
+    calendar::CalendarRemote, provider::Provider, session::SessionStore, tool::Toolset,
+    usage::UsageSource,
+};
+use gmail::GmailClient;
+use google_calendar::GoogleCalendarClient;
+use llm::{anthropic::AnthropicProvider, ollama::OllamaProvider, openai::OpenAiProvider};
+use store_sqlite::SqliteStore;
+use tokio::sync::oneshot;
+
+use crate::{
+    config::{Backend, Config},
+    devices::Devices,
+};
+
+/// 예약 실행 시각이 되었는지 확인하는 주기.
+const SCHEDULE_CHECK_PERIOD: Duration = Duration::from_secs(30);
+/// 일정 알림 시각이 되었는지 확인하는 주기.
+const REMINDER_CHECK_PERIOD: Duration = Duration::from_secs(60);
+
+/// 백그라운드에서 실행 중인 Peter 서버 핸들.
+pub struct RunningServer {
+    port: u16,
+    token: String,
+    shutdown: Option<oneshot::Sender<()>>,
+    task: Option<tokio::task::JoinHandle<anyhow::Result<()>>>,
+}
+
+impl RunningServer {
+    pub fn port(&self) -> u16 {
+        self.port
+    }
+
+    pub fn token(&self) -> &str {
+        &self.token
+    }
+
+    pub fn base_url(&self) -> String {
+        format!("http://127.0.0.1:{}", self.port)
+    }
+
+    /// graceful shutdown을 요청하고 DB flush까지 완료될 때까지 기다린다.
+    pub async fn shutdown(mut self) -> anyhow::Result<()> {
+        if let Some(tx) = self.shutdown.take() {
+            let _ = tx.send(());
+        }
+        if let Some(task) = self.task.take() {
+            task.await.context("server task panicked")??;
+        }
+        Ok(())
+    }
+}
+
+impl Drop for RunningServer {
+    fn drop(&mut self) {
+        if let Some(tx) = self.shutdown.take() {
+            let _ = tx.send(());
+        }
+    }
+}
+
+/// 설정대로 리스너를 바인딩하고 백그라운드 태스크로 Peter 서버를 시작한다.
+/// 포트 바인딩이나 DB 초기화 실패는 즉시 오류로 돌려준다.
+pub async fn start(config: Config) -> anyhow::Result<RunningServer> {
+    let address = SocketAddr::from((Ipv4Addr::LOCALHOST, config.port));
+    let listener = tokio::net::TcpListener::bind(address)
+        .await
+        .with_context(|| format!("failed to bind {address}"))?;
+    let port = listener.local_addr()?.port();
+    let bound_address = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
+
+    match &config.backend {
+        Backend::Codex(codex) => tracing::info!(
+            model = %codex.model,
+            effort = %codex.effort,
+            program = %codex.program.display(),
+            home = %codex.home.display(),
+            "Peter backend: codex app-server"
+        ),
+        Backend::Anthropic(anthropic) => {
+            if anthropic.api_key.is_none() {
+                tracing::warn!("ANTHROPIC_API_KEY is not set; chat requests will fail until it is");
+            }
+            tracing::info!(model = %anthropic.model, effort = %anthropic.effort, "Peter backend: anthropic");
+        }
+        Backend::OpenAi(openai) => {
+            if openai.api_key.is_none() {
+                tracing::warn!("OPENAI_API_KEY is not set; chat requests will fail until it is");
+            }
+            tracing::info!(model = %openai.model, base_url = %openai.base_url, vision = openai.vision, "agent backend: openai");
+        }
+        Backend::Ollama(ollama) => {
+            tracing::info!(model = %ollama.model, base_url = %ollama.base_url, "agent backend: ollama");
+        }
+    }
+    tracing::info!("Peter listening on http://{bound_address}");
+    tracing::info!("web UI: {}/#token={}", config.web_origin, config.token);
+
+    let mut guard = config.guard();
+    if port != config.port {
+        guard.allowed_hosts = vec![format!("127.0.0.1:{port}"), format!("localhost:{port}")];
+    }
+    let token = config.token.clone();
+
+    let sdk = AndroidSdk::locate();
+    tracing::info!(adb = %sdk.adb.display(), emulator = %sdk.emulator.display(), "android sdk");
+    let android = Arc::new(AndroidCatalog::new(sdk));
+    let db = Arc::new(
+        SqliteStore::open(&config.db)
+            .with_context(|| format!("failed to open the session DB {}", config.db.display()))?,
+    );
+    let store: Arc<dyn SessionStore> = Arc::clone(&db) as _;
+    tracing::info!(path = %config.db.display(), "session db");
+    let browser = Arc::new(Browser::new(config.browser.clone()));
+    let calendar = build_calendar(&config, &db, &store)?;
+    let tools = build_tools(&config, &android, &browser, &calendar)?;
+    let toolsets: Vec<_> = tools.toolsets().iter().map(Toolset::info).collect();
+    let guide = Arc::new(api::Guide {
+        playbooks: config.playbooks.clone(),
+        games: tools
+            .toolsets()
+            .iter()
+            .filter_map(|toolset| toolset.game.clone())
+            .collect(),
+        statuses: tools
+            .toolsets()
+            .iter()
+            .filter_map(|toolset| {
+                let game = toolset.game.as_ref()?;
+                Some((game.id.clone(), Arc::clone(toolset.game_status.as_ref()?)))
+            })
+            .collect(),
+        journals: tools
+            .toolsets()
+            .iter()
+            .filter_map(|toolset| {
+                let game = toolset.game.as_ref()?;
+                Some((game.id.clone(), toolset.game_journal.clone()?))
+            })
+            .collect(),
+        toolsets,
+    });
+    // 브라우저는 `browser` 툴셋을 켜지 않았으면 화면 패널에 보이지 않는다.
+    let browser = config
+        .toolsets
+        .iter()
+        .any(|id| id == "browser")
+        .then_some(browser);
+    let mcp_tools = mcp_tools(&tools)?;
+    tracing::info!(tools = mcp_tools.specs().len(), "mcp endpoint: /mcp");
+    let (sessions, usage) = build_sessions(config, tools, Arc::clone(&store)).await?;
+    let sessions = Arc::new(sessions);
+    let schedules = Arc::new(Scheduler::new(Arc::clone(&sessions), db));
+    let schedule_loop = tokio::spawn(Arc::clone(&schedules).run(SCHEDULE_CHECK_PERIOD));
+    let sync_loop = tokio::spawn(Arc::clone(&calendar).run_sync());
+    let reminder_loop = tokio::spawn(Arc::clone(&calendar).run_reminders(REMINDER_CHECK_PERIOD));
+
+    let services = api::Services {
+        calendar,
+        sessions,
+        schedules,
+        devices: Arc::new(Devices {
+            android: Arc::clone(&android),
+            browser: browser.clone(),
+        }),
+        emulators: android as _,
+        browser: browser.map(|browser| browser as _),
+        usage,
+        mcp_tools,
+        guide,
+    };
+
+    let (shutdown_tx, shutdown_rx) = oneshot::channel::<()>();
+    let task = tokio::spawn(async move {
+        let shutdown = async move {
+            let _ = shutdown_rx.await;
+        };
+        let result = api::serve(listener, guard, services, shutdown)
+            .await
+            .context("server error");
+        schedule_loop.abort();
+        sync_loop.abort();
+        reminder_loop.abort();
+        store.flush();
+        result
+    });
+
+    Ok(RunningServer {
+        port,
+        token,
+        shutdown: Some(shutdown_tx),
+        task: Some(task),
+    })
+}
+
+/// `shutdown`이 완료될 때까지 서버를 실행한 뒤 graceful shutdown을 수행한다.
+pub async fn run(
+    config: Config,
+    shutdown: impl Future<Output = ()> + Send + 'static,
+) -> anyhow::Result<()> {
+    let server = start(config).await?;
+    shutdown.await;
+    server.shutdown().await
+}
+
+/// 비전 미지원 모델에 알리는 글(기획서 부록 A.2). 도구가 돌려준 이미지는 어댑터가 안내 글로 바꾼다.
+const NO_VISION_PROMPT: &str = "
+# Environment
+Your model cannot see images. Screenshots come back as a placeholder; rely on the UI tree tools to observe the screen, and pass `screenshot: false` to action tools.
+";
+
+async fn build_sessions(
+    config: Config,
+    tools: ToolRegistry,
+    store: Arc<dyn SessionStore>,
+) -> anyhow::Result<(SessionManager, Option<Arc<dyn UsageSource>>)> {
+    let instructions = system_prompt(&tools);
+    let zone = config.time_zone;
+    let clock: Clock = Arc::new(move || current_time_line(zone, chrono::Utc::now()));
+    let (sessions, usage) = match config.backend {
+        Backend::Codex(codex) => {
+            let home = codex.home.clone();
+            let backend = CodexBackend::new(codex, tools, instructions)
+                .with_context(|| format!("failed to prepare CODEX_HOME {}", home.display()))?;
+            let usage = backend.usage_source();
+            (SessionManager::new(backend, store), Some(usage))
+        }
+        Backend::Anthropic(anthropic) => {
+            let info = BackendInfo {
+                backend: "anthropic".into(),
+                model: anthropic.model.clone(),
+            };
+            let provider = Arc::new(AnthropicProvider::new(anthropic));
+            native(
+                provider,
+                tools,
+                instructions,
+                config.max_iterations,
+                info,
+                store,
+            )
+        }
+        Backend::OpenAi(openai) => {
+            let info = BackendInfo {
+                backend: "openai".into(),
+                model: openai.model.clone(),
+            };
+            let provider = OpenAiProvider::new(openai);
+            let instructions = with_vision_note(instructions, provider.vision());
+            let provider = Arc::new(provider);
+            native(
+                provider,
+                tools,
+                instructions,
+                config.max_iterations,
+                info,
+                store,
+            )
+        }
+        Backend::Ollama(ollama) => {
+            let info = BackendInfo {
+                backend: "ollama".into(),
+                model: ollama.model.clone(),
+            };
+            let provider = OllamaProvider::new(ollama).await;
+            tracing::info!(vision = provider.vision(), "ollama model capabilities");
+            let instructions = with_vision_note(instructions, provider.vision());
+            let provider = Arc::new(provider);
+            native(
+                provider,
+                tools,
+                instructions,
+                config.max_iterations,
+                info,
+                store,
+            )
+        }
+    };
+    Ok((sessions.with_clock(clock), usage))
+}
+
+/// 캘린더. `GOOGLE_*` 인증값이 있으면 Google과 동기화하고, 없으면 로컬 캘린더로만 동작한다.
+fn build_calendar(
+    config: &Config,
+    db: &Arc<SqliteStore>,
+    sessions: &Arc<dyn SessionStore>,
+) -> anyhow::Result<Arc<CalendarService>> {
+    let remote = config
+        .google
+        .clone()
+        .map(|google| Arc::new(GoogleCalendarClient::new(google)) as Arc<dyn CalendarRemote>);
+    match &remote {
+        Some(_) => tracing::info!(zone = %config.time_zone, "calendar: Google sync on"),
+        None => tracing::info!(
+            zone = %config.time_zone,
+            "calendar: local only (set GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET and GOOGLE_REFRESH_TOKEN to sync Google Calendar)"
+        ),
+    }
+    let service = CalendarService::new(
+        Arc::clone(db) as _,
+        Arc::clone(sessions),
+        remote,
+        config.time_zone,
+    )
+    .context("failed to open the calendar")?;
+    Ok(Arc::new(service))
+}
+
+/// 우리 루프로 도는 세션 관리자.
+fn native(
+    provider: Arc<dyn Provider>,
+    tools: ToolRegistry,
+    system_prompt: String,
+    max_iterations: u32,
+    info: BackendInfo,
+    store: Arc<dyn SessionStore>,
+) -> (SessionManager, Option<Arc<dyn UsageSource>>) {
+    let runtime = AgentRuntime {
+        provider,
+        tools,
+        config: AgentConfig {
+            system_prompt,
+            max_iterations,
+            compaction: CompactionConfig::default(),
+        },
+        info,
+    };
+    (SessionManager::new(runtime, store), None)
+}
+
+fn with_vision_note(mut instructions: String, vision: bool) -> String {
+    if !vision {
+        instructions.push_str(NO_VISION_PROMPT);
+    }
+    instructions
+}
+
+/// MCP로 노출할 도구. `agent` 툴셋(할 일, 서브에이전트)은 에이전트 세션 안에서만 의미가 있어 뺀다.
+fn mcp_tools(tools: &ToolRegistry) -> anyhow::Result<ToolRegistry> {
+    let mut registry = ToolRegistry::new();
+    for toolset in tools.toolsets() {
+        if toolset.id != "agent" {
+            registry = registry.with_toolset(toolset.clone())?;
+        }
+    }
+    Ok(registry)
+}
+
+/// 설정에서 켠 툴셋만 등록한다.
+fn build_tools(
+    config: &Config,
+    android: &Arc<AndroidCatalog>,
+    browser: &Arc<Browser>,
+    calendar: &Arc<CalendarService>,
+) -> anyhow::Result<ToolRegistry> {
+    let playbooks = playbooks::load(&config.playbooks)
+        .with_context(|| format!("failed to read playbooks in {}", config.playbooks.display()))?;
+    tracing::info!(dir = %config.playbooks.display(), count = playbooks.len(), "playbooks");
+    let mut available = vec![
+        // 기본 툴셋(Gmail은 아래에서 인증값이 있을 때 더하고, debug는 AGENT_TOOLSETS로 켠다).
+        tools::agent_toolset(),
+        device_android::toolset(Arc::clone(android)),
+        device_windows::toolset(Arc::new(WindowsDesktop::new(config.windows_input))),
+        device_browser::toolset(Arc::clone(browser)),
+        playbooks::toolset(config.playbooks.clone(), &playbooks),
+        rankingdak::toolset(Arc::clone(android)),
+        inflation_rpg::toolset(
+            Arc::clone(android),
+            config.db.with_file_name("inflation-rpg-journal.md"),
+        ),
+        tools::debug_toolset(),
+        calendar::toolset(Arc::clone(calendar)),
+    ];
+    match &config.gmail {
+        Some(gmail) => available.push(gmail::toolset(Arc::new(GmailClient::new(gmail.clone())))),
+        None if config.toolsets.iter().any(|id| id == "gmail") => anyhow::bail!(
+            "the gmail toolset needs GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET and GOOGLE_REFRESH_TOKEN (or the GMAIL_* values)"
+        ),
+        None => {}
+    }
+    let mut registry = ToolRegistry::new();
+    for id in &config.toolsets {
+        let toolset = available
+            .iter()
+            .find(|toolset| &toolset.id == id)
+            .with_context(|| {
+                let ids: Vec<&str> = available
+                    .iter()
+                    .map(|toolset| toolset.id.as_str())
+                    .collect();
+                format!(
+                    "unknown toolset `{id}` in AGENT_TOOLSETS (available: {})",
+                    ids.join(", ")
+                )
+            })?;
+        registry = registry.with_toolset(toolset.clone())?;
+    }
+    Ok(registry)
+}

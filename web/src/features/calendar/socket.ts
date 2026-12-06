@@ -1,4 +1,5 @@
 import { PROTOCOL } from '../../shared/api/events'
+import { wsUrl } from '../../shared/platform/server'
 import type { CalendarNotice } from '../../shared/types/CalendarNotice'
 
 const RETRY_MIN_MS = 1_000
@@ -37,8 +38,7 @@ class CalendarSocket {
   }
 
   private connect() {
-    const scheme = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
-    const socket = new WebSocket(`${scheme}//${window.location.host}/ws/calendar`, [PROTOCOL, `bearer.${this.token}`])
+    const socket = new WebSocket(wsUrl('/ws/calendar'), [PROTOCOL, `bearer.${this.token}`])
     this.socket = socket
     socket.onopen = () => {
       this.retryMs = RETRY_MIN_MS
