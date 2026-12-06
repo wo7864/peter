@@ -86,9 +86,16 @@ impl Tool for PanelOpenTool {
             Err(message) => return ToolOutput::error(message),
         };
         let label = match &tab.kind {
-            WorkspaceTabKind::Browser { url } => format!("브라우저 탭 `{}`({url})을 열었습니다.", tab.title),
-            WorkspaceTabKind::Emulator { device: Some(device) } => {
-                format!("에뮬레이터 탭 `{}`(디바이스 {device})을 열었습니다.", tab.title)
+            WorkspaceTabKind::Browser { url } => {
+                format!("브라우저 탭 `{}`({url})을 열었습니다.", tab.title)
+            }
+            WorkspaceTabKind::Emulator {
+                device: Some(device),
+            } => {
+                format!(
+                    "에뮬레이터 탭 `{}`(디바이스 {device})을 열었습니다.",
+                    tab.title
+                )
             }
             WorkspaceTabKind::Emulator { device: None } => {
                 format!("에뮬레이터 탭 `{}`을 열었습니다.", tab.title)
@@ -291,9 +298,7 @@ mod tests {
         let err = PanelCloseTool.call(json!({}), &ctx).await;
         assert!(err.is_error);
 
-        let one = PanelCloseTool
-            .call(json!({ "id": "emulator" }), &ctx)
-            .await;
+        let one = PanelCloseTool.call(json!({ "id": "emulator" }), &ctx).await;
         assert!(!one.is_error);
 
         let all = PanelCloseTool.call(json!({ "all": true }), &ctx).await;

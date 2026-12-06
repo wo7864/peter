@@ -13,8 +13,8 @@ use std::{
 };
 
 use agent::{
-    AgentConfig, AgentRuntime, BackendInfo, Clock, CompactionConfig, PushService, Scheduler,
-    SessionManager, ToolRegistry,
+    AgentConfig, AgentRuntime, BackendInfo, Clock, CompactionConfig, PushService,
+    SchedulePreflight, Scheduler, SessionManager, ToolRegistry,
     calendar::{CalendarService, current_time_line},
     system_prompt, tools,
 };
@@ -221,7 +221,13 @@ pub async fn start(config: Config) -> anyhow::Result<RunningServer> {
 
     let (sessions, usage) = build_sessions(config, tools, Arc::clone(&store)).await?;
     let sessions = Arc::new(sessions);
-    let schedules = Arc::new(Scheduler::new(Arc::clone(&sessions), Arc::clone(&db) as _));
+    let schedules = Arc::new(
+        Scheduler::new(Arc::clone(&sessions), Arc::clone(&db) as _).with_preflight(Arc::new(
+            AndroidSchedulePreflight {
+                android: Arc::clone(&android),
+            },
+        )),
+    );
     let schedule_loop = tokio::spawn(Arc::clone(&schedules).run(SCHEDULE_CHECK_PERIOD));
 
     let drain = Arc::new(DrainController::new());
@@ -617,4 +623,76 @@ fn build_tools(
         registry = registry.with_dynamic_source(source);
     }
     Ok((registry, dynamic_registry))
+}
+
+/// 안드로이드 게임 예약 실행 전 ADB 기기 연결 여부를 확인해, 에뮬레이터가 꺼져 있으면 세션을 띄우지 않고 스킵한다.
+struct AndroidSchedulePreflight {
+    android: Arc<AndroidCatalog>,
+}
+
+fn needs_android_device(schedule: &domain::schedule::Schedule) -> bool {
+    let combined = format!("{} {}", schedule.name, schedule.prompt).to_ascii_lowercase();
+    [
+        "irpg_",
+        "android_",
+        "inflation-rpg",
+        "air.infurerpgkuesuto",
+        "인플레이션 rpg",
+    ]
+    .iter()
+    .any(|needle| combined.contains(needle))
+}
+
+#[async_trait::async_trait]
+impl SchedulePreflight for AndroidSchedulePreflight {
+    async fn skip_reason(&self, schedule: &domain::schedule::Schedule) -> Option<String> {
+        if !needs_android_device(schedule) {
+            return None;
+        }
+        match self.android.android_devices().await {
+            Ok(devices) if !devices.is_empty() => None,
+            Ok(_) => Some("연결된 Android 기기(online)가 없어 예약을 건너뜁니다.".to_owned()),
+            Err(error) => Some(format!(
+                "Android 기기 조회 실패로 예약을 건너뜁니다: {error}"
+            )),
+        }
+    }
+}
+
+#[cfg(test)]
+mod preflight_tests {
+    use domain::{ids::ScheduleId, schedule::Schedule};
+
+    use super::needs_android_device;
+
+    fn sample(name: &str, prompt: &str) -> Schedule {
+        Schedule {
+            id: ScheduleId::new("test"),
+            name: name.into(),
+            prompt: prompt.into(),
+            interval_minutes: 1,
+            daily_at: None,
+            enabled: true,
+            created_at: 0,
+            next_run_at: 0,
+            last_run_at: None,
+            last_session_id: None,
+        }
+    }
+
+    #[test]
+    fn detects_android_game_schedules() {
+        assert!(needs_android_device(&sample(
+            "인플레이션 RPG 진행",
+            "irpg_journal로 기록 확인"
+        )));
+        assert!(needs_android_device(&sample(
+            "모바일 점검",
+            "android_screenshot으로 확인"
+        )));
+        assert!(!needs_android_device(&sample(
+            "아침 메일 정리",
+            "오늘 온 메일 요약해줘"
+        )));
+    }
 }

@@ -1997,8 +1997,10 @@ impl Tool for NewRunTool {
 
 // ---------- irpg_journal ----------
 
-/// 읽을 때 돌려줄 최대 길이(끝부분).
+/// 읽을 때 돌려줄 최대 길이(전체 조회 `all: true` 기준 끝부분).
 const JOURNAL_READ_CHARS: usize = 6000;
+/// 기본 경량 조회에서 보여줄 최근 기록 수.
+const JOURNAL_DEFAULT_RECENT: usize = 10;
 
 struct JournalTool {
     path: PathBuf,
@@ -2007,6 +2009,148 @@ struct JournalTool {
 #[derive(Deserialize)]
 struct JournalInput {
     append: Option<String>,
+    #[serde(default)]
+    all: bool,
+    recent: Option<usize>,
+}
+
+/// 저널 원문에서 핵심 누적 요약(최고 레벨·격파 보스·최근 장비/슬롯)과 최근 N개 기록만 추린다.
+fn summarize_journal(raw: &str, recent_limit: usize) -> String {
+    let entries: Vec<&str> = raw
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect();
+    if entries.is_empty() {
+        return "기록이 비어 있습니다.".to_owned();
+    }
+
+    let mut max_run: Option<u64> = None;
+    let mut max_level: Option<u64> = None;
+    let mut defeated_bosses = std::collections::BTreeSet::<u32>::new();
+    let mut gear_notes: Vec<&str> = Vec::new();
+
+    for &line in &entries {
+        // 판 번호 추출 (`판 34 ...`)
+        if let Some(rest) = line.strip_prefix("판 ")
+            && let Some(num) = rest
+                .split(|c: char| !c.is_ascii_digit())
+                .next()
+                .and_then(|s| s.parse::<u64>().ok())
+        {
+            max_run = Some(max_run.map_or(num, |cur| cur.max(num)));
+        }
+
+        // 최고 레벨 추출 (`Lv 1207`, `최고 Lv 972`, `레벨 206` 등; `적정 LV`는 제외)
+        for token in ["Lv ", "LV ", "레벨 "] {
+            let mut cursor = line;
+            while let Some(idx) = cursor.find(token) {
+                let prefix = &cursor[..idx];
+                let after = &cursor[idx + token.len()..];
+                cursor = after;
+                if prefix.ends_with("적정 ") || prefix.ends_with("지역 ") {
+                    continue;
+                }
+                let digits: String = after
+                    .chars()
+                    .take_while(|c| c.is_ascii_digit() || *c == ',')
+                    .filter(char::is_ascii_digit)
+                    .collect();
+                if let Ok(lv) = digits.parse::<u64>()
+                    && lv > 0
+                {
+                    max_level = Some(max_level.map_or(lv, |cur| cur.max(lv)));
+                }
+            }
+        }
+
+        // 격파 보스 추출 (`보스 0 격파`, `보스 1 처치`; 오인/미격파/개발자 메모/카운트 `보스 격파 0` 제외)
+        if !line.starts_with("개발자 메모") && !line.contains("오인") && !line.contains("미격파")
+        {
+            let mut cursor = line;
+            while let Some(idx) = cursor.find("보스 ") {
+                let after = &cursor[idx + "보스 ".len()..];
+                cursor = after;
+                let num_str: String = after.chars().take_while(char::is_ascii_digit).collect();
+                if num_str.is_empty() {
+                    continue;
+                }
+                let tail = after[num_str.len()..].trim_start();
+                if (tail.starts_with("격파") || tail.starts_with("처치"))
+                    && let Ok(boss_id) = num_str.parse::<u32>()
+                    && boss_id <= 100
+                {
+                    defeated_bosses.insert(boss_id);
+                }
+            }
+        }
+
+        // 장비/슬롯 해금·구매·장착 기록 추적
+        if !line.starts_with("개발자 메모")
+            && !line.contains("구매 없음")
+            && (line.contains("해금")
+                || line.contains("장착")
+                || line.contains("구입")
+                || line.contains("구매"))
+        {
+            gear_notes.push(line);
+        }
+    }
+
+    // 최근 기록: 연속된 중단 노이즈는 줄이되, 맨 마지막 항목은 항상 유지한다.
+    let mut filtered: Vec<&str> = Vec::new();
+    for (idx, &line) in entries.iter().enumerate() {
+        let is_last = idx + 1 == entries.len();
+        let is_stall = line.contains("진행 중단") || line.contains("시작 중단");
+        if !is_last && is_stall {
+            continue;
+        }
+        filtered.push(line);
+    }
+    let keep = recent_limit.clamp(1, 50);
+    let tail_start = filtered.len().saturating_sub(keep);
+    let recent_entries = &filtered[tail_start..];
+
+    let bosses_str = if defeated_bosses.is_empty() {
+        "없음".to_owned()
+    } else {
+        defeated_bosses
+            .iter()
+            .map(u32::to_string)
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+
+    let mut out = Vec::new();
+    out.push(format!(
+        "[누적 요약] 총 {}개 기록 | 최근 판: {} | 최고 Lv: {} | 격파 보스: [{}]",
+        entries.len(),
+        max_run.map_or_else(|| "-".into(), |r| format!("판 {r}")),
+        max_level.map_or_else(|| "-".into(), |lv| lv.to_string()),
+        bosses_str
+    ));
+    if !gear_notes.is_empty() {
+        let gear_start = gear_notes.len().saturating_sub(3);
+        out.push("[최근 장비·슬롯 변경]".to_owned());
+        for note in &gear_notes[gear_start..] {
+            out.push(format!("- {note}"));
+        }
+    }
+    out.push(format!(
+        "[최근 {}개 주요 기록] (전체 조회: all: true)",
+        recent_entries.len()
+    ));
+    for line in recent_entries {
+        out.push((*line).to_owned());
+    }
+    let joined = out.join("\n");
+    let chars: Vec<char> = joined.chars().collect();
+    if chars.len() > JOURNAL_READ_CHARS {
+        let start = chars.len() - JOURNAL_READ_CHARS;
+        chars[start..].iter().collect()
+    } else {
+        joined
+    }
 }
 
 #[async_trait]
@@ -2014,11 +2158,13 @@ impl Tool for JournalTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: "irpg_journal".into(),
-            description: "판과 세션을 넘는 인플레이션 RPG 진행 기록. `append` 없이 부르면 최근 기록을 돌려주고, `append`로 한 항목(판 번호, 최종 레벨, 패배 수, 산 것, 잡은 보스, 다음에 할 일 몇 줄)을 더한다.".into(),
+            description: "판과 세션을 넘는 인플레이션 RPG 진행 기록. `append` 없이 부르면 기본적으로 핵심 누적 요약(최고 레벨·격파 보스·최근 장비/슬롯) + 최근 N개 주요 기록만 경량 반환하고, `all: true`면 전체 끝부분을 돌려준다. `append`로 한 항목(판 번호, 최종 레벨, 패배 수, 산 것, 잡은 보스, 다음에 할 일 몇 줄)을 더한다.".into(),
             input_schema: json!({
                 "type": "object",
                 "properties": {
-                    "append": { "type": "string", "maxLength": 2000, "description": "더할 항목." }
+                    "append": { "type": "string", "maxLength": 2000, "description": "더할 항목." },
+                    "all": { "type": "boolean", "description": "true면 요약 없이 원문 끝부분(최대 6000자)을 반환한다. 기본 false." },
+                    "recent": { "type": "integer", "minimum": 1, "maximum": 50, "description": "요약 조회 시 포함할 최근 주요 기록 개수. 기본 10." }
                 },
                 "additionalProperties": false
             }),
@@ -2045,9 +2191,13 @@ impl Tool for JournalTool {
                 if current.trim().is_empty() {
                     return Ok("기록이 비어 있습니다.".to_owned());
                 }
-                let chars: Vec<char> = current.chars().collect();
-                let start = chars.len().saturating_sub(JOURNAL_READ_CHARS);
-                return Ok(chars[start..].iter().collect());
+                if input.all {
+                    let chars: Vec<char> = current.chars().collect();
+                    let start = chars.len().saturating_sub(JOURNAL_READ_CHARS);
+                    return Ok(chars[start..].iter().collect());
+                }
+                let recent = input.recent.unwrap_or(JOURNAL_DEFAULT_RECENT);
+                return Ok(summarize_journal(&current, recent));
             };
             let mut text = current;
             if !text.is_empty() && !text.ends_with('\n') {
@@ -2510,6 +2660,28 @@ mod tests {
         assert_eq!(
             parse::screen_with_rules(&fallback_lines, &cfg),
             Screen::CharacterSelect
+        );
+    }
+
+    #[test]
+    fn summarize_journal_extracts_summary_and_filters_stalls() {
+        let raw = "\
+판 28 진행: 도구 오인으로 보스 1 보고됨(실제 미격파). Lv 974, BP 9, 맵 4 적정 LV 470.
+판 28 종료: Lv 1207, BP 0, 보스 처치 0, 18250G. 구매 없음.
+판 30 진행: 보스 0 격파. Lv 746, BP 7.
+판 30 종료 후 진행 중단: 캐릭터 선택 화면에서 시간 초과.
+판 30 종료 후 진행 중단: 재시도 실패.
+판 34 종료: Lv 798, BP 0, 보스 0 격파, 총 31800G. 액세서리 3번 슬롯(30000G) 해금 후 EXP Gem 장착.
+";
+        let summary = summarize_journal(raw, 3);
+        assert!(summary.contains("최근 판: 판 34"), "{summary}");
+        assert!(summary.contains("최고 Lv: 1207"), "{summary}");
+        assert!(summary.contains("격파 보스: [0]"), "{summary}");
+        assert!(!summary.contains("격파 보스: [0, 1]"), "{summary}");
+        assert!(summary.contains("액세서리 3번 슬롯"), "{summary}");
+        assert!(
+            !summary.contains("캐릭터 선택 화면에서 시간 초과"),
+            "{summary}"
         );
     }
 }
