@@ -26,6 +26,7 @@ use device_browser::Browser;
 use device_windows::WindowsDesktop;
 use domain::{
     calendar::CalendarRemote,
+    device::EmulatorControl,
     provider::Provider,
     session::SessionStore,
     tool::{DynamicToolSource, Toolset},
@@ -223,9 +224,10 @@ pub async fn start(config: Config) -> anyhow::Result<RunningServer> {
     let sessions = Arc::new(sessions);
     let schedules = Arc::new(
         Scheduler::new(Arc::clone(&sessions), Arc::clone(&db) as _).with_preflight(Arc::new(
-            AndroidSchedulePreflight {
-                android: Arc::clone(&android),
-            },
+            AndroidSchedulePreflight::new(
+                Arc::clone(&android),
+                std::env::var("AGENT_ANDROID_AVD").ok(),
+            ),
         )),
     );
     let schedule_loop = tokio::spawn(Arc::clone(&schedules).run(SCHEDULE_CHECK_PERIOD));
@@ -625,9 +627,75 @@ fn build_tools(
     Ok((registry, dynamic_registry))
 }
 
-/// 안드로이드 게임 예약 실행 전 ADB 기기 연결 여부를 확인해, 에뮬레이터가 꺼져 있으면 세션을 띄우지 않고 스킵한다.
+/// 에뮬레이터 자동 복구 재시도 간격(부팅 중 중복 실행 방지).
+const EMULATOR_BOOT_COOLDOWN: Duration = Duration::from_secs(180);
+const DEFAULT_ANDROID_AVD: &str = "PersonalAI_Android";
+
+/// 안드로이드 게임 예약 실행 전 ADB 기기 연결 여부를 확인한다.
+/// 기기가 꺼져 있으면 쿨다운 내에서 에뮬레이터를 자동 기동(복구)하고 이번 틱만 건너뛴다.
 struct AndroidSchedulePreflight {
     android: Arc<AndroidCatalog>,
+    preferred_avd: Option<String>,
+    last_boot_attempt: tokio::sync::Mutex<Option<tokio::time::Instant>>,
+}
+
+impl AndroidSchedulePreflight {
+    fn new(android: Arc<AndroidCatalog>, preferred_avd: Option<String>) -> Self {
+        let preferred_avd = preferred_avd
+            .map(|s| s.trim().to_owned())
+            .filter(|s| !s.is_empty());
+        Self {
+            android,
+            preferred_avd,
+            last_boot_attempt: tokio::sync::Mutex::new(None),
+        }
+    }
+
+    async fn try_auto_start_emulator(&self) -> String {
+        let mut last = self.last_boot_attempt.lock().await;
+        if let Some(at) = *last
+            && at.elapsed() < EMULATOR_BOOT_COOLDOWN
+        {
+            return "에뮬레이터 자동 부팅 대기 중이라 이번 주기를 건너뜁니다.".to_owned();
+        }
+        let avds = match self.android.emulators().await {
+            Ok(avds) if !avds.is_empty() => avds,
+            Ok(_) => {
+                return "연결된 Android 기기와 사용 가능한 AVD가 없어 예약을 건너뜁니다."
+                    .to_owned();
+            }
+            Err(error) => {
+                return format!("AVD 목록 조회 실패로 예약을 건너뜁니다: {error}");
+            }
+        };
+        let target = pick_avd(&avds, self.preferred_avd.as_deref());
+        *last = Some(tokio::time::Instant::now());
+        drop(last);
+        match self.android.start_emulator(&target).await {
+            Ok(()) => {
+                tracing::info!(avd = %target, "auto-started Android emulator for scheduled run");
+                format!(
+                    "Android 기기가 없어 에뮬레이터 `{target}`를 자동 기동했습니다. 부팅 완료 후 다음 주기에 실행합니다."
+                )
+            }
+            Err(error) => {
+                tracing::warn!(avd = %target, %error, "failed to auto-start Android emulator");
+                format!("에뮬레이터 `{target}` 자동 기동 실패로 예약을 건너뜁니다: {error}")
+            }
+        }
+    }
+}
+
+fn pick_avd(avds: &[String], preferred: Option<&str>) -> String {
+    if let Some(pref) = preferred
+        && avds.iter().any(|a| a == pref)
+    {
+        return pref.to_owned();
+    }
+    if avds.iter().any(|a| a == DEFAULT_ANDROID_AVD) {
+        return DEFAULT_ANDROID_AVD.to_owned();
+    }
+    avds.first().cloned().unwrap_or_default()
 }
 
 fn needs_android_device(schedule: &domain::schedule::Schedule) -> bool {
@@ -651,10 +719,11 @@ impl SchedulePreflight for AndroidSchedulePreflight {
         }
         match self.android.android_devices().await {
             Ok(devices) if !devices.is_empty() => None,
-            Ok(_) => Some("연결된 Android 기기(online)가 없어 예약을 건너뜁니다.".to_owned()),
-            Err(error) => Some(format!(
-                "Android 기기 조회 실패로 예약을 건너뜁니다: {error}"
-            )),
+            Ok(_) => Some(self.try_auto_start_emulator().await),
+            Err(error) => {
+                tracing::warn!(%error, "android_devices failed; attempting emulator recovery");
+                Some(self.try_auto_start_emulator().await)
+            }
         }
     }
 }
@@ -663,7 +732,7 @@ impl SchedulePreflight for AndroidSchedulePreflight {
 mod preflight_tests {
     use domain::{ids::ScheduleId, schedule::Schedule};
 
-    use super::needs_android_device;
+    use super::{needs_android_device, pick_avd};
 
     fn sample(name: &str, prompt: &str) -> Schedule {
         Schedule {
@@ -694,5 +763,13 @@ mod preflight_tests {
             "아침 메일 정리",
             "오늘 온 메일 요약해줘"
         )));
+    }
+
+    #[test]
+    fn picks_preferred_or_default_avd() {
+        let avds = vec!["Pixel_Test".to_owned(), "PersonalAI_Android".to_owned()];
+        assert_eq!(pick_avd(&avds, Some("Pixel_Test")), "Pixel_Test");
+        assert_eq!(pick_avd(&avds, None), "PersonalAI_Android");
+        assert_eq!(pick_avd(&avds, Some("Missing")), "PersonalAI_Android");
     }
 }

@@ -126,7 +126,14 @@ impl EmulatorControl for AndroidCatalog {
         }
         let mut command = Command::new(&self.sdk.emulator);
         command
-            .args(["-avd", name, "-no-window", "-no-audio", "-no-boot-anim"])
+            .args([
+                "-avd",
+                name,
+                "-no-window",
+                "-no-audio",
+                "-no-boot-anim",
+                "-no-snapshot-load",
+            ])
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
