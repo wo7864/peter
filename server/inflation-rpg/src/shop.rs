@@ -687,16 +687,31 @@ pub async fn use_bonus(game: &Game<'_>, action: &str) -> Result<String, String> 
         notes.push(format!("보너스 현황: {}", initial_info.join(" / ")));
     }
 
-    // 보너스 창이 아직 열려 있으면 닫고 지도로 돌아온다.
-    if view.screen == Screen::Bonus {
-        let close_pt = view
-            .placed()
-            .into_iter()
-            .find(|(text, _, y)| parse::key(text) == "닫는다" && *y > 1360.0)
-            .map_or(game::bonus_close_point(), |(_, _, y)| (540, y as u32 + 22));
-        game.press(close_pt).await?;
-        sleep(900).await;
-        view = game.look().await?;
+    // 보너스 창 또는 보상 팝업이 아직 열려 있으면 닫고 지도로 돌아온다.
+    for _ in 0..3 {
+        if view.screen == Screen::Bonus {
+            let close_pt = view
+                .placed()
+                .into_iter()
+                .find(|(text, _, y)| parse::key(text) == "닫는다" && *y > 1360.0)
+                .map_or(game::bonus_close_point(), |(_, _, y)| (540, y as u32 + 22));
+            game.press(close_pt).await?;
+            sleep(900).await;
+            view = game.look().await?;
+        } else if matches!(view.screen, Screen::Notice | Screen::Result) {
+            let dismiss_pt = view
+                .placed()
+                .into_iter()
+                .find(|(text, _, y)| {
+                    matches!(parse::key(text).as_str(), "예" | "닫는다" | "ok") && *y > 400.0
+                })
+                .map_or(game::text_box_point(), |(_, _, y)| (540, y as u32 + 22));
+            game.press(dismiss_pt).await?;
+            sleep(900).await;
+            view = game.look().await?;
+        } else {
+            break;
+        }
     }
 
     notes.push(format!(

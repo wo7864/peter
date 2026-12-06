@@ -380,6 +380,14 @@ fn builtin_screen(lines: &[String], keys: &[String]) -> Screen {
         Screen::Encounter
     } else if any("전투로돌아가기") || any("hp돌아가기") || any("전투다시시작") {
         Screen::Paused
+    } else if any("획득하였습니다")
+        && !any("exp")
+        && !any("battlepolnt")
+        && !any("전투에서")
+        && (any("적정lv") || any("현재지도"))
+    {
+        // 상단 보너스 골드 수령 직후 지도 위에 뜨는 `…G를 획득하였습니다.` 팝업.
+        Screen::Notice
     } else if is_result(keys) {
         Screen::Result
     } else if any("레벨업하면획득")
@@ -990,6 +998,15 @@ ATK
 적정 LV : 1 , Bonus : + Combo & Crit(5)",
         );
         assert_eq!(screen(&bonus), Screen::Bonus);
+
+        // 보너스 골드 수령 직후 지도 위 보상 팝업은 전투 결과가 아니라 Notice로 분류된다.
+        let gold_popup = lines(
+            "4630G를 획득하였습니다.
+예
+현재 지도 정보
+적정 LV: 300 , Bonus: Moneyx4(3)",
+        );
+        assert_eq!(screen(&gold_popup), Screen::Notice);
     }
 
     #[test]

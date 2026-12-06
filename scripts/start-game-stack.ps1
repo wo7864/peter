@@ -86,7 +86,7 @@ if (Test-HttpAlive $healthUrl) {
 } else {
     $supScript = Join-Path $PSScriptRoot "peter-supervisor.ps1"
     $supArgs = @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $supScript, "-Port", "$ServerPort")
-    if ($Release) { $supArgs += "-Release" }
+    if ($Release) { $supArgs += @("-BuildProfile", "release") }
     if ($NoInitialBuild) { $supArgs += "-NoInitialBuild" }
     Write-Host "[START] Launching Peter Supervisor on :$ServerPort..." -ForegroundColor Yellow
     Start-Process -FilePath "powershell.exe" -ArgumentList $supArgs -WorkingDirectory $RepoRoot -WindowStyle Normal

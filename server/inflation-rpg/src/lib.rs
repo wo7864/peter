@@ -2031,6 +2031,7 @@ fn summarize_journal(raw: &str, recent_limit: usize) -> String {
     let mut gear_notes: Vec<&str> = Vec::new();
 
     for &line in &entries {
+        let is_run_line = line.starts_with("판 ");
         // 판 번호 추출 (`판 34 ...`)
         if let Some(rest) = line.strip_prefix("판 ")
             && let Some(num) = rest
@@ -2041,32 +2042,33 @@ fn summarize_journal(raw: &str, recent_limit: usize) -> String {
             max_run = Some(max_run.map_or(num, |cur| cur.max(num)));
         }
 
-        // 최고 레벨 추출 (`Lv 1207`, `최고 Lv 972`, `레벨 206` 등; `적정 LV`는 제외)
-        for token in ["Lv ", "LV ", "레벨 "] {
-            let mut cursor = line;
-            while let Some(idx) = cursor.find(token) {
-                let prefix = &cursor[..idx];
-                let after = &cursor[idx + token.len()..];
-                cursor = after;
-                if prefix.ends_with("적정 ") || prefix.ends_with("지역 ") {
-                    continue;
-                }
-                let digits: String = after
-                    .chars()
-                    .take_while(|c| c.is_ascii_digit() || *c == ',')
-                    .filter(char::is_ascii_digit)
-                    .collect();
-                if let Ok(lv) = digits.parse::<u64>()
-                    && lv > 0
-                {
-                    max_level = Some(max_level.map_or(lv, |cur| cur.max(lv)));
+        // 최고 레벨 추출: 실제 플레이어 레벨(`Lv N`, `레벨 N`)만 읽고 지역 레벨(`LV N`, `적정 LV`)과 헤더(`목표:`)는 제외한다.
+        if is_run_line {
+            for token in ["Lv ", "레벨 "] {
+                let mut cursor = line;
+                while let Some(idx) = cursor.find(token) {
+                    let prefix = &cursor[..idx];
+                    let after = &cursor[idx + token.len()..];
+                    cursor = after;
+                    if prefix.ends_with("적정 ") || prefix.ends_with("지역 ") {
+                        continue;
+                    }
+                    let digits: String = after
+                        .chars()
+                        .take_while(|c| c.is_ascii_digit() || *c == ',')
+                        .filter(char::is_ascii_digit)
+                        .collect();
+                    if let Ok(lv) = digits.parse::<u64>()
+                        && lv > 0
+                    {
+                        max_level = Some(max_level.map_or(lv, |cur| cur.max(lv)));
+                    }
                 }
             }
         }
 
-        // 격파 보스 추출 (`보스 0 격파`, `보스 1 처치`; 오인/미격파/개발자 메모/카운트 `보스 격파 0` 제외)
-        if !line.starts_with("개발자 메모") && !line.contains("오인") && !line.contains("미격파")
-        {
+        // 격파 보스 추출: 실제 판 기록(`판 N ...`)에서만 읽고 오인/미격파/목표 문구는 제외한다.
+        if is_run_line && !line.contains("오인") && !line.contains("미격파") {
             let mut cursor = line;
             while let Some(idx) = cursor.find("보스 ") {
                 let after = &cursor[idx + "보스 ".len()..];
@@ -2666,6 +2668,8 @@ mod tests {
     #[test]
     fn summarize_journal_extracts_summary_and_filters_stalls() {
         let raw = "\
+목표: 맵 74 보스 28 처치(엔딩). 판마다 한 항목.
+판 13 종료: BP 0, Lv 551, 1패, LV 1222에서 1패.
 판 28 진행: 도구 오인으로 보스 1 보고됨(실제 미격파). Lv 974, BP 9, 맵 4 적정 LV 470.
 판 28 종료: Lv 1207, BP 0, 보스 처치 0, 18250G. 구매 없음.
 판 30 진행: 보스 0 격파. Lv 746, BP 7.
@@ -2677,7 +2681,7 @@ mod tests {
         assert!(summary.contains("최근 판: 판 34"), "{summary}");
         assert!(summary.contains("최고 Lv: 1207"), "{summary}");
         assert!(summary.contains("격파 보스: [0]"), "{summary}");
-        assert!(!summary.contains("격파 보스: [0, 1]"), "{summary}");
+        assert!(!summary.contains("보스: [0, 28]"), "{summary}");
         assert!(summary.contains("액세서리 3번 슬롯"), "{summary}");
         assert!(
             !summary.contains("캐릭터 선택 화면에서 시간 초과"),
