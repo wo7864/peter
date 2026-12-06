@@ -3,6 +3,7 @@
 
 pub mod config;
 mod devices;
+mod tailscale;
 
 use std::{
     future::Future,
@@ -12,8 +13,8 @@ use std::{
 };
 
 use agent::{
-    AgentConfig, AgentRuntime, BackendInfo, Clock, CompactionConfig, Scheduler, SessionManager,
-    ToolRegistry,
+    AgentConfig, AgentRuntime, BackendInfo, Clock, CompactionConfig, PushService, Scheduler,
+    SessionManager, ToolRegistry,
     calendar::{CalendarService, current_time_line},
     system_prompt, tools,
 };
@@ -31,6 +32,7 @@ use google_calendar::GoogleCalendarClient;
 use llm::{anthropic::AnthropicProvider, ollama::OllamaProvider, openai::OpenAiProvider};
 use store_sqlite::SqliteStore;
 use tokio::sync::oneshot;
+use web_push::WebPushClient;
 
 use crate::{
     config::{Backend, Config},
@@ -125,6 +127,13 @@ pub async fn start(config: Config) -> anyhow::Result<RunningServer> {
         guard.allowed_hosts = vec![format!("127.0.0.1:{port}"), format!("localhost:{port}")];
     }
     let token = config.token.clone();
+    let remote = config.remote.clone();
+    match &remote.web_dist {
+        Some(dir) => tracing::info!(path = %dir.display(), "serving the web UI"),
+        None => {
+            tracing::info!("web UI build not found; run `npm run build` in web/ to serve it (PWA)")
+        }
+    }
 
     let sdk = AndroidSdk::locate();
     tracing::info!(adb = %sdk.adb.display(), emulator = %sdk.emulator.display(), "android sdk");
@@ -174,10 +183,35 @@ pub async fn start(config: Config) -> anyhow::Result<RunningServer> {
     tracing::info!(tools = mcp_tools.specs().len(), "mcp endpoint: /mcp");
     let (sessions, usage) = build_sessions(config, tools, Arc::clone(&store)).await?;
     let sessions = Arc::new(sessions);
-    let schedules = Arc::new(Scheduler::new(Arc::clone(&sessions), db));
+    let schedules = Arc::new(Scheduler::new(Arc::clone(&sessions), Arc::clone(&db) as _));
     let schedule_loop = tokio::spawn(Arc::clone(&schedules).run(SCHEDULE_CHECK_PERIOD));
     let sync_loop = tokio::spawn(Arc::clone(&calendar).run_sync());
+    let push_client = match WebPushClient::load_or_create(
+        &remote.vapid_file,
+        remote
+            .vapid_subject
+            .clone()
+            .unwrap_or_else(|| "mailto:peter@localhost".to_owned()),
+    ) {
+        Ok(client) => Some(Arc::new(client)),
+        Err(error) => {
+            tracing::error!(%error, "web push disabled: failed to prepare the VAPID key");
+            None
+        }
+    };
+    let push = push_client
+        .clone()
+        .map(|client| Arc::new(PushService::new(Arc::clone(&db) as _, client as _)));
+    // 알림 루프보다 먼저 구독해야 첫 알림부터 푸시로 보낸다.
+    let push_loop = push
+        .clone()
+        .map(|push| tokio::spawn(push.run_reminders(Arc::clone(&calendar))));
     let reminder_loop = tokio::spawn(Arc::clone(&calendar).run_reminders(REMINDER_CHECK_PERIOD));
+    let tailnet_loop = tokio::spawn(tailscale::watch(
+        remote.clone(),
+        Arc::clone(&guard.tailnet),
+        push_client,
+    ));
 
     let services = api::Services {
         calendar,
@@ -192,6 +226,8 @@ pub async fn start(config: Config) -> anyhow::Result<RunningServer> {
         usage,
         mcp_tools,
         guide,
+        push,
+        web_dist: remote.web_dist,
     };
 
     let (shutdown_tx, shutdown_rx) = oneshot::channel::<()>();
@@ -205,6 +241,10 @@ pub async fn start(config: Config) -> anyhow::Result<RunningServer> {
         schedule_loop.abort();
         sync_loop.abort();
         reminder_loop.abort();
+        tailnet_loop.abort();
+        if let Some(push_loop) = push_loop {
+            push_loop.abort();
+        }
         store.flush();
         result
     });

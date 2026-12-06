@@ -6,6 +6,7 @@ use std::{sync::Arc, time::Duration};
 use domain::{
     calendar::{CalendarNotice, Reminder},
     ids::ReminderId,
+    push::PushMessage,
 };
 
 use super::{
@@ -92,7 +93,56 @@ impl CalendarService {
         };
         reminder.delivered = self.notices.send(notice).is_ok();
         self.store.update_reminder(&reminder)?;
+        let _ = self.reminders.send(reminder.clone());
         Ok(reminder)
+    }
+
+    /// 열린 웹이 아닌 곳(Web Push 등)으로 전한 알림을 "놓친 알림"에서 뺀다.
+    pub fn mark_reminder_delivered(&self, id: &ReminderId) -> Result<()> {
+        if let Some(mut reminder) = self.store.get_reminder(id)?
+            && !reminder.delivered
+        {
+            reminder.delivered = true;
+            self.store.update_reminder(&reminder)?;
+        }
+        Ok(())
+    }
+
+    /// OS 알림(Web Push)으로 보낼 내용. 문구는 웹의 비서 알림 카드와 같다(`30분 뒤 치과 · 강남`).
+    /// 누르면 그 일정이 있는 주를 열고 일정을 보여 준다.
+    pub fn push_message(&self, reminder: &Reminder, now: i64) -> PushMessage {
+        let zone = reminder.time_zone.parse().unwrap_or(self.zone);
+        let start = parse_stored(&reminder.start, reminder.all_day, zone).ok();
+        let when = match start {
+            _ if reminder.all_day => "오늘".to_owned(),
+            Some(start) => format_until(start.millis(zone) - now),
+            None => "곧".to_owned(),
+        };
+        let body = [
+            format!("{when} {}", reminder.title),
+            reminder.location.clone(),
+        ]
+        .into_iter()
+        .filter(|part| !part.trim().is_empty())
+        .collect::<Vec<_>>()
+        .join(" · ");
+        let date = start
+            .map(|start| start.date().to_string())
+            .unwrap_or_default();
+        let url = if date.is_empty() {
+            "/#calendar".to_owned()
+        } else {
+            format!(
+                "/#calendar/week/{date}/{}",
+                encode_component(&reminder.instance_id)
+            )
+        };
+        PushMessage {
+            title: "Peter 일정 알림".to_owned(),
+            body,
+            tag: reminder.id.as_str().to_owned(),
+            url,
+        }
     }
 
     /// 지난 하루 동안 열린 웹이 없어 전하지 못한 알림. 돌려준 것은 전한 것으로 표시한다.
@@ -128,4 +178,31 @@ impl CalendarService {
         self.store.insert_reminder(&snoozed)?;
         Ok(snoozed)
     }
+}
+
+/// 웹 `formatUntil`과 같은 표현: `지금`, `30분 뒤`, `2시간 뒤`, `3일 뒤`.
+fn format_until(millis: i64) -> String {
+    let minutes = (millis as f64 / 60_000.0).round() as i64;
+    if minutes <= 0 {
+        "지금".to_owned()
+    } else if minutes < 60 {
+        format!("{minutes}분 뒤")
+    } else if minutes < 1440 {
+        format!("{}시간 뒤", (minutes as f64 / 60.0).round() as i64)
+    } else {
+        format!("{}일 뒤", (minutes as f64 / 1440.0).round() as i64)
+    }
+}
+
+/// 주소 한 조각으로 쓸 수 있게 영문·숫자·`-_.~` 밖의 바이트를 퍼센트 인코딩한다(웹이 `decodeURIComponent`로 푼다).
+fn encode_component(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for byte in text.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
+            out.push(char::from(byte));
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
 }

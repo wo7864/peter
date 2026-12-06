@@ -29,6 +29,8 @@ const DEFAULT_TOOLSETS: &str =
 const DEFAULT_PLAYBOOKS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../playbooks");
 /// 저장소 루트의 `.env`(개발 실행 기준, git에 올리지 않는다).
 const DEFAULT_ENV_FILE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../.env");
+/// 저장소의 웹 빌드 결과(`npm run build`).
+const REPO_WEB_DIST: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../web/dist");
 
 pub struct Config {
     pub port: u16,
@@ -54,6 +56,23 @@ pub struct Config {
     pub backend: Backend,
     /// Windows 툴셋의 입력 방식.
     pub windows_input: InputMode,
+    /// 원격 접속(Tailscale)·PWA 설정.
+    pub remote: RemoteConfig,
+}
+
+/// 아이폰 PWA가 `tailscale serve`로 접속하고 Web Push 알림을 받는 데 필요한 설정.
+#[derive(Debug, Clone)]
+pub struct RemoteConfig {
+    /// Tailnet 주소(예: `my-pc.tail1234.ts.net`). 없으면 `tailscale status`로 찾는다.
+    pub public_host: Option<String>,
+    /// 접속을 허용할 Tailscale 로그인. 비어 있으면 이 PC의 Tailscale 로그인 계정만 허용한다.
+    pub tailscale_users: Vec<String>,
+    /// 서빙할 웹 빌드 폴더. 찾지 못하면 정적 서빙을 끈다.
+    pub web_dist: Option<PathBuf>,
+    /// VAPID 키 파일.
+    pub vapid_file: PathBuf,
+    /// VAPID 연락처(`mailto:` 또는 `https:`). 없으면 `https://<Tailnet 주소>`.
+    pub vapid_subject: Option<String>,
 }
 
 /// 에이전트 루프를 누가 돌리는지.
@@ -76,6 +95,11 @@ impl Config {
     /// - `AGENT_TOOLSETS`: 켤 툴셋, 쉼표로 구분 (기본: `agent,android,windows,playbook,rankingdak,inflation_rpg`, Gmail 인증값이 있으면 `gmail` 포함)
     /// - `AGENT_PLAYBOOKS`: 플레이북 폴더 (기본: 저장소의 `playbooks/`)
     /// - `AGENT_DB`: 세션 DB 파일 (기본 `~/.agent/agent.db`)
+    /// - `AGENT_PUBLIC_HOST`: `tailscale serve` 주소(기본: `tailscale status`에서 찾음)
+    /// - `AGENT_TAILSCALE_USERS`: 원격 접속을 허용할 Tailscale 로그인(쉼표 구분, 기본: 이 PC의 로그인 계정)
+    /// - `AGENT_WEB_DIST`: 서빙할 웹 빌드 폴더 (기본: 저장소 `web/dist`, 없으면 `~/.agent/web`)
+    /// - `AGENT_VAPID_FILE`: Web Push VAPID 키 파일 (기본 `~/.agent/vapid.json`)
+    /// - `AGENT_VAPID_SUBJECT`: VAPID 연락처 (기본 `https://<Tailnet 주소>`)
     /// - `AGENT_WINDOWS_INPUT`: Windows 입력 방식 `auto` | `background` | `foreground` (기본 `auto`)
     /// - `AGENT_CHROME`: 내장 브라우저 실행 파일 (기본: Chrome 기본 설치 경로 → Edge)
     /// - `AGENT_BROWSER_PROFILE`: 내장 브라우저 프로필 폴더 (기본 `~/.agent/browser-profile`). 서버를 둘 띄울 때 나눈다.
@@ -144,6 +168,7 @@ impl Config {
             time_zone: time_zone_from_env()?,
             browser: browser_from_env()?,
             backend: backend_from_env()?,
+            remote: remote_from_env()?,
             windows_input: match env("AGENT_WINDOWS_INPUT") {
                 Some(value) => value
                     .parse()
@@ -161,8 +186,44 @@ impl Config {
                 format!("localhost:{}", self.port),
             ],
             allowed_origins: self.web_origins.clone(),
+            tailnet: api::TailnetSlot::default(),
         }
     }
+}
+
+fn remote_from_env() -> anyhow::Result<RemoteConfig> {
+    let web_dist = match env("AGENT_WEB_DIST") {
+        Some(path) => Some(PathBuf::from(path)),
+        None => {
+            let mut candidates = vec![PathBuf::from(REPO_WEB_DIST)];
+            if let Ok(home) = agent_home() {
+                candidates.push(home.join("web"));
+            }
+            candidates
+                .into_iter()
+                .find(|dir| dir.join("index.html").is_file())
+        }
+    };
+    Ok(RemoteConfig {
+        public_host: env("AGENT_PUBLIC_HOST")
+            .map(|host| host.trim().trim_end_matches('.').to_ascii_lowercase()),
+        tailscale_users: split_list(env("AGENT_TAILSCALE_USERS").as_deref()),
+        web_dist,
+        vapid_file: match env("AGENT_VAPID_FILE") {
+            Some(path) => PathBuf::from(path),
+            None => agent_home()?.join("vapid.json"),
+        },
+        vapid_subject: env("AGENT_VAPID_SUBJECT"),
+    })
+}
+
+fn split_list(text: Option<&str>) -> Vec<String> {
+    text.unwrap_or_default()
+        .split(',')
+        .map(str::trim)
+        .filter(|item| !item.is_empty())
+        .map(str::to_owned)
+        .collect()
 }
 
 fn parse_web_origins(primary: &str, configured: Option<&str>) -> Vec<String> {

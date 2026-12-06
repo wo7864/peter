@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { onNativeReminderClick, sendReminderNotification } from '../../shared/platform/notify'
+import { hashOf, onPushOpen, syncPushSubscription } from '../../shared/platform/push'
 import { isAppFocused } from '../../shared/platform/window'
 import type { Reminder } from '../../shared/types/Reminder'
 import { calendarApi } from './api'
@@ -49,6 +50,28 @@ export function ReminderCenter({ token }: { token: string }) {
     )
   }, [token])
 
+  // 이 기기가 Web Push를 구독 중이면 서버에 다시 알리고(서버 DB 초기화 대비), 알림은 서비스 워커가 띄운다.
+  const pushing = useRef(false)
+  useEffect(() => {
+    let cancelled = false
+    void syncPushSubscription(token).then((on) => {
+      if (!cancelled) pushing.current = on
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [token])
+
+  // 푸시 알림을 눌러 이미 열린 앱으로 돌아오면 서비스 워커가 보낸 경로로 이동한다.
+  useEffect(
+    () =>
+      onPushOpen((url) => {
+        const hash = hashOf(url)
+        if (hash) window.location.hash = hash
+      }),
+    [],
+  )
+
   // Windows WinRT 토스트 등 OS 네이티브 알림을 클릭했을 때 해당 일정으로 이동한다.
   useEffect(
     () =>
@@ -65,8 +88,9 @@ export function ReminderCenter({ token }: { token: string }) {
         const { reminder } = notice
         setActive((list) => [...list.filter((item) => item.id !== reminder.id), reminder])
         // 창이 트레이에 숨어 있거나 다른 앱을 쓰고 있으면(포커스 없음) OS/브라우저 알림도 띄운다.
+        // Web Push를 구독한 기기는 서버가 보낸 푸시를 서비스 워커가 띄우므로 겹쳐 띄우지 않는다.
         void isAppFocused().then((focused) => {
-          if (focused) return
+          if (focused || pushing.current) return
           const date = toKey(eventStart(reminder))
           void sendReminderNotification(
             {

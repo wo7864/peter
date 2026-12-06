@@ -129,12 +129,29 @@ async fn spawn_server_with(devices: Arc<FakeDevices>) -> SocketAddr {
 }
 
 async fn spawn_server_full(devices: Arc<FakeDevices>, guide: Arc<api::Guide>) -> SocketAddr {
+    spawn_server_extras(devices, guide, Extras::default()).await
+}
+
+/// 기본 테스트 서버에 더할 것: 정적 웹 UI, Web Push, Tailnet.
+#[derive(Default)]
+struct Extras {
+    web_dist: Option<std::path::PathBuf>,
+    push: Option<Arc<agent::PushService>>,
+    tailnet: Option<api::Tailnet>,
+}
+
+async fn spawn_server_extras(
+    devices: Arc<FakeDevices>,
+    guide: Arc<api::Guide>,
+    extras: Extras,
+) -> SocketAddr {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let guard = GuardConfig {
         token: TOKEN.into(),
         allowed_hosts: vec![address.to_string()],
         allowed_origins: vec!["http://localhost:5173".into()],
+        tailnet: Arc::new(std::sync::RwLock::new(extras.tailnet)),
     };
     let store = Arc::new(SqliteStore::open_in_memory().unwrap());
     let sessions = Arc::new(SessionManager::new(
@@ -174,6 +191,8 @@ async fn spawn_server_full(devices: Arc<FakeDevices>, guide: Arc<api::Guide>) ->
             .with_toolset(agent::tools::debug_toolset())
             .unwrap(),
         guide,
+        push: extras.push,
+        web_dist: extras.web_dist,
     };
     tokio::spawn(api::serve(
         listener,
@@ -851,4 +870,204 @@ async fn calendar_events_are_created_listed_changed_and_deleted() {
         .await
         .unwrap();
     assert!(missed.is_empty());
+}
+
+#[tokio::test]
+async fn serves_the_web_ui_without_a_token_and_falls_back_to_index() {
+    let dist = std::env::temp_dir().join(format!("peter-web-dist-{}", std::process::id()));
+    std::fs::create_dir_all(dist.join("assets")).unwrap();
+    std::fs::write(dist.join("index.html"), "<!doctype html>peter").unwrap();
+    std::fs::write(
+        dist.join("sw.js"),
+        "self.addEventListener('push', () => {})",
+    )
+    .unwrap();
+    std::fs::write(dist.join("assets/app-1.js"), "console.log(1)").unwrap();
+    let address = spawn_server_extras(
+        Arc::new(FakeDevices::default()),
+        Arc::default(),
+        Extras {
+            web_dist: Some(dist.clone()),
+            ..Extras::default()
+        },
+    )
+    .await;
+    let base = format!("http://{address}");
+    let client = reqwest::Client::new();
+    let get = |path: &str| client.get(format!("{base}{path}")).send();
+
+    let index = get("/").await.unwrap();
+    assert_eq!(index.status(), 200);
+    assert_eq!(index.headers()["cache-control"], "no-cache");
+    assert!(index.text().await.unwrap().contains("peter"));
+    // 해시 라우팅이지만 직접 연 경로도 앱 셸을 준다.
+    assert!(
+        get("/calendar")
+            .await
+            .unwrap()
+            .text()
+            .await
+            .unwrap()
+            .contains("peter")
+    );
+    let worker = get("/sw.js").await.unwrap();
+    assert_eq!(worker.headers()["cache-control"], "no-cache");
+    assert!(
+        worker.headers()["content-type"]
+            .to_str()
+            .unwrap()
+            .contains("javascript")
+    );
+    let asset = get("/assets/app-1.js").await.unwrap();
+    assert_eq!(
+        asset.headers()["cache-control"],
+        "public, max-age=31536000, immutable"
+    );
+    assert_eq!(get("/assets/missing.js").await.unwrap().status(), 404);
+    // API 경로는 앱 셸로 빠지지 않고, 토큰 검사도 그대로다.
+    assert_eq!(get("/api/missing").await.unwrap().status(), 404);
+    assert_eq!(get("/api/sessions").await.unwrap().status(), 401);
+    let _ = std::fs::remove_dir_all(dist);
+}
+
+/// 보낸 푸시를 기록하는 가짜 발송기.
+#[derive(Default)]
+struct RecordingPush {
+    sent: Mutex<Vec<(String, domain::push::PushMessage)>>,
+}
+
+#[async_trait]
+impl domain::push::PushSender for RecordingPush {
+    fn public_key(&self) -> String {
+        "BPublicKey".into()
+    }
+
+    async fn send(
+        &self,
+        subscription: &domain::push::PushSubscription,
+        message: &domain::push::PushMessage,
+    ) -> Result<domain::push::PushOutcome, domain::push::PushError> {
+        self.sent
+            .lock()
+            .unwrap()
+            .push((subscription.endpoint.clone(), message.clone()));
+        Ok(domain::push::PushOutcome::Sent)
+    }
+}
+
+#[tokio::test]
+async fn tailnet_identity_gets_a_token_and_manages_push_subscriptions() {
+    const HOST: &str = "pc.tail1234.ts.net";
+    const ORIGIN: &str = "https://pc.tail1234.ts.net";
+    let sender = Arc::new(RecordingPush::default());
+    let store = Arc::new(SqliteStore::open_in_memory().unwrap());
+    let push = Arc::new(agent::PushService::new(store, Arc::clone(&sender) as _));
+    let address = spawn_server_extras(
+        Arc::new(FakeDevices::default()),
+        Arc::default(),
+        Extras {
+            push: Some(push),
+            tailnet: Some(api::Tailnet {
+                host: HOST.into(),
+                users: vec!["me@example.com".into()],
+            }),
+            ..Extras::default()
+        },
+    )
+    .await;
+    let base = format!("http://{address}");
+    let client = reqwest::Client::new();
+    // `tailscale serve`처럼 원래 Host와 신원 헤더를 붙여 보낸다.
+    let tailnet = |request: reqwest::RequestBuilder, login: Option<&str>| {
+        let request = request.header("host", HOST).header("origin", ORIGIN);
+        match login {
+            Some(login) => request.header("tailscale-user-login", login),
+            None => request,
+        }
+    };
+
+    let denied = tailnet(client.post(format!("{base}/api/token")), None)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(denied.status(), 403);
+    let stranger = tailnet(
+        client.post(format!("{base}/api/token")),
+        Some("other@example.com"),
+    )
+    .send()
+    .await
+    .unwrap();
+    assert_eq!(stranger.status(), 403);
+    let issued: serde_json::Value = tailnet(
+        client.post(format!("{base}/api/token")),
+        Some("me@example.com"),
+    )
+    .send()
+    .await
+    .unwrap()
+    .json()
+    .await
+    .unwrap();
+    assert_eq!(issued["token"], TOKEN);
+
+    let me = |request: reqwest::RequestBuilder| {
+        tailnet(request, Some("me@example.com")).bearer_auth(TOKEN)
+    };
+    let key: serde_json::Value = me(client.get(format!("{base}/api/push/key")))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(key["key"], "BPublicKey");
+
+    let endpoint = "https://web.push.apple.com/device-1";
+    let subscribed = me(client.post(format!("{base}/api/push/subscriptions")))
+        .json(&serde_json::json!({
+            "endpoint": endpoint,
+            "keys": { "p256dh": "p", "auth": "a" },
+            "label": "iPhone",
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(subscribed.status(), 204);
+    let insecure = me(client.post(format!("{base}/api/push/subscriptions")))
+        .json(&serde_json::json!({
+            "endpoint": "http://push.example/1",
+            "keys": { "p256dh": "p", "auth": "a" },
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(insecure.status(), 400);
+
+    let tested: serde_json::Value = me(client.post(format!("{base}/api/push/test")))
+        .json(&serde_json::json!({ "endpoint": endpoint }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(tested["sent"], 1);
+    assert_eq!(sender.sent.lock().unwrap()[0].0, endpoint);
+
+    let removed = me(client.post(format!("{base}/api/push/unsubscribe")))
+        .json(&serde_json::json!({ "endpoint": endpoint }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(removed.status(), 204);
+    let tested: serde_json::Value = me(client.post(format!("{base}/api/push/test")))
+        .json(&serde_json::json!({}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(tested["sent"], 0);
 }

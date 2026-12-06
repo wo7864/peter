@@ -119,3 +119,40 @@ fn keeps_undelivered_reminders_as_missed_and_snoozes() {
     assert!(sent[0].delivered);
     assert!(service.snooze(&missed[0].id, 0).is_err());
 }
+
+#[test]
+fn builds_a_push_message_and_marks_pushed_reminders_delivered() {
+    let (_, service) = service(None);
+    create(
+        &service,
+        EventDraft {
+            reminders: Some(vec![30]),
+            location: "강남 미소치과".into(),
+            ..draft(
+                "치과 정기 검진",
+                "2026-12-03T15:00:00+09:00",
+                "2026-12-03T16:00:00+09:00",
+            )
+        },
+        Actor::User,
+    );
+    let mut pushed = service.subscribe_reminders();
+    // 열린 웹(`subscribe`)이 없으니 놓친 알림이 된다.
+    let sent = service.tick_reminders(at("2026-12-03T14:30:00+09:00"));
+    assert!(!sent[0].delivered);
+    let reminder = pushed.try_recv().unwrap();
+    assert_eq!(reminder.id, sent[0].id);
+
+    let message = service.push_message(&reminder, at("2026-12-03T14:30:00+09:00"));
+    assert_eq!(message.title, "Peter 일정 알림");
+    assert_eq!(message.body, "30분 뒤 치과 정기 검진 · 강남 미소치과");
+    assert_eq!(message.tag, reminder.id.as_str());
+    assert!(
+        message.url.starts_with("/#calendar/week/2026-12-03/"),
+        "{}",
+        message.url
+    );
+
+    service.mark_reminder_delivered(&reminder.id).unwrap();
+    assert!(service.take_missed_reminders().unwrap().is_empty());
+}

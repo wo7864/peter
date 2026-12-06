@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { isNarrowScreen } from '../../shared/platform/viewport'
 import { isDateKey, todayKey, type ViewMode } from './dates'
 
 /** 캘린더 페이지 주소: `#calendar/<보기>/<날짜>/<일정 id>`. */
@@ -13,14 +14,23 @@ export interface CalendarRoute {
 export const CALENDAR_PREFIX = '#calendar'
 const VIEWS: ViewMode[] = ['month', 'week', 'list']
 
-export function parseCalendarHash(hash: string, today: string = todayKey()): CalendarRoute {
+/** 보기를 고르지 않았을 때: 휴대폰은 목록, 넓은 화면은 월. */
+function defaultView(): ViewMode {
+  return isNarrowScreen() ? 'list' : 'month'
+}
+
+export function parseCalendarHash(
+  hash: string,
+  today: string = todayKey(),
+  fallback: ViewMode = defaultView(),
+): CalendarRoute {
   const [view, date, event] = hash
     .slice(CALENDAR_PREFIX.length)
     .split('/')
     .filter(Boolean)
     .map(decodeURIComponent)
   return {
-    view: VIEWS.find((name) => name === view) ?? 'month',
+    view: VIEWS.find((name) => name === view) ?? fallback,
     date: date && isDateKey(date) ? date : today,
     event: event ?? null,
   }

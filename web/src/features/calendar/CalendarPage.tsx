@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { getNotificationPermission, requestNotificationPermission } from '../../shared/platform/notify'
+import { pushSupported } from '../../shared/platform/push'
 import type { EditScope } from '../../shared/types/EditScope'
 import type { EventView } from '../../shared/types/EventView'
 import type { ScheduleRun } from '../../shared/types/ScheduleRun'
@@ -38,7 +39,9 @@ export function CalendarPage({ token, onOpenSession }: Props) {
   const [fetched, setFetched] = useState<EventView | null>(null)
 
   // 처음 열 때 알림 권한이 미결정이면 요청한다(백그라운드/트레이 비서 알림용).
+  // Web Push 기기(아이폰 PWA)는 사용자 탭에서만 권한을 물을 수 있어 사이드바의 "알림 켜기"로 켠다.
   useEffect(() => {
+    if (pushSupported()) return
     void getNotificationPermission().then((permission) => {
       if (permission === 'default') void requestNotificationPermission()
     })
@@ -116,6 +119,7 @@ export function CalendarPage({ token, onOpenSession }: Props) {
   return (
     <div className="calendar-page">
       <CalendarSidebar
+        token={token}
         date={route.date}
         calendars={data.calendars}
         sync={data.sync}

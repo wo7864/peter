@@ -942,6 +942,42 @@ button.link {
 @media (max-width: 899px) {
   .calendar-page {
     grid-template-columns: minmax(0, 1fr);
+    align-content: start;
+    overflow-y: auto;
+  }
+
+  /* 달력이 먼저, 미니 달력·캘린더 목록·알림 설정은 그 아래. */
+  .cal-main {
+    order: -1;
+  }
+
+  .cal-main .bar {
+    flex-wrap: wrap;
+    padding: 8px 12px;
+  }
+
+  /* 일정 상세는 전체 화면 시트로 띄운다(푸시 알림을 눌러 열었을 때 바로 보이게). */
+  .cal-det.empty {
+    display: none;
+  }
+
+  .cal-det:not(.empty) {
+    position: fixed;
+    inset: 0;
+    z-index: 60;
+    padding: calc(14px + env(safe-area-inset-top)) max(16px, env(safe-area-inset-right))
+      calc(14px + env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+  }
+
+  .reminders {
+    right: 12px;
+    bottom: calc(var(--tabbar-h, 56px) + env(safe-area-inset-bottom) + 8px);
+    left: 12px;
+    width: auto;
+  }
+
+  .reminders button {
+    min-height: 36px;
   }
 
   .cal-side,

@@ -104,6 +104,8 @@ function Workspace({ token }: { token: string }) {
   const { refresh } = sessions
   const { refresh: refreshSchedules } = schedules
   const [route, navigate] = useRoute()
+  // 좁은 화면(휴대폰)에서 대화 목록을 여는 서랍.
+  const [drawerOpen, setDrawerOpen] = useState(false)
 
   // 턴이 시작·끝날 때 목록(제목, 진행 상태)을 다시 읽는다.
   useEffect(() => {
@@ -117,10 +119,26 @@ function Workspace({ token }: { token: string }) {
     sessions.open(id)
   }
 
+  const openSession = (id: string) => {
+    sessions.open(id)
+    setDrawerOpen(false)
+  }
+
   return (
     <main className="app wide">
       <header className="app-header">
         <div className="brand">
+          {route.page === 'work' && (
+            <button
+              type="button"
+              className="drawer-toggle"
+              aria-label="대화 목록"
+              aria-expanded={drawerOpen}
+              onClick={() => setDrawerOpen((open) => !open)}
+            >
+              ☰
+            </button>
+          )}
           <span className="brand-mark" aria-hidden="true">
             {/* 탭 링: 에이전트가 화면을 누를 때 뜨는 터치 표시와 같은 모양. */}
             <svg width="26" height="26" viewBox="0 0 32 32">
@@ -190,16 +208,26 @@ function Workspace({ token }: { token: string }) {
         <>
           {sessions.error && <p className="hint error">{sessions.error}</p>}
           <div className={tabsCount > 0 ? 'workspace with-panel' : 'workspace'}>
-            <div className="sidebar">
+            <div className={drawerOpen ? 'sidebar open' : 'sidebar'}>
               <SessionList
                 list={sessions.list}
                 current={sessions.current}
-                onOpen={sessions.open}
-                onCreate={() => void sessions.create()}
+                onOpen={openSession}
+                onCreate={() => {
+                  void sessions.create()
+                  setDrawerOpen(false)
+                }}
                 onDelete={(id) => void sessions.remove(id)}
               />
-              <SchedulePanel schedules={schedules} onOpenSession={openScheduledSession} />
+              <SchedulePanel
+                schedules={schedules}
+                onOpenSession={(id) => {
+                  openScheduledSession(id)
+                  setDrawerOpen(false)
+                }}
+              />
             </div>
+            {drawerOpen && <div className="drawer-backdrop" aria-hidden="true" onClick={() => setDrawerOpen(false)} />}
             {sessions.current ? (
               <ChatView
                 key={sessions.current}

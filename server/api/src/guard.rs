@@ -1,6 +1,7 @@
 //! 요청 검증: Host(DNS 리바인딩 방어), Origin(CSRF 방어), 토큰 인증.
+//! Tailscale(`tailscale serve`)로 들어온 요청은 Tailnet 신원(`Tailscale-User-Login`)도 확인한다.
 
-use std::sync::Arc;
+use std::sync::{Arc, RwLock};
 
 use axum::{
     Json,
@@ -14,12 +15,42 @@ use axum::{
 /// `Sec-WebSocket-Protocol`에 `bearer.<토큰>`으로 실어 보낸다.
 const WS_TOKEN_PREFIX: &str = "bearer.";
 
+/// `tailscale serve`가 Tailnet 사용자 기기에서 온 요청에 붙이는 로그인 이름(예: `me@gmail.com`).
+/// 클라이언트가 보낸 같은 이름의 헤더는 tailscaled가 지우고 다시 붙인다. 태그 기기·Funnel 요청에는 없다.
+pub const TAILSCALE_USER_LOGIN: &str = "tailscale-user-login";
+
+/// `tailscale serve`로 들어오는 Tailnet 주소와 허용할 계정.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Tailnet {
+    /// MagicDNS 이름(예: `my-pc.tail1234.ts.net`).
+    pub host: String,
+    /// 접속을 허용할 Tailscale 로그인 이름. 대소문자를 가리지 않는다.
+    pub users: Vec<String>,
+}
+
+impl Tailnet {
+    /// 브라우저가 보내는 Origin(`https://<host>`).
+    pub fn origin(&self) -> String {
+        format!("https://{}", self.host)
+    }
+
+    fn matches_host(&self, host: &str) -> bool {
+        let host = host.strip_suffix(":443").unwrap_or(host);
+        host.eq_ignore_ascii_case(&self.host)
+    }
+}
+
+/// 서버가 뜬 뒤에 Tailscale이 켜질 수 있어 나중에 채운다. 비어 있으면 Tailnet 접속을 받지 않는다.
+pub type TailnetSlot = Arc<RwLock<Option<Tailnet>>>;
+
 pub struct GuardConfig {
     pub token: String,
     /// 허용할 `Host` 헤더 값 (예: `127.0.0.1:7878`).
     pub allowed_hosts: Vec<String>,
     /// 허용할 `Origin` 헤더 값 (예: `http://localhost:5173`). Origin이 없는 요청(비브라우저)은 허용한다.
     pub allowed_origins: Vec<String>,
+    /// Tailnet 주소와 허용 계정. 이 주소로 온 요청은 허용 계정의 신원 헤더가 있어야 한다.
+    pub tailnet: TailnetSlot,
 }
 
 /// 허용된 Origin에 대해서만 CORS 헤더를 붙이고 `OPTIONS` 프리플라이트를 처리한다.
@@ -31,8 +62,8 @@ pub async fn cors(
 ) -> Response {
     let allowed_origin = matched_origin(&config, request.headers());
     if request.method() == Method::OPTIONS {
-        if !is_allowed_host(&config, request.headers()) {
-            return Rejection::BadHost.into_response();
+        if let Err(rejection) = check_host(&config, request.headers()) {
+            return rejection.into_response();
         }
         let Some(origin) = allowed_origin else {
             return Rejection::BadOrigin.into_response();
@@ -67,19 +98,51 @@ pub async fn cors(
     response
 }
 
-fn is_allowed_host(config: &GuardConfig, headers: &HeaderMap) -> bool {
-    header_str(headers, header::HOST.as_str())
-        .is_some_and(|host| config.allowed_hosts.iter().any(|allowed| allowed == host))
+/// 로컬 주소이거나, Tailnet 주소이면서 허용 계정의 신원 헤더가 있어야 한다.
+fn check_host(config: &GuardConfig, headers: &HeaderMap) -> Result<(), Rejection> {
+    let host = header_str(headers, header::HOST.as_str()).ok_or(Rejection::BadHost)?;
+    if config.allowed_hosts.iter().any(|allowed| allowed == host) {
+        return Ok(());
+    }
+    let tailnet = config
+        .tailnet
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let Some(tailnet) = tailnet
+        .as_ref()
+        .filter(|tailnet| tailnet.matches_host(host))
+    else {
+        return Err(Rejection::BadHost);
+    };
+    let login = header_str(headers, TAILSCALE_USER_LOGIN).ok_or(Rejection::NoIdentity)?;
+    if tailnet
+        .users
+        .iter()
+        .any(|user| user.eq_ignore_ascii_case(login.trim()))
+    {
+        Ok(())
+    } else {
+        Err(Rejection::NoIdentity)
+    }
+}
+
+fn is_allowed_origin(config: &GuardConfig, origin: &str) -> bool {
+    config
+        .allowed_origins
+        .iter()
+        .any(|allowed| allowed == origin)
+        || config
+            .tailnet
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .as_ref()
+            .is_some_and(|tailnet| tailnet.origin().eq_ignore_ascii_case(origin))
 }
 
 fn matched_origin(config: &GuardConfig, headers: &HeaderMap) -> Option<HeaderValue> {
     let raw = headers.get(header::ORIGIN)?;
     let text = raw.to_str().ok()?;
-    config
-        .allowed_origins
-        .iter()
-        .any(|allowed| allowed == text)
-        .then(|| raw.clone())
+    is_allowed_origin(config, text).then(|| raw.clone())
 }
 
 pub async fn check(
@@ -104,16 +167,9 @@ pub async fn issue_token(State(config): State<Arc<GuardConfig>>, request: Reques
 }
 
 fn web_token<'a>(config: &'a GuardConfig, headers: &HeaderMap) -> Result<&'a str, Rejection> {
-    let host = header_str(headers, header::HOST.as_str()).ok_or(Rejection::BadHost)?;
-    if !config.allowed_hosts.iter().any(|allowed| allowed == host) {
-        return Err(Rejection::BadHost);
-    }
+    check_host(config, headers)?;
     let origin = header_str(headers, header::ORIGIN.as_str()).ok_or(Rejection::BadOrigin)?;
-    if !config
-        .allowed_origins
-        .iter()
-        .any(|allowed| allowed == origin)
-    {
+    if !is_allowed_origin(config, origin) {
         return Err(Rejection::BadOrigin);
     }
     Ok(&config.token)
@@ -123,6 +179,8 @@ fn web_token<'a>(config: &'a GuardConfig, headers: &HeaderMap) -> Result<&'a str
 enum Rejection {
     BadHost,
     BadOrigin,
+    /// Tailnet 주소로 왔지만 허용 계정의 신원 헤더가 없다(다른 사용자, 태그 기기, Funnel).
+    NoIdentity,
     Unauthorized,
 }
 
@@ -131,6 +189,7 @@ impl IntoResponse for Rejection {
         let (status, message) = match self {
             Self::BadHost => (StatusCode::FORBIDDEN, "host not allowed"),
             Self::BadOrigin => (StatusCode::FORBIDDEN, "origin not allowed"),
+            Self::NoIdentity => (StatusCode::FORBIDDEN, "tailnet identity required"),
             Self::Unauthorized => (StatusCode::UNAUTHORIZED, "invalid or missing token"),
         };
         (status, message).into_response()
@@ -138,16 +197,10 @@ impl IntoResponse for Rejection {
 }
 
 fn verify(config: &GuardConfig, headers: &HeaderMap) -> Result<(), Rejection> {
-    let host = header_str(headers, header::HOST.as_str()).ok_or(Rejection::BadHost)?;
-    if !config.allowed_hosts.iter().any(|allowed| allowed == host) {
-        return Err(Rejection::BadHost);
-    }
+    check_host(config, headers)?;
 
     if let Some(origin) = header_str(headers, header::ORIGIN.as_str())
-        && !config
-            .allowed_origins
-            .iter()
-            .any(|allowed| allowed == origin)
+        && !is_allowed_origin(config, origin)
     {
         return Err(Rejection::BadOrigin);
     }
@@ -187,7 +240,70 @@ mod tests {
             token: "secret".into(),
             allowed_hosts: vec!["127.0.0.1:7878".into()],
             allowed_origins: vec!["http://localhost:5173".into()],
+            tailnet: TailnetSlot::default(),
         }
+    }
+
+    fn tailnet_config() -> GuardConfig {
+        let config = config();
+        *config.tailnet.write().unwrap() = Some(Tailnet {
+            host: "pc.tail1234.ts.net".into(),
+            users: vec!["Me@Example.com".into()],
+        });
+        config
+    }
+
+    #[test]
+    fn tailnet_requests_need_an_allowed_identity() {
+        let config = tailnet_config();
+        let from = |login: Option<&str>| {
+            let mut map = headers(&[
+                (header::HOST, "pc.tail1234.ts.net"),
+                (header::ORIGIN, "https://pc.tail1234.ts.net"),
+                (header::AUTHORIZATION, "Bearer secret"),
+            ]);
+            if let Some(login) = login {
+                map.insert(TAILSCALE_USER_LOGIN, HeaderValue::from_str(login).unwrap());
+            }
+            map
+        };
+        assert_eq!(verify(&config, &from(Some("me@example.com"))), Ok(()));
+        assert_eq!(
+            web_token(&config, &from(Some("me@example.com"))),
+            Ok("secret")
+        );
+        // 다른 사용자, 신원 없음(태그 기기·Funnel)은 토큰이 있어도 거부한다.
+        assert_eq!(
+            verify(&config, &from(Some("other@example.com"))),
+            Err(Rejection::NoIdentity)
+        );
+        assert_eq!(verify(&config, &from(None)), Err(Rejection::NoIdentity));
+        assert_eq!(web_token(&config, &from(None)), Err(Rejection::NoIdentity));
+    }
+
+    #[test]
+    fn tailnet_host_is_unknown_until_detected() {
+        let config = config();
+        let h = headers(&[
+            (header::HOST, "pc.tail1234.ts.net"),
+            (header::AUTHORIZATION, "Bearer secret"),
+        ]);
+        assert_eq!(verify(&config, &h), Err(Rejection::BadHost));
+        // 로컬 접속은 신원 헤더 없이 그대로 동작한다.
+        let tailnet = tailnet_config();
+        let local = headers(&[
+            (header::HOST, "127.0.0.1:7878"),
+            (header::ORIGIN, "http://localhost:5173"),
+            (header::AUTHORIZATION, "Bearer secret"),
+        ]);
+        assert_eq!(verify(&tailnet, &local), Ok(()));
+        // 등록되지 않은 Origin은 Tailnet이 켜져 있어도 거부한다.
+        let foreign_origin = headers(&[
+            (header::HOST, "127.0.0.1:7878"),
+            (header::ORIGIN, "https://evil.ts.net"),
+            (header::AUTHORIZATION, "Bearer secret"),
+        ]);
+        assert_eq!(verify(&tailnet, &foreign_origin), Err(Rejection::BadOrigin));
     }
 
     fn headers(pairs: &[(header::HeaderName, &str)]) -> HeaderMap {
@@ -277,6 +393,7 @@ mod tests {
                 "http://localhost:5173".into(),
                 "http://tauri.localhost".into(),
             ],
+            tailnet: TailnetSlot::default(),
         });
         let router = Router::new()
             .route("/api/ping", get(|| async { "pong" }))

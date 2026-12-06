@@ -26,8 +26,8 @@ use chrono_tz::Tz;
 use domain::{
     calendar::{
         Calendar, CalendarNotice, CalendarRemote, CalendarSettings, CalendarSource, CalendarStore,
-        CalendarUpdate, CalendarView, Event, EventSpan, EventView, LOCAL_CALENDAR_ID, SyncState,
-        SyncStatus,
+        CalendarUpdate, CalendarView, Event, EventSpan, EventView, LOCAL_CALENDAR_ID, Reminder,
+        SyncState, SyncStatus,
     },
     ids::{CalendarId, SessionId},
     session::{SessionStore, StoreError},
@@ -80,6 +80,9 @@ pub struct CalendarService {
     remote: Option<Arc<dyn CalendarRemote>>,
     zone: Tz,
     notices: broadcast::Sender<CalendarNotice>,
+    /// 보낸 비서 알림. Web Push처럼 열린 웹과 상관없이 알림을 전하는 쪽이 받는다.
+    /// `notices`와 나눈 것은 `notices`의 수신자 수로 "놓친 알림"을 판단하기 때문이다.
+    reminders: broadcast::Sender<Reminder>,
     status: Mutex<SyncStatus>,
     /// 동기화 루프를 깨운다("지금 동기화", 로컬 변경, 설정 변경).
     wake: Notify,
@@ -115,6 +118,7 @@ impl CalendarService {
             remote,
             zone,
             notices: broadcast::channel(64).0,
+            reminders: broadcast::channel(64).0,
             status: Mutex::new(SyncStatus {
                 state,
                 last_synced_at: None,
@@ -133,6 +137,11 @@ impl CalendarService {
 
     pub fn subscribe(&self) -> broadcast::Receiver<CalendarNotice> {
         self.notices.subscribe()
+    }
+
+    /// 알림 시각이 되어 보낸 비서 알림(다시 알림 포함).
+    pub fn subscribe_reminders(&self) -> broadcast::Receiver<Reminder> {
+        self.reminders.subscribe()
     }
 
     pub fn sync_status(&self) -> SyncStatus {

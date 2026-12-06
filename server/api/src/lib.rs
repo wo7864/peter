@@ -7,19 +7,21 @@ mod guard;
 mod guide;
 mod h264;
 mod mcp;
+mod push;
 mod schedules;
 mod screen;
 mod sessions;
+mod web;
 mod ws;
 
-use std::{future::Future, sync::Arc};
+use std::{future::Future, path::PathBuf, sync::Arc};
 
-use agent::{Scheduler, SessionManager, ToolRegistry, calendar::CalendarService};
+use agent::{PushService, Scheduler, SessionManager, ToolRegistry, calendar::CalendarService};
 use axum::{
     Json, Router,
     extract::State,
     middleware,
-    routing::{get, patch, post},
+    routing::{any, get, patch, post},
 };
 use domain::{
     device::{BrowserControl, DeviceCatalog, EmulatorControl},
@@ -30,7 +32,7 @@ use tokio::net::TcpListener;
 
 pub use calendar::{EventUpdateRequest, SnoozeRequest};
 pub use devices::DeviceInput;
-pub use guard::GuardConfig;
+pub use guard::{GuardConfig, Tailnet, TailnetSlot};
 pub use guide::{GameJournal, Guide, PlaySession, Playbook, PlaybookSummary};
 pub use schedules::ScheduleInfo;
 pub use screen::ScreenMessage;
@@ -55,6 +57,10 @@ pub struct Services {
     pub mcp_tools: ToolRegistry,
     /// 게임존이 읽는 게임·툴셋·플레이북 안내.
     pub guide: Arc<Guide>,
+    /// Web Push(아이폰 PWA 알림). VAPID 키를 준비하지 못했으면 `None`.
+    pub push: Option<Arc<PushService>>,
+    /// 빌드된 웹 UI 폴더(`web/dist`). 있으면 API 밖의 경로를 이 폴더로 서빙한다.
+    pub web_dist: Option<PathBuf>,
 }
 
 type AppState = Services;
@@ -75,7 +81,8 @@ pub async fn serve(
 pub fn router(guard: GuardConfig, services: Services) -> Router {
     let guard = Arc::new(guard);
     let mcp = mcp::service(services.mcp_tools.clone(), guard.allowed_hosts.clone());
-    Router::new()
+    let web_dist = services.web_dist.clone();
+    let api = Router::new()
         .route("/api/health", get(health))
         .route("/api/sessions", get(sessions::list).post(sessions::create))
         .route(
@@ -122,6 +129,10 @@ pub fn router(guard: GuardConfig, services: Services) -> Router {
             "/api/calendar/reminders/{id}/snooze",
             post(calendar::snooze),
         )
+        .route("/api/push/key", get(push::key))
+        .route("/api/push/subscriptions", post(push::subscribe))
+        .route("/api/push/unsubscribe", post(push::unsubscribe))
+        .route("/api/push/test", post(push::test))
         .route("/api/usage", get(usage))
         .route("/api/games", get(guide::games))
         .route("/api/games/{id}/status", get(guide::game_status))
@@ -153,9 +164,14 @@ pub fn router(guard: GuardConfig, services: Services) -> Router {
             Router::new()
                 .route("/api/token", post(guard::issue_token))
                 .with_state(Arc::clone(&guard)),
-        )
-        // 가장 바깥 계층: 허용된 Origin(Tauri WebView 등)의 교차 출처 요청과 OPTIONS 프리플라이트 처리.
-        .layer(middleware::from_fn_with_state(guard, guard::cors))
+        );
+    // 토큰 검사 밖: 빌드된 웹 UI(PWA 셸, 서비스 워커, manifest).
+    let api = match web_dist {
+        Some(root) => api.fallback_service(any(web::serve).with_state(web::WebDist::new(root))),
+        None => api,
+    };
+    // 가장 바깥 계층: 허용된 Origin(Tauri WebView 등)의 교차 출처 요청과 OPTIONS 프리플라이트 처리.
+    api.layer(middleware::from_fn_with_state(guard, guard::cors))
 }
 
 #[derive(Serialize)]

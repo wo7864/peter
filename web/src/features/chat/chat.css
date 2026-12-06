@@ -483,3 +483,23 @@ button.send {
   font-size: 11px;
   border-radius: 6px;
 }
+
+@media (max-width: 899px) {
+  .chat {
+    --gutter: 12px;
+  }
+
+  .status-bar {
+    padding: 0 12px;
+  }
+
+  .messages {
+    padding-top: 16px;
+    padding-bottom: 16px;
+  }
+
+  .composer {
+    margin-bottom: 10px;
+    padding: 10px 10px 8px 12px;
+  }
+}
