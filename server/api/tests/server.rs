@@ -289,6 +289,33 @@ async fn chat_round_trip_and_replay_from_last_seq() {
 }
 
 #[tokio::test]
+async fn a_work_folder_needs_a_backend_that_supports_it() {
+    let address = spawn_server().await;
+    let http = reqwest::Client::new();
+    let base = format!("http://{address}");
+    let create = |body: serde_json::Value| {
+        http.post(format!("{base}/api/sessions"))
+            .bearer_auth(TOKEN)
+            .json(&body)
+            .send()
+    };
+    // 빈 본문은 작업 폴더 없이 만든다.
+    let created: SessionInfo = create(serde_json::json!({}))
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(created.work_dir, None);
+    // 테스트 백엔드(우리 루프)는 작업 폴더를 지원하지 않는다.
+    let dir = std::env::temp_dir();
+    let response = create(serde_json::json!({ "work_dir": dir }))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 400);
+}
+
+#[tokio::test]
 async fn sessions_are_listed_and_deleted() {
     let address = spawn_server().await;
     let http = reqwest::Client::new();

@@ -1,8 +1,13 @@
 //! CLI 에이전트 공통부: 대화 팩토리와 턴 실행. CLI마다 다른 것(실행 인자, 출력 해석)은 `Cli`가 맡는다.
 
-use std::sync::Arc;
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
-use agent::{BackendInfo, Conversation, ConversationFactory, ToolRegistry, TurnContext};
+use agent::{
+    BackendInfo, Conversation, ConversationFactory, ConversationOptions, ToolRegistry, TurnContext,
+};
 use async_trait::async_trait;
 use domain::{
     event::{AgentEvent, TurnEndReason},
@@ -25,6 +30,9 @@ pub struct LaunchInput<'a> {
     pub url: &'a str,
     /// 이어 갈 CLI 세션(대화) id.
     pub session: Option<&'a str>,
+    /// 세션에 정한 작업 폴더. 있으면 CLI가 그 폴더에서 내장 도구(파일 편집, 명령 실행)로 일한다.
+    /// 없으면 Peter 전용 폴더에서 우리 도구만 쓴다.
+    pub work_dir: Option<&'a Path>,
     pub prompt: String,
 }
 
@@ -82,24 +90,38 @@ impl<C: Cli> CliBackend<C> {
         Arc::new(CliUsage(Arc::clone(&self.shared)))
     }
 
-    pub(crate) fn conversation(&self, key: String, session: Option<String>) -> CliConversation<C> {
+    pub(crate) fn conversation(
+        &self,
+        key: String,
+        session: Option<String>,
+        options: &ConversationOptions,
+    ) -> CliConversation<C> {
         CliConversation {
             shared: Arc::clone(&self.shared),
             key,
             session,
+            work_dir: options.work_dir.clone(),
         }
     }
 }
 
 impl<C: Cli> ConversationFactory for CliBackend<C> {
-    fn create(&self) -> Box<dyn Conversation> {
-        Box::new(self.conversation(new_key(), None))
+    fn create(&self, options: &ConversationOptions) -> Box<dyn Conversation> {
+        Box::new(self.conversation(new_key(), None, options))
     }
 
-    fn restore(&self, state: Value) -> Result<Box<dyn Conversation>, String> {
+    fn restore(
+        &self,
+        state: Value,
+        options: &ConversationOptions,
+    ) -> Result<Box<dyn Conversation>, String> {
         let key = state["key"].as_str().map_or_else(new_key, str::to_owned);
         let session = state["session"].as_str().map(str::to_owned);
-        Ok(Box::new(self.conversation(key, session)))
+        Ok(Box::new(self.conversation(key, session, options)))
+    }
+
+    fn supports_work_dir(&self) -> bool {
+        true
     }
 
     fn info(&self) -> BackendInfo {
@@ -136,6 +158,7 @@ pub struct CliConversation<C> {
     shared: Arc<Shared<C>>,
     key: String,
     session: Option<String>,
+    work_dir: Option<PathBuf>,
 }
 
 impl<C: Cli> CliConversation<C> {
@@ -171,6 +194,7 @@ impl<C: Cli> CliConversation<C> {
             key: &self.key,
             url: &bridge.url,
             session: self.session.as_deref(),
+            work_dir: self.work_dir.as_deref(),
             prompt,
         })?;
         let mut parser = shared.cli.parser();

@@ -33,6 +33,7 @@ fn fixture() -> Fixture {
             title: Some("이번 주 일정 정리".into()),
             backend: "test".into(),
             model: "m".into(),
+            work_dir: None,
         })
         .unwrap();
     let service = Arc::new(

@@ -6,7 +6,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use agent::{BackendInfo, Conversation, ConversationFactory, ToolRegistry};
+use agent::{BackendInfo, Conversation, ConversationFactory, ConversationOptions, ToolRegistry};
 use async_trait::async_trait;
 use domain::usage::{AccountUsage, UsageSource};
 use serde_json::{Value, json};
@@ -72,11 +72,15 @@ impl CodexBackend {
 }
 
 impl ConversationFactory for CodexBackend {
-    fn create(&self) -> Box<dyn Conversation> {
+    fn create(&self, _options: &ConversationOptions) -> Box<dyn Conversation> {
         Box::new(CodexConversation::new(Arc::clone(&self.shared), None))
     }
 
-    fn restore(&self, state: Value) -> Result<Box<dyn Conversation>, String> {
+    fn restore(
+        &self,
+        state: Value,
+        _options: &ConversationOptions,
+    ) -> Result<Box<dyn Conversation>, String> {
         Ok(Box::new(CodexConversation::new(
             Arc::clone(&self.shared),
             thread_id(&state),

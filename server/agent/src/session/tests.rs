@@ -71,7 +71,7 @@ async fn wait_for_turns(session: &Session, turns: usize) -> Vec<SessionEvent> {
 async fn send_runs_a_turn_and_logs_numbered_events() {
     let store = store();
     let manager = manager(MockProvider::new(vec![text_response("hello")]), &store);
-    let session = manager.create().unwrap();
+    let session = manager.create(ConversationOptions::default()).unwrap();
 
     session.send("hi".into());
     let events = wait_for_turns(&session, 1).await;
@@ -98,7 +98,7 @@ async fn send_runs_a_turn_and_logs_numbered_events() {
 async fn a_new_manager_restores_events_and_history() {
     let store = store();
     let first = manager(MockProvider::new(vec![text_response("hello")]), &store);
-    let session = first.create().unwrap();
+    let session = first.create(ConversationOptions::default()).unwrap();
     let id = session.id().clone();
     session.send("hi".into());
     let before = wait_for_turns(&session, 1).await;
@@ -136,7 +136,7 @@ async fn compacted_history_is_saved_and_restored() {
         text_response("a3"),
     ]);
     let first = manager_with(provider.clone(), &store, compaction.clone());
-    let session = first.create().unwrap();
+    let session = first.create(ConversationOptions::default()).unwrap();
     let id = session.id().clone();
     session.send("hi".into());
     wait_for_turns(&session, 1).await;
@@ -187,6 +187,7 @@ async fn restoring_closes_a_turn_cut_off_by_a_restart() {
             title: Some("hi".into()),
             backend: "test".into(),
             model: "mock".into(),
+            work_dir: None,
         })
         .unwrap();
     for (seq, event) in [
@@ -235,7 +236,11 @@ async fn restoring_closes_a_turn_cut_off_by_a_restart() {
 async fn delete_removes_the_session() {
     let store = store();
     let manager = manager(MockProvider::default(), &store);
-    let id = manager.create().unwrap().id().clone();
+    let id = manager
+        .create(ConversationOptions::default())
+        .unwrap()
+        .id()
+        .clone();
 
     assert!(manager.delete(&id).unwrap());
     assert!(manager.get(&id).is_none());

@@ -1,7 +1,7 @@
 //! 대화 포트. 세션은 턴 실행을 `Conversation`에 맡긴다.
 //! 우리 루프(`NativeConversation`)와 외부 에이전트 런타임(예: Codex app-server)이 같은 포트를 구현한다.
 
-use std::sync::Arc;
+use std::{path::PathBuf, sync::Arc};
 
 use async_trait::async_trait;
 use domain::{
@@ -46,12 +46,28 @@ pub struct BackendInfo {
     pub model: String,
 }
 
+/// 세션을 만들 때 정하고 세션 내내 바뀌지 않는 대화 설정. 세션 메타데이터에 저장된다.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ConversationOptions {
+    /// 에이전트가 일할 폴더. 지원하지 않는 백엔드는 무시한다([`ConversationFactory::supports_work_dir`]).
+    pub work_dir: Option<PathBuf>,
+}
+
 /// 세션마다 대화를 만든다.
 pub trait ConversationFactory: Send + Sync {
-    fn create(&self) -> Box<dyn Conversation>;
+    fn create(&self, options: &ConversationOptions) -> Box<dyn Conversation>;
 
-    /// 저장해 둔 상태로 대화를 되살린다.
-    fn restore(&self, state: Value) -> Result<Box<dyn Conversation>, String>;
+    /// 저장해 둔 상태로 대화를 되살린다. `options`는 세션을 만들 때 준 값이다.
+    fn restore(
+        &self,
+        state: Value,
+        options: &ConversationOptions,
+    ) -> Result<Box<dyn Conversation>, String>;
+
+    /// 세션마다 작업 폴더를 정할 수 있는지.
+    fn supports_work_dir(&self) -> bool {
+        false
+    }
 
     fn info(&self) -> BackendInfo;
 
@@ -79,11 +95,15 @@ impl AgentRuntime {
 }
 
 impl ConversationFactory for AgentRuntime {
-    fn create(&self) -> Box<dyn Conversation> {
+    fn create(&self, _options: &ConversationOptions) -> Box<dyn Conversation> {
         Box::new(self.conversation(Vec::new()))
     }
 
-    fn restore(&self, mut state: Value) -> Result<Box<dyn Conversation>, String> {
+    fn restore(
+        &self,
+        mut state: Value,
+        _options: &ConversationOptions,
+    ) -> Result<Box<dyn Conversation>, String> {
         let history = serde_json::from_value(state["history"].take())
             .map_err(|error| format!("saved history cannot be read: {error}"))?;
         Ok(Box::new(self.conversation(history)))

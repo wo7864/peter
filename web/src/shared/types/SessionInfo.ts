@@ -5,4 +5,8 @@ export type SessionInfo = { id: SessionId, title: string | null,
 /**
  * 생성 시각(Unix 밀리초).
  */
-created_at: number, backend: string, model: string, running: boolean, };
+created_at: number, backend: string, model: string, 
+/**
+ * 에이전트가 일하는 폴더. 없으면 백엔드의 기본 폴더.
+ */
+work_dir: string | null, running: boolean, };

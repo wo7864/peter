@@ -1,9 +1,16 @@
 //! Claude Code CLI(`claude -p --output-format stream-json`). 턴마다 프로세스를 하나 띄우고 `--resume`으로 잇는다.
 //!
-//! - 내장 도구는 모두 끄고(`--tools ""`), 우리 도구만 MCP 다리로 준다.
-//! - 사용자 설정·플러그인·MCP가 섞이지 않게 `--setting-sources ""`와 `--strict-mcp-config`를 쓴다.
+//! - 우리 도구는 늘 MCP 다리로 주고, 다른 MCP가 섞이지 않게 `--strict-mcp-config`를 쓴다.
+//! - 작업 폴더가 없는 세션: 내장 도구를 모두 끄고(`--tools ""`) 사용자 설정도 읽지 않는다(`--setting-sources ""`).
+//!   시스템 프롬프트는 Peter 지침으로 바꾼다.
+//! - 작업 폴더가 있는 세션: 그 폴더에서 내장 도구를 켜고, 기본 시스템 프롬프트 뒤에 Peter 지침을 붙인다.
+//!   승인 UI가 아직 없어 승인 요청은 묻지 않고 거부하고(`--permission-prompts none`),
+//!   그 밖의 판단은 권한 모드(기본 `auto`)에 맡긴다. 프로젝트 설정(`.claude/`)은 읽는다.
 
-use std::{ffi::OsString, path::PathBuf};
+use std::{
+    ffi::OsString,
+    path::{Path, PathBuf},
+};
 
 use domain::{
     event::{AgentEvent, EventSink},
@@ -25,13 +32,16 @@ pub struct ClaudeConfig {
     pub model: String,
     /// `low` | `medium` | `high` | `xhigh` | `max`.
     pub effort: String,
-    /// 작업 폴더. 시스템 프롬프트·MCP 설정 파일도 여기에 둔다.
+    /// 작업 폴더가 없는 세션의 작업 폴더. 시스템 프롬프트·MCP 설정 파일도 여기에 둔다.
     pub work_dir: PathBuf,
+    /// 작업 폴더가 있는 세션의 권한 모드(`--permission-mode`). `auto`는 분류기가 위험한 동작을 막는다.
+    pub permission_mode: String,
 }
 
 impl ClaudeConfig {
     pub const DEFAULT_MODEL: &str = "claude-opus-5-5";
     pub const DEFAULT_EFFORT: &str = "high";
+    pub const DEFAULT_PERMISSION_MODE: &str = "auto";
 }
 
 pub struct ClaudeCli {
@@ -81,10 +91,6 @@ impl Cli for ClaudeCli {
             &self.config.model,
             "--effort",
             &self.config.effort,
-            "--tools",
-            "",
-            "--setting-sources",
-            "",
             "--strict-mcp-config",
             "--allowedTools",
             &format!("mcp__{SERVER_NAME}"),
@@ -92,9 +98,26 @@ impl Cli for ClaudeCli {
         .into_iter()
         .map(OsString::from)
         .collect();
+        let (tools, sources, prompt_flag) = if input.work_dir.is_some() {
+            ("default", "project,local", "--append-system-prompt-file")
+        } else {
+            ("", "", "--system-prompt-file")
+        };
+        args.extend(["--tools", tools, "--setting-sources", sources].map(OsString::from));
+        if input.work_dir.is_some() {
+            args.extend(
+                [
+                    "--permission-mode",
+                    &self.config.permission_mode,
+                    "--permission-prompts",
+                    "none",
+                ]
+                .map(OsString::from),
+            );
+        }
         args.push("--mcp-config".into());
         args.push(mcp_file.into_os_string());
-        args.push("--system-prompt-file".into());
+        args.push(prompt_flag.into());
         args.push(self.prompt_file.clone().into_os_string());
         if let Some(session) = input.session {
             args.push("--resume".into());
@@ -104,7 +127,9 @@ impl Cli for ClaudeCli {
             program: self.config.program.clone(),
             args,
             envs: Vec::new(),
-            cwd: self.config.work_dir.clone(),
+            cwd: input
+                .work_dir
+                .map_or_else(|| self.config.work_dir.clone(), Path::to_path_buf),
             stdin: input.prompt,
         })
     }
@@ -142,6 +167,13 @@ impl StreamParser for ClaudeParser {
                     self.result.session_id = Some(session.to_owned());
                 }
                 self.result.usage = usage(line);
+                if let Some(names) = denied_tools(line) {
+                    sink.emit(AgentEvent::Error {
+                        message: format!(
+                            "Claude CLI가 승인이 필요한 동작을 하려다 거부됐습니다: {names}"
+                        ),
+                    });
+                }
                 let failed = line["is_error"].as_bool() == Some(true)
                     || line["subtype"]
                         .as_str()
@@ -200,6 +232,18 @@ fn usage(result: &Value) -> TurnUsage {
         cache_read_tokens: n(&usage["cache_read_input_tokens"]),
         cost_usd: result["total_cost_usd"].as_f64(),
     }
+}
+
+/// 결과 줄의 `permission_denials`에 있는 도구 이름(중복 없이). 없으면 `None`.
+fn denied_tools(result: &Value) -> Option<String> {
+    let mut names: Vec<&str> = Vec::new();
+    for denial in result["permission_denials"].as_array()? {
+        let name = denial["tool_name"].as_str().unwrap_or("unknown");
+        if !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    (!names.is_empty()).then(|| names.join(", "))
 }
 
 fn error_text(result: &Value) -> String {
@@ -319,6 +363,72 @@ mod tests {
         assert_eq!(quota.primary.map(|w| w.used_percent), Some(50.0));
         assert_eq!(quota.secondary.and_then(|w| w.window_minutes), Some(10080));
         assert_eq!(quota.limit_reached, None);
+    }
+
+    fn launch(work_dir: Option<&Path>) -> Launch {
+        let dir = std::env::temp_dir().join(format!("peter-claude-test-{}", uuid::Uuid::new_v4()));
+        let cli = ClaudeCli::new(
+            ClaudeConfig {
+                program: "claude".into(),
+                model: "m".into(),
+                effort: "high".into(),
+                work_dir: dir.clone(),
+                permission_mode: "auto".into(),
+            },
+            "peter",
+        )
+        .unwrap();
+        let launch = cli
+            .launch(LaunchInput {
+                key: "k",
+                url: "http://127.0.0.1:1/mcp/k",
+                session: None,
+                work_dir,
+                prompt: "hi".into(),
+            })
+            .unwrap();
+        let _ = std::fs::remove_dir_all(dir);
+        launch
+    }
+
+    fn after<'a>(launch: &'a Launch, flag: &str) -> Option<&'a str> {
+        let at = launch.args.iter().position(|arg| arg == flag)?;
+        launch.args.get(at + 1)?.to_str()
+    }
+
+    #[test]
+    fn tools_are_on_only_in_a_work_folder() {
+        let plain = launch(None);
+        assert_eq!(after(&plain, "--tools"), Some(""));
+        assert_eq!(after(&plain, "--setting-sources"), Some(""));
+        assert!(after(&plain, "--system-prompt-file").is_some());
+        assert_eq!(after(&plain, "--permission-mode"), None);
+
+        let repo = std::env::temp_dir();
+        let coding = launch(Some(&repo));
+        assert_eq!(coding.cwd, repo);
+        assert_eq!(after(&coding, "--tools"), Some("default"));
+        assert_eq!(after(&coding, "--setting-sources"), Some("project,local"));
+        assert!(after(&coding, "--append-system-prompt-file").is_some());
+        assert!(after(&coding, "--system-prompt-file").is_none());
+        assert_eq!(after(&coding, "--permission-mode"), Some("auto"));
+        assert_eq!(after(&coding, "--permission-prompts"), Some("none"));
+    }
+
+    #[test]
+    fn reports_permission_denials() {
+        let (events, result) = feed(&[
+            json!({"type":"result","subtype":"success","is_error":false,
+            "permission_denials":[{"tool_name":"Bash","tool_use_id":"t1","tool_input":{}},{"tool_name":"Bash"},{"tool_name":"Write"}]}),
+        ]);
+        assert_eq!(
+            events,
+            vec![AgentEvent::Error {
+                message: "Claude CLI가 승인이 필요한 동작을 하려다 거부됐습니다: Bash, Write"
+                    .into()
+            }]
+        );
+        assert!(result.completed);
     }
 
     #[test]

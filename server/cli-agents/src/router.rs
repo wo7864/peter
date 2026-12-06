@@ -6,7 +6,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use agent::{BackendInfo, Conversation, ConversationFactory, TurnContext};
+use agent::{BackendInfo, Conversation, ConversationFactory, ConversationOptions, TurnContext};
 use async_trait::async_trait;
 use domain::{
     event::{AgentEvent, EventSink, TurnEndReason},
@@ -156,9 +156,9 @@ impl RouterBackend {
 }
 
 impl ConversationFactory for RouterBackend {
-    fn create(&self) -> Box<dyn Conversation> {
+    fn create(&self, options: &ConversationOptions) -> Box<dyn Conversation> {
         Box::new(RoutedConversation {
-            inner: [self.claude.create(), self.gemini.create()],
+            inner: [self.claude.create(options), self.gemini.create(options)],
             models: [self.claude.info().model, self.gemini.info().model],
             exchanges: Vec::new(),
             seen: [0, 0],
@@ -166,7 +166,11 @@ impl ConversationFactory for RouterBackend {
         })
     }
 
-    fn restore(&self, state: Value) -> Result<Box<dyn Conversation>, String> {
+    fn restore(
+        &self,
+        state: Value,
+        options: &ConversationOptions,
+    ) -> Result<Box<dyn Conversation>, String> {
         let exchanges: Vec<Exchange> = state["exchanges"]
             .as_array()
             .map(|items| items.iter().filter_map(Exchange::from_json).collect())
@@ -180,14 +184,18 @@ impl ConversationFactory for RouterBackend {
         };
         Ok(Box::new(RoutedConversation {
             inner: [
-                self.claude.restore(state["claude"].clone())?,
-                self.gemini.restore(state["gemini"].clone())?,
+                self.claude.restore(state["claude"].clone(), options)?,
+                self.gemini.restore(state["gemini"].clone(), options)?,
             ],
             models: [self.claude.info().model, self.gemini.info().model],
             seen: [seen("claude"), seen("gemini")],
             exchanges,
             default: self.default,
         }))
+    }
+
+    fn supports_work_dir(&self) -> bool {
+        self.claude.supports_work_dir() && self.gemini.supports_work_dir()
     }
 
     fn info(&self) -> BackendInfo {

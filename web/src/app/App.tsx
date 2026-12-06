@@ -222,6 +222,7 @@ function Workspace({ token }: { token: string }) {
                 current={sessions.current}
                 onOpen={sessions.open}
                 onCreate={() => void sessions.create()}
+                onCreateInFolder={() => void sessions.createInFolder()}
                 onDelete={(id) => void sessions.remove(id)}
               />
               <SchedulePanel

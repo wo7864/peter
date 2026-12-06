@@ -3,6 +3,7 @@
 
 use std::{
     collections::HashMap,
+    path::PathBuf,
     sync::{
         Arc, Mutex, MutexGuard, PoisonError,
         atomic::{AtomicBool, Ordering},
@@ -19,7 +20,7 @@ use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
 use crate::{
-    conversation::{Conversation, ConversationFactory, TurnContext},
+    conversation::{Conversation, ConversationFactory, ConversationOptions, TurnContext},
     event_log::EventLog,
     turn::Inbox,
 };
@@ -212,7 +213,12 @@ impl SessionManager {
         self
     }
 
-    pub fn create(&self) -> Result<Arc<Session>, StoreError> {
+    /// 세션마다 작업 폴더를 정할 수 있는지.
+    pub fn supports_work_dir(&self) -> bool {
+        self.factory.supports_work_dir()
+    }
+
+    pub fn create(&self, options: ConversationOptions) -> Result<Arc<Session>, StoreError> {
         let info = self.factory.info();
         let meta = SessionMeta {
             id: SessionId::new(uuid::Uuid::new_v4().to_string()),
@@ -220,6 +226,10 @@ impl SessionManager {
             title: None,
             backend: info.backend,
             model: info.model,
+            work_dir: options
+                .work_dir
+                .as_ref()
+                .map(|dir| dir.to_string_lossy().into_owned()),
         };
         self.store.create(&meta)?;
         let log = Arc::new(EventLog::persistent(
@@ -230,7 +240,7 @@ impl SessionManager {
         let id = meta.id.clone();
         let session = Arc::new(Session::spawn(
             meta,
-            self.factory.create(),
+            self.factory.create(&options),
             log,
             Arc::clone(&self.store),
             self.clock.clone(),
@@ -265,12 +275,15 @@ impl SessionManager {
         };
         let saved = self.store.events(id)?;
         let interrupted = has_unfinished_turn(&saved);
+        let options = ConversationOptions {
+            work_dir: meta.work_dir.as_ref().map(PathBuf::from),
+        };
         let conversation = match self.store.load_state(id)? {
-            Some(state) => self.factory.restore(state).unwrap_or_else(|error| {
+            Some(state) => self.factory.restore(state, &options).unwrap_or_else(|error| {
                 tracing::warn!(%error, session = %id, "cannot restore the conversation; starting fresh");
-                self.factory.create()
+                self.factory.create(&options)
             }),
-            None => self.factory.create(),
+            None => self.factory.create(&options),
         };
         let log = Arc::new(EventLog::persistent(
             id.clone(),
