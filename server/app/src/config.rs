@@ -403,6 +403,8 @@ fn claude_from_env(model: Option<String>, effort: Option<String>) -> anyhow::Res
             .or_else(|| env("AGENT_CLAUDE_EFFORT"))
             .unwrap_or_else(|| ClaudeConfig::DEFAULT_EFFORT.to_owned()),
         work_dir: agent_home()?.join("claude-cli"),
+        permission_mode: env("AGENT_CLAUDE_PERMISSION_MODE")
+            .unwrap_or_else(|| ClaudeConfig::DEFAULT_PERMISSION_MODE.to_owned()),
     })
 }
 

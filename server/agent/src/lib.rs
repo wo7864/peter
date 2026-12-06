@@ -17,7 +17,9 @@ pub mod tools;
 mod testing;
 
 pub use compaction::CompactionConfig;
-pub use conversation::{AgentRuntime, BackendInfo, Conversation, ConversationFactory, TurnContext};
+pub use conversation::{
+    AgentRuntime, BackendInfo, Conversation, ConversationFactory, ConversationOptions, TurnContext,
+};
 pub use event_log::EventLog;
 pub use prompt::{SYSTEM_PROMPT, system_prompt};
 pub use push::PushService;

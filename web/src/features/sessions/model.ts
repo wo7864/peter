@@ -16,6 +16,13 @@ export function afterDelete(
   return { list: rest, current: current === deleted ? (rest[0]?.id ?? null) : current }
 }
 
+/** 작업 폴더 경로의 마지막 이름. 작업 폴더가 없으면 `null`. */
+export function folderName(workDir: string | null): string | null {
+  if (!workDir) return null
+  const parts = workDir.split(/[\\/]+/).filter(Boolean)
+  return parts.at(-1) ?? workDir
+}
+
 export function sessionTitle(session: SessionInfo): string {
   return session.title ?? '새 대화'
 }

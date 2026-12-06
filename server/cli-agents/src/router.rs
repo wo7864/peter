@@ -6,7 +6,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use agent::{BackendInfo, Conversation, ConversationFactory, TurnContext};
+use agent::{BackendInfo, Conversation, ConversationFactory, ConversationOptions, TurnContext};
 use async_trait::async_trait;
 use domain::{
     event::{AgentEvent, EventSink, TurnEndReason},
@@ -90,6 +90,8 @@ const HEAVY_WORDS: &[&str] = &[
     "think",
 ];
 
+const DIRECT: &str = "직접 지정";
+
 /// `(경로, 앞의 명령어를 뗀 글, 이유)`.
 pub fn classify(text: &str, default: Route) -> (Route, String, &'static str) {
     let trimmed = text.trim_start();
@@ -104,7 +106,7 @@ pub fn classify(text: &str, default: Route) -> (Route, String, &'static str) {
         if let Some(rest) = trimmed.strip_prefix(prefix)
             && (rest.is_empty() || rest.starts_with(char::is_whitespace))
         {
-            return (route, rest.trim_start().to_owned(), "직접 지정");
+            return (route, rest.trim_start().to_owned(), DIRECT);
         }
     }
     let lower = text.to_lowercase();
@@ -115,6 +117,20 @@ pub fn classify(text: &str, default: Route) -> (Route, String, &'static str) {
         return (Route::Claude, text.to_owned(), "긴 요청");
     }
     (default, text.to_owned(), "기본")
+}
+
+/// 턴의 글 묶음을 분류한다. 세션이 맨 앞에 현재 시각 줄을 붙이므로, 접두어는 글마다 맨 앞에서 찾는다.
+/// 접두어가 있는 글이 있으면 그 글에서 접두어를 떼고 그 경로로 보낸다. 없으면 합친 글로 [`classify`]한다.
+fn classify_texts(texts: &[String], default: Route) -> (Route, String, &'static str) {
+    for (index, text) in texts.iter().enumerate() {
+        let (route, rest, reason) = classify(text, default);
+        if reason == DIRECT {
+            let mut texts = texts.to_vec();
+            texts[index] = rest;
+            return (route, texts.join("\n\n"), reason);
+        }
+    }
+    classify(&texts.join("\n\n"), default)
 }
 
 pub struct RouterBackend {
@@ -156,9 +172,9 @@ impl RouterBackend {
 }
 
 impl ConversationFactory for RouterBackend {
-    fn create(&self) -> Box<dyn Conversation> {
+    fn create(&self, options: &ConversationOptions) -> Box<dyn Conversation> {
         Box::new(RoutedConversation {
-            inner: [self.claude.create(), self.gemini.create()],
+            inner: [self.claude.create(options), self.gemini.create(options)],
             models: [self.claude.info().model, self.gemini.info().model],
             exchanges: Vec::new(),
             seen: [0, 0],
@@ -166,7 +182,11 @@ impl ConversationFactory for RouterBackend {
         })
     }
 
-    fn restore(&self, state: Value) -> Result<Box<dyn Conversation>, String> {
+    fn restore(
+        &self,
+        state: Value,
+        options: &ConversationOptions,
+    ) -> Result<Box<dyn Conversation>, String> {
         let exchanges: Vec<Exchange> = state["exchanges"]
             .as_array()
             .map(|items| items.iter().filter_map(Exchange::from_json).collect())
@@ -180,14 +200,18 @@ impl ConversationFactory for RouterBackend {
         };
         Ok(Box::new(RoutedConversation {
             inner: [
-                self.claude.restore(state["claude"].clone())?,
-                self.gemini.restore(state["gemini"].clone())?,
+                self.claude.restore(state["claude"].clone(), options)?,
+                self.gemini.restore(state["gemini"].clone(), options)?,
             ],
             models: [self.claude.info().model, self.gemini.info().model],
             seen: [seen("claude"), seen("gemini")],
             exchanges,
             default: self.default,
         }))
+    }
+
+    fn supports_work_dir(&self) -> bool {
+        self.claude.supports_work_dir() && self.gemini.supports_work_dir()
     }
 
     fn info(&self) -> BackendInfo {
@@ -281,8 +305,7 @@ impl RoutedConversation {
 #[async_trait]
 impl Conversation for RoutedConversation {
     async fn run_turn(&mut self, texts: Vec<String>, context: TurnContext<'_>) -> TurnEndReason {
-        let joined = texts.join("\n\n");
-        let (route, text, reason) = classify(&joined, self.default);
+        let (route, text, reason) = classify_texts(&texts, self.default);
         let model = &self.models[route.index()];
         tracing::info!(route = route.name(), %model, reason, "routed turn");
         let input = self.with_recap(route, text.clone());
@@ -360,6 +383,17 @@ impl UsageSource for RouterUsage {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_prefix_after_the_clock_line_still_counts() {
+        let texts = vec![
+            "[현재 시각: 2026-12-07 04:00]".to_owned(),
+            "/think 이 코드 고쳐 줘".to_owned(),
+        ];
+        let (route, text, _) = classify_texts(&texts, Route::Gemini);
+        assert_eq!(route, Route::Claude);
+        assert_eq!(text, "[현재 시각: 2026-12-07 04:00]\n\n이 코드 고쳐 줘");
+    }
 
     #[test]
     fn explicit_prefix_wins() {

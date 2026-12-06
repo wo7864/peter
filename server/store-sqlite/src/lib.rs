@@ -19,8 +19,8 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::Value;
 
 // 모든 문장이 `IF NOT EXISTS`라 이전 버전 DB에 다시 실행해도 빠진 테이블만 생긴다.
-// 5: 캘린더 테이블(4는 events.at). 6: Web Push 구독.
-const SCHEMA_VERSION: i32 = 6;
+// 5: 캘린더 테이블(4는 events.at). 6: Web Push 구독. 7: sessions.work_dir.
+const SCHEMA_VERSION: i32 = 7;
 
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS sessions (
@@ -29,7 +29,8 @@ CREATE TABLE IF NOT EXISTS sessions (
     title TEXT,
     backend TEXT NOT NULL,
     model TEXT NOT NULL,
-    state TEXT
+    state TEXT,
+    work_dir TEXT
 );
 CREATE TABLE IF NOT EXISTS events (
     session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
@@ -133,6 +134,9 @@ fn migrate(connection: &Connection) -> rusqlite::Result<()> {
         if !has_column(connection, "schedules", "daily_at")? {
             connection.execute_batch("ALTER TABLE schedules ADD COLUMN daily_at INTEGER")?;
         }
+        if !has_column(connection, "sessions", "work_dir")? {
+            connection.execute_batch("ALTER TABLE sessions ADD COLUMN work_dir TEXT")?;
+        }
         connection.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     }
     Ok(())
@@ -219,13 +223,14 @@ impl SessionStore for SqliteStore {
         let meta = meta.clone();
         self.call(move |connection| {
             connection.execute(
-                "INSERT INTO sessions (id, created_at, title, backend, model) VALUES (?1, ?2, ?3, ?4, ?5)",
+                "INSERT INTO sessions (id, created_at, title, backend, model, work_dir) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
                 params![
                     meta.id.as_str(),
                     to_i64(meta.created_at),
                     meta.title,
                     meta.backend,
-                    meta.model
+                    meta.model,
+                    meta.work_dir
                 ],
             )?;
             Ok(())
@@ -237,7 +242,7 @@ impl SessionStore for SqliteStore {
         self.call(move |connection| {
             connection
                 .query_row(
-                    "SELECT id, created_at, title, backend, model FROM sessions WHERE id = ?1",
+                    "SELECT id, created_at, title, backend, model, work_dir FROM sessions WHERE id = ?1",
                     [id],
                     read_meta,
                 )
@@ -248,7 +253,7 @@ impl SessionStore for SqliteStore {
     fn list(&self) -> Result<Vec<SessionMeta>, StoreError> {
         self.call(|connection| {
             let mut query = connection.prepare(
-                "SELECT id, created_at, title, backend, model FROM sessions ORDER BY created_at DESC, rowid DESC",
+                "SELECT id, created_at, title, backend, model, work_dir FROM sessions ORDER BY created_at DESC, rowid DESC",
             )?;
             query.query_map([], read_meta)?.collect()
         })
@@ -449,6 +454,7 @@ fn read_meta(row: &rusqlite::Row<'_>) -> rusqlite::Result<SessionMeta> {
         title: row.get(2)?,
         backend: row.get(3)?,
         model: row.get(4)?,
+        work_dir: row.get(5)?,
     })
 }
 

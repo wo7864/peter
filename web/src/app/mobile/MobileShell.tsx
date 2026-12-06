@@ -121,6 +121,11 @@ export function MobileShell({ token, route, sessions, schedules, usage, onOpenSc
             onCreate={() => {
               void sessions.create().then(() => pushHash(''))
             }}
+            onCreateInFolder={() => {
+              void sessions.createInFolder().then((created) => {
+                if (created) pushHash('')
+              })
+            }}
             onDelete={(id) => void sessions.remove(id)}
             onRefresh={sessions.refresh}
           />

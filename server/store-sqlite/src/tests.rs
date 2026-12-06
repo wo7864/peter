@@ -45,6 +45,7 @@ fn meta(id: &str, created_at: u64) -> SessionMeta {
         title: None,
         backend: "codex".into(),
         model: "gpt-6.1-terra".into(),
+        work_dir: None,
     }
 }
 

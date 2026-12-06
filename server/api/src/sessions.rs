@@ -1,6 +1,8 @@
 //! 세션 REST API.
 
-use agent::SessionSummary;
+use std::path::PathBuf;
+
+use agent::{ConversationOptions, SessionSummary};
 use axum::{
     Json,
     extract::{Path, State},
@@ -23,6 +25,8 @@ pub struct SessionInfo {
     pub created_at: u64,
     pub backend: String,
     pub model: String,
+    /// 에이전트가 일하는 폴더. 없으면 백엔드의 기본 폴더.
+    pub work_dir: Option<String>,
     pub running: bool,
 }
 
@@ -35,9 +39,20 @@ impl From<SessionSummary> for SessionInfo {
             created_at: meta.created_at,
             backend: meta.backend,
             model: meta.model,
+            work_dir: meta.work_dir,
             running: summary.running,
         }
     }
+}
+
+/// 세션 생성 요청. 본문 없이 보내도 된다.
+#[derive(Debug, Default, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct CreateSessionRequest {
+    /// 에이전트가 일할 폴더(절대 경로, 이미 있어야 한다). 세션을 만든 뒤에는 바꿀 수 없다.
+    #[serde(default)]
+    #[ts(optional)]
+    pub work_dir: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize, TS)]
@@ -55,8 +70,28 @@ pub async fn list(State(state): State<AppState>) -> Response {
     }
 }
 
-pub async fn create(State(state): State<AppState>) -> Response {
-    match state.sessions.create() {
+pub async fn create(
+    State(state): State<AppState>,
+    request: Option<Json<CreateSessionRequest>>,
+) -> Response {
+    let request = request.map(|Json(request)| request).unwrap_or_default();
+    let work_dir = match request.work_dir.as_deref().map(str::trim) {
+        None | Some("") => None,
+        Some(dir) => {
+            if !state.sessions.supports_work_dir() {
+                return (
+                    StatusCode::BAD_REQUEST,
+                    "this backend does not support a work folder",
+                )
+                    .into_response();
+            }
+            match work_dir(dir) {
+                Ok(dir) => Some(dir),
+                Err(message) => return (StatusCode::BAD_REQUEST, message).into_response(),
+            }
+        }
+    };
+    match state.sessions.create(ConversationOptions { work_dir }) {
         Ok(session) => {
             let info = SessionInfo::from(SessionSummary {
                 meta: session.meta(),
@@ -101,6 +136,24 @@ pub async fn cancel(State(state): State<AppState>, Path(id): Path<String>) -> Re
         }
         None => not_found(),
     }
+}
+
+/// 절대 경로이고 이미 있는 폴더여야 한다. 끝의 경로 구분자는 뗀다.
+fn work_dir(dir: &str) -> Result<PathBuf, String> {
+    let trimmed = dir.trim_end_matches(['/', '\\']);
+    // `C:\`처럼 뿌리만 남는 경로는 그대로 둔다.
+    let path = PathBuf::from(if trimmed.ends_with(':') || trimmed.is_empty() {
+        dir
+    } else {
+        trimmed
+    });
+    if !path.is_absolute() {
+        return Err(format!("work_dir must be an absolute path: {dir}"));
+    }
+    if !path.is_dir() {
+        return Err(format!("work_dir is not an existing folder: {dir}"));
+    }
+    Ok(path)
 }
 
 fn store_failed(error: &domain::session::StoreError) -> Response {

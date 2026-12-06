@@ -4,7 +4,7 @@ import { EmptyState, SkeletonList } from '../../shared/ui/EmptyState'
 import { Icon } from '../../shared/ui/icons'
 import { PullToRefresh } from '../../shared/ui/PullToRefresh'
 import { IconButton, TopBar } from '../../shared/ui/TopBar'
-import { sessionTime, sessionTitle } from './model'
+import { folderName, sessionTime, sessionTitle } from './model'
 import './sessions.css'
 
 /** 삭제 버튼 폭. 이만큼 밀면 버튼이 다 보인다(px). */
@@ -17,12 +17,24 @@ interface Props {
   scrollRef: RefObject<HTMLDivElement | null>
   onOpen: (id: string) => void
   onCreate: () => void
+  /** 작업 폴더를 정해 새 대화를 만든다. */
+  onCreateInFolder: () => void
   onDelete: (id: string) => void
   onRefresh: () => Promise<unknown>
 }
 
 /** 휴대폰 채팅 탭의 첫 화면: 대화 목록. 왼쪽으로 밀어 지우고, 당겨서 새로고침한다. */
-export function SessionScreen({ list, current, loaded, scrollRef, onOpen, onCreate, onDelete, onRefresh }: Props) {
+export function SessionScreen({
+  list,
+  current,
+  loaded,
+  scrollRef,
+  onOpen,
+  onCreate,
+  onCreateInFolder,
+  onDelete,
+  onRefresh,
+}: Props) {
   const [swiped, setSwiped] = useState<string | null>(null)
 
   return (
@@ -31,9 +43,14 @@ export function SessionScreen({ list, current, loaded, scrollRef, onOpen, onCrea
         title="채팅"
         large
         actions={
-          <IconButton label="새 대화" className="accent" onClick={onCreate}>
-            <Icon name="compose" />
-          </IconButton>
+          <>
+            <IconButton label="폴더에서 새 대화" onClick={onCreateInFolder}>
+              <Icon name="folder" />
+            </IconButton>
+            <IconButton label="새 대화" className="accent" onClick={onCreate}>
+              <Icon name="compose" />
+            </IconButton>
+          </>
         }
       />
       <PullToRefresh className="m-scroll" onRefresh={onRefresh} scrollRef={scrollRef}>
@@ -141,7 +158,7 @@ function SessionRow({
           <span>{title}</span>
         </span>
         <span className="m-session-meta">
-          {sessionTime(session.created_at)} · {session.model}
+          {sessionTime(session.created_at)} · {session.work_dir ? `📁 ${folderName(session.work_dir)}` : session.model}
         </span>
       </button>
     </li>

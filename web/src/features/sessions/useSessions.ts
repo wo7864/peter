@@ -1,9 +1,12 @@
 import { useCallback, useEffect, useState } from 'react'
 import { deleteRequest, getJson, HttpError, postJson } from '../../shared/api/http'
+import type { CreateSessionRequest } from '../../shared/types/CreateSessionRequest'
 import type { SessionInfo } from '../../shared/types/SessionInfo'
 import { afterDelete, pickSession } from './model'
 
 const STORAGE_KEY = 'agent.session'
+/** 마지막으로 쓴 작업 폴더. 다음에 물을 때 기본값으로 채운다. */
+const WORK_DIR_KEY = 'agent.workDir'
 
 function stored(): string | null {
   try {
@@ -53,17 +56,42 @@ export function useSessions(token: string) {
     [token],
   )
 
-  const create = useCallback(async () => {
+  /** `workDir`을 주면 에이전트가 그 PC 폴더에서 파일을 고치고 명령을 실행한다. 만들었으면 `true`. */
+  const create = useCallback(
+    async (workDir?: string): Promise<boolean> => {
+      try {
+        const body: CreateSessionRequest | undefined = workDir ? { work_dir: workDir } : undefined
+        const session = await postJson<SessionInfo>('/api/sessions', token, body)
+        if (!session) throw new Error('empty response')
+        setList((previous) => [session, ...previous])
+        select(session.id)
+        setError(null)
+        return true
+      } catch (cause) {
+        setError(`세션을 만들 수 없습니다: ${String(cause)}`)
+        return false
+      }
+    },
+    [token, select],
+  )
+
+  /** 작업 폴더를 물어 그 폴더에서 일하는 세션을 만든다. 취소하면 아무것도 하지 않고 `false`. */
+  const createInFolder = useCallback(async (): Promise<boolean> => {
+    let last = ''
     try {
-      const session = await postJson<SessionInfo>('/api/sessions', token)
-      if (!session) throw new Error('empty response')
-      setList((previous) => [session, ...previous])
-      select(session.id)
-      setError(null)
-    } catch (cause) {
-      setError(`세션을 만들 수 없습니다: ${String(cause)}`)
+      last = localStorage.getItem(WORK_DIR_KEY) ?? ''
+    } catch {
+      // 저장소를 못 쓰면 빈칸으로 묻는다.
     }
-  }, [token, select])
+    const dir = window.prompt('작업 폴더 (PC의 절대 경로, 예: C:\\projects\\app)', last)?.trim()
+    if (!dir) return false
+    try {
+      localStorage.setItem(WORK_DIR_KEY, dir)
+    } catch {
+      // 기억하지 못해도 세션은 만든다.
+    }
+    return create(dir)
+  }, [create])
 
   /** 목록을 다시 읽고 열 세션을 고른다. 열 세션이 없으면 새로 만든다. */
   const reload = useCallback(
@@ -110,5 +138,5 @@ export function useSessions(token: string) {
   /** 열려 있던 세션이 서버에 없을 때(다른 탭에서 삭제 등). */
   const recover = useCallback(() => reload(null), [reload])
 
-  return { list, current, error, loaded, open: select, create, remove, refresh, recover }
+  return { list, current, error, loaded, open: select, create, createInFolder, remove, refresh, recover }
 }
