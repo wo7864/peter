@@ -134,6 +134,7 @@ pub fn router(guard: GuardConfig, services: Services) -> Router {
         .route("/api/push/unsubscribe", post(push::unsubscribe))
         .route("/api/push/test", post(push::test))
         .route("/api/usage", get(usage))
+        .route("/api/usages", get(usages))
         .route("/api/games", get(guide::games))
         .route("/api/games/{id}/status", get(guide::game_status))
         .route("/api/games/{id}/journal", get(guide::game_journal))
@@ -184,6 +185,14 @@ async fn health() -> Json<Health> {
     Json(Health {
         status: "ok",
         version: env!("CARGO_PKG_VERSION"),
+    })
+}
+
+/// 공급자별 사용량(라우터면 Claude·Gemini 각각). 알 수 없으면 빈 목록.
+async fn usages(State(state): State<AppState>) -> Json<Vec<AccountUsage>> {
+    Json(match &state.usage {
+        Some(source) => source.usages().await,
+        None => Vec::new(),
     })
 }
 

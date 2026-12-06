@@ -190,7 +190,7 @@ function Workspace({ token }: { token: string }) {
               </button>
             </div>
           )}
-          <UsageBadge usage={usage} />
+          <UsageBadge usages={usage} />
         </div>
       </header>
       {route.page === 'calendar' ? (

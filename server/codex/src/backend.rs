@@ -120,7 +120,12 @@ struct CodexUsage(Arc<Shared>);
 #[async_trait]
 impl UsageSource for CodexUsage {
     async fn usage(&self) -> Option<AccountUsage> {
-        self.0.account_usage().await
+        let usage = self.0.account_usage().await?;
+        Some(AccountUsage {
+            provider: Some("codex".into()),
+            model: Some(self.0.config.model.clone()),
+            ..usage
+        })
     }
 }
 

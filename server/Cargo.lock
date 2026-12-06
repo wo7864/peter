@@ -167,6 +167,7 @@ dependencies = [
  "calendar",
  "chrono",
  "chrono-tz",
+ "cli-agents",
  "codex",
  "device-android",
  "device-browser",
@@ -481,6 +482,24 @@ dependencies = [
  "block-buffer 0.12.1",
  "crypto-common 0.2.2",
  "inout 0.2.6",
+]
+
+[[package]]
+name = "cli-agents"
+version = "0.1.0"
+dependencies = [
+ "agent",
+ "async-trait",
+ "axum",
+ "chrono",
+ "domain",
+ "http",
+ "rmcp",
+ "serde_json",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "uuid",
 ]
 
 [[package]]
