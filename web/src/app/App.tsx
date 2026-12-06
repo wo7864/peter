@@ -148,11 +148,7 @@ function Workspace({ token }: { token: string }) {
       <header className="app-header">
         <div className="brand">
           <span className="brand-mark" aria-hidden="true">
-            {/* 탭 링: 에이전트가 화면을 누를 때 뜨는 터치 표시와 같은 모양. */}
-            <svg width="26" height="26" viewBox="0 0 32 32">
-              <circle cx="16" cy="16" r="8" fill="none" stroke="var(--accent)" strokeWidth="2" />
-              <circle cx="16" cy="16" r="3.5" fill="#ffffff" />
-            </svg>
+            <img src="/favicon.svg" width="26" height="26" alt="" />
           </span>
           <h1>Peter</h1>
           <nav className="page-nav" aria-label="페이지">
