@@ -30,7 +30,45 @@ const CONFIRM_NO: (u32, u32) = (540, 915);
 const SCROLL_FROM: (u32, u32) = (540, 1700);
 const SCROLL_TO: (u32, u32) = (540, 1000);
 const SCROLL_MS: u32 = 700;
-const MAX_PAGES: usize = 15;
+/// 후반 상점(무기·액세서리 100+개)을 끝까지 넘길 수 있도록 넉넉히 잡는다.
+/// 새 행이 더 안 나오면 조기 종료하므로 짧은 목록에서는 느려지지 않는다.
+const MAX_PAGES: usize = 35;
+/// 장비 화면 상단 `장비세트 교체` 버튼(1080×2400 실측).
+const PRESET_TOGGLE: (u32, u32) = (818, 222);
+/// 장비세트 바의 `SET1..SET5` X 좌표와 Y 좌표(1080×2400 실측).
+const PRESET_X: [u32; 5] = [124, 283, 442, 601, 760];
+const PRESET_Y: u32 = 222;
+/// 장비세트 바의 `MAP: OFF / ON` 토글 버튼(1080×2400 실측).
+const PRESET_MAP_TOGGLE: (u32, u32) = (940, 222);
+/// 장비세트 바 접기(`▲`) 버튼(1080×2400 실측).
+const PRESET_CLOSE: (u32, u32) = (970, 312);
+/// 난이도 선택 화면의 `일반` / `하드 모드` 기본 좌표.
+const DIFFICULTY_NORMAL: (u32, u32) = (540, 780);
+const DIFFICULTY_HARD: (u32, u32) = (540, 1080);
+
+/// 새 판 난이도.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Difficulty {
+    Normal,
+    Hard,
+}
+
+impl Difficulty {
+    pub fn parse(name: &str) -> Option<Self> {
+        match name.to_ascii_lowercase().as_str() {
+            "normal" | "일반" => Some(Self::Normal),
+            "hard" | "하드" => Some(Self::Hard),
+            _ => None,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Normal => "일반",
+            Self::Hard => "하드",
+        }
+    }
+}
 
 /// 장비 화면의 칸.
 #[derive(Clone, Copy)]
@@ -163,6 +201,43 @@ fn btn_confirm_no() -> (u32, u32) {
         .buttons
         .confirm_no
         .unwrap_or(CONFIRM_NO)
+}
+fn btn_preset_toggle() -> (u32, u32) {
+    crate::rules::current()
+        .buttons
+        .preset_toggle
+        .unwrap_or(PRESET_TOGGLE)
+}
+fn btn_preset_point(set: u8) -> (u32, u32) {
+    let rules = crate::rules::current();
+    let xs = rules.buttons.preset_x.unwrap_or(PRESET_X);
+    let y = rules.buttons.preset_y.unwrap_or(PRESET_Y);
+    let idx = usize::from(set.clamp(1, 5) - 1);
+    (xs[idx], y)
+}
+fn btn_preset_map_toggle() -> (u32, u32) {
+    crate::rules::current()
+        .buttons
+        .preset_map_toggle
+        .unwrap_or(PRESET_MAP_TOGGLE)
+}
+fn btn_preset_close() -> (u32, u32) {
+    crate::rules::current()
+        .buttons
+        .preset_close
+        .unwrap_or(PRESET_CLOSE)
+}
+fn btn_difficulty_normal() -> (u32, u32) {
+    crate::rules::current()
+        .buttons
+        .difficulty_normal
+        .unwrap_or(DIFFICULTY_NORMAL)
+}
+fn btn_difficulty_hard() -> (u32, u32) {
+    crate::rules::current()
+        .buttons
+        .difficulty_hard
+        .unwrap_or(DIFFICULTY_HARD)
 }
 
 /// 지도·메뉴·게임오버·상점 창 어디서든 장비 화면을 연다.
@@ -476,8 +551,167 @@ pub async fn equip(game: &Game<'_>, dialog: &View) -> Result<View, String> {
     Ok(view)
 }
 
-/// 게임오버·타이틀·캐릭터 선택 어디서든 새 판을 시작해 지도까지 간다.
-pub async fn new_run(game: &Game<'_>, character: usize) -> Result<View, String> {
+/// 장비 세트(프리셋 1~5) 바를 열어 조회·전환·잠금 해제·지도 토글을 수행한다.
+pub async fn manage_preset(
+    game: &Game<'_>,
+    set: Option<u8>,
+    unlock: bool,
+    map_toggle: bool,
+) -> Result<String, String> {
+    let eq = open_equipment(game).await?;
+    let toggle_pt = eq
+        .placed()
+        .into_iter()
+        .find(|(text, _, y)| parse::key(text).contains("장비세트") && *y < 360.0)
+        .map_or(btn_preset_toggle(), |(_, x, y)| {
+            ((x as u32).clamp(580, 1020), (y as u32 + 20).clamp(190, 270))
+        });
+    game.press(toggle_pt).await?;
+    sleep(900).await;
+
+    let mut notes = Vec::new();
+    if map_toggle {
+        game.press(btn_preset_map_toggle()).await?;
+        sleep(700).await;
+        notes.push("지도 프리셋 표시(MAP: ON/OFF)를 전환했습니다.".to_owned());
+    }
+
+    if let Some(n) = set {
+        if !(1..=5).contains(&n) {
+            return Err("장비 세트 번호는 1~5 사이여야 합니다.".into());
+        }
+        game.press(btn_preset_point(n)).await?;
+        sleep(900).await;
+        let view = game.look().await?;
+        if view.screen == Screen::SlotConfirm {
+            if !unlock {
+                let _ = answer(game, &view, false).await;
+                let _ = game.press(btn_preset_close()).await;
+                sleep(600).await;
+                return Err(format!(
+                    "SET{n}은 잠겨 있습니다. 해금하려면 `unlock: true`로 부르세요.\n확인창: {}",
+                    view.texts().join(" / ")
+                ));
+            }
+            let lines = view.texts();
+            let (cost, current) = slot_confirm_amounts(&lines);
+            if let (Some(cost), Some(current)) = (cost, current)
+                && current < cost
+            {
+                let _ = answer(game, &view, false).await;
+                let _ = game.press(btn_preset_close()).await;
+                sleep(600).await;
+                return Err(format!(
+                    "SET{n} 잠금 해제에 돈이 부족합니다(필요 {cost}G, 소지 {current}G)."
+                ));
+            }
+            let after = answer(game, &view, true).await?;
+            if after.screen == Screen::SlotConfirm {
+                let _ = answer(game, &after, false).await;
+                return Err(format!(
+                    "SET{n} 잠금을 해제하지 못했습니다(돈 부족 또는 이전 세트 미해금).\n확인창: {}",
+                    lines.join(" / ")
+                ));
+            }
+            notes.push(format!(
+                "SET{n} 잠금을 해제하고 선택했습니다({}).",
+                cost.map_or_else(|| "비용 미확인".into(), |c| format!("{c}G"))
+            ));
+        } else {
+            notes.push(format!("SET{n}으로 전환했습니다."));
+        }
+    }
+
+    // 프리셋 바를 접고 최종 장착 상태를 읽는다.
+    let _ = game.press(btn_preset_close()).await;
+    sleep(700).await;
+    let final_view = game.look().await?;
+    if notes.is_empty() {
+        notes.push("장비 세트 바를 확인했습니다(SET1~SET5).".to_owned());
+    }
+    notes.push(format!("장비: {}", equipment_text(&final_view)));
+    Ok(notes.join("\n"))
+}
+
+/// 보너스 창을 열어 상태 확인 / 지도 보너스 추가 / 보너스 골드 수령을 수행한다.
+pub async fn use_bonus(game: &Game<'_>, action: &str) -> Result<String, String> {
+    let mut view = game.look().await?;
+    if view.screen == Screen::Map {
+        game.press(game::bonus_button_point()).await?;
+        view = game.wait_for(&[Screen::Bonus], WAIT).await?;
+    }
+    if view.screen != Screen::Bonus {
+        return Err(format!(
+            "보너스 창을 열지 못했습니다(지도 화면에서 부르세요).\n{}",
+            crate::describe(&view)
+        ));
+    }
+
+    let mut notes = Vec::new();
+    let initial_info: Vec<String> = view
+        .texts_in(60, 260, 1020, 1400)
+        .into_iter()
+        .filter(|t| !matches!(parse::key(t).as_str(), "사용" | "닫는다"))
+        .collect();
+
+    let find_use_button = |v: &View, y_min: f32, y_max: f32, fallback: (u32, u32)| -> (u32, u32) {
+        v.placed()
+            .into_iter()
+            .find(|(text, _, y)| parse::key(text) == "사용" && *y >= y_min && *y <= y_max)
+            .map_or(fallback, |(_, _, y)| (540, y as u32 + 22))
+    };
+
+    if matches!(action, "map" | "both") {
+        let pt = find_use_button(&view, 540.0, 900.0, game::bonus_map_use_point());
+        game.press(pt).await?;
+        sleep(1500).await;
+        view = game.look().await?;
+        notes.push("지도 보너스 추가(윗칸 `사용`)를 눌렀습니다.".to_owned());
+    }
+
+    if matches!(action, "gold" | "both") {
+        if view.screen == Screen::Map {
+            game.press(game::bonus_button_point()).await?;
+            view = game.wait_for(&[Screen::Bonus], WAIT).await?;
+        }
+        if view.screen == Screen::Bonus {
+            let pt = find_use_button(&view, 1140.0, 1420.0, game::bonus_gold_use_point());
+            game.press(pt).await?;
+            sleep(1500).await;
+            view = game.look().await?;
+            notes.push("보너스 골드 수령(아랫칸 `사용`)을 눌렀습니다.".to_owned());
+        }
+    }
+
+    if action == "inspect" {
+        notes.push(format!("보너스 현황: {}", initial_info.join(" / ")));
+    }
+
+    // 보너스 창이 아직 열려 있으면 닫고 지도로 돌아온다.
+    if view.screen == Screen::Bonus {
+        let close_pt = view
+            .placed()
+            .into_iter()
+            .find(|(text, _, y)| parse::key(text) == "닫는다" && *y > 1360.0)
+            .map_or(game::bonus_close_point(), |(_, _, y)| (540, y as u32 + 22));
+        game.press(close_pt).await?;
+        sleep(900).await;
+        view = game.look().await?;
+    }
+
+    notes.push(format!(
+        "지금: {}",
+        crate::describe(&view).replace('\n', " | ")
+    ));
+    Ok(notes.join("\n"))
+}
+
+/// 게임오버·타이틀·캐릭터 선택·난이도 선택 어디서든 새 판을 시작해 지도까지 간다.
+pub async fn new_run(
+    game: &Game<'_>,
+    character: usize,
+    difficulty: Difficulty,
+) -> Result<View, String> {
     let mut view = game.look().await?;
     let mut unknowns = 0;
     let mut char_attempts = 0u32;
@@ -569,9 +803,42 @@ pub async fn new_run(game: &Game<'_>, character: usize) -> Result<View, String> 
                         .any(|a| a.matches(view.screen, &keys));
                     if !has_rule {
                         view = game
-                            .wait_for(&[Screen::Map], Duration::from_secs(4))
+                            .wait_for(
+                                &[Screen::Map, Screen::DifficultySelect],
+                                Duration::from_secs(4),
+                            )
                             .await?;
                     }
+                }
+            }
+            Screen::DifficultySelect => {
+                let target_pt = match difficulty {
+                    Difficulty::Normal => view
+                        .placed()
+                        .into_iter()
+                        .find(|(text, _, y)| {
+                            parse::key(text) == "일반" && (600.0..=1100.0).contains(y)
+                        })
+                        .map_or(btn_difficulty_normal(), |(_, _, y)| (540, y as u32 + 22)),
+                    Difficulty::Hard => view
+                        .placed()
+                        .into_iter()
+                        .find(|(text, _, y)| {
+                            let k = parse::key(text);
+                            (k.contains("하드") || k.contains("hard"))
+                                && (800.0..=1550.0).contains(y)
+                        })
+                        .map_or(btn_difficulty_hard(), |(_, _, y)| (540, y as u32 + 22)),
+                };
+                game.press(target_pt).await?;
+                view = game
+                    .wait_for(&[Screen::Map], Duration::from_secs(6))
+                    .await?;
+                if view.screen == Screen::DifficultySelect && difficulty == Difficulty::Hard {
+                    return Err(format!(
+                        "하드 모드로 진입하지 못했습니다(최고 Lv 100,000 미만 미해금 또는 횟수 소진 가능).\n{}",
+                        crate::describe(&view)
+                    ));
                 }
             }
             _ => break,
@@ -585,7 +852,7 @@ pub async fn new_run(game: &Game<'_>, character: usize) -> Result<View, String> 
 
 #[cfg(test)]
 mod tests {
-    use super::{Slot, slot_confirm_amounts};
+    use super::{Difficulty, MAX_PAGES, Slot, btn_preset_point, slot_confirm_amounts};
 
     #[test]
     fn accessory_slots_are_column_major() {
@@ -609,5 +876,17 @@ mod tests {
         .map(str::to_owned)
         .collect();
         assert_eq!(slot_confirm_amounts(&lines), (Some(250_000), Some(7_650)));
+    }
+
+    #[test]
+    fn difficulty_and_preset_points_parse_cleanly() {
+        assert_eq!(Difficulty::parse("normal"), Some(Difficulty::Normal));
+        assert_eq!(Difficulty::parse("일반"), Some(Difficulty::Normal));
+        assert_eq!(Difficulty::parse("hard"), Some(Difficulty::Hard));
+        assert_eq!(Difficulty::parse("하드"), Some(Difficulty::Hard));
+        assert_eq!(Difficulty::parse("easy"), None);
+        assert_eq!(btn_preset_point(1), (124, 222));
+        assert_eq!(btn_preset_point(5), (760, 222));
+        const { assert!(MAX_PAGES >= 35) };
     }
 }

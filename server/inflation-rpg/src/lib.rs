@@ -126,6 +126,12 @@ pub fn toolset_with_rules(
     .with(ShopTool {
         catalog: catalog.clone(),
     })
+    .with(PresetTool {
+        catalog: catalog.clone(),
+    })
+    .with(BonusTool {
+        catalog: catalog.clone(),
+    })
     .with(GotoTool {
         catalog: catalog.clone(),
     })
@@ -212,6 +218,8 @@ pub(crate) fn describe(view: &View) -> String {
         | Screen::SlotConfirm
         | Screen::RunChoice
         | Screen::Notice
+        | Screen::Bonus
+        | Screen::DifficultySelect
         | Screen::Unknown => {
             text.push_str(&format!("\n화면 글: {}", view.texts().join(" / ")));
         }
@@ -563,6 +571,7 @@ async fn goto(
                 allow_warn,
                 0,
                 [Direction::Left, Direction::Right],
+                false,
             )
             .await;
             let first_line = result.lines().next().unwrap_or("");
@@ -812,6 +821,7 @@ async fn fight_boss(
                 true,
                 heal_pct,
                 [Direction::Left, Direction::Right],
+                false,
             )
             .await;
             let first_line = result.lines().next().unwrap_or("");
@@ -1075,6 +1085,8 @@ struct FightInput {
     #[serde(default)]
     heal_below_pct: u8,
     sweep: Option<String>,
+    #[serde(default)]
+    instant_encounter: bool,
 }
 
 #[async_trait]
@@ -1082,7 +1094,7 @@ impl Tool for FightTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: "irpg_fight".into(),
-            description: "지금 지역에서 싸운다: 적이 나올 때까지 제자리에서 오가고, 전투가 끝나면 결과를 읽고 지도로 돌아오기를 `battles`번 한다. 전투마다 결과(골드, EXP, 레벨, 스테이터스 포인트, BP)와 마지막 지도 정보를 돌려준다. 경고 지역은 `allow_warning: true`일 때만 싸운다. `heal_below_pct`를 주면 전투 중 HP가 그 비율(%) 아래로 내려갔을 때 일시정지 → HP 회복을 산다. 약 100초가 지나면 남은 전투를 하지 않고 돌려준다.".into(),
+            description: "지금 지역에서 싸운다: 적이 나올 때까지 제자리에서 오가고(또는 `instant_encounter: true`면 즉시 인카운트 반지 우상단 버튼을 눌러 바로 전투), 전투가 끝나면 결과를 읽고 지도로 돌아오기를 `battles`번 한다. 전투마다 결과(골드, EXP, 레벨, 스테이터스 포인트, BP)와 마지막 지도 정보를 돌려준다. 경고 지역은 `allow_warning: true`일 때만 싸운다. `heal_below_pct`를 주면 전투 중 HP가 그 비율(%) 아래로 내려갔을 때 일시정지 → HP 회복을 산다. 약 100초가 지나면 남은 전투를 하지 않고 돌려준다.".into(),
             input_schema: json!({
                 "type": "object",
                 "properties": {
@@ -1091,7 +1103,8 @@ impl Tool for FightTool {
                     "stop_on_loss": { "type": "boolean", "description": "지면 멈춘다. 기본 true." },
                     "allow_warning": { "type": "boolean", "description": "경고 지역(적정 LV이 내 레벨보다 훨씬 높음)에서도 싸운다. 기본 false." },
                     "heal_below_pct": { "type": "integer", "minimum": 0, "maximum": 80, "description": "전투 중 HP가 이 비율(%) 아래로 떨어지면 회복 구매. 0이면 끔(기본)." },
-                    "sweep": { "type": "string", "enum": ["horizontal", "vertical"], "description": "적을 기다리며 좌우(기본) 또는 상하로 오간다." }
+                    "sweep": { "type": "string", "enum": ["horizontal", "vertical"], "description": "적을 기다리며 좌우(기본) 또는 상하로 오간다." },
+                    "instant_encounter": { "type": "boolean", "description": "즉시 인카운트 반지 장착 시 걷기 대신 우상단 즉시 전투 버튼을 탭한다(3번 반응 없으면 자동 걷기 폴백). 기본 false." }
                 },
                 "additionalProperties": false
             }),
@@ -1121,6 +1134,7 @@ impl Tool for FightTool {
                 input.allow_warning,
                 input.heal_below_pct.min(80),
                 sweep,
+                input.instant_encounter,
             )
             .await)
         }
@@ -1143,10 +1157,13 @@ async fn fight(
     allow_warning: bool,
     heal_below_pct: u8,
     mut sweep: [Direction; 2],
+    instant_encounter: bool,
 ) -> String {
     let mut log = Vec::new();
     let mut done = 0;
     let mut walks = 0;
+    let mut instant_active = instant_encounter;
+    let mut instant_misses = 0u32;
     let mut battle_started: Option<Instant> = None;
     let mut unknowns = 0;
     // 시작 지역과 마지막 BP. 지역을 벗어나면 되돌아오고, BP가 1보다 많이 줄면 진 것으로 본다.
@@ -1215,56 +1232,78 @@ async fn fight(
                 if walks >= MAX_WALKS {
                     break Some(format!("{MAX_WALKS}번 걸어도 적이 나오지 않았습니다."));
                 }
-                if prev_map_image
-                    .as_ref()
-                    .is_some_and(|before| !game::map_changed(before, &view.image))
-                {
-                    stuck_walks += 1;
-                    if stuck_walks >= 2 {
-                        sweep = match sweep[0] {
-                            Direction::Left | Direction::Right => [Direction::Up, Direction::Down],
-                            Direction::Up | Direction::Down => [Direction::Left, Direction::Right],
-                        };
-                        if let Some(area) = home
-                            && let Some(pos) = nav::position()
-                        {
-                            sweep = nav::safe_sweep(pos, area, sweep, WALK_MS);
-                        }
-                        offset = 0;
-                        last_walk = sweep[0];
-                        stuck_walks = 0;
+                if instant_active {
+                    if instant_misses >= 3 {
+                        instant_active = false;
+                        log.push(
+                            "즉시 인카운트 버튼 반응이 없어(반지 미장착 가능) 일반 걷기로 전환합니다."
+                                .to_owned(),
+                        );
+                        Ok(())
+                    } else {
+                        instant_misses += 1;
+                        walks += 1;
+                        let r = game.press(game::instant_encounter_point()).await;
+                        sleep(600).await;
+                        r
                     }
                 } else {
-                    stuck_walks = 0;
-                }
-                prev_map_image = Some(view.image.clone());
-                walks += 1;
-                let strayed = (!allow_warning && hud.warning)
-                    || matches!((home, hud.area_level), (Some(home), Some(now)) if home != now);
-                // 지역을 벗어났으면 방금 온 길을 한 번 되돌아가고, 아니면 시작점을 사이에 두고 왕복한다.
-                let steps = if strayed { 1 } else { 2 };
-                let mut result = Ok(());
-                for _ in 0..steps {
-                    let direction = if strayed {
-                        opposite(last_walk)
-                    } else if offset > 0 {
-                        sweep[0]
+                    if prev_map_image
+                        .as_ref()
+                        .is_some_and(|before| !game::map_changed(before, &view.image))
+                    {
+                        stuck_walks += 1;
+                        if stuck_walks >= 2 {
+                            sweep = match sweep[0] {
+                                Direction::Left | Direction::Right => {
+                                    [Direction::Up, Direction::Down]
+                                }
+                                Direction::Up | Direction::Down => {
+                                    [Direction::Left, Direction::Right]
+                                }
+                            };
+                            if let Some(area) = home
+                                && let Some(pos) = nav::position()
+                            {
+                                sweep = nav::safe_sweep(pos, area, sweep, WALK_MS);
+                            }
+                            offset = 0;
+                            last_walk = sweep[0];
+                            stuck_walks = 0;
+                        }
                     } else {
-                        sweep[1]
-                    };
-                    last_walk = direction;
-                    offset += if direction == sweep[1] { 1 } else { -1 } * i64::from(WALK_MS);
-                    result = game.walk(direction, WALK_MS).await;
-                    if let Some(pos) = nav::position() {
-                        nav::set_position(Some(nav::walked(pos, direction, WALK_MS)));
+                        stuck_walks = 0;
                     }
-                    if result.is_err() {
-                        break;
+                    prev_map_image = Some(view.image.clone());
+                    walks += 1;
+                    let strayed = (!allow_warning && hud.warning)
+                        || matches!((home, hud.area_level), (Some(home), Some(now)) if home != now);
+                    // 지역을 벗어났으면 방금 온 길을 한 번 되돌아가고, 아니면 시작점을 사이에 두고 왕복한다.
+                    let steps = if strayed { 1 } else { 2 };
+                    let mut result = Ok(());
+                    for _ in 0..steps {
+                        let direction = if strayed {
+                            opposite(last_walk)
+                        } else if offset > 0 {
+                            sweep[0]
+                        } else {
+                            sweep[1]
+                        };
+                        last_walk = direction;
+                        offset += if direction == sweep[1] { 1 } else { -1 } * i64::from(WALK_MS);
+                        result = game.walk(direction, WALK_MS).await;
+                        if let Some(pos) = nav::position() {
+                            nav::set_position(Some(nav::walked(pos, direction, WALK_MS)));
+                        }
+                        if result.is_err() {
+                            break;
+                        }
                     }
+                    result
                 }
-                result
             }
             Screen::Encounter => {
+                instant_misses = 0;
                 last_money = view.hud().money.or(last_money);
                 battle_started.get_or_insert_with(Instant::now);
                 pressed_start = Some(Instant::now());
@@ -1775,6 +1814,114 @@ async fn shop_flow(
     Ok(text)
 }
 
+// ---------- irpg_preset ----------
+
+struct PresetTool {
+    catalog: Arc<AndroidCatalog>,
+}
+
+#[derive(Deserialize)]
+struct PresetInput {
+    device: Option<String>,
+    set: Option<u8>,
+    #[serde(default)]
+    unlock: bool,
+    #[serde(default)]
+    map_toggle: bool,
+}
+
+#[async_trait]
+impl Tool for PresetTool {
+    fn spec(&self) -> ToolSpec {
+        ToolSpec {
+            name: "irpg_preset".into(),
+            description: "장비 세트(프리셋 SET1~SET5)를 전환·해금·조회한다. 이동용 ↔ 사냥/돈벌이용 ↔ 보스전용 장비 구성을 한 판 안에서 빠르게 바꿀 때 쓴다. 현재 선택된 세트의 장비 변경은 irpg_shop으로 장착하면 자동 저장된다.".into(),
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "device": { "type": "string", "description": DEVICE_PROPERTY },
+                    "set": { "type": "integer", "minimum": 1, "maximum": 5, "description": "전환(또는 해금)할 장비 세트 번호(1~5). 생략하면 현재 장착 상태만 확인." },
+                    "unlock": { "type": "boolean", "description": "잠긴 세트(SET2~5)를 골드로 해금한다(가격: 30만/150만/210만/400만 G). 기본 false." },
+                    "map_toggle": { "type": "boolean", "description": "지도 화면 상단 빠른 교체(MAP: ON/OFF)를 전환한다. 기본 false." }
+                },
+                "additionalProperties": false
+            }),
+        }
+    }
+
+    fn kind(&self) -> ToolKind {
+        ToolKind::Act
+    }
+
+    async fn call(&self, input: Value, _ctx: &ToolContext<'_>) -> ToolOutput {
+        let _turn = DEVICE_TURN.lock().await;
+        let result = async {
+            let input: PresetInput = parse_input(input)?;
+            let device = device(&self.catalog, input.device.as_deref()).await?;
+            let game = Game { device: &device };
+            let out = shop::manage_preset(&game, input.set, input.unlock, input.map_toggle).await;
+            let _ = shop::close_equipment(&game).await;
+            out.map_err(ToolOutput::error)
+        }
+        .await;
+        result.map_or_else(|error| error, ToolOutput::text)
+    }
+}
+
+// ---------- irpg_bonus ----------
+
+struct BonusTool {
+    catalog: Arc<AndroidCatalog>,
+}
+
+#[derive(Deserialize)]
+struct BonusInput {
+    device: Option<String>,
+    action: Option<String>,
+}
+
+#[async_trait]
+impl Tool for BonusTool {
+    fn spec(&self) -> ToolSpec {
+        ToolSpec {
+            name: "irpg_bonus".into(),
+            description: "지도 상단 `보너스` 창을 열어 빈 지역 보너스 추가(윗칸 `사용`: EXP×2·MONEY×7·Enemy ATK×0.5 등 랜덤 부여) 및 보너스 골드 수령(아랫칸 `사용`)을 실행하고 지도로 돌아온다.".into(),
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "device": { "type": "string", "description": DEVICE_PROPERTY },
+                    "action": { "type": "string", "enum": ["inspect", "map", "gold", "both"], "description": "inspect(남은 횟수 확인, 기본) / map(현재 맵 보너스 추가) / gold(보너스 골드 수령) / both(맵 보너스 + 골드 모두 사용)." }
+                },
+                "additionalProperties": false
+            }),
+        }
+    }
+
+    fn kind(&self) -> ToolKind {
+        ToolKind::Act
+    }
+
+    async fn call(&self, input: Value, _ctx: &ToolContext<'_>) -> ToolOutput {
+        let _turn = DEVICE_TURN.lock().await;
+        let result = async {
+            let input: BonusInput = parse_input(input)?;
+            let action = input.action.as_deref().unwrap_or("inspect");
+            if !matches!(action, "inspect" | "map" | "gold" | "both") {
+                return Err(ToolOutput::error(
+                    "action은 inspect, map, gold, both 중 하나여야 합니다.",
+                ));
+            }
+            let device = device(&self.catalog, input.device.as_deref()).await?;
+            let game = Game { device: &device };
+            shop::use_bonus(&game, action)
+                .await
+                .map_err(ToolOutput::error)
+        }
+        .await;
+        result.map_or_else(|error| error, ToolOutput::text)
+    }
+}
+
 // ---------- irpg_new_run ----------
 
 struct NewRunTool {
@@ -1786,6 +1933,7 @@ struct NewRunInput {
     device: Option<String>,
     #[serde(default)]
     character: usize,
+    difficulty: Option<String>,
 }
 
 #[async_trait]
@@ -1793,12 +1941,13 @@ impl Tool for NewRunTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: "irpg_new_run".into(),
-            description: "새 판을 시작한다: 게임 오버 화면에서 타이틀로 가서 게임 스타트를 누르고 캐릭터를 고른 뒤 새 지도 정보를 돌려준다. 끝나지 않은 판이 있으면 계속 하기로 이어 간다.".into(),
+            description: "새 판을 시작한다: 게임 오버 화면에서 타이틀로 가서 게임 스타트를 누르고 캐릭터와 난이도(`normal` 또는 `hard`)를 고른 뒤 새 지도 정보를 돌려준다. 끝나지 않은 판이 있으면 계속 하기로 이어 간다.".into(),
             input_schema: json!({
                 "type": "object",
                 "properties": {
                     "device": { "type": "string", "description": DEVICE_PROPERTY },
-                    "character": { "type": "integer", "minimum": 0, "maximum": 15, "description": "캐릭터 선택 칸 번호. 0 = 왼쪽 위, 가로로 센다. 기본 0." }
+                    "character": { "type": "integer", "minimum": 0, "maximum": 15, "description": "캐릭터 선택 칸 번호. 0 = 왼쪽 위, 가로로 센다. 기본 0." },
+                    "difficulty": { "type": "string", "enum": ["normal", "hard"], "description": "난이도 선택(베이스 레벨 해금 후 등장). normal(일반, 기본) 또는 hard(하드 모드, 최고 Lv 100,000+ 해금)." }
                 },
                 "additionalProperties": false
             }),
@@ -1817,9 +1966,15 @@ impl Tool for NewRunTool {
             if input.character > 15 {
                 return Err(ToolOutput::error("character는 0~15다."));
             }
+            let difficulty = match input.difficulty.as_deref() {
+                None => shop::Difficulty::Normal,
+                Some(raw) => shop::Difficulty::parse(raw).ok_or_else(|| {
+                    ToolOutput::error("difficulty는 normal 또는 hard여야 합니다.")
+                })?,
+            };
             let device = device(&self.catalog, input.device.as_deref()).await?;
             let game = Game { device: &device };
-            shop::new_run(&game, input.character)
+            shop::new_run(&game, input.character, difficulty)
                 .await
                 .inspect(|view| {
                     // 새 판(Lv 1)은 맵 1 가운데에서 시작한다. 이어 간 판은 위치를 모른다.
@@ -1828,7 +1983,8 @@ impl Tool for NewRunTool {
                 })
                 .map(|view| {
                     format!(
-                        "지도에 도착했습니다(새 판이거나 이어 간 판).\n{}",
+                        "지도에 도착했습니다(난이도: {}, 새 판이거나 이어 간 판).\n{}",
+                        difficulty.name(),
                         describe(&view)
                     )
                 })

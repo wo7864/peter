@@ -239,6 +239,30 @@ pub struct ButtonOverrides {
     pub walk_right: Option<(u32, u32)>,
     pub walk_up: Option<(u32, u32)>,
     pub walk_down: Option<(u32, u32)>,
+    #[serde(default)]
+    pub instant_encounter: Option<(u32, u32)>,
+    #[serde(default)]
+    pub bonus_button: Option<(u32, u32)>,
+    #[serde(default)]
+    pub bonus_map_use: Option<(u32, u32)>,
+    #[serde(default)]
+    pub bonus_gold_use: Option<(u32, u32)>,
+    #[serde(default)]
+    pub bonus_close: Option<(u32, u32)>,
+    #[serde(default)]
+    pub preset_toggle: Option<(u32, u32)>,
+    #[serde(default)]
+    pub preset_x: Option<[u32; 5]>,
+    #[serde(default)]
+    pub preset_y: Option<u32>,
+    #[serde(default)]
+    pub preset_map_toggle: Option<(u32, u32)>,
+    #[serde(default)]
+    pub preset_close: Option<(u32, u32)>,
+    #[serde(default)]
+    pub difficulty_normal: Option<(u32, u32)>,
+    #[serde(default)]
+    pub difficulty_hard: Option<(u32, u32)>,
 }
 
 /// 추가/오버라이드 맵 정의(예: 맵 17~77 확장).

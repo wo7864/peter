@@ -40,6 +40,16 @@ pub const PAUSE_HEAL: (u32, u32) = (540, 615);
 pub const REOPEN: (u32, u32) = (540, 1037);
 pub const HALF_X: u32 = 808;
 pub const ALL_X: u32 = 938;
+/// 즉시 인카운트 반지 장착 시 지도 우상단에 나타나는 즉시 전투 버튼 기본 좌표.
+pub const INSTANT_ENCOUNTER: (u32, u32) = (960, 440);
+/// 지도 상단 `보너스` 버튼 기본 좌표.
+pub const BONUS_BUTTON: (u32, u32) = (565, 240);
+/// 보너스 창 윗칸(지도 전체 보너스 추가) `사용` 버튼 기본 좌표.
+pub const BONUS_MAP_USE: (u32, u32) = (540, 695);
+/// 보너스 창 아랫칸(금화 랜덤 획득) `사용` 버튼 기본 좌표.
+pub const BONUS_GOLD_USE: (u32, u32) = (540, 1325);
+/// 보너스 창 `닫는다` 버튼 기본 좌표.
+pub const BONUS_CLOSE: (u32, u32) = (540, 1480);
 
 pub fn menu_point() -> (u32, u32) {
     crate::rules::current().buttons.menu.unwrap_or(MENU)
@@ -88,6 +98,36 @@ pub fn half_x() -> u32 {
 }
 pub fn all_x() -> u32 {
     crate::rules::current().buttons.all_x.unwrap_or(ALL_X)
+}
+pub fn instant_encounter_point() -> (u32, u32) {
+    crate::rules::current()
+        .buttons
+        .instant_encounter
+        .unwrap_or(INSTANT_ENCOUNTER)
+}
+pub fn bonus_button_point() -> (u32, u32) {
+    crate::rules::current()
+        .buttons
+        .bonus_button
+        .unwrap_or(BONUS_BUTTON)
+}
+pub fn bonus_map_use_point() -> (u32, u32) {
+    crate::rules::current()
+        .buttons
+        .bonus_map_use
+        .unwrap_or(BONUS_MAP_USE)
+}
+pub fn bonus_gold_use_point() -> (u32, u32) {
+    crate::rules::current()
+        .buttons
+        .bonus_gold_use
+        .unwrap_or(BONUS_GOLD_USE)
+}
+pub fn bonus_close_point() -> (u32, u32) {
+    crate::rules::current()
+        .buttons
+        .bonus_close
+        .unwrap_or(BONUS_CLOSE)
 }
 
 #[derive(Clone, Copy)]
@@ -396,17 +436,17 @@ impl View {
     /// 능력치 화면의 값.
     pub fn stats(&self) -> StatsView {
         StatsView {
-            level: self.seg(180, 360, 500, 430),
+            level: self.seg(180, 360, 620, 430),
             values: Stat::ALL.map(|stat| {
                 let (y0, y1) = stat.value_rows();
-                self.seg(205, y0, 600, y1)
+                self.seg(205, y0, 720, y1)
             }),
-            points: self.seg(405, 990, 600, 1055),
+            points: self.seg(405, 990, 720, 1055),
             money: self
                 .lines
                 .iter()
                 .filter(|line| parse::key(&line.text).starts_with("money"))
-                .find_map(|line| parse::amount_before(&line.text, 'G')),
+                .find_map(|line| parse::money_amount(&line.text)),
         }
     }
 }
