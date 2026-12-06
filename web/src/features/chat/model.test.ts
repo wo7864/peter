@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { AgentEvent } from '../../shared/types/AgentEvent'
-import { initialChatState, reduceChat, toolLabel, type ChatState } from './model'
+import { groupStatus, groupTools, initialChatState, reduceChat, toolLabel, type ChatItem, type ChatState, type ToolItem } from './model'
 
 function run(events: AgentEvent[], state: ChatState = initialChatState): ChatState {
   return events.reduce(
@@ -106,5 +106,47 @@ describe('toolLabel', () => {
 
   it('returns null for unknown tools', () => {
     expect(toolLabel('rankingdak_ranking', {})).toBeNull()
+  })
+})
+
+describe('groupTools', () => {
+  const tool = (key: string, name: string, status: ToolItem['status'] = 'done'): ToolItem => ({
+    kind: 'tool',
+    key,
+    id: key,
+    name,
+    input: {},
+    status,
+    summary: null,
+  })
+
+  it('collects consecutive tool calls and keeps other items in order', () => {
+    const items: ChatItem[] = [
+      { kind: 'assistant', key: 'a', text: 'hi' },
+      tool('t1', 'android_tap'),
+      tool('t2', 'android_screenshot'),
+      { kind: 'thinking', key: 'th', text: '...' },
+      tool('t3', 'browser_open'),
+    ]
+    const entries = groupTools(items)
+    expect(entries.map((entry) => (entry.kind === 'tools' ? entry.tools.map((t) => t.key) : entry.item.key))).toEqual([
+      'a',
+      ['t1', 't2'],
+      'th',
+      ['t3'],
+    ])
+  })
+
+  it('leaves successful calendar tools as their own cards', () => {
+    const entries = groupTools([tool('t1', 'android_tap'), tool('c1', 'calendar_create'), tool('t2', 'android_tap')])
+    expect(entries.map((entry) => entry.kind)).toEqual(['tools', 'item', 'tools'])
+    expect(groupTools([tool('c2', 'calendar_create', 'error')])[0].kind).toBe('tools')
+  })
+
+  it('reports running first, then the last call failing, otherwise done', () => {
+    expect(groupStatus([tool('a', 'x'), tool('b', 'x', 'error'), tool('c', 'x', 'running')])).toBe('running')
+    expect(groupStatus([tool('a', 'x'), tool('c', 'x', 'pending')])).toBe('running')
+    expect(groupStatus([tool('a', 'x'), tool('b', 'x', 'error')])).toBe('error')
+    expect(groupStatus([tool('b', 'x', 'error'), tool('a', 'x')])).toBe('done')
   })
 })

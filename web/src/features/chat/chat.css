@@ -484,22 +484,304 @@ button.send {
   border-radius: 6px;
 }
 
-@media (max-width: 899px) {
+@media (max-width: 899px), (max-height: 500px) and (pointer: coarse) {
   .chat {
-    --gutter: 12px;
-  }
-
-  .status-bar {
-    padding: 0 12px;
+    --gutter: 14px;
+    position: relative;
+    height: 100%;
   }
 
   .messages {
+    gap: 14px;
     padding-top: 16px;
     padding-bottom: 16px;
+    overscroll-behavior-y: contain;
+    font-size: 15px;
   }
 
+  .welcome {
+    align-items: stretch;
+    text-align: center;
+  }
+
+  /* 빠른 실행은 가로로 넘기는 칩 */
+  .quick-actions {
+    flex-wrap: nowrap;
+    justify-content: flex-start;
+    overflow-x: auto;
+    margin: 0 calc(-1 * var(--gutter));
+    padding: 0 var(--gutter);
+    scrollbar-width: none;
+  }
+
+  .quick-actions button {
+    flex-shrink: 0;
+    height: 40px;
+    border-radius: 999px;
+  }
+
+  /* 사용자 말풍선 */
+  .item.user {
+    align-self: flex-end;
+    max-width: 85%;
+  }
+
+  /* 코드는 줄바꿈 없이 가로로 스크롤한다. */
+  .markdown pre,
+  .item.tool pre {
+    overflow-x: auto;
+    white-space: pre;
+    overflow-wrap: normal;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .item.thinking summary {
+    min-height: 32px;
+  }
+
+  .item.thinking p {
+    font-size: 13px;
+  }
+
+  /* 도구 호출 묶음 한 줄 */
+  .tool-group {
+    width: 100%;
+    height: auto;
+    min-height: 44px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 12px;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    background: var(--panel);
+    color: var(--muted);
+    font-size: 14px;
+    font-weight: 400;
+    text-align: left;
+  }
+
+  .tool-group-count {
+    flex-shrink: 0;
+    color: var(--text);
+    font-weight: 500;
+  }
+
+  .tool-group-label {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .tool-group[data-status='done'] .tool-icon {
+    color: var(--ok);
+  }
+
+  .tool-group[data-status='running'] .tool-icon {
+    color: var(--accent);
+    animation: spin 0.9s linear infinite;
+  }
+
+  .tool-group[data-status='error'] {
+    border-color: color-mix(in srgb, var(--error) 40%, var(--border));
+  }
+
+  .tool-group[data-status='error'] .tool-icon,
+  .tool-group .tag[data-strong='true'] {
+    color: var(--error);
+  }
+
+  .tool-group .tag {
+    color: var(--muted);
+  }
+
+  /* "새 메시지" 알약 */
+  .new-messages {
+    position: absolute;
+    bottom: calc(100% + 10px);
+    left: 50%;
+    z-index: 5;
+    height: 36px;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 0 14px;
+    border: none;
+    border-radius: 999px;
+    background: var(--inverse);
+    color: var(--inverse-text);
+    font-size: 13px;
+    box-shadow: 0 4px 16px rgb(0 0 0 / 0.2);
+    transform: translateX(-50%);
+  }
+
+  .m-shell .new-messages:active {
+    transform: translateX(-50%) scale(0.97);
+  }
+
+  /* 입력창: 한 줄에서 6줄까지 자라고, 버튼은 오른쪽 아래 */
   .composer {
-    margin-bottom: 10px;
-    padding: 10px 10px 8px 12px;
+    position: relative;
+    flex-direction: row;
+    align-items: flex-end;
+    gap: 6px;
+    margin: 0 10px 8px;
+    padding: 6px 6px 6px 14px;
+    border-radius: 22px;
+  }
+
+  .composer textarea {
+    align-self: center;
+    max-height: calc(6 * 1.45em + 4px);
+    padding: 6px 0;
+    overflow-y: auto;
+    line-height: 1.45;
+  }
+
+  .composer .actions {
+    flex-shrink: 0;
+    gap: 6px;
+  }
+
+  .composer button[hidden] {
+    display: none;
+  }
+
+  button.send,
+  button.stop.round {
+    width: 36px;
+    height: 36px;
+    border-radius: 50%;
+  }
+
+  button.stop.round {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    border: none;
+    background: var(--error);
+    color: #fff;
+  }
+
+  .composer-error {
+    padding: 0 14px 6px;
+  }
+
+  /* 상단 바 부제(모델 · 연결 상태) */
+  .m-ellipsis {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .chat-socket,
+  .chat-working {
+    display: inline-flex;
+    flex-shrink: 0;
+    align-items: center;
+    gap: 4px;
+  }
+
+  .chat-socket::before,
+  .chat-working::before {
+    content: '';
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: currentColor;
+  }
+
+  .chat-socket[data-state='open'] {
+    color: var(--ok);
+  }
+
+  .chat-socket[data-state='connecting'] {
+    color: var(--warn);
+  }
+
+  .chat-socket[data-state='closed'] {
+    color: var(--error);
+  }
+
+  .chat-working {
+    color: var(--accent-text);
+  }
+
+  .chat-working::before {
+    animation: pulse 1.2s ease-in-out infinite;
+  }
+}
+
+/* 대화 정보·도구 호출 시트(휴대폰) */
+.chat-info {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 10px 16px;
+  margin: 4px 0 16px;
+  font-size: 15px;
+}
+
+.chat-info dt {
+  color: var(--muted);
+}
+
+.chat-info dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.chat-info-usage {
+  margin-bottom: 16px;
+  padding: 12px;
+  border-radius: 12px;
+  background: var(--surface);
+}
+
+.chat-info-usage .usage-badge {
+  flex-wrap: wrap;
+}
+
+.chat-info-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.chat-info-actions button {
+  height: 48px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 14px;
+  border-radius: 12px;
+  font-size: 16px;
+  text-align: left;
+}
+
+.chat-info-actions button.danger {
+  border-color: color-mix(in srgb, var(--error) 40%, var(--border));
+  color: var(--error);
+}
+
+.tool-sheet {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.tool-sheet .item.tool pre {
+  max-height: 40dvh;
+  overflow: auto;
+  white-space: pre;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tool-group[data-status='running'] .tool-icon,
+  .chat-working::before {
+    animation: none;
   }
 }

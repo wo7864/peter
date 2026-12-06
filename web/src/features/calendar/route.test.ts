@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { addMonths, formatWhen, fromLocalInput, monthWeeks, viewRange, viewTitle } from './dates'
+import { addMonths, formatWhen, fromLocalInput, monthWeeks, shiftView, viewRange, viewTitle } from './dates'
 import { calendarHash, parseCalendarHash } from './route'
 
 describe('calendar route', () => {
@@ -14,6 +14,10 @@ describe('calendar route', () => {
     const hash = calendarHash({ view: 'list', date: '2026-12-08', event: id })
     expect(hash).toBe('#calendar/list/2026-12-08/abc%402026-12-08T00%3A00%3A00Z')
     expect(parseCalendarHash(hash, '2026-11-30').event).toBe(id)
+  })
+
+  it('parses the phone-only day view', () => {
+    expect(parseCalendarHash('#calendar/day/2026-12-24', '2026-11-30').view).toBe('day')
   })
 
   it('falls back on unknown views and invalid dates', () => {
@@ -42,5 +46,14 @@ describe('dates', () => {
     const end = fromLocalInput('2026-12-03T16:00')
     expect(formatWhen({ start, end, all_day: false })).toBe('12월 3일 (목) 오후 3:00 – 4:00')
     expect(formatWhen({ start: '2026-12-04', end: '2026-12-05', all_day: true })).toBe('12월 4일 (금) 종일')
+  })
+})
+
+describe('day view', () => {
+  it('covers one day, steps by a day and titles the date', () => {
+    expect(viewRange('day', '2026-12-31')).toEqual({ from: '2026-12-31', to: '2027-01-01' })
+    expect(shiftView('day', '2026-12-31', 1)).toBe('2027-01-01')
+    expect(shiftView('day', '2026-12-01', -1)).toBe('2026-11-30')
+    expect(viewTitle('day', '2026-12-24')).toBe('12월 24일 (목)')
   })
 })

@@ -68,9 +68,14 @@ export function CalendarSidebar(props: Props) {
         <span className="chk dashed" />
         예약 실행
       </label>
-      {pushSupported() || isPushInstallable() ? <PushNotice token={props.token} /> : <BrowserNotice />}
+      <NotificationSettings token={props.token} />
     </aside>
   )
+}
+
+/** 비서 알림 설정(Web Push 또는 브라우저·데스크톱 알림). 휴대폰은 더보기 > 알림에서도 연다. */
+export function NotificationSettings({ token }: { token: string }) {
+  return pushSupported() || isPushInstallable() ? <PushNotice token={token} /> : <BrowserNotice />
 }
 
 /**

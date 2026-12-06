@@ -1,7 +1,7 @@
 import type { CalendarAccess } from '../../shared/types/CalendarAccess'
 import type { EventView } from '../../shared/types/EventView'
 import type { ScheduleRun } from '../../shared/types/ScheduleRun'
-import { WEEKDAYS, eventEnd, eventStart, fromKey, toKey } from './dates'
+import { WEEKDAYS, eventDays, eventEnd, eventStart, fromKey, toKey } from './dates'
 import type { Span } from './layout'
 
 /** 화면에 놓는 항목: 일정, 또는 겹쳐 보는 예약 실행(읽기 전용). */
@@ -20,6 +20,20 @@ export function itemSpan(item: CalendarItem): Span {
 
 export function itemKey(item: CalendarItem): string {
   return item.kind === 'event' ? `e:${item.event.id}` : `r:${item.run.schedule_id}:${item.run.at}`
+}
+
+/** `from`~`to`(배타적) 사이 날짜별 항목(시작 시각 순). 여러 날 일정은 걸친 날마다 넣는다. */
+export function itemsByDay(items: CalendarItem[], from: string, to: string): Map<string, CalendarItem[]> {
+  const byDay = new Map<string, CalendarItem[]>()
+  for (const item of items) {
+    const days = item.kind === 'event' ? eventDays(item.event) : [toKey(itemSpan(item).start)]
+    for (const day of days) {
+      if (day < from || day >= to) continue
+      byDay.set(day, [...(byDay.get(day) ?? []), item])
+    }
+  }
+  for (const list of byDay.values()) list.sort((a, b) => itemSpan(a).start.getTime() - itemSpan(b).start.getTime())
+  return byDay
 }
 
 export function itemsOf(events: EventView[], runs: ScheduleRun[], hidden: Set<string>): CalendarItem[] {

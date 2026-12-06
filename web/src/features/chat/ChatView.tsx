@@ -1,12 +1,21 @@
-import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
+import { useNarrowScreen } from '../../shared/platform/viewport'
+import { Icon } from '../../shared/ui/icons'
 import { TodoPanel } from '../todos/TodoPanel'
+import { ChatHeader, type ChatHeaderProps } from './ChatHeader'
 import { ChatItemView } from './ChatItemView'
-import type { ChatItem } from './model'
+import { groupTools, type ChatItem } from './model'
 import { useChatStore } from './store'
+import { ToolGroup } from './ToolGroup'
 import { useChatSession } from './useChatSession'
 import './chat.css'
 
 const SOCKET_LABEL = { connecting: '연결 중', open: '연결됨', closed: '연결 끊김' } as const
+
+/** 맨 아래에서 이 거리 안이면 새 내용을 따라 내려간다(px, 휴대폰). */
+const STICK_PX = 80
+/** 휴대폰 입력창이 자라는 최대 줄 수. */
+const MAX_COMPOSER_LINES = 6
 
 /** 새 대화 첫 화면의 빠른 실행. 누르면 문장을 그대로 보낸다. */
 const QUICK_ACTIONS = [
@@ -19,9 +28,12 @@ interface Props {
   token: string
   sessionId: string
   onSessionLost: () => void
+  /** 휴대폰 상단 바. 넘기면 상태줄 대신 이 바를 그린다. */
+  header?: ChatHeaderProps
 }
 
-export function ChatView({ token, sessionId, onSessionLost }: Props) {
+export function ChatView({ token, sessionId, onSessionLost, header }: Props) {
+  const narrow = useNarrowScreen()
   const { send, cancel } = useChatSession(token, sessionId, onSessionLost)
   const items = useChatStore((state) => state.items)
   const running = useChatStore((state) => state.running)
@@ -31,12 +43,41 @@ export function ChatView({ token, sessionId, onSessionLost }: Props) {
   const [draft, setDraft] = useState('')
   const [error, setError] = useState<string | null>(null)
   const endRef = useRef<HTMLDivElement>(null)
+  const scroller = useRef<HTMLDivElement>(null)
+  const textarea = useRef<HTMLTextAreaElement>(null)
+  // 휴대폰: 사용자가 위쪽을 읽는 중이면 끌어내리지 않고 "새 메시지" 알약을 띄운다.
+  const atBottom = useRef(true)
+  const [unseen, setUnseen] = useState(false)
 
   useEffect(() => {
-    endRef.current?.scrollIntoView({ block: 'end' })
-  }, [items])
+    if (!narrow || atBottom.current) endRef.current?.scrollIntoView({ block: 'end' })
+    else setUnseen(true)
+  }, [items, narrow])
+
+  const onScroll = () => {
+    const element = scroller.current
+    if (!element) return
+    atBottom.current = element.scrollHeight - element.scrollTop - element.clientHeight < STICK_PX
+    if (atBottom.current) setUnseen(false)
+  }
+
+  const scrollToEnd = () => {
+    atBottom.current = true
+    setUnseen(false)
+    endRef.current?.scrollIntoView({ block: 'end', behavior: 'smooth' })
+  }
+
+  // 휴대폰 입력창은 내용에 맞춰 1~6줄로 자란다.
+  useLayoutEffect(() => {
+    const element = textarea.current
+    if (!narrow || !element) return
+    element.style.height = 'auto'
+    const line = parseFloat(getComputedStyle(element).lineHeight) || 22
+    element.style.height = `${Math.min(element.scrollHeight, line * MAX_COMPOSER_LINES + 4)}px`
+  }, [draft, narrow])
 
   const sendText = async (text: string) => {
+    atBottom.current = true
     setDraft('')
     setError(null)
     try {
@@ -54,6 +95,8 @@ export function ChatView({ token, sessionId, onSessionLost }: Props) {
   }
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    // 휴대폰 키보드에는 Shift+Enter가 없어 Enter는 줄바꿈이고, 전송은 버튼으로 한다.
+    if (narrow) return
     // 한글 조합 중의 Enter는 조합 확정이므로 전송하지 않는다.
     if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
       event.preventDefault()
@@ -61,8 +104,12 @@ export function ChatView({ token, sessionId, onSessionLost }: Props) {
     }
   }
 
+  const visible = items.filter(isVisible)
+
   return (
     <section className="chat">
+      {header && <ChatHeader {...header} onCancel={() => void cancel()} />}
+      {!header && (
       <div className="status-bar">
         <span className="socket" data-state={socket}>
           {SOCKET_LABEL[socket]}
@@ -73,8 +120,9 @@ export function ChatView({ token, sessionId, onSessionLost }: Props) {
         <span className="spacer" />
         {running && <span className="working">작업 중</span>}
       </div>
+      )}
 
-      <div className="messages">
+      <div className="messages" ref={scroller} onScroll={narrow ? onScroll : undefined}>
         <TodoPanel todos={todos} />
         {items.length === 0 && (
           <div className="welcome">
@@ -88,30 +136,53 @@ export function ChatView({ token, sessionId, onSessionLost }: Props) {
             </div>
           </div>
         )}
-        {items.filter(isVisible).map((item) => (
-          <ChatItemView key={item.key} item={item} token={token} />
-        ))}
+        {narrow
+          ? groupTools(visible).map((entry) =>
+              entry.kind === 'tools' ? (
+                <ToolGroup key={entry.key} tools={entry.tools} token={token} />
+              ) : (
+                <ChatItemView key={entry.item.key} item={entry.item} token={token} />
+              ),
+            )
+          : visible.map((item) => <ChatItemView key={item.key} item={item} token={token} />)}
         <div ref={endRef} />
       </div>
 
       {error && <p className="hint error composer-error">{error}</p>}
       <form className="composer" onSubmit={(event) => void submit(event)}>
+        {narrow && unseen && (
+          <button type="button" className="new-messages" onClick={scrollToEnd}>
+            <Icon name="down" size={16} /> 새 메시지
+          </button>
+        )}
         <textarea
+          ref={textarea}
           value={draft}
           onChange={(event) => setDraft(event.target.value)}
           onKeyDown={onKeyDown}
           placeholder={running ? '진행 중에도 이어서 지시할 수 있어요' : '무엇을 할까요?'}
           aria-label="메시지"
-          rows={2}
+          rows={narrow ? 1 : 2}
         />
         <div className="actions">
-          <span className="hint">Enter 보내기 · Shift+Enter 줄바꿈</span>
-          {running && (
+          {!narrow && <span className="hint">Enter 보내기 · Shift+Enter 줄바꿈</span>}
+          {running && narrow && (
+            <button type="button" className="stop round" aria-label="작업 중단" onClick={() => void cancel()}>
+              <Icon name="stop" size={16} strokeWidth={2.6} />
+            </button>
+          )}
+          {running && !narrow && (
             <button type="button" className="stop" onClick={() => void cancel()}>
               중단
             </button>
           )}
-          <button type="submit" className="send" aria-label="보내기" disabled={!draft.trim()}>
+          <button
+            type="submit"
+            className="send"
+            aria-label="보내기"
+            disabled={!draft.trim()}
+            hidden={narrow && running && !draft.trim()}
+          >
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true">
               <path d="M12 19V5M5 12l7-7 7 7" />
             </svg>

@@ -17,6 +17,9 @@ import { UsageBadge } from '../features/usage/UsageBadge'
 import { useAccountUsage } from '../features/usage/useAccountUsage'
 import { clearToken, loadToken, requestToken, saveToken } from '../shared/api/token'
 import { initServerConnection } from '../shared/platform/server'
+import { useNarrowScreen } from '../shared/platform/viewport'
+import { ConnectScreen } from './mobile/ConnectScreen'
+import { MobileShell } from './mobile/MobileShell'
 import './App.css'
 
 /** 주소에 토큰이 없으면 서버에서 받는 동안의 상태. */
@@ -26,6 +29,7 @@ type TokenState = { token: string } | { token: null; requesting: boolean }
 const TOKEN_RETRY_MS = 2_000
 
 export function App() {
+  const narrow = useNarrowScreen()
   const [state, setState] = useState<TokenState>(() => {
     const token = loadToken()
     return token ? { token } : { token: null, requesting: true }
@@ -78,6 +82,7 @@ export function App() {
   }, [requesting])
 
   if (state.token === null) {
+    if (narrow) return <ConnectScreen />
     return (
       <main className="app">
         <h1>Peter</h1>
@@ -88,13 +93,19 @@ export function App() {
 
   return (
     // 토큰이 바뀌면 이전 연결 상태를 버리고 새로 시작한다.
-    <AuthGate key={state.token} token={state.token} onUnauthorized={renew}>
+    <AuthGate
+      key={state.token}
+      token={state.token}
+      onUnauthorized={renew}
+      waiting={narrow ? <ConnectScreen /> : undefined}
+    >
       <Workspace token={state.token} />
     </AuthGate>
   )
 }
 
 function Workspace({ token }: { token: string }) {
+  const narrow = useNarrowScreen()
   const sessions = useSessions(token)
   const schedules = useSchedules(token)
   const running = useChatStore((state) => state.running)
@@ -103,9 +114,9 @@ function Workspace({ token }: { token: string }) {
   const usage = useAccountUsage(token, running)
   const { refresh } = sessions
   const { refresh: refreshSchedules } = schedules
-  const [route, navigate] = useRoute()
-  // 좁은 화면(휴대폰)에서 대화 목록을 여는 서랍.
-  const [drawerOpen, setDrawerOpen] = useState(false)
+  const [fullRoute, navigate] = useRoute()
+  // 대화 목록·더보기는 휴대폰 전용 화면이다. 넓은 화면은 작업 공간으로 보여 준다.
+  const route = narrow || (fullRoute.page !== 'sessions' && fullRoute.page !== 'more') ? fullRoute : { page: 'work' as const }
 
   // 턴이 시작·끝날 때 목록(제목, 진행 상태)을 다시 읽는다.
   useEffect(() => {
@@ -119,26 +130,23 @@ function Workspace({ token }: { token: string }) {
     sessions.open(id)
   }
 
-  const openSession = (id: string) => {
-    sessions.open(id)
-    setDrawerOpen(false)
+  if (narrow) {
+    return (
+      <MobileShell
+        token={token}
+        route={route}
+        sessions={sessions}
+        schedules={schedules}
+        usage={usage}
+        onOpenScheduledSession={openScheduledSession}
+      />
+    )
   }
 
   return (
     <main className="app wide">
       <header className="app-header">
         <div className="brand">
-          {route.page === 'work' && (
-            <button
-              type="button"
-              className="drawer-toggle"
-              aria-label="대화 목록"
-              aria-expanded={drawerOpen}
-              onClick={() => setDrawerOpen((open) => !open)}
-            >
-              ☰
-            </button>
-          )}
           <span className="brand-mark" aria-hidden="true">
             {/* 탭 링: 에이전트가 화면을 누를 때 뜨는 터치 표시와 같은 모양. */}
             <svg width="26" height="26" viewBox="0 0 32 32">
@@ -208,26 +216,19 @@ function Workspace({ token }: { token: string }) {
         <>
           {sessions.error && <p className="hint error">{sessions.error}</p>}
           <div className={tabsCount > 0 ? 'workspace with-panel' : 'workspace'}>
-            <div className={drawerOpen ? 'sidebar open' : 'sidebar'}>
+            <div className="sidebar">
               <SessionList
                 list={sessions.list}
                 current={sessions.current}
-                onOpen={openSession}
-                onCreate={() => {
-                  void sessions.create()
-                  setDrawerOpen(false)
-                }}
+                onOpen={sessions.open}
+                onCreate={() => void sessions.create()}
                 onDelete={(id) => void sessions.remove(id)}
               />
               <SchedulePanel
                 schedules={schedules}
-                onOpenSession={(id) => {
-                  openScheduledSession(id)
-                  setDrawerOpen(false)
-                }}
+                onOpenSession={openScheduledSession}
               />
             </div>
-            {drawerOpen && <div className="drawer-backdrop" aria-hidden="true" onClick={() => setDrawerOpen(false)} />}
             {sessions.current ? (
               <ChatView
                 key={sessions.current}

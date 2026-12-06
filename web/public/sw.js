@@ -58,19 +58,34 @@ self.addEventListener('push', (event) => {
   }
   const title = message.title || 'Peter'
   event.waitUntil(
-    self.registration.showNotification(title, {
-      body: message.body || '',
-      tag: message.tag || undefined,
-      icon: '/icons/icon-192.png',
-      badge: '/icons/icon-192.png',
-      data: { url: message.url || '/' },
-    }),
+    self.registration
+      .showNotification(title, {
+        body: message.body || '',
+        tag: message.tag || undefined,
+        icon: '/icons/icon-192.png',
+        badge: '/icons/icon-192.png',
+        data: { url: message.url || '/' },
+      })
+      .then(updateBadge),
   )
 })
+
+// 홈 화면 아이콘 배지: 알림 센터에 남은(아직 확인하지 않은) 알림 수. 앱이 보이면 앱이 지운다.
+async function updateBadge() {
+  if (!self.navigator.setAppBadge) return
+  try {
+    const shown = await self.registration.getNotifications()
+    if (shown.length > 0) await self.navigator.setAppBadge(shown.length)
+    else await self.navigator.clearAppBadge()
+  } catch {
+    // 배지를 지원하지 않거나 권한이 없으면 건너뛴다.
+  }
+}
 
 // 알림을 누르면 열린 Peter 창을 앞으로 가져와 해당 화면으로 보내고, 없으면 새로 연다.
 self.addEventListener('notificationclick', (event) => {
   event.notification.close()
+  void updateBadge()
   const url = new URL((event.notification.data && event.notification.data.url) || '/', self.location.origin)
   event.waitUntil(
     (async () => {

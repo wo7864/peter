@@ -41,6 +41,14 @@ export class EventSocket {
     }
   }
 
+  /** 끊겨 있으면 다음 재시도를 기다리지 않고 바로 다시 연결한다(앱 복귀·온라인 전환 때). */
+  reconnectNow(): void {
+    if (this.disposed || this.socket?.readyState === WebSocket.OPEN || this.socket?.readyState === WebSocket.CONNECTING) return
+    window.clearTimeout(this.retryTimer)
+    this.retryMs = RETRY_MIN_MS
+    this.connect()
+  }
+
   dispose(): void {
     this.disposed = true
     window.clearTimeout(this.retryTimer)

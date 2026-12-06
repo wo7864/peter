@@ -53,7 +53,7 @@ export function ChatItemView({ item, token }: { item: ChatItem; token: string })
   }
 }
 
-function ToolStatusIcon({ status }: { status: ToolStatus }) {
+export function ToolStatusIcon({ status }: { status: ToolStatus }) {
   const path = { pending: 'M21 12a9 9 0 1 1-6.2-8.6', running: 'M21 12a9 9 0 1 1-6.2-8.6', done: 'M5 12l5 5 9-10', error: 'M6 6l12 12M18 6L6 18' }[status]
   return (
     <svg className="tool-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" aria-hidden="true">

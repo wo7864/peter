@@ -28,6 +28,7 @@ export function GameZone({
   onNavigate,
   schedules,
   onOpenSession,
+  onOpenScreen,
 }: {
   token: string
   route: GamesRoute
@@ -35,6 +36,8 @@ export function GameZone({
   schedules: ReturnType<typeof useSchedules>
   /** 작업 공간으로 가서 그 세션을 연다. */
   onOpenSession: (id: string) => void
+  /** 휴대폰: 옆 디바이스 패널 대신 전체 화면 뷰어를 연다. 있으면 옆 패널을 그리지 않는다. */
+  onOpenScreen?: () => void
 }) {
   const guide = useGuide(token)
   const game = guide.games.find((item) => item.id === route.game) ?? guide.games[0] ?? null
@@ -72,6 +75,11 @@ export function GameZone({
               <p>
                 {game.platform} · 목표: {game.goal}
               </p>
+              {onOpenScreen && (
+                <button type="button" className="game-screen-btn" onClick={onOpenScreen}>
+                  화면 보기
+                </button>
+              )}
             </header>
             <div className="game-tabs" role="tablist" aria-label="게임 탭">
               {TABS.map((tab) => (
@@ -115,7 +123,7 @@ export function GameZone({
         )}
       </div>
 
-      <DevicePanel token={token} />
+      {!onOpenScreen && <DevicePanel token={token} />}
     </div>
   )
 }

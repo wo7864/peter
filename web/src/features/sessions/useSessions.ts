@@ -29,6 +29,8 @@ export function useSessions(token: string) {
   const [list, setList] = useState<SessionInfo[]>([])
   const [current, setCurrent] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
+  /** 목록을 한 번이라도 읽었는지(휴대폰 목록의 자리 표시용). */
+  const [loaded, setLoaded] = useState(false)
 
   const select = useCallback((id: string | null) => {
     if (id) store(id)
@@ -40,6 +42,7 @@ export function useSessions(token: string) {
       getJson<SessionInfo[]>('/api/sessions', token).then(
         (next) => {
           setList(next)
+          setLoaded(true)
           return next
         },
         (cause: unknown) => {
@@ -107,5 +110,5 @@ export function useSessions(token: string) {
   /** 열려 있던 세션이 서버에 없을 때(다른 탭에서 삭제 등). */
   const recover = useCallback(() => reload(null), [reload])
 
-  return { list, current, error, open: select, create, remove, refresh, recover }
+  return { list, current, error, loaded, open: select, create, remove, refresh, recover }
 }
