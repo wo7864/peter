@@ -392,7 +392,7 @@ impl Tool for GotoTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: "irpg_goto".into(),
-            description: "맵 1~16·59·60 사이를 이동하며 적정 LV이 `area_level`인 지역까지 걸어간다(예: 맵 1의 1·25·72·172·300·710, 맵 2의 90~315, 맵 3의 220·380·777·1222·1333·2222, 맵 4의 470·630·810·1000, 맵 5의 750~2300, 맵 6의 2400~5200). 같은 LV이 여러 맵에 있으면 `map`으로 고를 수 있다.".into(),
+            description: "맵 1~77 사이를 이동하며 적정 LV이 `area_level`인 지역까지 걸어간다(예: 초반 맵 1~6, 중반 맵 7~16·59·60, 하늘 미로 맵 17~55, 브릿지·보너스 맵 56~58, 사신 맵 61~68, 탑 맵 69~72, 최종 영역 맵 73~77). 같은 LV이 여러 맵에 있으면 `map`으로 고를 수 있다.".into(),
             input_schema: json!({
                 "type": "object",
                 "properties": {
@@ -695,12 +695,12 @@ impl Tool for BossTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: "irpg_boss".into(),
-            description: "보스 맵과 마법진 위치로 이동해 부딪혀 보스전을 치른다. 지원 보스: 0(맵1), 1(맵3), 2(맵5), 3(맵6), 4·5(맵9), 6(맵10), 7(맵11), 8(맵15), 20(맵59 오로치). 기본으로 전투 중 HP 40% 이하일 때 자동 회복을 시도한다. 보스를 이기면 `보스 N 격파`를 돌려준다. 약 100초 한도.".into(),
+            description: "보스 맵과 마법진 위치로 이동해 부딪혀 보스전을 치른다. 보스 0~28 전체 지원(맵 1 보스 0 ~ 맵 74 최종 보스 28, 워프 보스 3·8·9·12·13·19·25·90 포함). 기본으로 전투 중 HP 40% 이하일 때 자동 회복을 시도한다. 보스를 이기면 `보스 N 격파`를 돌려준다. 약 100초 한도.".into(),
             input_schema: json!({
                 "type": "object",
                 "properties": {
                     "device": { "type": "string", "description": DEVICE_PROPERTY },
-                    "boss": { "type": "integer", "minimum": 0, "maximum": 100, "description": "도전할 보스 번호(기본 0~8·20, 규칙 extra_bosses로 확장 가능)." },
+                    "boss": { "type": "integer", "minimum": 0, "maximum": 100, "description": "도전할 보스 번호(기본 0~28, 규칙 extra_bosses로 확장 가능)." },
                     "heal_below_pct": { "type": "integer", "minimum": 0, "maximum": 80, "description": "전투 중 HP가 이 비율(%) 아래로 떨어지면 일시정지 → HP 회복을 산다. 0이면 끔. 기본 40." }
                 },
                 "required": ["boss"],
@@ -719,7 +719,7 @@ impl Tool for BossTool {
             let input: BossInput = parse_input(input)?;
             let Some(boss) = nav::boss(input.boss) else {
                 return Err(ToolOutput::error(format!(
-                    "보스 {}는 아직 지원하지 않습니다(지원: 0~8, 20 또는 규칙 extra_bosses).",
+                    "보스 {}는 아직 지원하지 않습니다(지원: 0~28 또는 규칙 extra_bosses).",
                     input.boss
                 )));
             };
@@ -833,7 +833,12 @@ async fn fight_boss(
                 after_area,
             };
             if is_boss_victory(boss, &check) {
-                if after_area.is_some_and(|lv| nav::map(boss.map).is_some_and(|m| !m.has_level(lv)))
+                if nav::is_warping_boss(boss.id) {
+                    if let Some(lv) = after_area {
+                        nav::set_position(nav::sync_after_warp(boss.id, lv));
+                    }
+                } else if after_area
+                    .is_some_and(|lv| nav::map(boss.map).is_some_and(|m| !m.has_level(lv)))
                 {
                     nav::set_position(after_area.and_then(|lv| nav::sync_position(None, lv)));
                 }

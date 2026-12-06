@@ -1,4 +1,4 @@
-//! 다중 맵 길찾기(맵 1~16·59·60 및 보스 0~8·20).
+//! 다중 맵 길찾기(맵 1~77 및 보스 0~28).
 //!
 //! 위치는 `(맵 번호, u, v)`로 관리한다. `u, v ∈ [0.0, 1.0]`은 그 맵 안의 정규화 좌표다.
 //! 걸은 방향·시간(1 월드 블록 = 400px ≈ 1350ms)으로 위치를 어림하고, 화면의 적정 LV로 바로잡는다.
@@ -213,12 +213,150 @@ pub const BOSSES: &[BossDef] = &[
         area_level: 20000,
     },
     BossDef {
+        id: 9,
+        map: 35,
+        px: 400.0,
+        py: 400.0,
+        area_level: 25555,
+    },
+    BossDef {
+        id: 10,
+        map: 20,
+        px: 550.0,
+        py: 550.0,
+        area_level: 27200,
+    },
+    BossDef {
+        id: 11,
+        map: 40,
+        px: 250.0,
+        py: 550.0,
+        area_level: 27200,
+    },
+    BossDef {
+        id: 12,
+        map: 56,
+        px: 400.0,
+        py: 2060.0,
+        area_level: 36000,
+    },
+    BossDef {
+        id: 13,
+        map: 57,
+        px: 800.0,
+        py: 900.0,
+        area_level: 37777,
+    },
+    BossDef {
+        id: 14,
+        map: 58,
+        px: 800.0,
+        py: 1300.0,
+        area_level: 41111,
+    },
+    BossDef {
+        id: 15,
+        map: 58,
+        px: 1350.0,
+        py: 760.0,
+        area_level: 41111,
+    },
+    BossDef {
+        id: 16,
+        map: 58,
+        px: 215.0,
+        py: 850.0,
+        area_level: 41111,
+    },
+    BossDef {
+        id: 17,
+        map: 58,
+        px: 1180.0,
+        py: 220.0,
+        area_level: 41111,
+    },
+    BossDef {
+        id: 18,
+        map: 58,
+        px: 355.0,
+        py: 250.0,
+        area_level: 41111,
+    },
+    BossDef {
+        id: 19,
+        map: 58,
+        px: 800.0,
+        py: 800.0,
+        area_level: 41111,
+    },
+    BossDef {
         id: 20,
         map: 59,
         px: 430.0,
         py: 450.0,
         area_level: 20000,
     },
+    BossDef {
+        id: 21,
+        map: 65,
+        px: 540.0,
+        py: 700.0,
+        area_level: 58000,
+    },
+    BossDef {
+        id: 22,
+        map: 66,
+        px: 200.0,
+        py: 520.0,
+        area_level: 50000,
+    },
+    BossDef {
+        id: 23,
+        map: 66,
+        px: 550.0,
+        py: 150.0,
+        area_level: 67000,
+    },
+    BossDef {
+        id: 24,
+        map: 63,
+        px: 150.0,
+        py: 360.0,
+        area_level: 75000,
+    },
+    BossDef {
+        id: 25,
+        map: 68,
+        px: 570.0,
+        py: 550.0,
+        area_level: 93333,
+    },
+    BossDef {
+        id: 26,
+        map: 72,
+        px: 270.0,
+        py: 1600.0,
+        area_level: 245000,
+    },
+    BossDef {
+        id: 27,
+        map: 72,
+        px: 550.0,
+        py: 1590.0,
+        area_level: 250000,
+    },
+    BossDef {
+        id: 28,
+        map: 74,
+        px: 800.0,
+        py: 600.0,
+        area_level: 450000,
+    },
+];
+
+/// 맵 17~55(하늘 미로) 공통 지역 레벨 표.
+const SKY_MAZE_ZONES: &[u64] = &[
+    20100, 20800, 21500, 22600, 23700, 24200, 24900, 25555, 26000, 27200,
 ];
 
 const MAP6_GRID: &[&str] = &[
@@ -405,6 +543,20 @@ pub const MAPS: &[MapDef] = &[
         ponds: &[],
     },
     MapDef {
+        id: 13,
+        world: (17, 21, 3, 3),
+        zones: &[0],
+        grid: &["00", "00"],
+        ponds: &[],
+    },
+    MapDef {
+        id: 14,
+        world: (17, 24, 3, 3),
+        zones: &[0],
+        grid: &["00", "00"],
+        ponds: &[],
+    },
+    MapDef {
         id: 15,
         world: (10, 33, 4, 3),
         zones: &[16700, 17500, 17500, 18400, 18400, 19300, 20000],
@@ -439,6 +591,304 @@ pub const MAPS: &[MapDef] = &[
         grid: &["00", "00"],
         ponds: &[],
     },
+    // 하늘 미로 (맵 17~55)
+    MapDef {
+        id: 17,
+        world: (13, 42, 2, 2),
+        zones: SKY_MAZE_ZONES,
+        grid: &["00", "11"],
+        ponds: &[],
+    },
+    MapDef {
+        id: 18,
+        world: (17, 42, 2, 2),
+        zones: SKY_MAZE_ZONES,
+        grid: &["00", "11"],
+        ponds: &[],
+    },
+    MapDef {
+        id: 19,
+        world: (11, 44, 2, 2),
+        zones: SKY_MAZE_ZONES,
+        grid: &["11", "32"],
+        ponds: &[],
+    },
+    MapDef {
+        id: 20,
+        world: (13, 44, 2, 2),
+        zones: SKY_MAZE_ZONES,
+        grid: &["12", "39"],
+        ponds: &[],
+    },
+    MapDef {
+        id: 21,
+        world: (15, 44, 2, 2),
+        zones: SKY_MAZE_ZONES,
+        grid: &["22", "82"],
+        ponds: &[],
+    },
+    MapDef {
+        id: 22,
+        world: (17, 44, 2, 2),
+        zones: SKY_MAZE_ZONES,
+        grid: &["11", "21"],
+        ponds: &[],
+    },
+    MapDef {
+        id: 23,
+        world: (11, 46, 2, 2),
+        zones: SKY_MAZE_ZONES,
+        grid: &["33", "33"],
+        ponds: &[],
+    },
+    MapDef {
+        id: 24,
+        world: (13, 46, 2, 2),
+        zones: SKY_MAZE_ZONES,
+        grid: &["34", "54"],
+        ponds: &[],
+    },
+    MapDef {
+        id: 25,
+        world: (15, 46, 2, 2),
+        zones: SKY_MAZE_ZONES,
+        grid: &["83", "77"],
+        ponds: &[],
+    },
+    MapDef {
+        id: 26,
+        world: (17, 46, 2, 2),
+        zones: SKY_MAZE_ZONES,
+        grid: &["33", "73"],
+        ponds: &[],
+    },
+    MapDef {
+        id: 27,
+        world: (19, 46, 2, 2),
+        zones: SKY_MAZE_ZONES,
+        grid: &["44", "35"],
+        ponds: &[],
+    },
+    MapDef {
+        id: 28,
+        world: (11, 48, 2, 2),
+        zones: SKY_MAZE_ZONES,
+        grid: &["01", "06"],
+        ponds: &[],
+    },
+    MapDef {
+        id: 29,
+        world: (13, 48, 2, 2),
+        zones: SKY_MAZE_ZONES,
+        grid: &["44", "55"],
+        ponds: &[],
+    },
+    MapDef {
+        id: 30,
+        world: (15, 48, 2, 2),
+        zones: SKY_MAZE_ZONES,
+        grid: &["77", "76"],
+        ponds: &[],
+    },
+    MapDef {
+        id: 31,
+        world: (17, 48, 2, 2),
+        zones: SKY_MAZE_ZONES,
+        grid: &["74", "76"],
+        ponds: &[],
+    },
+    MapDef {
+        id: 32,
+        world: (19, 48, 2, 2),
+        zones: SKY_MAZE_ZONES,
+        grid: &["45", "55"],
+        ponds: &[],
+    },
+    MapDef {
+        id: 33,
+        world: (11, 50, 2, 2),
+        zones: SKY_MAZE_ZONES,
+        grid: &["01", "11"],
+        ponds: &[],
+    },
+    MapDef {
+        id: 34,
+        world: (13, 50, 2, 2),
+        zones: SKY_MAZE_ZONES,
+        grid: &["77", "77"],
+        ponds: &[],
+    },
+    MapDef {
+        id: 35,
+        world: (15, 50, 2, 2),
+        zones: SKY_MAZE_ZONES,
+        grid: &["77", "77"],
+        ponds: &[],
+    },
+    MapDef {
+        id: 36,
+        world: (17, 50, 2, 2),
+        zones: SKY_MAZE_ZONES,
+        grid: &["66", "66"],
+        ponds: &[],
+    },
+    MapDef {
+        id: 37,
+        world: (19, 50, 2, 2),
+        zones: SKY_MAZE_ZONES,
+        grid: &["67", "67"],
+        ponds: &[],
+    },
+    MapDef {
+        id: 38,
+        world: (21, 50, 2, 2),
+        zones: SKY_MAZE_ZONES,
+        grid: &["78", "78"],
+        ponds: &[],
+    },
+    MapDef {
+        id: 39,
+        world: (23, 50, 2, 2),
+        zones: SKY_MAZE_ZONES,
+        grid: &["89", "89"],
+        ponds: &[],
+    },
+    MapDef {
+        id: 40,
+        world: (25, 50, 2, 2),
+        zones: SKY_MAZE_ZONES,
+        grid: &["99", "99"],
+        ponds: &[],
+    },
+    MapDef {
+        id: 41,
+        world: (11, 52, 2, 2),
+        zones: SKY_MAZE_ZONES,
+        grid: &["12", "22"],
+        ponds: &[],
+    },
+    MapDef {
+        id: 42,
+        world: (13, 52, 2, 2),
+        zones: SKY_MAZE_ZONES,
+        grid: &["34", "34"],
+        ponds: &[],
+    },
+    MapDef {
+        id: 43,
+        world: (15, 52, 2, 2),
+        zones: SKY_MAZE_ZONES,
+        grid: &["76", "61"],
+        ponds: &[],
+    },
+    MapDef {
+        id: 44,
+        world: (17, 52, 2, 2),
+        zones: SKY_MAZE_ZONES,
+        grid: &["66", "01"],
+        ponds: &[],
+    },
+    MapDef {
+        id: 45,
+        world: (19, 52, 2, 2),
+        zones: SKY_MAZE_ZONES,
+        grid: &["55", "15"],
+        ponds: &[],
+    },
+    MapDef {
+        id: 46,
+        world: (21, 52, 2, 2),
+        zones: SKY_MAZE_ZONES,
+        grid: &["33", "33"],
+        ponds: &[],
+    },
+    MapDef {
+        id: 47,
+        world: (11, 54, 2, 2),
+        zones: SKY_MAZE_ZONES,
+        grid: &["22", "22"],
+        ponds: &[],
+    },
+    MapDef {
+        id: 48,
+        world: (13, 54, 2, 2),
+        zones: SKY_MAZE_ZONES,
+        grid: &["25", "33"],
+        ponds: &[],
+    },
+    MapDef {
+        id: 49,
+        world: (15, 54, 2, 2),
+        zones: SKY_MAZE_ZONES,
+        grid: &["22", "22"],
+        ponds: &[],
+    },
+    MapDef {
+        id: 50,
+        world: (17, 54, 2, 2),
+        zones: SKY_MAZE_ZONES,
+        grid: &["00", "01"],
+        ponds: &[],
+    },
+    MapDef {
+        id: 51,
+        world: (19, 54, 2, 2),
+        zones: SKY_MAZE_ZONES,
+        grid: &["24", "22"],
+        ponds: &[],
+    },
+    MapDef {
+        id: 52,
+        world: (21, 54, 2, 2),
+        zones: SKY_MAZE_ZONES,
+        grid: &["43", "23"],
+        ponds: &[],
+    },
+    MapDef {
+        id: 53,
+        world: (15, 56, 2, 2),
+        zones: SKY_MAZE_ZONES,
+        grid: &["22", "22"],
+        ponds: &[],
+    },
+    MapDef {
+        id: 54,
+        world: (17, 56, 2, 2),
+        zones: SKY_MAZE_ZONES,
+        grid: &["11", "11"],
+        ponds: &[],
+    },
+    MapDef {
+        id: 55,
+        world: (19, 56, 2, 2),
+        zones: SKY_MAZE_ZONES,
+        grid: &["12", "12"],
+        ponds: &[],
+    },
+    // 브릿지 / 보너스 스테이지 (맵 56~58)
+    MapDef {
+        id: 56,
+        world: (5, 58, 2, 5),
+        zones: &[28800, 30000, 33333, 34500, 36000],
+        grid: &["00", "11", "22", "33", "44"],
+        ponds: &[],
+    },
+    MapDef {
+        id: 57,
+        world: (10, 60, 4, 4),
+        zones: &[37777, 37777, 37777, 37777, 37777, 37777, 37777],
+        grid: &[
+            "0123456", "5601234", "3456012", "4560123", "2345601", "6012345", "1234560",
+        ],
+        ponds: &[],
+    },
+    MapDef {
+        id: 58,
+        world: (14, 60, 4, 4),
+        zones: &[41111],
+        grid: &["00", "00"],
+        ponds: &[],
+    },
     MapDef {
         id: 59,
         world: (13, 36, 2, 2),
@@ -451,6 +901,207 @@ pub const MAPS: &[MapDef] = &[
         world: (4, 10, 2, 4),
         zones: &[20000],
         grid: &["00", "00"],
+        ponds: &[],
+    },
+    // 사신 / 천공성 (맵 61~68)
+    MapDef {
+        id: 61,
+        world: (15, 80, 3, 3),
+        zones: &[43000, 44444, 45200, 47500],
+        grid: &[
+            "33333333333333",
+            "33333333333333",
+            "22333333333311",
+            "22220000001111",
+            "22220000001111",
+            "22220000001111",
+            "22220000001111",
+            "22222200111111",
+            "22222221111111",
+            "22222221111111",
+            "22222221111111",
+        ],
+        ponds: &[],
+    },
+    MapDef {
+        id: 62,
+        world: (15, 76, 3, 4),
+        zones: &[47500, 54000, 63000, 70000],
+        grid: &[
+            "33", "33", "33", "33", "33", "22", "22", "22", "22", "22", "11", "11", "11", "11",
+            "11", "00", "00", "00", "00", "00", "00",
+        ],
+        ponds: &[],
+    },
+    MapDef {
+        id: 63,
+        world: (12, 76, 3, 4),
+        zones: &[54000, 58000, 75000],
+        grid: &["22", "10"],
+        ponds: &[],
+    },
+    MapDef {
+        id: 64,
+        world: (18, 76, 3, 4),
+        zones: &[47500, 50000, 63000, 67000],
+        grid: &[
+            "3333333", "2222333", "2222333", "2222333", "0000333", "0000111", "0000111", "0000111",
+        ],
+        ponds: &[],
+    },
+    MapDef {
+        id: 65,
+        world: (9, 76, 3, 4),
+        zones: &[58000, 75000],
+        grid: &["0000001", "0000000"],
+        ponds: &[],
+    },
+    MapDef {
+        id: 66,
+        world: (21, 76, 3, 4),
+        zones: &[50000, 67000],
+        grid: &["110", "000", "000", "000"],
+        ponds: &[],
+    },
+    MapDef {
+        id: 67,
+        world: (15, 73, 3, 3),
+        zones: &[70000, 79000],
+        grid: &[
+            "11111111", "11111111", "11111111", "11111111", "11111111", "11111111", "00111111",
+            "00001111", "00000011", "00000001", "00000000", "00000000", "00000000", "00000000",
+        ],
+        ponds: &[],
+    },
+    MapDef {
+        id: 68,
+        world: (18, 73, 3, 3),
+        zones: &[79000, 86000, 93333],
+        grid: &[
+            "0000000000000011111111",
+            "0000000000000011111111",
+            "0000000111111111111111",
+            "0000001111111111111111",
+            "0000001112222211111111",
+            "0000222222222221111111",
+            "0000222222222221111111",
+            "0000222222222222111111",
+            "0000222222222222111111",
+            "0000222222222222111111",
+            "0000022222222222111111",
+            "0000022222222221111111",
+            "0000002222221111111111",
+            "0000000011111111111111",
+            "0000000011111111111111",
+            "0000000011111111111111",
+            "0000000011111111111111",
+        ],
+        ponds: &[],
+    },
+    // 탑 / 상승 구간 (맵 69~72)
+    MapDef {
+        id: 69,
+        world: (25, 75, 2, 8),
+        zones: &[100000, 111111, 125000, 140000, 158000],
+        grid: &[
+            "44", "44", "44", "44", "33", "33", "33", "22", "22", "22", "11", "11", "11", "00",
+            "00", "00", "00",
+        ],
+        ponds: &[],
+    },
+    MapDef {
+        id: 70,
+        world: (25, 67, 2, 8),
+        zones: &[160000, 168000, 175000, 184000],
+        grid: &["33", "22", "11", "00"],
+        ponds: &[],
+    },
+    MapDef {
+        id: 71,
+        world: (25, 59, 2, 8),
+        zones: &[184000, 190000, 198000, 200000, 210000, 214000, 222000],
+        grid: &["56", "54", "34", "32", "12", "12", "00", "00"],
+        ponds: &[],
+    },
+    MapDef {
+        id: 72,
+        world: (25, 52, 2, 7),
+        zones: &[222000, 234000, 237000, 245000, 250000],
+        grid: &[
+            "34", "34", "34", "34", "34", "34", "34", "34", "34", "34", "34", "34", "34", "34",
+            "34", "34", "34", "34", "31", "21", "21", "21", "21", "21", "21", "20", "20", "20",
+            "20", "20", "20",
+        ],
+        ponds: &[],
+    },
+    // 최종 영역 (맵 73~77)
+    MapDef {
+        id: 73,
+        world: (12, 106, 4, 4),
+        zones: &[256000, 266666, 277777],
+        grid: &[
+            "2222222", "2222111", "0000111", "0000000", "0000000", "0000000", "0000000", "0000000",
+            "0000000", "0000000", "0000000", "0000000", "0000000",
+        ],
+        ponds: &[],
+    },
+    MapDef {
+        id: 74,
+        world: (12, 102, 4, 4),
+        zones: &[290000, 333333, 450000],
+        grid: &[
+            "111111121111111",
+            "111111121111111",
+            "111111121111111",
+            "111111121111111",
+            "011111121111110",
+            "011111222111110",
+            "001111222111100",
+            "001111222111100",
+            "000111222111000",
+            "000011111110000",
+            "000001111100000",
+            "000000000000000",
+            "000000000000000",
+            "000000000000000",
+            "000000000000000",
+            "000000000000000",
+            "000000000000000",
+            "000000000000000",
+        ],
+        ponds: &[],
+    },
+    MapDef {
+        id: 75,
+        world: (8, 102, 4, 4),
+        zones: &[300000],
+        grid: &["0000", "0000", "0000", "0000"],
+        ponds: &[],
+    },
+    MapDef {
+        id: 76,
+        world: (16, 102, 4, 4),
+        zones: &[305000],
+        grid: &["0000", "0000", "0000", "0000"],
+        ponds: &[],
+    },
+    MapDef {
+        id: 77,
+        world: (12, 98, 4, 4),
+        zones: &[340000, 360000],
+        grid: &[
+            "000000000000000000000",
+            "000000000000000000000",
+            "000000000000000000000",
+            "000000000000000000000",
+            "000000001111000000000",
+            "000000001111000000000",
+            "000000000000000000000",
+            "000000000000000000000",
+            "000000000000000000000",
+            "000000000000000000000",
+            "000000000000000000000",
+        ],
         ponds: &[],
     },
 ];
@@ -504,10 +1155,50 @@ pub fn boss(id: u32) -> Option<BossDef> {
 }
 
 pub fn is_warping_boss(boss_id: u32) -> bool {
-    matches!(boss_id, 3 | 8 | 9 | 12 | 13 | 19 | 25)
+    matches!(boss_id, 3 | 8 | 9 | 12 | 13 | 19 | 25 | 90)
         || crate::rules::current()
             .extra_warping_bosses
             .contains(&boss_id)
+}
+
+/// 워프 보스 격파 후 이동하는 목적지 맵 후보 목록.
+pub fn warp_destinations(boss_id: u32) -> &'static [u8] {
+    match boss_id {
+        3 => &[7],
+        8 => &[17, 18, 28, 50],
+        9 => &[56],
+        12 => &[57],
+        13 | 19 => &[61],
+        25 => &[69],
+        90 => &[58],
+        _ => &[],
+    }
+}
+
+/// 워프 보스 격파 뒤 관측된 적정 LV로 워프 목적지 맵 위치를 우선 맞춘다.
+pub fn sync_after_warp(boss_id: u32, observed: u64) -> Option<Pos> {
+    for &dest_id in warp_destinations(boss_id) {
+        if let Some(dest) = map(dest_id)
+            && dest.has_level(observed)
+        {
+            let anchor = Pos {
+                map: dest_id,
+                u: 0.5,
+                v: 0.5,
+            };
+            return corrected_in_map(anchor, observed).or(Some(anchor));
+        }
+    }
+    sync_position(None, observed)
+}
+
+/// 월드 좌표가 우연히 맞닿아 있지만 실제 통로가 없는 맵 쌍을 차단한다.
+fn is_blocked_border(a: u8, b: u8) -> bool {
+    matches!((a, b), (40, 72) | (72, 40))
+}
+
+fn is_unused_map(m: &MapData) -> bool {
+    m.zones.iter().all(|&z| z == 0)
 }
 
 pub fn is_known_level(level: u64) -> bool {
@@ -520,10 +1211,13 @@ pub fn neighbors(map_id: u8) -> Vec<Neighbor> {
     let Some(a) = maps.iter().find(|m| m.id == map_id) else {
         return Vec::new();
     };
+    if is_unused_map(a) {
+        return Vec::new();
+    }
     let (ax, ay, aw, ah) = a.world;
     let mut out = Vec::new();
     for b in &maps {
-        if b.id == a.id {
+        if b.id == a.id || is_unused_map(b) || is_blocked_border(a.id, b.id) {
             continue;
         }
         let (bx, by, bw, bh) = b.world;
@@ -666,18 +1360,26 @@ pub fn sync_position(current: Option<Pos>, observed: u64) -> Option<Pos> {
         if let Some(fixed) = corrected_in_map(pos, observed) {
             return Some(fixed);
         }
-        // 인접 맵 중 이 적정 LV가 있는 맵으로 넘어갔는지 확인한다.
+        // 인접 맵 중 이 적정 LV가 있는 맵으로 넘어갔는지 확인한다(여러 개면 문이 가장 가까운 쪽 우선).
+        let mut best_nb: Option<(Pos, f32)> = None;
         for nb in neighbors(pos.map) {
             if let Some(next_map) = map(nb.map)
                 && next_map.has_level(observed)
             {
+                let dist = (pos.u - nb.gate.0).abs() + (pos.v - nb.gate.1).abs();
                 let entered = Pos {
                     map: nb.map,
                     u: nb.entry.0,
                     v: nb.entry.1,
                 };
-                return corrected_in_map(entered, observed).or(Some(entered));
+                let fixed = corrected_in_map(entered, observed).unwrap_or(entered);
+                if best_nb.is_none_or(|(_, d)| dist < d) {
+                    best_nb = Some((fixed, dist));
+                }
             }
+        }
+        if let Some((fixed, _)) = best_nb {
+            return Some(fixed);
         }
     }
     // 위치를 모르거나 워프했을 때: 맵 1에 있으면 맵 1 우선, 아니면 유일하게 일치하는 맵.
@@ -999,5 +1701,104 @@ mod tests {
         };
         let ordered = safe_sweep(right_edge, 1, [Direction::Left, Direction::Right], 250);
         assert_eq!(ordered[1], Direction::Left);
+    }
+
+    #[test]
+    fn all_77_maps_and_29_bosses_are_valid() {
+        for id in 1..=77u8 {
+            let m = map(id).unwrap_or_else(|| panic!("missing map {id}"));
+            assert!(!m.grid.is_empty(), "map {id} has empty grid");
+            let cols = m.cols();
+            assert!(cols > 0, "map {id} has 0 cols");
+            for (r, row) in m.grid.iter().enumerate() {
+                assert_eq!(row.len(), cols, "map {id} row {r} non-rectangular");
+                for (c, b) in row.bytes().enumerate() {
+                    assert!(b.is_ascii_digit(), "map {id} ({c},{r}) invalid byte {b:?}");
+                    let idx = usize::from(b - b'0');
+                    assert!(
+                        idx < m.zones.len(),
+                        "map {id} ({c},{r}) zone {idx} >= {}",
+                        m.zones.len()
+                    );
+                }
+            }
+        }
+        for id in 0..=28u32 {
+            let b = boss(id).unwrap_or_else(|| panic!("missing boss {id}"));
+            let bp = b.pos().unwrap_or_else(|| panic!("boss {id} missing pos"));
+            assert!((0.02..=0.98).contains(&bp.u), "boss {id} u out of range");
+            assert!((0.02..=0.98).contains(&bp.v), "boss {id} v out of range");
+            let bm = map(b.map).unwrap();
+            assert_eq!(
+                bm.level_at(bm.cell_of(bp.u, bp.v)),
+                b.area_level,
+                "boss {id} (map {}) area_level mismatch at ({}, {})",
+                b.map,
+                bp.u,
+                bp.v
+            );
+        }
+    }
+
+    #[test]
+    fn late_game_clusters_connect_and_block_false_borders() {
+        // 하늘 미로: 시작 후보(17, 18, 28, 50) → 보스 9(35), 10(20), 11(40)
+        for start in [17u8, 18, 28, 50] {
+            for target in [20u8, 35, 40] {
+                assert!(
+                    map_path_next(start, target).is_some(),
+                    "sky maze missing path {start} -> {target}"
+                );
+            }
+        }
+        // 맵 40과 맵 72는 월드 좌표가 맞닿지만 통로가 없다.
+        assert!(map_path_next(40, 72).is_none());
+        assert!(map_path_next(72, 40).is_none());
+        // 미사용 맵 13·14는 이웃이 없다.
+        assert!(neighbors(13).is_empty());
+        assert!(neighbors(14).is_empty());
+        // 브릿지 / 보너스 스테이지: 맵 57 ↔ 58
+        assert_eq!(map_path_next(57, 58).unwrap().map, 58);
+        assert_eq!(map_path_next(58, 57).unwrap().map, 57);
+        // 사신 / 천공성: 맵 61 → 보스 21(65), 22·23(66), 24(63), 25(68)
+        for target in [63u8, 65, 66, 68] {
+            assert!(
+                map_path_next(61, target).is_some(),
+                "four gods missing path 61 -> {target}"
+            );
+        }
+        // 탑: 맵 69 → 70 → 71 → 72 (보스 26·27)
+        assert_eq!(map_path_next(69, 72).unwrap().map, 70);
+        assert_eq!(map_path_next(70, 72).unwrap().map, 71);
+        assert_eq!(map_path_next(71, 72).unwrap().map, 72);
+        // 최종 영역: 맵 73 → 74 (보스 28), 75, 76, 77
+        for target in [74u8, 75, 76, 77] {
+            assert!(
+                map_path_next(73, target).is_some(),
+                "final realm missing path 73 -> {target}"
+            );
+        }
+    }
+
+    #[test]
+    fn warping_bosses_sync_to_expected_destination_maps() {
+        for id in [3u32, 8, 9, 12, 13, 19, 25, 90] {
+            assert!(is_warping_boss(id), "boss {id} should be warping");
+            assert!(
+                !warp_destinations(id).is_empty(),
+                "boss {id} missing warp destinations"
+            );
+        }
+        // 보스 3 격파 후 LV 5200이 보여도 맵 6이 아닌 워프 목적지 맵 7로 동기화해야 한다.
+        assert_eq!(sync_after_warp(3, 5200).unwrap().map, 7);
+        // 보스 8 격파 후 하늘 미로(17/18/28/50 중 하나)로 동기화.
+        let sky = sync_after_warp(8, 20100).unwrap();
+        assert!([17, 18, 28, 50].contains(&sky.map));
+        assert_eq!(sync_after_warp(9, 28800).unwrap().map, 56);
+        assert_eq!(sync_after_warp(12, 37777).unwrap().map, 57);
+        assert_eq!(sync_after_warp(13, 43000).unwrap().map, 61);
+        assert_eq!(sync_after_warp(19, 43000).unwrap().map, 61);
+        assert_eq!(sync_after_warp(25, 100000).unwrap().map, 69);
+        assert_eq!(sync_after_warp(90, 41111).unwrap().map, 58);
     }
 }
