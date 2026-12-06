@@ -388,8 +388,8 @@ const GOTO_MAX_BATTLES: u32 = 4;
 /// 한 번에 걷는 최대 시간. Movement Gem을 끼면 걸음이 빨라져 칸 수 어림이 틀리므로,
 /// 반 칸쯤씩 걷고 매번 적정 LV을 보고 목표가 보이면 바로 멈춘다.
 const GOTO_STEP_MS: u32 = 300;
-/// 맵 경계를 넘을 때 한 번에 걷는 시간.
-const GATE_CROSS_MS: u32 = 450;
+/// 맵 경계를 넘을 때 한 번에 걷는 시간(1칸 ≈ 600ms보다 넉넉하게).
+const GATE_CROSS_MS: u32 = 700;
 /// 걷고 보기를 이만큼까지 한다(맵 2~3개 이동까지 커버, 시간은 FIGHT_BUDGET으로 제한).
 const GOTO_MAX_STEPS: u32 = 60;
 /// 목표 지역 경계를 막 넘었을 때 경계에서 떨어지려 안쪽으로 더 걷는 시간.
@@ -471,6 +471,15 @@ fn sidestep_direction(blocked: Direction, here: nav::Pos, toggle: bool) -> Direc
     }
 }
 
+/// 벽에 막혔을 때 우회하는 시간(ms). 연속으로 막힐수록 탐색 폭을 넓혀 맵 경계 문을 놓치지 않는다.
+fn sidestep_duration_ms(attempt: u32) -> u32 {
+    match attempt {
+        0 => 550,
+        1 => 900,
+        2 => 1300,
+        _ => 1700,
+    }
+}
 /// 인접 맵 문 쪽으로 한 걸음 걷는다. 문 축(가로 문이면 v, 세로 문이면 u)을 먼저 맞춘 뒤 경계를 넘는다.
 fn next_step_to_neighbor(here: nav::Pos, nb: nav::Neighbor, my_level: u64) -> (Direction, u32) {
     let at_gate_edge = match nb.direction {
@@ -532,6 +541,7 @@ async fn goto(
     let mut missing_area = 0;
     let mut prev_image: Option<image::RgbaImage> = None;
     let mut stuck_count = 0u32;
+    let mut dodge_attempts = 0u32;
     let mut sidestep_toggle = false;
     let mut last_dir: Option<Direction> = None;
     let started = Instant::now();
@@ -644,6 +654,7 @@ async fn goto(
             stuck_count += 1;
         } else {
             stuck_count = 0;
+            dodge_attempts = 0;
         }
         prev_image = Some(view.image.clone());
         let my_level = hud.level.unwrap_or(1);
@@ -664,12 +675,14 @@ async fn goto(
             (dir, ms.min(GOTO_STEP_MS))
         };
         if stuck_count >= 2 {
-            // 연못·바위 등 장애물에 막혔으면 수직 방향으로 한 칸 우회한다.
+            // 연못·바위·맵 경계 벽에 막혔으면 수직 방향으로 점점 넓게 우회하며 문/통로를 찾는다.
             let dodge = sidestep_direction(direction, here, sidestep_toggle);
+            let dodge_ms = sidestep_duration_ms(dodge_attempts);
             sidestep_toggle = !sidestep_toggle;
+            dodge_attempts = dodge_attempts.saturating_add(1);
             stuck_count = 0;
-            game.walk(dodge, 550).await?;
-            nav::set_position(Some(nav::walked(here, dodge, 550)));
+            game.walk(dodge, dodge_ms).await?;
+            nav::set_position(Some(nav::walked(here, dodge, dodge_ms)));
             last_dir = Some(dodge);
             sleep(300).await;
             continue;
@@ -783,6 +796,7 @@ async fn fight_boss(
     let mut missing_area = 0;
     let mut prev_image: Option<image::RgbaImage> = None;
     let mut stuck_count = 0u32;
+    let mut dodge_attempts = 0u32;
     let mut sidestep_toggle = false;
     let mut sweep_steps = 0u32;
     let mut on_boss_map = false;
@@ -914,6 +928,7 @@ async fn fight_boss(
             stuck_count += 1;
         } else {
             stuck_count = 0;
+            dodge_attempts = 0;
         }
         prev_image = Some(view.image.clone());
         let my_level = hud.level.unwrap_or(1);
@@ -927,10 +942,12 @@ async fn fight_boss(
             let (direction, millis) = next_step_to_neighbor(here, nb, my_level);
             if stuck_count >= 2 {
                 let dodge = sidestep_direction(direction, here, sidestep_toggle);
+                let dodge_ms = sidestep_duration_ms(dodge_attempts);
                 sidestep_toggle = !sidestep_toggle;
+                dodge_attempts = dodge_attempts.saturating_add(1);
                 stuck_count = 0;
-                game.walk(dodge, 550).await?;
-                nav::set_position(Some(nav::walked(here, dodge, 550)));
+                game.walk(dodge, dodge_ms).await?;
+                nav::set_position(Some(nav::walked(here, dodge, dodge_ms)));
                 sleep(300).await;
                 continue;
             }
@@ -947,10 +964,12 @@ async fn fight_boss(
         {
             if stuck_count >= 2 {
                 let dodge = sidestep_direction(direction, here, sidestep_toggle);
+                let dodge_ms = sidestep_duration_ms(dodge_attempts);
                 sidestep_toggle = !sidestep_toggle;
+                dodge_attempts = dodge_attempts.saturating_add(1);
                 stuck_count = 0;
-                game.walk(dodge, 550).await?;
-                nav::set_position(Some(nav::walked(here, dodge, 550)));
+                game.walk(dodge, dodge_ms).await?;
+                nav::set_position(Some(nav::walked(here, dodge, dodge_ms)));
                 sleep(300).await;
                 continue;
             }
