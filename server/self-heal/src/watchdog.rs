@@ -672,6 +672,17 @@ pub fn is_verification_session_healthy(
     digest: &SessionDigest,
     original_incident_key: &str,
 ) -> bool {
+    is_verification_session_healthy_for(digest, original_incident_key, IncidentCategory::Error)
+}
+
+/// 인시던트 분류에 맞춰 단일 완료 세션의 회귀 여부를 평가한다.
+/// 정체/병목 개선 검증에서는 정상 완료된 장시간 게임 세션의 일시적 도구 재시도(3회 이하)로
+/// 즉각 롤백하지 않고 정량 지표 비교로 판정한다.
+pub fn is_verification_session_healthy_for(
+    digest: &SessionDigest,
+    original_incident_key: &str,
+    category: IncidentCategory,
+) -> bool {
     if digest.is_transient {
         // 일시적 기기 미연결은 검증 실패(롤백)로 보지 않는다 — 호출자가 무시하도록 별도 처리 가능.
         return true;
@@ -679,13 +690,20 @@ pub fn is_verification_session_healthy(
     if digest.turn_reason.as_deref() != Some("completed") {
         return false;
     }
+    if !digest.turn_errors.is_empty() {
+        return false;
+    }
     if let Some(sig) = &digest.failure_signature
         && original_incident_key.ends_with(sig)
     {
         return false;
     }
-    // 새로운 도구 오류가 2회 이상 터지면 회귀로 판단.
-    digest.tool_errors.len() <= 1 && digest.turn_errors.is_empty()
+    let max_recoverable_errors = if category.requires_quantitative_verification() {
+        3
+    } else {
+        1
+    };
+    digest.tool_errors.len() <= max_recoverable_errors
 }
 
 /// 정체/병목 개선 후의 정량 지표를 개선 전 `baseline`과 비교해 확정/롤백을 판정한다.

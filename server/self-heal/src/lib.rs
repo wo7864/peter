@@ -641,7 +641,7 @@ impl SelfHealService {
         };
         let digest = digest_session(&sid_str, &events);
         if digest.is_transient {
-            verify.observed_sessions.push(sid_str);
+            push_bounded(&mut verify.observed_sessions, sid_str, 30);
             if let Ok(mut guard) = self.state.lock() {
                 guard.active_verification = Some(verify);
                 let _ = guard.save(&self.state_path());
@@ -649,8 +649,12 @@ impl SelfHealService {
             return Ok(());
         }
 
-        verify.observed_sessions.push(sid_str.clone());
-        let healthy = watchdog::is_verification_session_healthy(&digest, &verify.incident_key);
+        push_bounded(&mut verify.observed_sessions, sid_str.clone(), 30);
+        let healthy = watchdog::is_verification_session_healthy_for(
+            &digest,
+            &verify.incident_key,
+            verify.category,
+        );
         verify.post_digests.push(digest.clone());
 
         // 1) 즉각 회귀 검사: 새 오류나 턴 실패가 발생하면 즉시 자동 롤백!
@@ -956,6 +960,14 @@ impl SelfHealService {
 
     fn state_path(&self) -> PathBuf {
         self.config.base_dir.join("state.json")
+    }
+}
+
+fn push_bounded(list: &mut Vec<String>, item: String, max_len: usize) {
+    list.push(item);
+    if list.len() > max_len {
+        let drop_n = list.len() - max_len;
+        list.drain(0..drop_n);
     }
 }
 
