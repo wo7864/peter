@@ -6,13 +6,10 @@
 //! - 출력은 글을 조각으로 주지 않고 `agent_message` 항목을 통째로 준다. 그래서 글자 단위 스트리밍은 없다.
 
 use std::{
-    collections::HashMap,
     ffi::OsString,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
 };
 
-use domain::sys::lock;
 use domain::{
     event::{AgentEvent, EventSink},
     ids::ToolCallId,
@@ -80,10 +77,9 @@ The read-only sandbox and approval policy reported by the runtime apply only to 
 pub struct CodexCli {
     config: CodexConfig,
     instructions: String,
-    /// 대화별로 지금까지 받은 누적 사용량. `exec resume`의 사용량은 스레드 누적값이라 턴 몫을 구하려고 쓴다.
-    totals: Arc<Mutex<HashMap<String, Totals>>>,
 }
 
+/// 입력, 캐시에서 읽은 입력, 출력 토큰의 누적값.
 type Totals = (u64, u64, u64);
 
 impl CodexCli {
@@ -94,7 +90,6 @@ impl CodexCli {
         Ok(Self {
             config,
             instructions: format!("{instructions}{SANDBOX_NOTE}"),
-            totals: Arc::default(),
         })
     }
 }
@@ -180,9 +175,13 @@ impl Cli for CodexCli {
 
     fn parser(&self, key: &str) -> Box<dyn CliParser> {
         Box::new(CodexParser {
-            totals: Some((Arc::clone(&self.totals), key.to_owned())),
+            totals_file: Some(self.config.home.join("usage").join(key)),
             ..CodexParser::default()
         })
+    }
+
+    fn discard(&self, key: &str, _session: Option<&str>) {
+        let _ = std::fs::remove_file(self.config.home.join("usage").join(key));
     }
 
     fn check_spec(&self) -> CheckSpec<'_> {
@@ -202,8 +201,9 @@ pub(crate) struct CodexParser {
     result: TurnResult,
     /// 이번 실행에서 낸 글 항목 수. 항목 사이에 빈 줄을 넣는 데 쓴다.
     messages: u32,
-    /// 대화별 누적 사용량과 이 대화의 키.
-    totals: Option<(Arc<Mutex<HashMap<String, Totals>>>, String)>,
+    /// 이 대화의 누적 사용량을 적어 두는 파일. `exec resume`이 주는 사용량은 스레드 누적값이라
+    /// 턴 몫을 구하려면 지난 값이 필요하고, 서버를 다시 띄워도 이어져야 한다.
+    totals_file: Option<PathBuf>,
 }
 
 impl StreamParser for CodexParser {
@@ -242,11 +242,17 @@ impl CodexParser {
             n(&raw["cached_input_tokens"]),
             n(&raw["output_tokens"]),
         );
-        let before = match &self.totals {
-            Some((totals, key)) => lock(totals).insert(key.clone(), now).unwrap_or_default(),
-            None => Totals::default(),
-        };
-        // 서버를 다시 띄운 뒤처럼 지난 값을 모르면 그대로 쓴다. 줄어들었으면 새 스레드로 본다.
+        let before = self.totals_file.as_deref().map_or_else(Totals::default, |file| {
+            let before = read_totals(file);
+            if let Some(parent) = file.parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+            if let Err(error) = std::fs::write(file, format!("{} {} {}", now.0, now.1, now.2)) {
+                tracing::warn!(%error, file = %file.display(), "failed to save the codex usage total");
+            }
+            before
+        });
+        // 줄어들었으면 새 스레드로 본다.
         let base = if now.0 >= before.0 && now.2 >= before.2 {
             before
         } else {
@@ -317,6 +323,18 @@ impl CodexParser {
             }
         }
     }
+}
+
+fn read_totals(file: &Path) -> Totals {
+    let text = std::fs::read_to_string(file).unwrap_or_default();
+    let mut numbers = text
+        .split_whitespace()
+        .filter_map(|n| n.parse::<u64>().ok());
+    (
+        numbers.next().unwrap_or(0),
+        numbers.next().unwrap_or(0),
+        numbers.next().unwrap_or(0),
+    )
 }
 
 /// Codex 내장 도구 항목의 id와 이름. 우리 MCP 도구는 도구 다리가 따로 이벤트를 내므로 `None`이다.
@@ -395,10 +413,11 @@ mod tests {
 
     #[test]
     fn resumed_usage_is_the_difference_from_the_last_total() {
-        let totals = Arc::default();
+        let file = std::env::temp_dir().join(format!("codex-usage-test-{}", std::process::id()));
         let turn = |input: u64, cached: u64, output: u64| {
+            // 턴마다 새 파서: 서버를 다시 띄워도 파일로 이어진다.
             let mut parser = CodexParser {
-                totals: Some((Arc::clone(&totals), "k".into())),
+                totals_file: Some(file.clone()),
                 ..CodexParser::default()
             };
             parser.line(
@@ -417,6 +436,7 @@ mod tests {
             ),
             (100, 100, 7)
         );
+        let _ = std::fs::remove_file(&file);
     }
 
     #[test]
