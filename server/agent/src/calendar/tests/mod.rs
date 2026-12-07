@@ -46,6 +46,8 @@ pub(super) fn session(store: &SqliteStore, id: &str, title: &str) -> SessionId {
             backend: "test".into(),
             model: "m".into(),
             work_dir: None,
+            repo: None,
+            branch: None,
         })
         .unwrap();
     id

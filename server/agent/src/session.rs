@@ -3,7 +3,7 @@
 
 use std::{
     collections::HashMap,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{
         Arc, Mutex, MutexGuard, PoisonError,
         atomic::{AtomicBool, Ordering},
@@ -22,6 +22,7 @@ use tokio_util::sync::CancellationToken;
 use crate::{
     conversation::{Conversation, ConversationFactory, ConversationOptions, TurnContext},
     event_log::EventLog,
+    git::{self, RemoveError, Worktree},
     turn::Inbox,
 };
 
@@ -195,6 +196,17 @@ pub struct SessionManager {
     store: Arc<dyn SessionStore>,
     live: Mutex<HashMap<SessionId, Arc<Session>>>,
     clock: Option<Clock>,
+    /// 세션 전용 워크트리를 만들 폴더. 없으면 워크트리를 만들지 않는다.
+    worktrees: Option<PathBuf>,
+}
+
+/// [`SessionManager::delete`]의 결과.
+#[derive(Debug, PartialEq, Eq)]
+pub enum DeleteOutcome {
+    Deleted,
+    NotFound,
+    /// 세션 워크트리에 커밋하지 않은 변경이 있어 지우지 않았다.
+    Dirty,
 }
 
 impl SessionManager {
@@ -204,7 +216,14 @@ impl SessionManager {
             store,
             live: Mutex::new(HashMap::new()),
             clock: None,
+            worktrees: None,
         }
+    }
+
+    /// 저장소 폴더로 만든 세션은 `dir` 아래에 전용 워크트리·브랜치를 만들어 그곳에서 일한다.
+    pub fn with_worktrees(mut self, dir: PathBuf) -> Self {
+        self.worktrees = Some(dir);
+        self
     }
 
     /// 턴마다 사용자 메시지 앞에 현재 시각 줄을 붙인다.
@@ -219,9 +238,55 @@ impl SessionManager {
     }
 
     pub fn create(&self, options: ConversationOptions) -> Result<Arc<Session>, StoreError> {
+        self.create_with(
+            SessionId::new(uuid::Uuid::new_v4().to_string()),
+            options,
+            None,
+        )
+    }
+
+    /// `dir`에서 일하는 세션을 만든다. `dir`이 git 저장소 안이고 `worktree`가 참이면(워크트리 폴더가
+    /// 설정된 경우) 저장소의 현재 HEAD에서 세션 전용 브랜치·워크트리를 만들어 그곳을 작업 폴더로 쓴다.
+    pub fn create_in(&self, dir: &Path, worktree: bool) -> Result<Arc<Session>, String> {
+        let id = SessionId::new(uuid::Uuid::new_v4().to_string());
+        let repo = if worktree { git::toplevel(dir) } else { None };
+        let made = match (repo, &self.worktrees) {
+            (Some(repo), Some(root)) => {
+                let short: String = id.as_str().chars().take(8).collect();
+                let name = repo
+                    .file_name()
+                    .map_or_else(|| "repo".into(), |name| name.to_string_lossy().into_owned());
+                Some(git::add_worktree(
+                    &repo,
+                    &root.join(format!("{name}-{short}")),
+                    &format!("peter/{short}"),
+                )?)
+            }
+            _ => None,
+        };
+        let work_dir = made
+            .as_ref()
+            .map_or_else(|| dir.to_path_buf(), |made| made.path.clone());
+        let options = ConversationOptions {
+            work_dir: Some(work_dir),
+        };
+        self.create_with(id, options, made.clone()).map_err(|error| {
+            if let Some(made) = &made {
+                let _ = git::remove_worktree(made, true);
+            }
+            error.to_string()
+        })
+    }
+
+    fn create_with(
+        &self,
+        id: SessionId,
+        options: ConversationOptions,
+        worktree: Option<Worktree>,
+    ) -> Result<Arc<Session>, StoreError> {
         let info = self.factory.info();
         let meta = SessionMeta {
-            id: SessionId::new(uuid::Uuid::new_v4().to_string()),
+            id,
             created_at: now_millis(),
             title: None,
             backend: info.backend,
@@ -230,6 +295,10 @@ impl SessionManager {
                 .work_dir
                 .as_ref()
                 .map(|dir| dir.to_string_lossy().into_owned()),
+            repo: worktree
+                .as_ref()
+                .map(|made| made.repo.to_string_lossy().into_owned()),
+            branch: worktree.map(|made| made.branch),
         };
         self.store.create(&meta)?;
         let log = Arc::new(EventLog::persistent(
@@ -335,20 +404,46 @@ impl SessionManager {
             .collect())
     }
 
-    /// 세션을 지운다. 진행 중인 턴은 중단한다. 없는 세션이면 `false`.
-    pub fn delete(&self, id: &SessionId) -> Result<bool, StoreError> {
-        if let Some(session) = lock(&self.live).remove(id) {
+    /// 세션을 지운다. 진행 중인 턴은 중단한다. 세션 전용 워크트리도 지우는데, 커밋하지 않은 변경이
+    /// 있으면 `force`일 때만 지운다(아니면 아무것도 지우지 않고 [`DeleteOutcome::Dirty`]).
+    pub fn delete(&self, id: &SessionId, force: bool) -> Result<DeleteOutcome, StoreError> {
+        let Some(meta) = self.store.get(id)? else {
+            if let Some(session) = lock(&self.live).remove(id) {
+                session.cancel();
+            }
+            return Ok(DeleteOutcome::NotFound);
+        };
+        if let Some(worktree) = session_worktree(&meta) {
+            if !force && git::is_dirty(&worktree.path).unwrap_or(false) {
+                return Ok(DeleteOutcome::Dirty);
+            }
+            if let Some(session) = lock(&self.live).remove(id) {
+                session.cancel();
+            }
+            match git::remove_worktree(&worktree, true) {
+                Ok(()) | Err(RemoveError::Dirty) => {}
+                Err(RemoveError::Failed(error)) => {
+                    tracing::warn!(%error, session = %id, "failed to remove the session worktree");
+                }
+            }
+        } else if let Some(session) = lock(&self.live).remove(id) {
             session.cancel();
-        }
-        if self.store.get(id)?.is_none() {
-            return Ok(false);
         }
         if let Some(state) = self.store.load_state(id)? {
             self.factory.discard(&state);
         }
         self.store.delete(id)?;
-        Ok(true)
+        Ok(DeleteOutcome::Deleted)
     }
+}
+
+/// 메타데이터에 적힌 세션 전용 워크트리.
+pub(crate) fn session_worktree(meta: &SessionMeta) -> Option<Worktree> {
+    Some(Worktree {
+        repo: PathBuf::from(meta.repo.as_ref()?),
+        path: PathBuf::from(meta.work_dir.as_ref()?),
+        branch: meta.branch.clone()?,
+    })
 }
 
 /// 마지막 턴이 `TurnStarted` 뒤에 `TurnFinished` 없이 끝났는지.

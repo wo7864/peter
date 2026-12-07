@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import type { SessionInfo } from '../../shared/types/SessionInfo'
-import { afterDelete, folderName, pickSession, sessionTime, sessionTitle } from './model'
+import { afterDelete, folderName, pickSession, placeLabel, sessionTime, sessionTitle } from './model'
 
 function session(id: string, title: string | null = null): SessionInfo {
-  return { id, title, created_at: 0, backend: 'codex', model: 'm', work_dir: null, running: false }
+  return { id, title, created_at: 0, backend: 'codex', model: 'm', work_dir: null, repo: null, branch: null, running: false }
 }
 
 const list = [session('b', '두 번째'), session('a')]
@@ -49,5 +49,13 @@ describe('folderName', () => {
     expect(folderName('C:\\projects\\agent\\')).toBe('agent')
     expect(folderName('/home/me/app')).toBe('app')
     expect(folderName(null)).toBeNull()
+  })
+})
+
+describe('placeLabel', () => {
+  it('shows the repo and branch of a worktree session', () => {
+    expect(placeLabel({ work_dir: 'C:\\Users\\me\\.agent\\worktrees\\app-1', repo: 'C:/projects/app', branch: 'peter/1' })).toBe('📁 app · peter/1')
+    expect(placeLabel({ work_dir: 'C:\\projects\\app', repo: null, branch: null })).toBe('📁 app')
+    expect(placeLabel({ work_dir: null, repo: null, branch: null })).toBeNull()
   })
 })

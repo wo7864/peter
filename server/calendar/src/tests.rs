@@ -34,6 +34,8 @@ fn fixture() -> Fixture {
             backend: "test".into(),
             model: "m".into(),
             work_dir: None,
+            repo: None,
+            branch: None,
         })
         .unwrap();
     let service = Arc::new(

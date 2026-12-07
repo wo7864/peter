@@ -188,6 +188,8 @@ async fn restoring_closes_a_turn_cut_off_by_a_restart() {
             backend: "test".into(),
             model: "mock".into(),
             work_dir: None,
+            repo: None,
+            branch: None,
         })
         .unwrap();
     for (seq, event) in [
@@ -242,10 +244,38 @@ async fn delete_removes_the_session() {
         .id()
         .clone();
 
-    assert!(manager.delete(&id).unwrap());
+    assert_eq!(manager.delete(&id, false).unwrap(), DeleteOutcome::Deleted);
     assert!(manager.get(&id).is_none());
     assert!(manager.list().unwrap().is_empty());
-    assert!(!manager.delete(&id).unwrap());
+    assert_eq!(manager.delete(&id, false).unwrap(), DeleteOutcome::NotFound);
+}
+
+#[tokio::test]
+async fn a_repo_folder_gets_its_own_worktree() {
+    let repo = crate::git::tests::TempRepo::new();
+    let root = repo.0.with_extension("worktrees");
+    let store = store();
+    let manager = manager(MockProvider::default(), &store).with_worktrees(root.clone());
+
+    let meta = manager.create_in(&repo.0, true).unwrap().meta();
+    let work_dir = PathBuf::from(meta.work_dir.clone().unwrap());
+    assert!(work_dir.starts_with(&root));
+    assert!(work_dir.join("a.txt").is_file());
+    assert!(meta.branch.as_deref().unwrap().starts_with("peter/"));
+    assert!(meta.repo.is_some());
+
+    // 변경이 있으면 묻지 않고는 지우지 않는다.
+    std::fs::write(work_dir.join("a.txt"), "changed").unwrap();
+    assert_eq!(manager.delete(&meta.id, false).unwrap(), DeleteOutcome::Dirty);
+    assert!(work_dir.is_dir());
+    assert_eq!(manager.delete(&meta.id, true).unwrap(), DeleteOutcome::Deleted);
+    assert!(!work_dir.exists());
+
+    // 워크트리를 끄면 폴더를 그대로 쓴다.
+    let plain = manager.create_in(&repo.0, false).unwrap().meta();
+    assert_eq!(plain.work_dir, Some(repo.0.to_string_lossy().into_owned()));
+    assert_eq!(plain.branch, None);
+    let _ = std::fs::remove_dir_all(root);
 }
 
 #[test]

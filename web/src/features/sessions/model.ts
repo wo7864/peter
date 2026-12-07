@@ -17,6 +17,13 @@ export function afterDelete(
 }
 
 /** 작업 폴더 경로의 마지막 이름. 작업 폴더가 없으면 `null`. */
+/** 목록에 보일 작업 위치: 폴더 이름, 세션 전용 워크트리면 저장소 이름과 브랜치. */
+export function placeLabel(session: Pick<SessionInfo, 'work_dir' | 'repo' | 'branch'>): string | null {
+  const folder = folderName(session.repo ?? session.work_dir)
+  if (!folder) return null
+  return session.branch ? `📁 ${folder} · ${session.branch}` : `📁 ${folder}`
+}
+
 export function folderName(workDir: string | null): string | null {
   if (!workDir) return null
   const parts = workDir.split(/[\\/]+/).filter(Boolean)

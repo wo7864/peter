@@ -7,4 +7,8 @@ export type CreateSessionRequest = {
 /**
  * 에이전트가 일할 폴더(절대 경로, 이미 있어야 한다). 세션을 만든 뒤에는 바꿀 수 없다.
  */
-work_dir?: string, };
+work_dir?: string, 
+/**
+ * 작업 폴더가 git 저장소면 세션 전용 워크트리·브랜치를 만들어 그곳에서 일한다. 기본은 참.
+ */
+worktree?: boolean, };

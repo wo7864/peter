@@ -83,7 +83,7 @@ export function useSessions(token: string) {
     } catch {
       // 저장소를 못 쓰면 빈칸으로 묻는다.
     }
-    const dir = window.prompt('작업 폴더 (PC의 절대 경로, 예: C:\\projects\\app)', last)?.trim()
+    const dir = window.prompt('작업 폴더 (PC의 절대 경로, 예: C:\\projects\\app)\ngit 저장소면 이 대화 전용 워크트리와 브랜치를 만들어 그곳에서 일합니다.', last)?.trim()
     if (!dir) return false
     try {
       localStorage.setItem(WORK_DIR_KEY, dir)
@@ -123,7 +123,16 @@ export function useSessions(token: string) {
       try {
         await deleteRequest(`/api/sessions/${id}`, token)
       } catch (cause) {
-        if (!(cause instanceof HttpError && cause.status === 404)) {
+        if (cause instanceof HttpError && cause.status === 409) {
+          // 세션 워크트리에 커밋하지 않은 변경이 있다.
+          if (!window.confirm('이 대화의 작업 폴더에 커밋하지 않은 변경이 있습니다. 변경을 버리고 삭제할까요?')) return
+          try {
+            await deleteRequest(`/api/sessions/${id}?force=true`, token)
+          } catch (again) {
+            setError(`세션을 삭제할 수 없습니다: ${String(again)}`)
+            return
+          }
+        } else if (!(cause instanceof HttpError && cause.status === 404)) {
           setError(`세션을 삭제할 수 없습니다: ${String(cause)}`)
           return
         }

@@ -1,5 +1,5 @@
 import type { SessionInfo } from '../../shared/types/SessionInfo'
-import { folderName, sessionTime, sessionTitle } from './model'
+import { placeLabel, sessionTime, sessionTitle } from './model'
 import './sessions.css'
 
 interface Props {
@@ -50,7 +50,7 @@ export function SessionList({ list, current, onOpen, onCreate, onCreateInFolder,
                 <span className="title-text">{sessionTitle(session)}</span>
               </span>
               <span className="meta">
-                {sessionTime(session.created_at)} · {session.work_dir ? `📁 ${folderName(session.work_dir)}` : session.model}
+                {sessionTime(session.created_at)} · {placeLabel(session) ?? session.model}
                 {session.running && ' · 진행 중'}
               </span>
             </button>

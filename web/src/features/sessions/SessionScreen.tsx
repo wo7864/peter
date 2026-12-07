@@ -4,7 +4,7 @@ import { EmptyState, SkeletonList } from '../../shared/ui/EmptyState'
 import { Icon } from '../../shared/ui/icons'
 import { PullToRefresh } from '../../shared/ui/PullToRefresh'
 import { IconButton, TopBar } from '../../shared/ui/TopBar'
-import { folderName, sessionTime, sessionTitle } from './model'
+import { placeLabel, sessionTime, sessionTitle } from './model'
 import './sessions.css'
 
 /** 삭제 버튼 폭. 이만큼 밀면 버튼이 다 보인다(px). */
@@ -158,7 +158,7 @@ function SessionRow({
           <span>{title}</span>
         </span>
         <span className="m-session-meta">
-          {sessionTime(session.created_at)} · {session.work_dir ? `📁 ${folderName(session.work_dir)}` : session.model}
+          {sessionTime(session.created_at)} · {placeLabel(session) ?? session.model}
         </span>
       </button>
     </li>

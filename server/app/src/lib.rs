@@ -285,6 +285,7 @@ async fn build_sessions(
     let instructions = system_prompt(&tools);
     let zone = config.time_zone;
     let clock: Clock = Arc::new(move || current_time_line(zone, chrono::Utc::now()));
+    let worktrees_dir = config.db.parent().map(|dir| dir.join("worktrees"));
     let (sessions, usage) = match config.backend {
         Backend::Codex(codex) => {
             let home = codex.home.clone();
@@ -377,6 +378,11 @@ async fn build_sessions(
             let usage = router.usage_source();
             (SessionManager::new(router, store), Some(usage))
         }
+    };
+    // 세션 전용 워크트리는 세션 DB 옆 `worktrees` 폴더에 둔다(기본 `~/.agent/worktrees`).
+    let sessions = match worktrees_dir {
+        Some(dir) => sessions.with_worktrees(dir),
+        None => sessions,
     };
     Ok((sessions.with_clock(clock), usage))
 }

@@ -2,10 +2,10 @@
 
 use std::path::PathBuf;
 
-use agent::{ConversationOptions, SessionSummary};
+use agent::{ConversationOptions, DeleteOutcome, SessionSummary};
 use axum::{
     Json,
-    extract::{Path, State},
+    extract::{Path, Query, State},
     http::StatusCode,
     response::{IntoResponse, Response},
 };
@@ -27,6 +27,10 @@ pub struct SessionInfo {
     pub model: String,
     /// 에이전트가 일하는 폴더. 없으면 백엔드의 기본 폴더.
     pub work_dir: Option<String>,
+    /// 세션 전용 워크트리를 만든 원래 저장소. 이때 `work_dir`은 워크트리 폴더다.
+    pub repo: Option<String>,
+    /// 세션 전용 워크트리의 브랜치.
+    pub branch: Option<String>,
     pub running: bool,
 }
 
@@ -40,6 +44,8 @@ impl From<SessionSummary> for SessionInfo {
             backend: meta.backend,
             model: meta.model,
             work_dir: meta.work_dir,
+            repo: meta.repo,
+            branch: meta.branch,
             running: summary.running,
         }
     }
@@ -53,6 +59,17 @@ pub struct CreateSessionRequest {
     #[serde(default)]
     #[ts(optional)]
     pub work_dir: Option<String>,
+    /// 작업 폴더가 git 저장소면 세션 전용 워크트리·브랜치를 만들어 그곳에서 일한다. 기본은 참.
+    #[serde(default)]
+    #[ts(optional)]
+    pub worktree: Option<bool>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub struct DeleteQuery {
+    /// 세션 워크트리에 커밋하지 않은 변경이 있어도 지운다.
+    #[serde(default)]
+    pub force: bool,
 }
 
 #[derive(Debug, Serialize, Deserialize, TS)]
@@ -75,8 +92,11 @@ pub async fn create(
     request: Option<Json<CreateSessionRequest>>,
 ) -> Response {
     let request = request.map(|Json(request)| request).unwrap_or_default();
-    let work_dir = match request.work_dir.as_deref().map(str::trim) {
-        None | Some("") => None,
+    let created = match request.work_dir.as_deref().map(str::trim) {
+        None | Some("") => state
+            .sessions
+            .create(ConversationOptions::default())
+            .map_err(|error| store_failed(&error)),
         Some(dir) => {
             if !state.sessions.supports_work_dir() {
                 return (
@@ -85,13 +105,20 @@ pub async fn create(
                 )
                     .into_response();
             }
-            match work_dir(dir) {
-                Ok(dir) => Some(dir),
+            let dir = match work_dir(dir) {
+                Ok(dir) => dir,
                 Err(message) => return (StatusCode::BAD_REQUEST, message).into_response(),
-            }
+            };
+            state
+                .sessions
+                .create_in(&dir, request.worktree.unwrap_or(true))
+                .map_err(|message| {
+                    tracing::warn!(%message, "failed to create a work-folder session");
+                    (StatusCode::INTERNAL_SERVER_ERROR, message).into_response()
+                })
         }
     };
-    match state.sessions.create(ConversationOptions { work_dir }) {
+    match created {
         Ok(session) => {
             let info = SessionInfo::from(SessionSummary {
                 meta: session.meta(),
@@ -99,14 +126,23 @@ pub async fn create(
             });
             (StatusCode::CREATED, Json(info)).into_response()
         }
-        Err(error) => store_failed(&error),
+        Err(response) => response,
     }
 }
 
-pub async fn delete(State(state): State<AppState>, Path(id): Path<String>) -> Response {
-    match state.sessions.delete(&SessionId::new(id)) {
-        Ok(true) => StatusCode::NO_CONTENT.into_response(),
-        Ok(false) => not_found(),
+pub async fn delete(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Query(query): Query<DeleteQuery>,
+) -> Response {
+    match state.sessions.delete(&SessionId::new(id), query.force) {
+        Ok(DeleteOutcome::Deleted) => StatusCode::NO_CONTENT.into_response(),
+        Ok(DeleteOutcome::NotFound) => not_found(),
+        Ok(DeleteOutcome::Dirty) => (
+            StatusCode::CONFLICT,
+            "the session worktree has uncommitted changes",
+        )
+            .into_response(),
         Err(error) => store_failed(&error),
     }
 }
