@@ -309,7 +309,7 @@ impl Device for AndroidDevice {
     async fn video(&self, max_long_side: u32) -> Result<VideoStream, DeviceError> {
         // 회전으로 해상도가 바뀌었을 수 있으니 캐시 대신 지금 크기를 쓴다.
         let (width, height) = self.display_size().await?;
-        let (width, height) = command::fit(width, height, max_long_side);
+        let (width, height) = device_kit::geometry::fit(width, height, max_long_side);
         // H.264 인코더가 받는 16의 배수로 맞춘다.
         let align = |side: u32| (side / 16 * 16).max(16);
         crate::video::start(&self.adb, &self.serial, align(width), align(height)).await
@@ -401,7 +401,7 @@ fn encode(png: &[u8], options: CaptureOptions) -> Result<Frame, DeviceError> {
         })?;
     let (device_width, device_height) = (image.width(), image.height());
     let (width, height) = match options.max_long_side {
-        Some(max) => command::fit(device_width, device_height, max),
+        Some(max) => device_kit::geometry::fit(device_width, device_height, max),
         None => (device_width, device_height),
     };
     let resized = (width, height) != (device_width, device_height);

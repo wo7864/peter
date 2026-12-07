@@ -1,5 +1,9 @@
 //! 도구 실행. 실패는 모두 `ToolOutput::error`로 바꿔 모델이 보고 복구하게 한다.
 
+use device_kit::{
+    geometry::SCREENSHOT_LONG_SIDE,
+    settle::{self, Outcome},
+};
 use domain::tool::parse_input;
 use std::time::Duration;
 
@@ -11,13 +15,12 @@ use serde_json::Value;
 use super::Action;
 use crate::{
     desktop::{Button, InputMode, WindowInfo, WindowsDesktop},
-    geometry::{Rect, SCREENSHOT_LONG_SIDE},
+    geometry::Rect,
     keys::{parse_key, parse_modifier},
     ui_tree::{UiElement, format_element},
 };
 
 /// 조작 후 화면이 안정될 때까지 기다리는 시간.
-const SETTLE: Duration = Duration::from_millis(500);
 const DEFAULT_MAX_DEPTH: usize = 25;
 const MAX_DEPTH: usize = 50;
 /// UI 트리에 보여줄 최대 요소 수.
@@ -27,8 +30,6 @@ const MAX_NOTCHES: i32 = 50;
 const FOCUS_SETTLE: Duration = Duration::from_millis(200);
 /// 클립보드 텍스트를 보여줄 최대 글자 수.
 const MAX_CLIPBOARD_CHARS: usize = 20_000;
-
-type Outcome = Result<ToolOutput, ToolOutput>;
 
 pub async fn run(desktop: &WindowsDesktop, action: Action, input: Value) -> Outcome {
     match action {
@@ -775,30 +776,29 @@ async fn after(
     screenshot_after: Option<bool>,
     message: String,
 ) -> Outcome {
-    if !screenshot_after.unwrap_or(true) {
-        return Ok(ToolOutput::text(message));
-    }
-    tokio::time::sleep(SETTLE).await;
-    // 조작으로 창이 닫히거나 움직였을 수 있어 영역을 다시 읽는다.
-    let screen = desktop.virtual_screen().await.map_err(failed)?;
-    let fresh = match target.handle {
-        Some(handle) => match desktop.window(handle).await {
-            Ok(info) => window_target(&info, screen).ok(),
-            Err(_) => None,
-        },
-        None => None,
-    };
-    let (target, message) = match fresh {
-        Some(fresh) => (fresh, message),
-        None if target.handle.is_some() => (
-            whole(desktop).await?,
-            format!(
-                "{message}\nThe window closed or was minimized, so this shows the whole screen; coordinates now refer to it (omit `window`)."
+    settle::screenshot_after(screenshot_after, message, |message| async move {
+        // 조작으로 창이 닫히거나 움직였을 수 있어 영역을 다시 읽는다.
+        let screen = desktop.virtual_screen().await.map_err(failed)?;
+        let fresh = match target.handle {
+            Some(handle) => match desktop.window(handle).await {
+                Ok(info) => window_target(&info, screen).ok(),
+                Err(_) => None,
+            },
+            None => None,
+        };
+        let (target, message) = match fresh {
+            Some(fresh) => (fresh, message),
+            None if target.handle.is_some() => (
+                whole(desktop).await?,
+                format!(
+                    "{message}\nThe window closed or was minimized, so this shows the whole screen; coordinates now refer to it (omit `window`)."
+                ),
             ),
-        ),
-        None => (whole(desktop).await?, message),
-    };
-    screenshot(desktop, &target, Some(message)).await
+            None => (whole(desktop).await?, message),
+        };
+        screenshot(desktop, &target, Some(message)).await
+    })
+    .await
 }
 
 async fn screenshot(desktop: &WindowsDesktop, target: &Target, message: Option<String>) -> Outcome {

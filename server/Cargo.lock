@@ -743,6 +743,7 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
+ "device-kit",
  "domain",
  "futures-util",
  "image",
@@ -759,6 +760,7 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
+ "device-kit",
  "domain",
  "futures-util",
  "image",
@@ -770,11 +772,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "device-kit"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "domain",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "device-windows"
 version = "0.1.0"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
+ "device-kit",
  "domain",
  "image",
  "serde",

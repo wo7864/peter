@@ -6,9 +6,10 @@ mod spec;
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use device_kit::actions::{ActionHost, ActionSet, action_toolset};
 use domain::{
     provider::ToolSpec,
-    tool::{Tool, ToolContext, ToolKind, ToolOutput, Toolset},
+    tool::{ToolKind, ToolOutput, Toolset},
 };
 use serde_json::Value;
 
@@ -29,24 +30,18 @@ const INSTRUCTIONS: &str = "\
 - Omit `tab` to use the current tab; passing `tab` makes it the current tab.";
 
 /// `browser` 툴셋을 만든다.
-pub fn toolset(browser: Arc<Browser>) -> Toolset {
-    let mut toolset = Toolset::new(
+pub fn toolset(host: Arc<Browser>) -> Toolset {
+    action_toolset(
         "browser",
         "Browser",
         "Observe and operate a dedicated Chrome browser through the DevTools protocol.",
+        INSTRUCTIONS,
+        &host,
     )
-    .instructions(INSTRUCTIONS);
-    for action in Action::ALL {
-        toolset = toolset.with(BrowserTool {
-            browser: Arc::clone(&browser),
-            action,
-        });
-    }
-    toolset
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Action {
+pub enum Action {
     ListTabs,
     Screenshot,
     GetPageTree,
@@ -62,8 +57,8 @@ enum Action {
     HandleDialog,
 }
 
-impl Action {
-    const ALL: [Self; 13] = [
+impl ActionSet for Action {
+    const ALL: &'static [Self] = &[
         Self::ListTabs,
         Self::Screenshot,
         Self::GetPageTree,
@@ -78,6 +73,10 @@ impl Action {
         Self::Scroll,
         Self::HandleDialog,
     ];
+
+    fn spec(self) -> ToolSpec {
+        spec::spec(self)
+    }
 
     fn kind(self) -> ToolKind {
         match self {
@@ -97,23 +96,12 @@ impl Action {
     }
 }
 
-struct BrowserTool {
-    browser: Arc<Browser>,
-    action: Action,
-}
-
 #[async_trait]
-impl Tool for BrowserTool {
-    fn spec(&self) -> ToolSpec {
-        spec::spec(self.action)
-    }
+impl ActionHost for Browser {
+    type Action = Action;
 
-    fn kind(&self) -> ToolKind {
-        self.action.kind()
-    }
-
-    async fn call(&self, input: Value, _ctx: &ToolContext<'_>) -> ToolOutput {
-        run::run(&self.browser, self.action, input).await
+    async fn run(&self, action: Action, input: Value) -> ToolOutput {
+        run::run(self, action, input).await
     }
 }
 
@@ -131,12 +119,6 @@ mod tests {
             downloads: "downloads".into(),
         });
         let toolset = toolset(Arc::new(browser));
-        let names: Vec<String> = toolset.tools.iter().map(|tool| tool.spec().name).collect();
-        assert_eq!(names.len(), Action::ALL.len());
-        assert!(names.iter().all(|name| name.starts_with("browser_")));
-        let mut unique = names.clone();
-        unique.sort();
-        unique.dedup();
-        assert_eq!(unique.len(), names.len());
+        device_kit::actions::check_toolset::<Action>(&toolset).unwrap();
     }
 }

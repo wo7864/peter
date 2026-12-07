@@ -1,7 +1,6 @@
 //! 화면 좌표와 스크린샷 이미지 좌표 사이의 변환. Win32를 부르지 않는 순수 함수만 둔다.
 
-/// 모델에 보내는 스크린샷의 긴 변 최대 크기.
-pub const SCREENSHOT_LONG_SIDE: u32 = 1280;
+use device_kit::geometry::{SCREENSHOT_LONG_SIDE, fit, rescale};
 
 /// 화면 픽셀 사각형(가상 화면 좌표, 오른쪽·아래는 포함하지 않는다). 다중 모니터에서는 음수일 수 있다.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -56,8 +55,8 @@ impl Rect {
                 "({x}, {y}) is outside the {width}x{height} screenshot."
             ));
         }
-        let x = scale(x, width, self.width());
-        let y = scale(y, height, self.height());
+        let x = rescale(x, width, self.width());
+        let y = rescale(y, height, self.height());
         Ok((
             self.left.saturating_add_unsigned(x),
             self.top.saturating_add_unsigned(y),
@@ -73,8 +72,8 @@ impl Rect {
         let dx = x.abs_diff(self.left);
         let dy = y.abs_diff(self.top);
         Some((
-            scale(dx, self.width(), width),
-            scale(dy, self.height(), height),
+            rescale(dx, self.width(), width),
+            rescale(dy, self.height(), height),
         ))
     }
 }
@@ -84,29 +83,6 @@ pub fn pack_point(x: i32, y: i32) -> isize {
     let low = u32::from(x as i16 as u16);
     let high = u32::from(y as i16 as u16);
     (low | (high << 16)) as i32 as isize
-}
-
-/// 크기가 다른 두 좌표계 사이의 비례 변환. 픽셀 중심을 기준으로 바꾼다.
-fn scale(value: u32, from: u32, to: u32) -> u32 {
-    if from == 0 || to == 0 {
-        return value;
-    }
-    let scaled = (u64::from(value) * 2 + 1) * u64::from(to) / (u64::from(from) * 2);
-    u32::try_from(scaled).unwrap_or(u32::MAX).min(to - 1)
-}
-
-/// 긴 변이 `max_long_side` 이하가 되도록 줄인 크기. 이미 작으면 그대로 둔다.
-pub fn fit(width: u32, height: u32, max_long_side: u32) -> (u32, u32) {
-    let long = width.max(height);
-    if long <= max_long_side || long == 0 {
-        return (width, height);
-    }
-    let scale = |side: u32| {
-        let value =
-            (u64::from(side) * u64::from(max_long_side) + u64::from(long) / 2) / u64::from(long);
-        u32::try_from(value).unwrap_or(max_long_side).max(1)
-    };
-    (scale(width), scale(height))
 }
 
 #[cfg(test)]
@@ -119,13 +95,6 @@ mod tests {
         right: 2560,
         bottom: 1440,
     };
-
-    #[test]
-    fn fits_the_long_side() {
-        assert_eq!(fit(2560, 1440, 1280), (1280, 720));
-        assert_eq!(fit(800, 600, 1280), (800, 600));
-        assert_eq!(fit(1000, 3000, 1280), (427, 1280));
-    }
 
     #[test]
     fn maps_image_pixels_to_the_screen_and_back() {

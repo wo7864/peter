@@ -128,31 +128,6 @@ pub fn is_package_name(name: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '_')
 }
 
-/// 이미지 좌표를 디바이스 좌표로 바꾼다. 픽셀 중심 기준으로 비율을 맞추고 화면 안으로 자른다.
-pub fn to_device(value: u32, image_size: u32, device_size: u32) -> u32 {
-    if image_size == 0 || device_size == 0 {
-        return value;
-    }
-    let scaled = (u64::from(value) * 2 + 1) * u64::from(device_size) / (u64::from(image_size) * 2);
-    u32::try_from(scaled)
-        .unwrap_or(u32::MAX)
-        .min(device_size - 1)
-}
-
-/// 긴 변이 `max_long_side` 이하가 되도록 줄인 크기. 이미 작으면 그대로 둔다.
-pub fn fit(width: u32, height: u32, max_long_side: u32) -> (u32, u32) {
-    let long = width.max(height);
-    if long <= max_long_side || long == 0 {
-        return (width, height);
-    }
-    let scale = |side: u32| {
-        let value =
-            (u64::from(side) * u64::from(max_long_side) + u64::from(long) / 2) / u64::from(long);
-        u32::try_from(value).unwrap_or(max_long_side).max(1)
-    };
-    (scale(width), scale(height))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -206,14 +181,5 @@ mod tests {
         assert_eq!(keycode("unknown"), None);
         assert!(is_package_name("com.android.settings"));
         assert!(!is_package_name("com.x; rm -rf /"));
-    }
-
-    #[test]
-    fn scales_between_image_and_device() {
-        assert_eq!(fit(1080, 2400, 1280), (576, 1280));
-        assert_eq!(fit(800, 600, 1280), (800, 600));
-        assert_eq!(to_device(288, 576, 1080), 540);
-        assert_eq!(to_device(575, 576, 1080), 1079);
-        assert_eq!(to_device(9999, 576, 1080), 1079);
     }
 }

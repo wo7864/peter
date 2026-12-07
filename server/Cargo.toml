@@ -4,6 +4,7 @@ members = [
     "domain",
     "agent",
     "llm",
+    "device-kit",
     "device-android",
     "device-windows",
     "device-browser",
@@ -31,6 +32,7 @@ publish = false
 domain = { path = "domain" }
 agent = { path = "agent" }
 llm = { path = "llm" }
+device-kit = { path = "device-kit" }
 device-android = { path = "device-android" }
 device-windows = { path = "device-windows" }
 device-browser = { path = "device-browser" }

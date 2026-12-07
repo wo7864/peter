@@ -303,7 +303,7 @@ fn encode(bgra: Bgra, max_long_side: u32) -> Result<Frame, String> {
         .collect();
     let image =
         RgbImage::from_raw(width, height, rgb).ok_or("captured pixels do not match the size")?;
-    let (target_width, target_height) = crate::geometry::fit(width, height, max_long_side);
+    let (target_width, target_height) = device_kit::geometry::fit(width, height, max_long_side);
     let image = if (target_width, target_height) == (width, height) {
         image
     } else {

@@ -17,7 +17,6 @@ use image::{DynamicImage, codecs::jpeg::JpegEncoder, imageops::FilterType};
 
 use crate::{
     chrome::{BrowserConfig, VIEWPORT},
-    geometry::fit,
     instance::Instance,
     keys, screencast,
 };
@@ -90,7 +89,7 @@ impl Device for Browser {
         let (_, session) = instance.current_session().await?;
         let shot = instance.screenshot(&session).await?;
         let (width, height) = match options.max_long_side {
-            Some(max) => fit(shot.width, shot.height, max),
+            Some(max) => device_kit::geometry::fit(shot.width, shot.height, max),
             None => (shot.width, shot.height),
         };
         let bytes = if (width, height) == (shot.width, shot.height)
