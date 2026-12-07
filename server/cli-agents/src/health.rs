@@ -234,6 +234,11 @@ impl Health {
         state.warning = warning;
     }
 
+    /// 실행 중에 알게 된 문제(출력 형식이 바뀜 등).
+    pub(crate) fn set_warning(&self, warning: String) {
+        lock(&self.state).warning = Some(warning);
+    }
+
     pub fn status(&self, provider: &str, model: &str) -> ProviderStatus {
         let limited_until = self.limited_until();
         let state = lock(&self.state).clone();

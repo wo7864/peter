@@ -354,12 +354,14 @@ async fn build_sessions(
         Backend::Claude(claude) => {
             let bridge = Arc::new(ToolBridge::new(tools));
             let backend = CliBackend::new(claude_cli(claude, &instructions)?, bridge);
+            backend.spawn_check();
             let usage = backend.usage_source();
             (SessionManager::new(backend, store), Some(usage))
         }
         Backend::Gemini(gemini) => {
             let bridge = Arc::new(ToolBridge::new(tools));
             let backend = CliBackend::new(gemini_cli(gemini, &instructions)?, bridge);
+            backend.spawn_check();
             let usage = backend.usage_source();
             (SessionManager::new(backend, store), Some(usage))
         }
@@ -371,6 +373,8 @@ async fn build_sessions(
             let bridge = Arc::new(ToolBridge::new(tools));
             let claude = CliBackend::new(claude_cli(claude, &instructions)?, Arc::clone(&bridge));
             let gemini = CliBackend::new(gemini_cli(gemini, &instructions)?, bridge);
+            claude.spawn_check();
+            gemini.spawn_check();
             let router = RouterBackend::new(
                 RouteSide {
                     usage: claude.usage_source(),

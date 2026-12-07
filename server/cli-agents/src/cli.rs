@@ -22,6 +22,7 @@ use serde_json::{Value, json};
 
 use crate::{
     bridge::ToolBridge,
+    check::{CheckSpec, check},
     health::{Failure, Health, RetryPolicy, now_millis},
     meter::{Meter, Quota, TurnUsage},
     run::{self, Launch, RunEnd, StreamParser},
@@ -76,6 +77,8 @@ pub trait Cli: Send + Sync + 'static {
     fn sessions_dir(&self) -> Option<PathBuf> {
         None
     }
+    /// 시작할 때 점검할 기준(실행 파일, 쓰는 옵션, 확인한 버전).
+    fn check_spec(&self) -> CheckSpec<'_>;
 }
 
 /// 대화 키별로 적어 둔 CLI 세션 id 파일.
@@ -137,6 +140,23 @@ impl<C: Cli> CliBackend<C> {
                 policy,
             }),
         }
+    }
+
+    /// CLI 버전과 옵션을 뒤에서 점검해 상태에 남긴다. 문제가 있으면 경고 로그도 남긴다.
+    pub fn spawn_check(&self) {
+        let shared = Arc::clone(&self.shared);
+        tokio::spawn(async move {
+            let result = check(&shared.cli.check_spec()).await;
+            match &result.warning {
+                Some(warning) => tracing::warn!(version = ?result.version, "{warning}"),
+                None => tracing::info!(
+                    provider = shared.cli.provider(),
+                    version = ?result.version,
+                    "cli check passed"
+                ),
+            }
+            shared.health.set_check(result.version, result.warning);
+        });
     }
 
     /// 이 CLI의 최근 상태(한도에 걸렸는지). 라우터가 모델을 고를 때 본다.
@@ -372,6 +392,7 @@ impl<C: Cli> CliConversation<C> {
             cli: &shared.cli,
             key: &self.key,
             known: self.session.clone(),
+            lines: 0,
         };
         let end = run::run(
             launch,
@@ -383,6 +404,7 @@ impl<C: Cli> CliConversation<C> {
         )
         .await
         .map_err(Failure::Fatal)?;
+        let lines = watch.lines;
         let result = parser.finish();
         if let Some(session) = result.session_id.clone() {
             self.session = Some(session);
@@ -414,6 +436,14 @@ impl<C: Cli> CliConversation<C> {
                 if result.completed {
                     return Ok(TurnEndReason::Completed);
                 }
+                if lines > 0 && result.session_id.is_none() && result.error.is_none() {
+                    // JSON 줄은 나왔는데 아는 줄이 하나도 없다. CLI 업데이트로 출력 형식이 바뀐 것이다.
+                    let message = format!(
+                        "{provider} CLI 출력 형식을 알아보지 못했습니다(JSON 줄 {lines}개). CLI 업데이트로 형식이 바뀌었을 수 있습니다."
+                    );
+                    shared.health.set_warning(message.clone());
+                    return Err(Failure::Fatal(message));
+                }
                 let quota = result.quota.as_ref();
                 if let Some(error) = result.error.filter(|error| !error.is_empty()) {
                     return Err(Failure::from_text(error, quota));
@@ -437,10 +467,13 @@ struct Watch<'a, C> {
     cli: &'a C,
     key: &'a str,
     known: Option<String>,
+    /// 받은 JSON 줄 수.
+    lines: usize,
 }
 
 impl<C: Cli> StreamParser for Watch<'_, C> {
     fn line(&mut self, line: &Value, sink: &dyn EventSink) {
+        self.lines += 1;
         self.parser.line(line, sink);
         let seen = self.parser.session_id();
         if seen.is_some() && seen != self.known.as_deref() {

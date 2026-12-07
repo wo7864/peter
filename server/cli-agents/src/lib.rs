@@ -5,6 +5,7 @@
 //! - [`RouterBackend`]는 메시지마다 두 CLI 중 하나를 고른다.
 
 mod bridge;
+mod check;
 mod claude;
 mod cli;
 mod gemini;

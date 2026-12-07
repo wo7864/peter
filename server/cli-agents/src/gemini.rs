@@ -27,6 +27,7 @@ use serde_json::{Value, json};
 
 use crate::{
     bridge::SERVER_NAME,
+    check::CheckSpec,
     cli::{Cli, CliParser, LaunchInput, TurnResult},
     meter::{Quota, TurnUsage, lock},
     run::{Launch, StreamParser},
@@ -188,6 +189,21 @@ impl Cli for GeminiCli {
         };
         *lock(&self.quota) = Some((Instant::now(), quota.clone()));
         quota
+    }
+
+    fn check_spec(&self) -> CheckSpec<'_> {
+        CheckSpec {
+            name: "Gemini(agy)",
+            program: &self.config.program,
+            flags: &[
+                "--output-format",
+                "--input-format",
+                "--model",
+                "--settings",
+                "--conversation",
+            ],
+            tested: "1.5",
+        }
     }
 
     fn sessions_dir(&self) -> Option<PathBuf> {

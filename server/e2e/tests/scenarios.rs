@@ -568,3 +568,48 @@ fn store_state(store: &SqliteStore, id: &domain::ids::SessionId) -> Value {
     use domain::session::SessionStore;
     store.load_state(id).unwrap().unwrap()
 }
+
+#[tokio::test]
+async fn the_cli_is_checked_at_startup_and_a_changed_output_is_flagged() {
+    let scratch = Scratch::new();
+    let backend = fake_cli(&scratch.0, "fake", fast_policy());
+    let usage = backend.usage_source();
+    backend.spawn_check();
+    let store = Arc::new(SqliteStore::open_in_memory().unwrap());
+    let (base, _) = serve_with(backend, &scratch.0, store, Some(usage)).await;
+    let (mut client, _) = Client::create(&base, json!({})).await;
+    let status = |client: &Client| {
+        let request = client
+            .http
+            .get(format!("{base}/api/status"))
+            .bearer_auth(TOKEN)
+            .send();
+        async move { request.await.unwrap().json::<Value>().await.unwrap() }
+    };
+
+    // 점검은 뒤에서 돈다. 버전이 보이고 경고가 없어야 한다.
+    let checked = tokio::time::timeout(TURN_WAIT, async {
+        loop {
+            let status = status(&client).await;
+            if !status[0]["version"].is_null() {
+                return status;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(checked[0]["version"], "2.1.999");
+    assert!(checked[0]["warning"].is_null(), "{checked}");
+
+    // 출력 형식이 바뀐 CLI: 다시 시도하지 않고 바로 알린다.
+    let events = client.turn("FAKE:garble").await;
+    assert_eq!(end(&events), TurnEndReason::Error);
+    assert!(events.iter().any(|event| matches!(
+        event,
+        AgentEvent::Error { message } if message.contains("출력 형식을 알아보지 못했습니다")
+    )));
+    let after = status(&client).await;
+    assert_eq!(after[0]["calls"], 1);
+    assert!(after[0]["warning"].as_str().unwrap().contains("출력 형식"));
+}

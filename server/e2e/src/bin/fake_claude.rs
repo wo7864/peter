@@ -6,6 +6,9 @@
 //! - `FAKE:fail-first <상태 파일>`: 상태 파일이 없으면 만들고 결과 없이 죽는다(다음 시도는 지나간다).
 //! - `FAKE:crash`: 결과 없이 죽는다.
 //! - `FAKE:limit [모델]`: 사용량 한도에 걸린 것처럼 끝난다. 모델을 주면 그 모델일 때만.
+//! - `FAKE:garble`: 모르는 모양의 JSON 줄만 내고 끝난다(출력 형식이 바뀐 CLI).
+//!
+//! `--version`·`--help`는 진짜 CLI처럼 답한다. `FAKE_CLI_HELP`가 있으면 도움말을 그 글로 바꾼다.
 //!
 //! 끝나면 `model=<모델> session=<세션> edits=<쓴 파일 수>`로 답한다.
 
@@ -18,6 +21,17 @@ use serde_json::{Value, json};
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
+    if args.get(1).is_some_and(|arg| arg == "--version") {
+        println!("2.1.999 (Fake Claude)");
+        return;
+    }
+    if args.get(1).is_some_and(|arg| arg == "--help") {
+        println!(
+            "{}",
+            std::env::var("FAKE_CLI_HELP").unwrap_or_else(|_| HELP.to_owned())
+        );
+        return;
+    }
     let after = |flag: &str| {
         args.iter()
             .position(|arg| arg == flag)
@@ -33,6 +47,11 @@ fn main() {
     let mut prompt = String::new();
     let _ = std::io::stdin().read_to_string(&mut prompt);
 
+    if prompt.lines().any(|line| line.trim() == "FAKE:garble") {
+        emit(&json!({"kind":"hello","v":2}));
+        emit(&json!({"kind":"bye"}));
+        return;
+    }
     emit(&json!({"type":"system","subtype":"init","session_id":session}));
     let mut edits = 0;
     for line in prompt.lines() {
@@ -95,6 +114,21 @@ fn main() {
         "usage":{"input_tokens":1,"output_tokens":1,"cache_read_input_tokens":0,"cache_creation_input_tokens":0}}),
     );
 }
+
+const HELP: &str = "Usage: claude [options]
+  --output-format <format>  \"text\", \"json\", or \"stream-json\"
+  --verbose
+  --include-partial-messages
+  --model <model>
+  --effort <level>
+  --strict-mcp-config
+  --allowedTools <tools...>
+  --tools <tools...>
+  --setting-sources <sources>
+  --permission-mode <mode>
+  --permission-prompts <mode>
+  --mcp-config <configs...>
+  --resume [value]";
 
 fn stream(event: Value) -> Value {
     json!({"type":"stream_event","event":event})
