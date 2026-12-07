@@ -5,7 +5,10 @@
 use domain::sys::lock;
 use domain::sys::now_millis;
 use std::{
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
 
@@ -38,11 +41,22 @@ pub enum ScheduleError {
     Busy,
 }
 
+/// 예약 실행 직전 사전 조건 확인(예: 안드로이드 기기 연결 여부).
+/// `Some(reason)`을 돌려주면 세션을 띄우지 않고 이번 주기를 건너뛴다.
+#[async_trait::async_trait]
+pub trait SchedulePreflight: Send + Sync {
+    async fn skip_reason(&self, schedule: &Schedule) -> Option<String>;
+}
+
 pub struct Scheduler {
     sessions: Arc<SessionManager>,
     store: Arc<dyn ScheduleStore>,
     /// 읽고-고쳐-쓰는 동안 주기 실행과 API 요청이 겹치지 않게 한다.
     gate: Mutex<()>,
+    /// 드레인(안전 종료) 중에는 새 예약 실행을 시작하지 않는다.
+    draining: AtomicBool,
+    /// 선택적 실행 전 사전 검사.
+    preflight: Option<Arc<dyn SchedulePreflight>>,
 }
 
 impl Scheduler {
@@ -51,7 +65,22 @@ impl Scheduler {
             sessions,
             store,
             gate: Mutex::new(()),
+            draining: AtomicBool::new(false),
+            preflight: None,
         }
+    }
+
+    pub fn with_preflight(mut self, preflight: Arc<dyn SchedulePreflight>) -> Self {
+        self.preflight = Some(preflight);
+        self
+    }
+
+    pub fn set_draining(&self, draining: bool) {
+        self.draining.store(draining, Ordering::SeqCst);
+    }
+
+    pub fn is_draining(&self) -> bool {
+        self.draining.load(Ordering::SeqCst)
     }
 
     pub fn list(&self) -> Result<Vec<ScheduleStatus>, ScheduleError> {
@@ -161,6 +190,9 @@ impl Scheduler {
     /// 켜져 있고 때가 된 예약을 실행한다. 지난 실행이 아직 진행 중이면 다음 확인 때로 미룬다.
     /// 서버가 꺼져 있어 여러 번을 놓쳤어도 한 번만 실행한다.
     pub fn tick(&self) {
+        if self.is_draining() {
+            return;
+        }
         let _gate = lock(&self.gate);
         let schedules = match self.store.list_schedules() {
             Ok(schedules) => schedules,
@@ -189,13 +221,80 @@ impl Scheduler {
         }
     }
 
-    /// `period`마다 `tick`을 부른다. 끝나지 않는다.
+    /// 비동기 사전 검사(`preflight`)를 포함한 주기 실행.
+    pub async fn tick_async(&self) {
+        if self.is_draining() {
+            return;
+        }
+        let now = now_millis();
+        let due: Vec<Schedule> = {
+            let _gate = lock(&self.gate);
+            let schedules = match self.store.list_schedules() {
+                Ok(schedules) => schedules,
+                Err(error) => {
+                    tracing::error!(%error, "failed to read schedules");
+                    return;
+                }
+            };
+            schedules
+                .into_iter()
+                .filter(|s| s.enabled && s.next_run_at <= now && !self.is_busy(s))
+                .collect()
+        };
+        for schedule in due {
+            if self.is_draining() {
+                return;
+            }
+            let (id, name) = (schedule.id.clone(), schedule.name.clone());
+            if let Some(preflight) = &self.preflight
+                && let Some(reason) = preflight.skip_reason(&schedule).await
+            {
+                tracing::info!(
+                    schedule = %id,
+                    %name,
+                    %reason,
+                    "scheduled run skipped by preflight"
+                );
+                let _gate = lock(&self.gate);
+                if let Ok(Some(mut latest)) = self.store.get_schedule(&id)
+                    && latest.enabled
+                    && latest.next_run_at <= now
+                {
+                    latest.next_run_at = next_run(latest.interval_minutes, latest.daily_at, now);
+                    if let Err(error) = self.store.save_schedule(&latest) {
+                        tracing::error!(%error, schedule = %id, "failed to advance skipped schedule");
+                    }
+                }
+                continue;
+            }
+            let _gate = lock(&self.gate);
+            let Ok(Some(latest)) = self.store.get_schedule(&id) else {
+                continue;
+            };
+            if !latest.enabled || latest.next_run_at > now || self.is_busy(&latest) {
+                continue;
+            }
+            match self.start(latest, now) {
+                Ok(schedule) => tracing::info!(
+                    schedule = %id,
+                    %name,
+                    session = ?schedule.last_session_id.as_ref().map(ToString::to_string),
+                    "scheduled run started"
+                ),
+                Err(error) => {
+                    tracing::error!(%error, schedule = %id, %name, "scheduled run failed")
+                }
+            }
+        }
+    }
+
+    /// `period`마다 `tick_async`를 부른다. 끝나지 않는다.
     pub async fn run(self: Arc<Self>, period: Duration) {
         let mut interval = tokio::time::interval(period);
         interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             interval.tick().await;
-            self.tick();
+            self.tick_async().await;
         }
     }
 

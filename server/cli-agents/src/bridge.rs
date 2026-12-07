@@ -170,9 +170,8 @@ impl ServerHandler for BridgeServer {
         self.turn(&context)?;
         let tools = self
             .tools
-            .toolsets()
-            .iter()
-            .flat_map(|toolset| &toolset.tools)
+            .all_tools()
+            .into_iter()
             .map(|tool| {
                 let spec = tool.spec();
                 let schema = match spec.input_schema {

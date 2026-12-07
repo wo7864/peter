@@ -134,6 +134,7 @@ async fn serve_with(
         mcp_tools: ToolRegistry::new(),
         guide: Arc::default(),
         push: None,
+        self_heal: None,
         web_dist: None,
     };
     let guard = GuardConfig {

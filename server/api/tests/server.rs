@@ -160,6 +160,7 @@ async fn spawn_server_extras(
         guide,
         push: extras.push,
         web_dist: extras.web_dist,
+        self_heal: None,
     };
     tokio::spawn(api::serve(
         listener,

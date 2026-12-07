@@ -2,7 +2,7 @@ use std::{collections::HashSet, sync::Arc};
 
 use domain::{
     provider::ToolSpec,
-    tool::{Tool, Toolset},
+    tool::{DynamicToolSource, Tool, Toolset, ToolsetInfo},
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -13,10 +13,11 @@ pub enum RegistryError {
     DuplicateTool { toolset: String, tool: String },
 }
 
-/// 에이전트가 쓸 수 있는 도구 목록. 도구는 툴셋 단위로 등록한다.
+/// 에이전트가 쓸 수 있는 도구 목록. 정적 툴셋과 핫 리로드 동적 도구 소스를 함께 묶는다.
 #[derive(Clone, Default)]
 pub struct ToolRegistry {
     toolsets: Vec<Toolset>,
+    dynamic_sources: Vec<Arc<dyn DynamicToolSource>>,
 }
 
 impl ToolRegistry {
@@ -47,16 +48,62 @@ impl ToolRegistry {
         Ok(self)
     }
 
+    /// 재시작 없이 핫 리로드되는 동적 도구 소스를 등록한다.
+    pub fn with_dynamic_source(mut self, source: Arc<dyn DynamicToolSource>) -> Self {
+        self.dynamic_sources.push(source);
+        self
+    }
+
     pub fn toolsets(&self) -> &[Toolset] {
         &self.toolsets
     }
 
-    pub fn specs(&self) -> Vec<ToolSpec> {
-        self.tools().map(|tool| tool.spec()).collect()
+    pub fn dynamic_sources(&self) -> &[Arc<dyn DynamicToolSource>] {
+        &self.dynamic_sources
     }
 
-    pub fn get(&self, name: &str) -> Option<&Arc<dyn Tool>> {
-        self.tools().find(|tool| tool.spec().name == name)
+    pub fn all_toolset_infos(&self) -> Vec<ToolsetInfo> {
+        let mut out: Vec<ToolsetInfo> = self.toolsets.iter().map(Toolset::info).collect();
+        for source in &self.dynamic_sources {
+            out.push(source.toolset_info());
+        }
+        out
+    }
+
+    pub fn all_tools(&self) -> Vec<Arc<dyn Tool>> {
+        let mut seen: HashSet<String> = HashSet::new();
+        let mut out: Vec<Arc<dyn Tool>> = Vec::new();
+        for tool in self.tools() {
+            seen.insert(tool.spec().name);
+            out.push(Arc::clone(tool));
+        }
+        for source in &self.dynamic_sources {
+            for tool in source.tools() {
+                if seen.insert(tool.spec().name) {
+                    out.push(tool);
+                }
+            }
+        }
+        out
+    }
+
+    pub fn specs(&self) -> Vec<ToolSpec> {
+        self.all_tools()
+            .into_iter()
+            .map(|tool| tool.spec())
+            .collect()
+    }
+
+    pub fn get(&self, name: &str) -> Option<Arc<dyn Tool>> {
+        if let Some(tool) = self.tools().find(|tool| tool.spec().name == name) {
+            return Some(Arc::clone(tool));
+        }
+        for source in &self.dynamic_sources {
+            if let Some(tool) = source.get(name) {
+                return Some(tool);
+            }
+        }
+        None
     }
 
     fn tools(&self) -> impl Iterator<Item = &Arc<dyn Tool>> {

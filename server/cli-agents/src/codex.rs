@@ -94,6 +94,35 @@ impl CodexCli {
     }
 }
 
+/// `AGENT_MODEL`을 지정하지 않았을 때 쓸 Codex 기본 모델.
+/// `CODEX_HOME/models_cache.json`에 기본 모델이 없으면 계정에서 지원하는 첫 공개(`visibility: "list"`) 모델로 바꾼다.
+pub fn resolve_default_model(home: &Path, default_model: &str) -> String {
+    let models = std::fs::read_to_string(home.join("models_cache.json"))
+        .ok()
+        .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
+        .and_then(|parsed| parsed["models"].as_array().cloned())
+        .unwrap_or_default();
+    let slug = |model: &Value| model["slug"].as_str().map(str::to_owned);
+    if models
+        .iter()
+        .any(|m| slug(m).as_deref() == Some(default_model))
+    {
+        return default_model.to_owned();
+    }
+    let fallback = models
+        .iter()
+        .find(|m| m["visibility"] == "list" && slug(m).is_some())
+        .or_else(|| models.iter().find(|m| slug(m).is_some()))
+        .and_then(slug);
+    match fallback {
+        Some(slug) => {
+            tracing::warn!(default = default_model, fallback = %slug, "default Codex model is not in models_cache.json; using the account-supported model");
+            slug
+        }
+        None => default_model.to_owned(),
+    }
+}
+
 /// `-c key=value`의 값으로 쓸 TOML 문자열.
 fn toml_string(value: &str) -> String {
     Value::String(value.to_owned()).to_string()
@@ -392,6 +421,21 @@ mod tests {
             parser.line(line, &sink);
         }
         (sink.0.into_inner().unwrap_or_default(), parser.finish())
+    }
+
+    #[test]
+    fn falls_back_to_the_first_listed_model_when_the_default_is_missing() {
+        let dir = std::env::temp_dir().join(format!("codex-home-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("models_cache.json"),
+            r#"{"models":[{"slug":"hidden-1","visibility":"hide"},{"slug":"gpt-6-luna","visibility":"list"}]}"#,
+        )
+        .unwrap();
+        assert_eq!(resolve_default_model(&dir, "gpt-6.1-terra"), "gpt-6-luna");
+        assert_eq!(resolve_default_model(&dir, "gpt-6-luna"), "gpt-6-luna");
+        assert_eq!(resolve_default_model(&dir.join("none"), "x"), "x");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

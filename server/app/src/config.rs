@@ -3,7 +3,7 @@
 use std::{collections::HashMap, path::PathBuf, str::FromStr, sync::OnceLock};
 
 use anyhow::{Context, bail};
-use cli_agents::{ClaudeConfig, CodexConfig, GeminiConfig, Route};
+use cli_agents::{ClaudeConfig, CodexConfig, GeminiConfig, Route, resolve_default_model};
 use device_browser::BrowserConfig;
 use device_windows::InputMode;
 use gmail::GmailConfig;
@@ -24,7 +24,7 @@ const DEFAULT_THREAD_IDLE_MINUTES: u64 = 20;
 /// 기본으로 켜는 툴셋. Gmail 인증값이 있으면 `gmail`도 자동으로 더한다.
 /// 필요할 때만 `AGENT_TOOLSETS`로 일부만 고르거나 `debug`를 켠다.
 const DEFAULT_TOOLSETS: &str =
-    "agent,android,windows,browser,playbook,rankingdak,inflation_rpg,calendar";
+    "agent,android,windows,browser,playbook,rankingdak,inflation_rpg,calendar,dynamic_tools";
 /// 저장소의 `playbooks/` 폴더(개발 실행 기준).
 const DEFAULT_PLAYBOOKS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../playbooks");
 /// 저장소 루트의 `.env`(개발 실행 기준, git에 올리지 않는다).
@@ -48,6 +48,16 @@ pub struct Config {
     pub playbooks: PathBuf,
     /// 세션 DB(SQLite) 파일.
     pub db: PathBuf,
+    /// 동적 스크립트 도구 디렉터리(`~/.agent/tools`).
+    pub tools_dir: PathBuf,
+    /// 셀프힐링 상태·번들·보고서 디렉터리(`~/.agent/self-heal`).
+    pub self_heal_dir: PathBuf,
+    /// 셀프힐링 Watchdog 활성화 여부(기본 true).
+    pub self_heal_enabled: bool,
+    /// Tier 3 Rust 자동 수정 활성화 여부(기본 true).
+    pub self_heal_rust: bool,
+    /// git 저장소 루트(Tier 3 워크트리 생성용).
+    pub repo_root: PathBuf,
     /// Gmail OAuth 설정. `GOOGLE_*`가 있으면 그 값을, 없으면 `GMAIL_*` 값을 쓴다.
     pub gmail: Option<GmailConfig>,
     /// Google 캘린더 동기화 OAuth 설정. `GOOGLE_*` 세 값이 모두 있을 때만 있다(없으면 로컬 캘린더만).
@@ -177,6 +187,20 @@ impl Config {
                 Some(path) => PathBuf::from(path),
                 None => agent_home()?.join("agent.db"),
             },
+            tools_dir: match env("AGENT_TOOLS_DIR") {
+                Some(path) => PathBuf::from(path),
+                None => agent_home()?.join("tools"),
+            },
+            self_heal_dir: match env("AGENT_SELF_HEAL_DIR") {
+                Some(path) => PathBuf::from(path),
+                None => agent_home()?.join("self-heal"),
+            },
+            self_heal_enabled: parse_env("AGENT_SELF_HEAL", true)?,
+            self_heal_rust: parse_env("AGENT_SELF_HEAL_RUST", true)?,
+            repo_root: env("AGENT_REPO_ROOT").map_or_else(
+                || PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../..")),
+                PathBuf::from,
+            ),
             gmail,
             google,
             time_zone: time_zone_from_env()?,
@@ -321,17 +345,23 @@ fn backend_from_env() -> anyhow::Result<Backend> {
     let model = env("AGENT_MODEL");
     let effort = env("AGENT_EFFORT");
     match env("AGENT_BACKEND").as_deref().unwrap_or("router") {
-        "codex" => Ok(Backend::Codex(CodexConfig {
-            program: env("CODEX_BIN").map_or_else(find_codex, PathBuf::from),
-            home: match env("AGENT_CODEX_HOME") {
+        "codex" => {
+            let home = match env("AGENT_CODEX_HOME") {
                 Some(home) => PathBuf::from(home),
                 None => agent_home()?.join("codex-home"),
-            },
-            model: model.unwrap_or_else(|| CodexConfig::DEFAULT_MODEL.to_owned()),
-            effort: effort.unwrap_or_else(|| "medium".to_owned()),
-        })),
+            };
+            // 모델을 정하지 않으면 계정이 지원하는 모델로 맞춘다.
+            let model =
+                model.unwrap_or_else(|| resolve_default_model(&home, CodexConfig::DEFAULT_MODEL));
+            Ok(Backend::Codex(CodexConfig {
+                program: env("CODEX_BIN").map_or_else(find_codex, PathBuf::from),
+                home,
+                model,
+                effort: effort.unwrap_or_else(|| "medium".to_owned()),
+            }))
+        }
         "claude" => Ok(Backend::Claude(claude_from_env(model, effort)?)),
-        "gemini" => Ok(Backend::Gemini(gemini_from_env(model)?)),
+        "gemini" | "agy" => Ok(Backend::Gemini(gemini_from_env(model)?)),
         "router" => {
             let default = env("AGENT_ROUTER_DEFAULT").unwrap_or_else(|| "gemini".to_owned());
             Ok(Backend::Router {

@@ -28,7 +28,7 @@ pub use projects::{
 pub use prompt::{SYSTEM_PROMPT, system_prompt};
 pub use push::PushService;
 pub use registry::{RegistryError, ToolRegistry};
-pub use scheduler::{ScheduleError, ScheduleStatus, Scheduler};
+pub use scheduler::{ScheduleError, SchedulePreflight, ScheduleStatus, Scheduler};
 pub use session::{
     Clock, DeleteOutcome, Session, SessionManager, SessionSummary, TurnNotice, Viewing,
 };

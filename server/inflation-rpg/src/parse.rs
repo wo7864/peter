@@ -59,23 +59,121 @@ pub fn numbers(text: &str) -> Vec<u64> {
     out
 }
 
-/// 바로 뒤에 `suffix`가 붙은 첫 숫자(예: "200G"의 200). 숫자 사이 쉼표는 무시한다.
+/// 바로 뒤에 `suffix`가 붙은 첫 숫자(예: "200G", "1,250,000G", "3O0000G", "1.5MG").
+/// 숫자 사이 쉼표·공백과 OCR 닮은 글자(`O/o→0`, `I/l/|→1`), 약어 단위(`K/M/B/만/억`)를 흡수한다.
 pub fn amount_before(text: &str, suffix: char) -> Option<u64> {
     let chars: Vec<char> = text.chars().collect();
+    let suffix_lower = suffix.to_ascii_lowercase();
     (1..chars.len())
-        .filter(|&index| chars[index] == suffix && chars[index - 1].is_ascii_digit())
-        .find_map(|index| {
-            let mut start = index;
-            while start > 0 && (chars[start - 1].is_ascii_digit() || chars[start - 1] == ',') {
-                start -= 1;
+        .filter(|&index| chars[index].to_ascii_lowercase() == suffix_lower)
+        .find_map(|index| parse_scaled_before(&chars, index))
+}
+
+/// `chars[..end]` 끝부분의 숫자(소수·약어 단위 `K/M/B/만/억` 포함)를 정수로 읽는다.
+fn parse_scaled_before(chars: &[char], end: usize) -> Option<u64> {
+    let mut i = end;
+    while i > 0 && chars[i - 1].is_whitespace() {
+        i -= 1;
+    }
+    if i == 0 {
+        return None;
+    }
+    // 선택적 단위 접미사(K, M, B, 만, 억)
+    let (scale, num_end) = match chars[i - 1] {
+        'K' | 'k' => (1_000.0_f64, i - 1),
+        'M' | 'm' => (1_000_000.0_f64, i - 1),
+        'B' | 'b' => (1_000_000_000.0_f64, i - 1),
+        '만' => (10_000.0_f64, i - 1),
+        '억' => (100_000_000.0_f64, i - 1),
+        _ => (1.0_f64, i),
+    };
+    if num_end == 0 {
+        return None;
+    }
+    let to_digit = |c: char| match c {
+        '0'..='9' => Some(c),
+        'O' | 'o' => Some('0'),
+        'I' | 'l' | '|' => Some('1'),
+        _ => None,
+    };
+    // 끝 글자가 숫자(또는 닮은 글자)가 아니면 패스.
+    to_digit(chars[num_end - 1])?;
+    let mut start = num_end;
+    let mut saw_real_digit = false;
+    let mut dot_count = 0usize;
+    while start > 0 {
+        let c = chars[start - 1];
+        if c.is_ascii_digit() {
+            saw_real_digit = true;
+            start -= 1;
+        } else if matches!(c, 'O' | 'o' | 'I' | 'l' | '|' | ',') {
+            start -= 1;
+        } else if c == '.' && scale > 1.0 && dot_count == 0 {
+            dot_count += 1;
+            start -= 1;
+        } else {
+            break;
+        }
+    }
+    let slice = &chars[start..num_end];
+    // 단독 `O`/`o`/`I`/`l`만으로 된 단어가 잘못 잡히지 않게, 단위 없이 2글자 이상이거나 실제 숫자가 하나 이상 있어야 한다.
+    if !saw_real_digit && slice.len() > 1 {
+        return None;
+    }
+    if !saw_real_digit && slice.len() == 1 && !matches!(slice[0], 'O' | 'o') {
+        return None;
+    }
+    let cleaned: String = slice
+        .iter()
+        .filter_map(|&c| {
+            if c == ',' {
+                None
+            } else if c == '.' {
+                Some('.')
+            } else {
+                to_digit(c)
             }
-            chars[start..index]
-                .iter()
-                .filter(|c| c.is_ascii_digit())
-                .collect::<String>()
-                .parse()
-                .ok()
         })
+        .collect();
+    if scale == 1.0 {
+        cleaned.parse::<u64>().ok()
+    } else {
+        let val = cleaned.parse::<f64>().ok()?;
+        let scaled = (val * scale).round();
+        if scaled.is_finite() && scaled >= 0.0 && scaled <= u64::MAX as f64 {
+            Some(scaled as u64)
+        } else {
+            None
+        }
+    }
+}
+
+/// `8450G`, `4,796,721G`, `3.5MG`. 도트 글꼴의 `G`를 OCR이 `6`으로(`Money 84506`), `0G`를 `OG`/`06`으로 읽는 경우를 흡수한다.
+pub fn money_amount(text: &str) -> Option<u64> {
+    amount_before(text, 'G').or_else(|| {
+        let trimmed = text.trim();
+        if matches!(trimmed, "OG" | "oG" | "06" | "O6") {
+            return Some(0);
+        }
+        let digits = trimmed.strip_suffix('6')?;
+        let digits: String = digits
+            .chars()
+            .rev()
+            .take_while(|c| {
+                c.is_ascii_digit() || *c == ',' || matches!(c, 'O' | 'o' | 'I' | 'l' | '|')
+            })
+            .filter_map(|c| match c {
+                '0'..='9' => Some(c),
+                'O' | 'o' => Some('0'),
+                'I' | 'l' | '|' => Some('1'),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .collect();
+        digits.parse().ok()
+    })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -99,6 +197,12 @@ pub enum Screen {
     SlotConfirm,
     /// 진행 중인 판이 있을 때 게임 스타트를 누르면 나오는 `다시 하기 / 계속 하기`.
     RunChoice,
+    /// 지도 위에 뜨는 알림창(베이스 레벨 상승, 해금 알림 등 `예` 단추 하나짜리 창).
+    Notice,
+    /// 상단 `보너스` 버튼을 눌렀을 때 뜨는 지도 보너스·골드 보너스 창.
+    Bonus,
+    /// 캐릭터 선택 뒤(베이스 레벨 해금 후) 뜨는 `난이도 선택(일반 / 하드 모드)` 화면.
+    DifficultySelect,
     Unknown,
 }
 
@@ -121,15 +225,121 @@ impl Screen {
             Self::ItemConfirm => "장비할지 묻는 확인창",
             Self::SlotConfirm => "슬롯 잠금 해제 확인창",
             Self::RunChoice => "다시 하기 / 계속 하기",
+            Self::Notice => "알림창",
+            Self::Bonus => "보너스 창",
+            Self::DifficultySelect => "난이도 선택",
             Self::Unknown => "알 수 없음",
         }
     }
 }
 
-/// OCR 줄들로 화면 종류를 정한다(게임 언어: 한국어). 지도 아래 정보칸은 전투 중에도 보이므로 순서가 중요하다.
+pub const VALID_SCREEN_IDS: &[&str] = &[
+    "Title",
+    "Map",
+    "Encounter",
+    "Battle",
+    "Paused",
+    "Result",
+    "GameOver",
+    "Menu",
+    "Stats",
+    "CharacterSelect",
+    "Equipment",
+    "ItemList",
+    "ItemDialog",
+    "ItemConfirm",
+    "SlotConfirm",
+    "RunChoice",
+    "Notice",
+    "Bonus",
+    "DifficultySelect",
+    "Unknown",
+];
+
+pub fn screen_from_id(id: &str) -> Option<Screen> {
+    Some(match id {
+        "Title" => Screen::Title,
+        "Map" => Screen::Map,
+        "Encounter" => Screen::Encounter,
+        "Battle" => Screen::Battle,
+        "Paused" => Screen::Paused,
+        "Result" => Screen::Result,
+        "GameOver" => Screen::GameOver,
+        "Menu" => Screen::Menu,
+        "Stats" => Screen::Stats,
+        "CharacterSelect" => Screen::CharacterSelect,
+        "Equipment" => Screen::Equipment,
+        "ItemList" => Screen::ItemList,
+        "ItemDialog" => Screen::ItemDialog,
+        "ItemConfirm" => Screen::ItemConfirm,
+        "SlotConfirm" => Screen::SlotConfirm,
+        "RunChoice" => Screen::RunChoice,
+        "Notice" => Screen::Notice,
+        "Bonus" => Screen::Bonus,
+        "DifficultySelect" => Screen::DifficultySelect,
+        "Unknown" => Screen::Unknown,
+        _ => return None,
+    })
+}
+
+/// OCR 줄들로 화면 종류를 정한다(게임 언어: 한국어). 외부 규칙 오버라이드를 함께 반영한다.
 pub fn screen(lines: &[String]) -> Screen {
+    let rules = crate::rules::current();
+    screen_with_rules(lines, &rules)
+}
+
+/// 지정한 규칙 설정을 적용해 화면 종류를 정한다.
+/// `priority >= 0` 규칙은 내장 휴리스틱보다 먼저, `priority < 0` 규칙은 내장 판별이 `Unknown`일 때 평가한다.
+pub fn screen_with_rules(lines: &[String], rules: &crate::rules::RulesConfig) -> Screen {
     let keys: Vec<String> = lines.iter().map(|line| key(line)).collect();
+    if !rules.screen_rules.is_empty() {
+        let mut high: Vec<&crate::rules::ScreenRule> = rules
+            .screen_rules
+            .iter()
+            .filter(|r| r.priority >= 0)
+            .collect();
+        high.sort_by_key(|r| std::cmp::Reverse(r.priority));
+        for rule in high {
+            if rule.matches(&keys)
+                && let Some(screen) = rule.parsed_screen()
+            {
+                return screen;
+            }
+        }
+    }
+    let builtin = builtin_screen(lines, &keys);
+    if builtin != Screen::Unknown {
+        return builtin;
+    }
+    if !rules.screen_rules.is_empty() {
+        let mut low: Vec<&crate::rules::ScreenRule> = rules
+            .screen_rules
+            .iter()
+            .filter(|r| r.priority < 0)
+            .collect();
+        low.sort_by_key(|r| std::cmp::Reverse(r.priority));
+        for rule in low {
+            if rule.matches(&keys)
+                && let Some(screen) = rule.parsed_screen()
+            {
+                return screen;
+            }
+        }
+    }
+    Screen::Unknown
+}
+
+fn builtin_screen(lines: &[String], keys: &[String]) -> Screen {
     let any = |needle: &str| keys.iter().any(|k| k.contains(needle));
+    // 상단 `보너스` 창은 지도 위에 뜨므로 지도보다 먼저 판별한다.
+    if any("현재위치한지도전체에보너스") || any("금화를랜덤으로획득할수있습니다")
+    {
+        return Screen::Bonus;
+    }
+    // 캐릭터 선택 뒤 난이도 선택(일반 / 하드 모드) 화면.
+    if any("난이도선택") || (any("하드모드") && any("일반")) {
+        return Screen::DifficultySelect;
+    }
     // 장비·상점 창은 게임오버 화면 위에도 뜨므로 먼저 본다. 대화창은 목록 위에 뜬다.
     // 가진 물건의 대화창에도 `장비하시겠습니까` 줄이 있다. 확인창에만 `아니요` 단추가 있다.
     // OCR이 끝 글자를 자주 자른다(`…을 장비하시겠습니`).
@@ -170,7 +380,15 @@ pub fn screen(lines: &[String]) -> Screen {
         Screen::Encounter
     } else if any("전투로돌아가기") || any("hp돌아가기") || any("전투다시시작") {
         Screen::Paused
-    } else if is_result(&keys) {
+    } else if any("획득하였습니다")
+        && !any("exp")
+        && !any("battlepolnt")
+        && !any("전투에서")
+        && (any("적정lv") || any("현재지도"))
+    {
+        // 상단 보너스 골드 수령 직후 지도 위에 뜨는 `…G를 획득하였습니다.` 팝업.
+        Screen::Notice
+    } else if is_result(keys) {
         Screen::Result
     } else if any("레벨업하면획득")
         || any("강화할스테이터스")
@@ -183,6 +401,13 @@ pub fn screen(lines: &[String]) -> Screen {
         Screen::Title
     } else if any("damage") {
         Screen::Battle
+    } else if any("베이스능력")
+        || any("배율보너스가가산")
+        || any("최종보스를")
+        || (keys.iter().any(|k| k == "예") && (any("현재지도") || any("적정lv")))
+    {
+        // 보스 첫 격파(베이스 레벨 상승) 등 지도 위 `예` 알림창. 지도 정보칸이 함께 보여 Map보다 먼저 본다.
+        Screen::Notice
     } else if any("현재지도") || any("적정lv") || any("게이지가높을") || any("encountergauge")
     {
         Screen::Map
@@ -282,8 +507,22 @@ pub const LIST_TOP: f32 = 380.0;
 pub const LIST_BOTTOM: f32 = 1880.0;
 
 /// 목록 번호 글(`12No`, `1 6N0`)의 번호.
+/// 일반 문장(`적정 LV:300 , Bonus: ...`, `A1counter Gauge`)을 번호로 오인하지 않게 앞뒤 글자를 확인한다.
 fn list_number(text: &str) -> Option<u64> {
-    let (head, _) = text.split_once(['N', 'n'])?;
+    let (head, tail) = text.split_once(['N', 'n'])?;
+    if !head
+        .chars()
+        .all(|c| c.is_ascii_digit() || c.is_whitespace())
+    {
+        return None;
+    }
+    let tail = tail.trim_start();
+    if let Some(first) = tail.chars().next()
+        && first.is_ascii_alphabetic()
+        && !matches!(first, 'o' | 'O')
+    {
+        return None;
+    }
     let digits: String = head.chars().filter(char::is_ascii_digit).collect();
     if digits.is_empty() || digits.len() > 3 {
         return None;
@@ -658,5 +897,142 @@ Bronze Armor
         assert!(!geometry.visible(31));
         let agi = rows.iter().find(|row| row.number == 19).unwrap();
         assert_eq!(agi.name.as_deref(), Some("AGI Gem"));
+    }
+
+    #[test]
+    fn does_not_mistake_map_bonus_for_item_list() {
+        // 판 26 실제 OCR: `Bonus`, `Enemy`, `A1counter`의 `n` 앞 숫자 때문에 목록으로 오인됐었다.
+        let map = lines(
+            "적지 LV: 300
+1화L!유스辱: Enemy十IP xO.5(3).
+현재 지도 정보
+적정 LV:300 , Bonus: EnemyHPxO.5(3)
+A1counter Gauge
+게이지가 높을 수록 적과 만날 가능성이 높습니다
+BAITLE POINT
+Level
+Money
+331LV
+EXP
+12450G",
+        );
+        assert_eq!(screen(&map), Screen::Map);
+    }
+
+    #[test]
+    fn recognizes_base_level_up_notice_over_map() {
+        // 판 30 보스 0 첫 격파 직후 실제 화면.
+        let notice = lines(
+            "베이스 능력가 1레벨이 되었습니다!
+베이스 능력와 캐릭터 능력의 합계가 높을 수록
+스테이터스 수치에 배율 보너스가 가산됩니다
+예
+현재 지도 정보
+적정 LV : 710 , Bonus : Money x7(2)
+Encounter Gauge",
+        );
+        assert_eq!(screen(&notice), Screen::Notice);
+    }
+
+    #[test]
+    fn recognizes_base_level_character_select_and_difficulty_rule() {
+        // 판 30 보스 0 격파 후 베이스 능력 1LV 해금 상태의 실제 캐릭터 선택 OCR.
+        let char_select = lines(
+            "캐릭터 선택
+캐릭터를 선택하십시오.
+베이스 능력: ILV
+베이스 능력와 캐릭터 능력의 합계가 높을
+수록 스테이터스 수치에 배율 보너스가 가산됩니다
+ATK
+캐릭터 능력:OLV
+돌아가기",
+        );
+        assert_eq!(screen(&char_select), Screen::CharacterSelect);
+
+        // 베이스 능력 해금 후 새로 등장한 난이도 선택 화면의 실제 OCR + 외부 규칙 매칭.
+        let diff_select = lines(
+            "난이도 선택
+일반
+하諸偘방bt급 돌파!
+- 전투 회수가 30부터 10으로 변경!
+돌아가기",
+        );
+        let cfg = crate::rules::parse_and_validate(
+            r#"{
+                "schema_version": 1,
+                "new_run_actions": [{
+                    "id": "difficulty_select_normal",
+                    "match_screen": "Unknown",
+                    "any_keywords": ["난이도선택", "하드모드"],
+                    "steps": [{
+                        "button_keywords": ["일반"],
+                        "exact": true,
+                        "center_x": true,
+                        "point": [540, 780],
+                        "wait_ms": 2500
+                    }]
+                }]
+            }"#,
+        )
+        .unwrap();
+        let keys: Vec<String> = diff_select.iter().map(|l| key(l)).collect();
+        assert_eq!(
+            screen_with_rules(&diff_select, &cfg),
+            Screen::DifficultySelect
+        );
+        assert!(cfg.new_run_actions[0].matches(Screen::Unknown, &keys));
+    }
+
+    #[test]
+    fn recognizes_bonus_screen_over_map() {
+        let bonus = lines(
+            "현재 위치한 지도 전체에 보너스를 추가합니다.
+남은 사용 횟수 5회
+이 게임에 사용할 수 있는 횟수 1회
+사용
+금화를 랜덤으로 획득할 수 있습니다.
+남은 사용 횟수 1회
+사용
+닫는다
+현재 지도 정보
+적정 LV : 1 , Bonus : + Combo & Crit(5)",
+        );
+        assert_eq!(screen(&bonus), Screen::Bonus);
+
+        // 보너스 골드 수령 직후 지도 위 보상 팝업은 전투 결과가 아니라 Notice로 분류된다.
+        let gold_popup = lines(
+            "4630G를 획득하였습니다.
+예
+현재 지도 정보
+적정 LV: 300 , Bonus: Moneyx4(3)",
+        );
+        assert_eq!(screen(&gold_popup), Screen::Notice);
+    }
+
+    #[test]
+    fn reads_big_numbers_and_late_game_amounts() {
+        assert_eq!(money_amount("Money 4796721G"), Some(4_796_721));
+        assert_eq!(money_amount("Money 3O00000G"), Some(3_000_000));
+        assert_eq!(money_amount("12,500,000 G"), Some(12_500_000));
+        assert_eq!(money_amount("1.5MG"), Some(1_500_000));
+        assert_eq!(money_amount("3.5만G"), Some(35_000));
+        assert_eq!(amount_before("368480792EXP", 'E'), Some(368_480_792));
+        assert_eq!(amount_before("5.88억E", 'E'), Some(588_000_000));
+        assert_eq!(numbers("적정 LV : 450000"), vec![450_000]);
+        assert_eq!(
+            numbers("HP 588,000,000 ATK 5,510,000"),
+            vec![588_000_000, 5_510_000]
+        );
+    }
+
+    #[test]
+    fn reads_money_even_when_g_looks_like_6() {
+        assert_eq!(money_amount("Money 8450G"), Some(8450));
+        assert_eq!(money_amount("8450G"), Some(8450));
+        assert_eq!(money_amount("Money 84506"), Some(8450));
+        assert_eq!(money_amount("Money 96506"), Some(9650));
+        assert_eq!(money_amount("OG"), Some(0));
+        assert_eq!(money_amount("06"), Some(0));
+        assert_eq!(money_amount("Money"), None);
     }
 }

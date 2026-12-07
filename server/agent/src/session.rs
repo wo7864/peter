@@ -555,6 +555,13 @@ impl SessionManager {
             .is_some_and(|session| session.is_running())
     }
 
+    /// 현재 턴을 진행 중인 세션이 하나라도 있는지(안전 종료 드레인 대기용).
+    pub fn any_running(&self) -> bool {
+        lock(&self.live)
+            .values()
+            .any(|session| session.is_running())
+    }
+
     /// 저장된 이벤트를 읽기만 한다(세션을 되살리지 않는다).
     pub fn saved_events(&self, id: &SessionId) -> Result<Vec<SessionEvent>, StoreError> {
         self.store.events(id)

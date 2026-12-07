@@ -13,7 +13,8 @@ use std::{
 };
 
 use agent::{
-    Clock, ProjectService, PushService, Scheduler, SessionManager, ThreadLimits, ToolRegistry,
+    Clock, ProjectService, PushService, SchedulePreflight, Scheduler, SessionManager, ThreadLimits,
+    ToolRegistry,
     calendar::{CalendarService, current_time_line},
     system_prompt, tools,
 };
@@ -24,9 +25,21 @@ use cli_agents::{
 use device_android::{AndroidCatalog, AndroidSdk};
 use device_browser::Browser;
 use device_windows::WindowsDesktop;
-use domain::{calendar::CalendarRemote, session::SessionStore, tool::Toolset, usage::UsageSource};
+use domain::{
+    calendar::CalendarRemote,
+    device::EmulatorControl,
+    session::SessionStore,
+    tool::{DynamicToolSource, Toolset},
+    usage::UsageSource,
+};
+use dynamic_tools::DynamicToolRegistry;
 use gmail::GmailClient;
 use google_calendar::GoogleCalendarClient;
+use self_heal::{
+    SelfHealService, WATCHDOG_PERIOD, default_config as default_self_heal_config,
+    maintainer::{Tier3Config, Tier3Runner},
+    state::DrainController,
+};
 use store_sqlite::SqliteStore;
 use tokio::sync::oneshot;
 use web_push::WebPushClient;
@@ -131,7 +144,7 @@ pub async fn start(config: Config) -> anyhow::Result<RunningServer> {
             idle_ms: config.thread_idle_minutes.saturating_mul(60_000),
         }),
     );
-    let tools = build_tools(&config, &android, &browser, &calendar, &projects)?;
+    let (tools, dynamic_registry) = build_tools(&config, &android, &browser, &calendar, &projects)?;
     let toolsets: Vec<_> = tools.toolsets().iter().map(Toolset::info).collect();
     let guide = Arc::new(api::Guide {
         playbooks: config.playbooks.clone(),
@@ -166,13 +179,69 @@ pub async fn start(config: Config) -> anyhow::Result<RunningServer> {
         .then_some(browser);
     let mcp_tools = mcp_tools(&tools)?;
     tracing::info!(tools = mcp_tools.specs().len(), "mcp endpoint: /mcp");
+
+    let self_heal_dir = config.self_heal_dir.clone();
+    let self_heal_enabled = config.self_heal_enabled;
+    let self_heal_rust = config.self_heal_rust;
+    let repo_root = config.repo_root.clone();
+    let journal_path = config.db.with_file_name("inflation-rpg-journal.md");
+    let rules_path = config.db.with_file_name("inflation-rpg-rules.json");
+    let (tier3_runner, codex_home) = match &config.backend {
+        Backend::Gemini(gemini) | Backend::Router { gemini, .. } => (
+            Some(Tier3Runner::Agy {
+                bin: gemini.program.clone(),
+                model: gemini.model.clone(),
+            }),
+            config.db.with_file_name("codex-home"),
+        ),
+        Backend::Codex(codex) => (
+            Some(Tier3Runner::Codex {
+                bin: codex.program.clone(),
+                home: codex.home.clone(),
+            }),
+            codex.home.clone(),
+        ),
+        _ => (None, config.db.with_file_name("codex-home")),
+    };
+
     let (sessions, usage) = build_sessions(config, tools, Arc::clone(&store)).await?;
     let sessions = Arc::new(sessions);
     projects.attach(Arc::clone(&sessions));
     let relay_loop = tokio::spawn(Arc::clone(&projects).run_relay());
     resume_interrupted(&sessions);
-    let schedules = Arc::new(Scheduler::new(Arc::clone(&sessions), Arc::clone(&db) as _));
+    let schedules = Arc::new(
+        Scheduler::new(Arc::clone(&sessions), Arc::clone(&db) as _).with_preflight(Arc::new(
+            AndroidSchedulePreflight::new(
+                Arc::clone(&android),
+                std::env::var("AGENT_ANDROID_AVD").ok(),
+            ),
+        )),
+    );
     let schedule_loop = tokio::spawn(Arc::clone(&schedules).run(SCHEDULE_CHECK_PERIOD));
+
+    let drain = Arc::new(DrainController::new());
+    let tier3 = tier3_runner.map(|runner| Tier3Config {
+        repo_root,
+        runner,
+        enabled: self_heal_rust,
+    });
+    let mut sh_config =
+        default_self_heal_config(self_heal_dir, journal_path, rules_path, codex_home, tier3);
+    sh_config.enabled = self_heal_enabled;
+    let self_heal = Arc::new(SelfHealService::new(
+        sh_config,
+        Arc::clone(&sessions),
+        Arc::clone(&schedules),
+        Arc::clone(&android),
+        dynamic_registry,
+        Arc::clone(&drain),
+    ));
+    let self_heal_loop = tokio::spawn(Arc::clone(&self_heal).run(WATCHDOG_PERIOD));
+    tracing::info!(
+        enabled = self_heal_enabled,
+        rust_tier3 = self_heal_rust,
+        "self-heal watchdog ready"
+    );
     let sync_loop = tokio::spawn(Arc::clone(&calendar).run_sync());
     let push_client = match WebPushClient::load_or_create(
         &remote.vapid_file,
@@ -204,6 +273,8 @@ pub async fn start(config: Config) -> anyhow::Result<RunningServer> {
         push_client,
     ));
 
+    let drain_sessions = Arc::clone(&sessions);
+    let drain_schedules = Arc::clone(&schedules);
     let services = api::Services {
         calendar,
         sessions,
@@ -220,16 +291,40 @@ pub async fn start(config: Config) -> anyhow::Result<RunningServer> {
         guide,
         push,
         web_dist: remote.web_dist,
+        self_heal: Some(self_heal),
     };
 
     let (shutdown_tx, shutdown_rx) = oneshot::channel::<()>();
     let task = tokio::spawn(async move {
+        let drain_shutdown = Arc::clone(&drain);
         let shutdown = async move {
-            let _ = shutdown_rx.await;
+            tokio::select! {
+                _ = shutdown_rx => {}
+                _ = drain_shutdown.wait_requested() => {
+                    // HTTP 응답(202 Accepted)을 클라이언트에 보낼 짧은 여유를 둔다.
+                    tokio::time::sleep(Duration::from_millis(250)).await;
+                }
+            }
         };
         let result = api::serve(listener, guard, services, shutdown)
             .await
             .context("server error");
+        if let Some(exit_code) = drain.requested_exit_code() {
+            drain_schedules.set_draining(true);
+            tracing::info!(
+                exit_code,
+                reason = ?drain.reason(),
+                "draining active turns and device lock before exit"
+            );
+            let started = tokio::time::Instant::now();
+            let max_drain = Duration::from_secs(180);
+            while (drain_sessions.any_running() || inflation_rpg::is_device_busy())
+                && started.elapsed() < max_drain
+            {
+                tokio::time::sleep(Duration::from_millis(500)).await;
+            }
+        }
+        self_heal_loop.abort();
         schedule_loop.abort();
         relay_loop.abort();
         sync_loop.abort();
@@ -242,6 +337,10 @@ pub async fn start(config: Config) -> anyhow::Result<RunningServer> {
             push_loop.abort();
         }
         store.flush();
+        if let Some(exit_code) = drain.requested_exit_code() {
+            tracing::info!(exit_code, "drain complete; exiting for supervisor");
+            std::process::exit(exit_code);
+        }
         result
     });
 
@@ -405,6 +504,9 @@ fn mcp_tools(tools: &ToolRegistry) -> anyhow::Result<ToolRegistry> {
             registry = registry.with_toolset(toolset.clone())?;
         }
     }
+    for source in tools.dynamic_sources() {
+        registry = registry.with_dynamic_source(Arc::clone(source));
+    }
     Ok(registry)
 }
 
@@ -415,10 +517,19 @@ fn build_tools(
     browser: &Arc<Browser>,
     calendar: &Arc<CalendarService>,
     projects: &Arc<ProjectService>,
-) -> anyhow::Result<ToolRegistry> {
+) -> anyhow::Result<(ToolRegistry, Arc<DynamicToolRegistry>)> {
     let playbooks = playbooks::load(&config.playbooks)
         .with_context(|| format!("failed to read playbooks in {}", config.playbooks.display()))?;
     tracing::info!(dir = %config.playbooks.display(), count = playbooks.len(), "playbooks");
+    let dynamic_registry = Arc::new(DynamicToolRegistry::new(
+        config.tools_dir.clone(),
+        Arc::clone(android),
+    ));
+    tracing::info!(
+        dir = %config.tools_dir.display(),
+        count = dynamic_registry.list_records().len(),
+        "dynamic script tools"
+    );
     let mut available = vec![
         // 기본 툴셋(Gmail은 아래에서 인증값이 있을 때 더하고, debug는 AGENT_TOOLSETS로 켠다).
         tools::agent_toolset(),
@@ -431,6 +542,7 @@ fn build_tools(
             Arc::clone(android),
             config.db.with_file_name("inflation-rpg-journal.md"),
         ),
+        dynamic_tools::toolset(Arc::clone(&dynamic_registry)),
         tools::debug_toolset(),
         calendar::toolset(Arc::clone(calendar)),
         tools::project_toolset(projects),
@@ -469,5 +581,156 @@ fn build_tools(
             registry = registry.with_toolset(toolset)?;
         }
     }
-    Ok(registry)
+    if config.toolsets.iter().any(|id| id == "dynamic_tools") {
+        let source: Arc<dyn DynamicToolSource> = Arc::clone(&dynamic_registry) as _;
+        registry = registry.with_dynamic_source(source);
+    }
+    Ok((registry, dynamic_registry))
+}
+
+/// 에뮬레이터 자동 복구 재시도 간격(부팅 중 중복 실행 방지).
+const EMULATOR_BOOT_COOLDOWN: Duration = Duration::from_secs(180);
+const DEFAULT_ANDROID_AVD: &str = "PersonalAI_Android";
+
+/// 안드로이드 게임 예약 실행 전 ADB 기기 연결 여부를 확인한다.
+/// 기기가 꺼져 있으면 쿨다운 내에서 에뮬레이터를 자동 기동(복구)하고 이번 틱만 건너뛴다.
+struct AndroidSchedulePreflight {
+    android: Arc<AndroidCatalog>,
+    preferred_avd: Option<String>,
+    last_boot_attempt: tokio::sync::Mutex<Option<tokio::time::Instant>>,
+}
+
+impl AndroidSchedulePreflight {
+    fn new(android: Arc<AndroidCatalog>, preferred_avd: Option<String>) -> Self {
+        let preferred_avd = preferred_avd
+            .map(|s| s.trim().to_owned())
+            .filter(|s| !s.is_empty());
+        Self {
+            android,
+            preferred_avd,
+            last_boot_attempt: tokio::sync::Mutex::new(None),
+        }
+    }
+
+    async fn try_auto_start_emulator(&self) -> String {
+        let mut last = self.last_boot_attempt.lock().await;
+        if let Some(at) = *last
+            && at.elapsed() < EMULATOR_BOOT_COOLDOWN
+        {
+            return "에뮬레이터 자동 부팅 대기 중이라 이번 주기를 건너뜁니다.".to_owned();
+        }
+        let avds = match self.android.emulators().await {
+            Ok(avds) if !avds.is_empty() => avds,
+            Ok(_) => {
+                return "연결된 Android 기기와 사용 가능한 AVD가 없어 예약을 건너뜁니다."
+                    .to_owned();
+            }
+            Err(error) => {
+                return format!("AVD 목록 조회 실패로 예약을 건너뜁니다: {error}");
+            }
+        };
+        let target = pick_avd(&avds, self.preferred_avd.as_deref());
+        *last = Some(tokio::time::Instant::now());
+        drop(last);
+        match self.android.start_emulator(&target).await {
+            Ok(()) => {
+                tracing::info!(avd = %target, "auto-started Android emulator for scheduled run");
+                format!(
+                    "Android 기기가 없어 에뮬레이터 `{target}`를 자동 기동했습니다. 부팅 완료 후 다음 주기에 실행합니다."
+                )
+            }
+            Err(error) => {
+                tracing::warn!(avd = %target, %error, "failed to auto-start Android emulator");
+                format!("에뮬레이터 `{target}` 자동 기동 실패로 예약을 건너뜁니다: {error}")
+            }
+        }
+    }
+}
+
+fn pick_avd(avds: &[String], preferred: Option<&str>) -> String {
+    if let Some(pref) = preferred
+        && avds.iter().any(|a| a == pref)
+    {
+        return pref.to_owned();
+    }
+    if avds.iter().any(|a| a == DEFAULT_ANDROID_AVD) {
+        return DEFAULT_ANDROID_AVD.to_owned();
+    }
+    avds.first().cloned().unwrap_or_default()
+}
+
+fn needs_android_device(schedule: &domain::schedule::Schedule) -> bool {
+    let combined = format!("{} {}", schedule.name, schedule.prompt).to_ascii_lowercase();
+    [
+        "irpg_",
+        "android_",
+        "inflation-rpg",
+        "air.infurerpgkuesuto",
+        "인플레이션 rpg",
+    ]
+    .iter()
+    .any(|needle| combined.contains(needle))
+}
+
+#[async_trait::async_trait]
+impl SchedulePreflight for AndroidSchedulePreflight {
+    async fn skip_reason(&self, schedule: &domain::schedule::Schedule) -> Option<String> {
+        if !needs_android_device(schedule) {
+            return None;
+        }
+        match self.android.android_devices().await {
+            Ok(devices) if !devices.is_empty() => None,
+            Ok(_) => Some(self.try_auto_start_emulator().await),
+            Err(error) => {
+                tracing::warn!(%error, "android_devices failed; attempting emulator recovery");
+                Some(self.try_auto_start_emulator().await)
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod preflight_tests {
+    use domain::{ids::ScheduleId, schedule::Schedule};
+
+    use super::{needs_android_device, pick_avd};
+
+    fn sample(name: &str, prompt: &str) -> Schedule {
+        Schedule {
+            id: ScheduleId::new("test"),
+            name: name.into(),
+            prompt: prompt.into(),
+            interval_minutes: 1,
+            daily_at: None,
+            enabled: true,
+            created_at: 0,
+            next_run_at: 0,
+            last_run_at: None,
+            last_session_id: None,
+        }
+    }
+
+    #[test]
+    fn detects_android_game_schedules() {
+        assert!(needs_android_device(&sample(
+            "인플레이션 RPG 진행",
+            "irpg_journal로 기록 확인"
+        )));
+        assert!(needs_android_device(&sample(
+            "모바일 점검",
+            "android_screenshot으로 확인"
+        )));
+        assert!(!needs_android_device(&sample(
+            "아침 메일 정리",
+            "오늘 온 메일 요약해줘"
+        )));
+    }
+
+    #[test]
+    fn picks_preferred_or_default_avd() {
+        let avds = vec!["Pixel_Test".to_owned(), "PersonalAI_Android".to_owned()];
+        assert_eq!(pick_avd(&avds, Some("Pixel_Test")), "Pixel_Test");
+        assert_eq!(pick_avd(&avds, None), "PersonalAI_Android");
+        assert_eq!(pick_avd(&avds, Some("Missing")), "PersonalAI_Android");
+    }
 }

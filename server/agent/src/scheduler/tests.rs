@@ -195,3 +195,27 @@ async fn daily_schedule_runs_at_the_local_time_and_can_switch_back() {
     );
     assert!(matches!(invalid, Err(ScheduleError::Invalid(_))));
 }
+
+struct AlwaysSkipPreflight;
+
+#[async_trait::async_trait]
+impl SchedulePreflight for AlwaysSkipPreflight {
+    async fn skip_reason(&self, _schedule: &Schedule) -> Option<String> {
+        Some("no android device".into())
+    }
+}
+
+#[tokio::test]
+async fn preflight_skips_due_schedule_without_creating_session() {
+    let (scheduler, store) = scheduler();
+    let scheduler = scheduler.with_preflight(Arc::new(AlwaysSkipPreflight));
+    let created = scheduler.create(draft(true)).unwrap().schedule;
+    make_due(&store, &created.id);
+
+    scheduler.tick_async().await;
+
+    let updated = store.get_schedule(&created.id).unwrap().unwrap();
+    assert_eq!(updated.last_run_at, None);
+    assert_eq!(updated.last_session_id, None);
+    assert!(updated.next_run_at > 0);
+}

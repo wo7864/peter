@@ -216,7 +216,11 @@ pub async fn game_sessions(State(state): State<AppState>, Path(id): Path<String>
 }
 
 pub async fn toolsets(State(state): State<AppState>) -> Json<Vec<ToolsetInfo>> {
-    Json(state.guide.toolsets.clone())
+    let mut infos = state.guide.toolsets.clone();
+    for source in state.mcp_tools.dynamic_sources() {
+        infos.push(source.toolset_info());
+    }
+    Json(infos)
 }
 
 pub async fn playbooks(State(state): State<AppState>) -> Response {

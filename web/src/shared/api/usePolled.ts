@@ -2,8 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { getJson } from './http'
 
 export interface PolledOptions<T> {
-  /** 이 간격(밀리초)마다 다시 읽는다. */
-  intervalMs: number
+  /** 이 간격(밀리초)마다 다시 읽는다. 함수면 지금 값을 보고 정한다(예: 진행 중일 때만 빠르게). */
+  intervalMs: number | ((data: T | null) => number)
   /** 실패했을 때 오류 앞에 붙일 설명. 없으면 실패를 조용히 넘기고 이전 값을 그대로 둔다. */
   errorLabel?: string
   /** 이 값이 바뀌면 바로 다시 읽는다(예: 턴이 끝났을 때). */
@@ -28,8 +28,11 @@ type State<T> = { path: string; data: T | null; error: string | null }
  * `path`가 `null`이면 읽지 않는다. 다른 `path`로 바뀌면 이전 경로의 값은 보이지 않는다.
  */
 export function usePolled<T>(path: string | null, options: PolledOptions<T>): Polled<T> {
-  const { intervalMs, errorLabel, reloadKey, keep } = options
+  const { errorLabel, reloadKey, keep } = options
   const [state, setState] = useState<State<T> | null>(null)
+  const current = state !== null && state.path === path ? state : null
+  const intervalMs =
+    typeof options.intervalMs === 'function' ? options.intervalMs(current?.data ?? null) : options.intervalMs
   // 호출할 때마다 바뀌는 옵션은 ref로 들고 있어 읽기 효과가 다시 돌지 않게 한다.
   const latest = useRef({ errorLabel, keep })
   useEffect(() => {
@@ -82,6 +85,5 @@ export function usePolled<T>(path: string | null, options: PolledOptions<T>): Po
     [path],
   )
 
-  const current = state !== null && state.path === path ? state : null
   return { data: current?.data ?? null, error: current?.error ?? null, refresh, setData }
 }
