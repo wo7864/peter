@@ -18,8 +18,9 @@ use agent::{
     system_prompt, tools,
 };
 use anyhow::Context;
-use cli_agents::{ClaudeCli, CliBackend, GeminiCli, RouteSide, RouterBackend, ToolBridge};
-use codex::CodexBackend;
+use cli_agents::{
+    ClaudeCli, CliBackend, CodexCli, GeminiCli, RouteSide, RouterBackend, ToolBridge,
+};
 use device_android::{AndroidCatalog, AndroidSdk};
 use device_browser::Browser;
 use device_windows::WindowsDesktop;
@@ -92,13 +93,7 @@ pub async fn start(config: Config) -> anyhow::Result<RunningServer> {
     let bound_address = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
 
     match &config.backend {
-        Backend::Codex(codex) => tracing::info!(
-            model = %codex.model,
-            effort = %codex.effort,
-            program = %codex.program.display(),
-            home = %codex.home.display(),
-            "Peter backend: codex app-server"
-        ),
+        Backend::Codex(_) => tracing::info!("Peter backend: codex cli"),
         Backend::Claude(_) => tracing::info!("Peter backend: claude cli"),
         Backend::Gemini(_) => tracing::info!("Peter backend: gemini cli (agy)"),
         Backend::Router { .. } => tracing::info!("Peter backend: router (claude cli + gemini cli)"),
@@ -279,9 +274,9 @@ async fn build_sessions(
     let worktrees_dir = config.db.parent().map(|dir| dir.join("worktrees"));
     let (sessions, usage) = match config.backend {
         Backend::Codex(codex) => {
-            let home = codex.home.clone();
-            let backend = CodexBackend::new(codex, tools, instructions)
-                .with_context(|| format!("failed to prepare CODEX_HOME {}", home.display()))?;
+            let bridge = Arc::new(ToolBridge::new(tools));
+            let backend = CliBackend::new(codex_cli(codex, &instructions)?, bridge);
+            backend.spawn_check();
             let usage = backend.usage_source();
             (SessionManager::new(backend, store), Some(usage))
         }
@@ -359,6 +354,13 @@ fn claude_cli(config: cli_agents::ClaudeConfig, instructions: &str) -> anyhow::R
     tracing::info!(program = %config.program.display(), model = %config.model, effort = %config.effort, "claude cli");
     ClaudeCli::new(config, instructions)
         .with_context(|| format!("failed to prepare the claude work dir {}", dir.display()))
+}
+
+fn codex_cli(config: cli_agents::CodexConfig, instructions: &str) -> anyhow::Result<CodexCli> {
+    let home = config.home.clone();
+    tracing::info!(program = %config.program.display(), model = %config.model, effort = %config.effort, "codex cli");
+    CodexCli::new(config, instructions)
+        .with_context(|| format!("failed to prepare CODEX_HOME {}", home.display()))
 }
 
 fn gemini_cli(config: cli_agents::GeminiConfig, instructions: &str) -> anyhow::Result<GeminiCli> {

@@ -3,8 +3,7 @@
 use std::{collections::HashMap, path::PathBuf, str::FromStr, sync::OnceLock};
 
 use anyhow::{Context, bail};
-use cli_agents::{ClaudeConfig, GeminiConfig, Route};
-use codex::CodexConfig;
+use cli_agents::{ClaudeConfig, CodexConfig, GeminiConfig, Route};
 use device_browser::BrowserConfig;
 use device_windows::InputMode;
 use gmail::GmailConfig;
@@ -81,7 +80,7 @@ pub struct RemoteConfig {
 
 /// 에이전트 루프를 누가 돌리는지.
 pub enum Backend {
-    /// Codex app-server가 루프를 돌리고, 도구는 우리가 실행한다.
+    /// Codex CLI(`codex exec`)가 루프를 돌리고, 도구는 MCP 다리로 우리가 실행한다.
     Codex(CodexConfig),
     /// Claude Code CLI가 루프를 돌리고, 도구는 MCP 다리로 우리가 실행한다.
     Claude(ClaudeConfig),

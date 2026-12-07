@@ -19,7 +19,6 @@ device-android.workspace = true
 device-windows.workspace = true
 device-browser.workspace = true
 store-sqlite.workspace = true
-codex.workspace = true
 cli-agents.workspace = true
 playbooks.workspace = true
 rankingdak.workspace = true

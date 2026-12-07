@@ -9,7 +9,6 @@ members = [
     "device-windows",
     "device-browser",
     "store-sqlite",
-    "codex",
     "cli-agents",
     "playbooks",
     "rankingdak",
@@ -36,7 +35,6 @@ device-android = { path = "device-android" }
 device-windows = { path = "device-windows" }
 device-browser = { path = "device-browser" }
 store-sqlite = { path = "store-sqlite" }
-codex = { path = "codex" }
 cli-agents = { path = "cli-agents" }
 playbooks = { path = "playbooks" }
 rankingdak = { path = "rankingdak" }
