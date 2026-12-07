@@ -1,3 +1,4 @@
+import { showToast } from '../../shared/ui/toastStore'
 import { useCallback } from 'react'
 import { postJson } from '../../shared/api/http'
 import type { SendMessageRequest } from '../../shared/types/SendMessageRequest'
@@ -57,7 +58,7 @@ function A2uiAssistant({ text, itemKey, token, sessionId }: { text: string; item
       try {
         await postJson(`/api/sessions/${sessionId}/messages`, token, body)
       } catch (cause) {
-        window.alert(`보내지 못했습니다: ${String(cause)}`)
+        showToast(`보내지 못했습니다: ${String(cause)}`, 'error')
       }
     },
     [sessionId, token],

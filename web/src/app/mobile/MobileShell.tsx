@@ -16,6 +16,7 @@ import { goBack, pushHash, switchHash } from '../../shared/navigation/history'
 import { isStandalone } from '../../shared/platform/viewport'
 import type { AccountUsage } from '../../shared/types/AccountUsage'
 import { SkeletonList } from '../../shared/ui/EmptyState'
+import { ConfirmHost } from '../../shared/ui/ConfirmHost'
 import { ToastHost } from '../../shared/ui/Toast'
 import { showToast } from '../../shared/ui/toastStore'
 import { TopBar } from '../../shared/ui/TopBar'
@@ -223,6 +224,7 @@ export function MobileShell({ token, route, sessions, schedules, usage, onOpenSc
         onSelect={selectTab}
       />
       <ReminderCenter token={token} />
+      <ConfirmHost />
       <ToastHost />
     </div>
   )

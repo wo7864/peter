@@ -1,3 +1,4 @@
+import { Modal } from '../../shared/ui/Modal'
 import { useCallback, useEffect, useState } from 'react'
 import { getJson, postJson } from '../../shared/api/http'
 import type { CreateDirRequest } from '../../shared/types/CreateDirRequest'
@@ -94,13 +95,7 @@ export function FolderPicker({ token, initial, onPick, onClose }: Props) {
   )
 
   return (
-    <div className="project-dialog-backdrop" role="presentation" onClick={onClose}>
-      <div
-        className="project-dialog folder-picker"
-        role="dialog"
-        aria-label="작업 폴더 고르기"
-        onClick={(event) => event.stopPropagation()}
-      >
+    <Modal title="작업 폴더 고르기" className="project-dialog folder-picker" header={false} onClose={onClose}>
         <h2>작업 폴더 고르기</h2>
         <form
           className="folder-path-form"
@@ -173,7 +168,7 @@ export function FolderPicker({ token, initial, onPick, onClose }: Props) {
               <input type="checkbox" checked={gitInit} onChange={(event) => setGitInit(event.target.checked)} />
               git 저장소로 만들기
             </label>
-            <div className="project-dialog-actions">
+            <div className="modal-actions">
               <button type="button" onClick={() => setNewName(null)} disabled={busy}>
                 취소
               </button>
@@ -183,7 +178,7 @@ export function FolderPicker({ token, initial, onPick, onClose }: Props) {
             </div>
           </div>
         )}
-        <div className="project-dialog-actions">
+        <div className="modal-actions">
           <button type="button" onClick={onClose} disabled={busy}>
             닫기
           </button>
@@ -199,7 +194,6 @@ export function FolderPicker({ token, initial, onPick, onClose }: Props) {
         {here && !listing?.git && (
           <p className="folder-hint">git 저장소가 아니면 스레드가 전용 브랜치 없이 이 폴더에서 바로 일합니다.</p>
         )}
-      </div>
-    </div>
+    </Modal>
   )
 }

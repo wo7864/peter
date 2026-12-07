@@ -1,3 +1,4 @@
+import { confirmDialog } from '../../shared/ui/confirmStore'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { getJson, postJson } from '../../shared/api/http'
 import type { CommitRequest } from '../../shared/types/CommitRequest'
@@ -53,9 +54,9 @@ export function DiffView({ token, sessionId }: { token: string; sessionId: strin
       setMessage('')
     })
 
-  const discard = (path?: string) => {
+  const discard = async (path?: string) => {
     const question = path ? `${path}의 변경을 버릴까요? 되돌릴 수 없습니다.` : '커밋하지 않은 변경을 모두 버릴까요? 되돌릴 수 없습니다.'
-    if (!window.confirm(question)) return
+    if (!(await confirmDialog(question, '버리기'))) return
     const body: DiscardRequest = path ? { path } : {}
     void act(() => postJson(`${base}/discard`, token, body))
   }

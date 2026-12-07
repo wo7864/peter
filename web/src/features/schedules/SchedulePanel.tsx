@@ -1,3 +1,4 @@
+import { confirmDialog } from '../../shared/ui/confirmStore'
 import { useState, type FormEvent } from 'react'
 import type { ScheduleDraft } from '../../shared/types/ScheduleDraft'
 import type { ScheduleInfo } from '../../shared/types/ScheduleInfo'
@@ -31,8 +32,8 @@ export function SchedulePanel({ schedules, onOpenSession }: Props) {
     if (session) onOpenSession(session)
   }
 
-  const confirmDelete = (schedule: ScheduleInfo) => {
-    if (window.confirm(`"${schedule.name}" 예약을 삭제할까요? 이미 실행한 대화는 남습니다.`)) {
+  const confirmDelete = async (schedule: ScheduleInfo) => {
+    if (await confirmDialog(`"${schedule.name}" 예약을 삭제할까요? 이미 실행한 대화는 남습니다.`, '삭제')) {
       void schedules.remove(schedule.id)
     }
   }

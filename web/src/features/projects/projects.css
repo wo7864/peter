@@ -122,26 +122,14 @@
   font-size: 12px;
 }
 
-.project-dialog-backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: 50;
-  display: grid;
-  place-items: center;
-  padding: 16px;
-  background: rgb(0 0 0 / 0.35);
-}
-
-.project-dialog {
+.modal.project-dialog {
   width: min(560px, 100%);
   max-height: 100%;
-  overflow: auto;
   display: flex;
   flex-direction: column;
   gap: 12px;
   padding: 20px;
   border-radius: 14px;
-  background: var(--panel);
 }
 
 .project-dialog h2 {
@@ -161,12 +149,6 @@
 .project-dialog textarea {
   color: var(--text);
   font: inherit;
-}
-
-.project-dialog-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
 }
 
 /* 휴대폰 대화 목록 위에 놓일 때 */
@@ -200,7 +182,7 @@
 }
 
 /* 작업 폴더 고르기 */
-.project-dialog.folder-picker {
+.modal.project-dialog.folder-picker {
   height: min(640px, 100%);
 }
 

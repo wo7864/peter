@@ -6,6 +6,9 @@ import type { CreateProjectRequest } from '../../shared/types/CreateProjectReque
 import type { Project } from '../../shared/types/Project'
 import type { ProjectDetailInfo } from '../../shared/types/ProjectDetailInfo'
 import type { UpdateProjectRequest } from '../../shared/types/UpdateProjectRequest'
+import { confirmDialog } from '../../shared/ui/confirmStore'
+import { Modal } from '../../shared/ui/Modal'
+import { showToast } from '../../shared/ui/toastStore'
 import { FolderPicker } from './FolderPicker'
 import './projects.css'
 
@@ -68,7 +71,7 @@ export function ProjectSection({ token, current, currentProject, onOpenSession, 
       if (project.coordinator) onOpenSession(project.coordinator)
       onChanged?.()
     } catch (cause) {
-      window.alert(`프로젝트를 만들 수 없습니다: ${String(cause)}`)
+      showToast(`프로젝트를 만들 수 없습니다: ${String(cause)}`, 'error')
     }
   }
 
@@ -193,15 +196,14 @@ function NewProject({
   }
 
   return (
-    <div className="project-dialog-backdrop" role="presentation" onClick={onCancel}>
-      <div className="project-dialog" role="dialog" aria-label="새 프로젝트" onClick={(event) => event.stopPropagation()}>
+    <Modal title="새 프로젝트" className="project-dialog" header={false} onClose={onCancel}>
         <h2>새 프로젝트</h2>
         <label>
           이름
           <input value={name} onChange={(event) => setName(event.target.value)} autoFocus />
         </label>
         <WorkDirField token={token} value={workDir} onChange={setWorkDir} />
-        <div className="project-dialog-actions">
+        <div className="modal-actions">
           <button type="button" onClick={onCancel} disabled={busy}>
             취소
           </button>
@@ -209,8 +211,7 @@ function NewProject({
             만들기
           </button>
         </div>
-      </div>
-    </div>
+    </Modal>
   )
 }
 
@@ -235,12 +236,12 @@ function ProjectBody({
   const { data: detail } = usePolled<ProjectDetailInfo>(token, `/api/projects/${project.id}`, { intervalMs: POLL_MS })
 
   const remove = async () => {
-    if (!window.confirm(`"${project.name}" 프로젝트를 지울까요? 대화와 워크트리, 아티팩트는 남습니다.`)) return
+    if (!(await confirmDialog(`"${project.name}" 프로젝트를 지울까요? 대화와 워크트리, 아티팩트는 남습니다.`, '지우기'))) return
     try {
       await deleteRequest(`/api/projects/${project.id}`, token)
       onDeleted()
     } catch (cause) {
-      window.alert(`지우지 못했습니다: ${String(cause)}`)
+      showToast(`지우지 못했습니다: ${String(cause)}`, 'error')
     }
   }
 
@@ -345,15 +346,14 @@ function ProjectSettings({
     try {
       onSaved(await patchJson<Project>(`/api/projects/${project.id}`, token, body))
     } catch (cause) {
-      window.alert(`저장하지 못했습니다: ${String(cause)}`)
+      showToast(`저장하지 못했습니다: ${String(cause)}`, 'error')
     } finally {
       setBusy(false)
     }
   }
 
   return (
-    <div className="project-dialog-backdrop" role="presentation" onClick={onClose}>
-      <div className="project-dialog" role="dialog" aria-label="프로젝트 설정" onClick={(event) => event.stopPropagation()}>
+    <Modal title="프로젝트 설정" className="project-dialog" header={false} onClose={onClose}>
         <h2>프로젝트 설정</h2>
         <label>
           이름
@@ -368,7 +368,7 @@ function ProjectSettings({
           메모리 (에이전트가 쌓는 프로젝트 사실)
           <textarea rows={8} value={memory} onChange={(event) => setMemory(event.target.value)} />
         </label>
-        <div className="project-dialog-actions">
+        <div className="modal-actions">
           <button type="button" onClick={onClose} disabled={busy}>
             취소
           </button>
@@ -376,7 +376,6 @@ function ProjectSettings({
             저장
           </button>
         </div>
-      </div>
-    </div>
+    </Modal>
   )
 }

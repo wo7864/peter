@@ -1,3 +1,4 @@
+import { confirmDialog } from '../../shared/ui/confirmStore'
 import { useCallback, useEffect, useState } from 'react'
 import { deleteRequest, getJson, HttpError, postJson } from '../../shared/api/http'
 import { onPushOpen } from '../../shared/platform/push'
@@ -159,7 +160,7 @@ export function useSessions(token: string) {
       } catch (cause) {
         if (cause instanceof HttpError && cause.status === 409) {
           // 세션 워크트리에 커밋하지 않은 변경이 있다.
-          if (!window.confirm('이 대화의 작업 폴더에 커밋하지 않은 변경이 있습니다. 변경을 버리고 삭제할까요?')) return
+          if (!(await confirmDialog('이 대화의 작업 폴더에 커밋하지 않은 변경이 있습니다. 변경을 버리고 삭제할까요?', '버리고 삭제'))) return
           try {
             await deleteRequest(`/api/sessions/${id}?force=true`, token)
           } catch (again) {

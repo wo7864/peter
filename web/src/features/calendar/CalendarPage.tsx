@@ -1,3 +1,4 @@
+import { confirmDialog } from '../../shared/ui/confirmStore'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { goBack } from '../../shared/navigation/history'
 import { getNotificationPermission, requestNotificationPermission } from '../../shared/platform/notify'
@@ -118,9 +119,9 @@ export function CalendarPage({ token, onOpenSession }: Props) {
       go({ event: null })
     })
 
-  const askDelete = (event: EventView) => {
+  const askDelete = async (event: EventView) => {
     if (event.recurrence.length > 0) setPending({ action: '삭제', event })
-    else if (window.confirm(`“${event.title}” 일정을 지울까요?`)) void remove(event, null)
+    else if (await confirmDialog(`“${event.title}” 일정을 지울까요?`, '지우기')) void remove(event, null)
   }
 
   const defaultCalendar = data.calendars.find((calendar) => calendar.agent_default)?.id ?? null

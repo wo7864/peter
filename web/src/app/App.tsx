@@ -17,6 +17,8 @@ import { useSessions } from '../features/sessions/useSessions'
 import { CliStatusButton } from '../features/status/CliStatus'
 import { UsageBadge } from '../features/usage/UsageBadge'
 import { useAccountUsage } from '../features/usage/useAccountUsage'
+import { ConfirmHost } from '../shared/ui/ConfirmHost'
+import { ToastHost } from '../shared/ui/Toast'
 import { clearToken, loadToken, requestToken, saveToken } from '../shared/api/token'
 import { initServerConnection } from '../shared/platform/server'
 import { useNarrowScreen } from '../shared/platform/viewport'
@@ -263,6 +265,8 @@ function Workspace({ token }: { token: string }) {
         </>
       )}
       <ReminderCenter token={token} />
+      <ConfirmHost />
+      <ToastHost />
     </main>
   )
 }

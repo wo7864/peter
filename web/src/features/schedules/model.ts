@@ -1,3 +1,4 @@
+import { pad2 as pad } from '../../shared/time'
 import type { ScheduleInfo } from '../../shared/types/ScheduleInfo'
 import { sessionTime } from '../sessions/model'
 
@@ -11,7 +12,6 @@ export function intervalLabel(minutes: number): string {
 
 /** `540` → "09:00". */
 export function timeLabel(minute: number): string {
-  const pad = (value: number) => String(value).padStart(2, '0')
   return `${pad(Math.floor(minute / 60))}:${pad(minute % 60)}`
 }
 

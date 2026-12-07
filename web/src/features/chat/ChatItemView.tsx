@@ -1,3 +1,5 @@
+import { showToast } from '../../shared/ui/toastStore'
+import { confirmDialog } from '../../shared/ui/confirmStore'
 import { useState } from 'react'
 import { postJson } from '../../shared/api/http'
 import { AssistantContent, UserContent } from '../a2ui/ChatA2ui'
@@ -85,12 +87,12 @@ function CheckpointView({
       before === 'turn'
         ? '작업 폴더의 파일을 이 턴을 시작하기 전 상태로 되돌릴까요? 커밋은 그대로 두고, 차이는 커밋하지 않은 변경으로 남습니다.'
         : '되돌리기 전 상태로 파일을 다시 바꿀까요?'
-    if (!window.confirm(question)) return
+    if (!(await confirmDialog(question, '되돌리기'))) return
     setBusy(true)
     try {
       await postJson(`/api/sessions/${sessionId}/checkpoints/${commit}/restore`, token)
     } catch (cause) {
-      window.alert(`되돌리지 못했습니다: ${String(cause)}`)
+      showToast(`되돌리지 못했습니다: ${String(cause)}`, 'error')
     } finally {
       setBusy(false)
     }

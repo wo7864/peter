@@ -1,3 +1,4 @@
+import { showToast } from '../../shared/ui/toastStore'
 import { useState } from 'react'
 import { postJson } from '../../shared/api/http'
 import type { Decision } from './decision'
@@ -30,7 +31,7 @@ export function DecisionCard({
       answered.set(memoKey, answer)
       setChoice(answer)
     } catch (cause) {
-      window.alert(`보내지 못했습니다: ${String(cause)}`)
+      showToast(`보내지 못했습니다: ${String(cause)}`, 'error')
     } finally {
       setBusy(false)
     }
