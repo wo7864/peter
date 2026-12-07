@@ -257,6 +257,7 @@ impl<C: Cli> CliConversation<C> {
     ) -> Result<TurnEndReason, Failure> {
         let shared = Arc::clone(&self.shared);
         let mut tries = 0;
+        let mut dropped_session = false;
         loop {
             let session = self.session.clone();
             let track = Track {
@@ -297,6 +298,33 @@ impl<C: Cli> CliConversation<C> {
                 }
                 Err(failure) => failure,
             };
+            // 저장된 CLI 세션이 사라졌다(다른 모델 CLI의 id, 지워진 기록 등). 세션을 버리고 새로 시작한다.
+            // 원문 대화는 라우터나 세션이 다시 붙여 주므로 한 번만 시도한다.
+            if session.is_some()
+                && !dropped_session
+                && !visible
+                && is_missing_session(&failure)
+                && !context.cancel.is_cancelled()
+            {
+                dropped_session = true;
+                call.outcome = failure.kind().into();
+                call.error = Some(first_line(failure.message()));
+                shared.health.record_call(call);
+                tracing::warn!(
+                    provider = shared.cli.provider(),
+                    ?failure,
+                    "saved cli session not found; starting a fresh one"
+                );
+                self.session = None;
+                context.state.save(&cli_state(&self.key, None));
+                context.sink.emit(AgentEvent::ThinkingDelta {
+                    text: format!(
+                        "{} CLI가 이어 하던 세션을 찾지 못해 새 세션으로 시작합니다.\n",
+                        shared.cli.provider()
+                    ),
+                });
+                continue;
+            }
             let retry = matches!(failure, Failure::Transient(_))
                 && !visible
                 && tries < shared.policy.retries
@@ -514,5 +542,34 @@ fn event_usage(usage: &TurnUsage) -> Usage {
         output_tokens: clamp(usage.output_tokens),
         cache_read_input_tokens: clamp(usage.cache_read_tokens),
         cache_creation_input_tokens: 0,
+    }
+}
+
+/// 이어 하려던 CLI 세션이 없다는 오류인지(CLI마다 말이 다르다).
+fn is_missing_session(failure: &Failure) -> bool {
+    let lower = failure.message().to_lowercase();
+    matches!(failure, Failure::Fatal(_))
+        && [
+            "no conversation found",
+            "session not found",
+            "conversation not found",
+            "no session found",
+        ]
+        .iter()
+        .any(|text| lower.contains(text))
+}
+
+#[cfg(test)]
+mod missing_session_tests {
+    use super::*;
+
+    #[test]
+    fn recognises_a_session_that_is_gone() {
+        let gone = Failure::Fatal("No conversation found with session ID: 0a44".into());
+        assert!(is_missing_session(&gone));
+        assert!(!is_missing_session(&Failure::Fatal("auth failed".into())));
+        assert!(!is_missing_session(&Failure::Transient(
+            "no conversation found".into()
+        )));
     }
 }
