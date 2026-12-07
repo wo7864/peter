@@ -4,29 +4,12 @@ use domain::{event::AgentEvent, session::SessionStore};
 use store_sqlite::SqliteStore;
 
 use super::*;
-use crate::{
-    conversation::{AgentRuntime, BackendInfo},
-    registry::ToolRegistry,
-    testing::{MockProvider, text_response},
-    turn::AgentConfig,
-};
+use crate::testing::ScriptedFactory;
 
 fn scheduler() -> (Scheduler, Arc<SqliteStore>) {
     let store = Arc::new(SqliteStore::open_in_memory().unwrap());
     let sessions = SessionManager::new(
-        AgentRuntime {
-            provider: Arc::new(MockProvider::new(vec![text_response("done"); 4])),
-            tools: ToolRegistry::new(),
-            config: AgentConfig {
-                system_prompt: "test".into(),
-                max_iterations: 5,
-                compaction: crate::CompactionConfig::default(),
-            },
-            info: BackendInfo {
-                backend: "test".into(),
-                model: "mock".into(),
-            },
-        },
+        ScriptedFactory::always("done"),
         Arc::clone(&store) as Arc<dyn SessionStore>,
     );
     let scheduler = Scheduler::new(Arc::new(sessions), Arc::clone(&store) as _);

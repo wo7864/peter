@@ -1,7 +1,6 @@
 //! 에이전트 유스케이스: 루프, 컨텍스트 관리. `domain`에만 의존한다.
 
 pub mod calendar;
-mod compaction;
 mod conversation;
 mod event_log;
 pub mod git;
@@ -11,16 +10,14 @@ mod push;
 mod registry;
 mod scheduler;
 mod session;
-mod turn;
 
 pub mod tools;
 
-#[cfg(test)]
-mod testing;
+#[cfg(any(test, feature = "testing"))]
+pub mod testing;
 
-pub use compaction::CompactionConfig;
 pub use conversation::{
-    AgentRuntime, BackendInfo, Conversation, ConversationFactory, ConversationOptions, TurnContext,
+    BackendInfo, Conversation, ConversationFactory, ConversationOptions, Inbox, TurnContext,
 };
 pub use event_log::EventLog;
 pub use projects::{
@@ -34,4 +31,3 @@ pub use scheduler::{ScheduleError, ScheduleStatus, Scheduler};
 pub use session::{
     Clock, DeleteOutcome, Session, SessionManager, SessionSummary, TurnNotice, Viewing,
 };
-pub use turn::{AgentConfig, Inbox};

@@ -21,12 +21,12 @@ use tokio::sync::{broadcast, mpsc};
 use tokio_util::sync::CancellationToken;
 
 use crate::{
+    conversation::Inbox,
     conversation::{
         BackendInfo, Conversation, ConversationFactory, ConversationOptions, TurnContext,
     },
     event_log::EventLog,
     git::{self, RemoveError, Worktree},
-    turn::Inbox,
 };
 
 /// 제목으로 쓸 첫 사용자 메시지의 최대 글자 수.

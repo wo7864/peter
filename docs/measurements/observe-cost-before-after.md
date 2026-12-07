@@ -28,7 +28,7 @@
 | 추가한 것 | 위치 | 내용 |
 |---|---|---|
 | `SessionEvent.at_ms` | `domain::event`, `agent::EventLog::emit` | 이벤트 기록 시각(Unix ms). 세션 DB `events.at` 열(스키마 v3, 기존 DB는 `ALTER TABLE`로 열 추가). |
-| `ToolCallFinished.size` | `domain::event::OutputSize`, `ToolOutput::size()` | 모델에 보내는 도구 결과의 텍스트 글자 수, 이미지 수, 이미지 바이트. 우리 루프(`agent::turn`)와 Codex 백엔드(`codex::conversation`) 모두 채운다. |
+| `ToolCallFinished.size` | `domain::event::OutputSize`, `ToolOutput::size()` | 모델에 보내는 도구 결과의 텍스트 글자 수, 이미지 수, 이미지 바이트. Codex 백엔드(`codex::conversation`)가 채운다. |
 | `AGENT_BROWSER_PROFILE` | `app::config` | 내장 브라우저 프로필 폴더. 측정 서버를 사용자 서버와 나란히 띄우려고 넣었다(프로필이 같으면 Chrome이 뜨지 않는다). |
 
 두 필드는 모두 `Option`이고 `serde(default)`를 달았다. 그래서 이전 DB와 웹 클라이언트가 그대로 동작한다(TS 타입에서는 선택 필드).

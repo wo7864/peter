@@ -931,40 +931,13 @@ fn clean_dir(dir: Option<String>) -> Result<Option<String>, ProjectError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        AgentRuntime, BackendInfo, ToolRegistry, compaction::CompactionConfig, turn::AgentConfig,
-    };
-    use domain::{
-        provider::{ChatRequest, Provider, ProviderStream},
-        session::SessionStore,
-    };
-    use futures_util::StreamExt;
+    use crate::testing::ScriptedFactory;
+    use domain::session::SessionStore;
     use store_sqlite::SqliteStore;
-
-    /// 답하지 않고 끝없이 기다리는 제공자(턴이 멈춘 상태를 흉내 낸다).
-    struct Hang;
-
-    impl Provider for Hang {
-        fn stream(&self, _request: ChatRequest) -> ProviderStream {
-            futures_util::stream::pending().boxed()
-        }
-    }
 
     fn manager(store: &Arc<SqliteStore>) -> Arc<SessionManager> {
         Arc::new(SessionManager::new(
-            AgentRuntime {
-                provider: Arc::new(Hang),
-                tools: ToolRegistry::new(),
-                config: AgentConfig {
-                    system_prompt: "test".into(),
-                    max_iterations: 5,
-                    compaction: CompactionConfig::default(),
-                },
-                info: BackendInfo {
-                    backend: "test".into(),
-                    model: "hang".into(),
-                },
-            },
+            ScriptedFactory::hanging(),
             Arc::clone(store) as Arc<dyn SessionStore>,
         ))
     }
