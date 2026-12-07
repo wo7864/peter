@@ -35,7 +35,14 @@ New-Item -ItemType Directory -Force -Path $BinDir, $LogDir | Out-Null
 function Write-SupLog([string]$Message) {
     $line = "[{0}] [supervisor] {1}" -f (Get-Date -Format "yyyy-MM-dd HH:mm:ss"), $Message
     Write-Host $line
-    Add-Content -Path $SupervisorLog -Value $line -Encoding UTF8
+    for ($attempt = 0; $attempt -lt 3; $attempt++) {
+        try {
+            Add-Content -Path $SupervisorLog -Value $line -Encoding UTF8 -ErrorAction Stop
+            break
+        } catch {
+            Start-Sleep -Milliseconds 50
+        }
+    }
 }
 
 function Get-SlotExe([string]$Slot) {
@@ -85,6 +92,8 @@ function Build-And-Stage([string]$TargetSlot) {
         $cargoArgs += "--release"
     }
     Push-Location $ServerDir
+    $prevEap = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
     try {
         & cargo @cargoArgs
         if ($LASTEXITCODE -ne 0) {
@@ -92,6 +101,7 @@ function Build-And-Stage([string]$TargetSlot) {
             return $false
         }
     } finally {
+        $ErrorActionPreference = $prevEap
         Pop-Location
     }
     $builtExe = Join-Path $ServerDir "target\$BuildProfile\agent-server.exe"
