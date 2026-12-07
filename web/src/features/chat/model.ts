@@ -249,9 +249,39 @@ export function toolLabel(name: string, input: unknown): string | null {
         : `브라우저 패널 열기${text('url') ? ` · ${clip(text('url') ?? '')}` : ''}`
     case 'panel_close':
       return '패널 닫기'
+    // Claude CLI 내장 도구
+    case 'Read':
+      return `${fileName(text('file_path'))} 읽기`.trim()
+    case 'Write':
+      return `${fileName(text('file_path'))} 쓰기`.trim()
+    case 'Edit':
+    case 'MultiEdit':
+    case 'NotebookEdit':
+      return `${fileName(text('file_path') ?? text('notebook_path'))} 수정`.trim()
+    case 'Bash':
+    case 'PowerShell':
+      return `$ ${clip(text('description') ?? text('command') ?? '', 60)}`
+    case 'Grep':
+      return `${quoted(text('pattern'))}검색`
+    case 'Glob':
+      return `${quoted(text('pattern'))}파일 찾기`
+    case 'WebFetch':
+      return `웹 페이지 읽기${text('url') ? ` · ${clip(text('url') ?? '')}` : ''}`
+    case 'WebSearch':
+      return `${quoted(text('query'))}웹 검색`
+    case 'TodoWrite':
+      return '할 일 갱신'
+    case 'Task':
+    case 'Agent':
+      return `하위 작업${text('description') ? ` · ${clip(text('description') ?? '')}` : ''}`
     default:
       return null
   }
+}
+
+/** 경로의 마지막 부분. 경로가 없으면 빈 문자열. */
+function fileName(path: string | null): string {
+  return path?.split(/[\\/]/).filter(Boolean).at(-1) ?? ''
 }
 
 function clip(value: string, max = 30): string {

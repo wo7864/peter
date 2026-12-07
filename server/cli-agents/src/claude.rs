@@ -12,8 +12,11 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use std::collections::HashSet;
+
 use domain::{
     event::{AgentEvent, EventSink},
+    ids::ToolCallId,
     usage::UsageWindow,
 };
 use serde_json::{Value, json};
@@ -148,6 +151,8 @@ pub(crate) struct ClaudeParser {
     result: TurnResult,
     /// 이번 실행에서 시작된 글 블록 수. 블록 사이에 빈 줄을 넣는 데 쓴다.
     text_blocks: u32,
+    /// 실행 이벤트를 이미 낸 내장 도구 호출 id.
+    running: HashSet<String>,
 }
 
 impl StreamParser for ClaudeParser {
@@ -157,6 +162,8 @@ impl StreamParser for ClaudeParser {
                 self.result.session_id = line["session_id"].as_str().map(str::to_owned);
             }
             Some("stream_event") => self.stream_event(&line["event"], sink),
+            Some("assistant") => self.tool_uses(&line["message"], sink),
+            Some("user") => self.tool_results(&line["message"], sink),
             Some("rate_limit_event") => {
                 if let Some(quota) = quota(&line["rate_limit_info"]) {
                     self.result.quota = Some(quota);
@@ -200,6 +207,17 @@ impl ClaudeParser {
                 }
                 self.text_blocks += 1;
             }
+            Some("content_block_start") if event["content_block"]["type"] == "tool_use" => {
+                let block = &event["content_block"];
+                if let (Some(id), Some(name)) = (block["id"].as_str(), block["name"].as_str())
+                    && !is_bridge_tool(name)
+                {
+                    sink.emit(AgentEvent::ToolCallStarted {
+                        id: ToolCallId::new(id),
+                        name: name.to_owned(),
+                    });
+                }
+            }
             Some("content_block_delta") => {
                 let delta = &event["delta"];
                 match delta["type"].as_str() {
@@ -215,6 +233,84 @@ impl ClaudeParser {
             _ => {}
         }
     }
+
+    /// 완성된 assistant 메시지의 내장 도구 호출을 실행 이벤트로 바꾼다.
+    /// 우리 MCP 도구 호출은 도구 다리가 따로 이벤트를 낸다.
+    fn tool_uses(&mut self, message: &Value, sink: &dyn EventSink) {
+        for block in message["content"].as_array().into_iter().flatten() {
+            if block["type"] != "tool_use" {
+                continue;
+            }
+            let (Some(id), Some(name)) = (block["id"].as_str(), block["name"].as_str()) else {
+                continue;
+            };
+            if is_bridge_tool(name) || !self.running.insert(id.to_owned()) {
+                continue;
+            }
+            sink.emit(AgentEvent::ToolCallRunning {
+                id: ToolCallId::new(id),
+                name: name.to_owned(),
+                input: block["input"].clone(),
+            });
+        }
+    }
+
+    /// user 메시지의 `tool_result` 블록을 끝남 이벤트로 바꾼다. 우리 MCP 도구의 결과는 건너뛴다.
+    fn tool_results(&mut self, message: &Value, sink: &dyn EventSink) {
+        for block in message["content"].as_array().into_iter().flatten() {
+            if block["type"] != "tool_result" {
+                continue;
+            }
+            let Some(id) = block["tool_use_id"].as_str() else {
+                continue;
+            };
+            if !self.running.remove(id) {
+                continue;
+            }
+            sink.emit(AgentEvent::ToolCallFinished {
+                id: ToolCallId::new(id),
+                summary: clip(&result_text(&block["content"]), SUMMARY_MAX_CHARS),
+                is_error: block["is_error"].as_bool() == Some(true),
+                size: None,
+            });
+        }
+    }
+}
+
+fn is_bridge_tool(name: &str) -> bool {
+    name.starts_with(&format!("mcp__{SERVER_NAME}__"))
+}
+
+/// 도구 결과 요약의 최대 글자 수. 파일 읽기처럼 긴 결과가 이벤트 로그를 채우지 않게 자른다.
+const SUMMARY_MAX_CHARS: usize = 2000;
+
+fn result_text(content: &Value) -> String {
+    if let Some(text) = content.as_str() {
+        return text.to_owned();
+    }
+    content
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|part| match part["type"].as_str() {
+            Some("text") => part["text"].as_str().unwrap_or_default(),
+            Some("image") => "[image]",
+            _ => "",
+        })
+        .filter(|text| !text.is_empty())
+        .collect::<Vec<_>>()
+        .join("
+")
+}
+
+fn clip(text: &str, max: usize) -> String {
+    let count = text.chars().count();
+    if count <= max {
+        return text.to_owned();
+    }
+    let head: String = text.chars().take(max).collect();
+    format!("{head}
+… ({}자 생략)", count - max)
 }
 
 impl CliParser for ClaudeParser {
@@ -413,6 +509,45 @@ mod tests {
         assert!(after(&coding, "--system-prompt-file").is_none());
         assert_eq!(after(&coding, "--permission-mode"), Some("auto"));
         assert_eq!(after(&coding, "--permission-prompts"), Some("none"));
+    }
+
+    #[test]
+    fn turns_builtin_tool_calls_into_events() {
+        let (events, _) = feed(&[
+            json!({"type":"stream_event","event":{"type":"content_block_start","content_block":{"type":"tool_use","id":"t1","name":"Edit"}}}),
+            json!({"type":"stream_event","event":{"type":"content_block_start","content_block":{"type":"tool_use","id":"t2","name":"mcp__peter__todo_write"}}}),
+            json!({"type":"assistant","message":{"content":[
+                {"type":"text","text":"고칠게요"},
+                {"type":"tool_use","id":"t1","name":"Edit","input":{"file_path":"a.rs"}},
+                {"type":"tool_use","id":"t2","name":"mcp__peter__todo_write","input":{}}]}}),
+            json!({"type":"assistant","message":{"content":[
+                {"type":"tool_use","id":"t1","name":"Edit","input":{"file_path":"a.rs"}}]}}),
+            json!({"type":"user","message":{"content":[
+                {"type":"tool_result","tool_use_id":"t1","content":[{"type":"text","text":"ok"}],"is_error":true},
+                {"type":"tool_result","tool_use_id":"t2","content":"bridge"}]}}),
+        ]);
+        assert_eq!(
+            events,
+            vec![
+                AgentEvent::ToolCallStarted {
+                    id: ToolCallId::new("t1"),
+                    name: "Edit".into()
+                },
+                AgentEvent::ToolCallRunning {
+                    id: ToolCallId::new("t1"),
+                    name: "Edit".into(),
+                    input: json!({"file_path":"a.rs"})
+                },
+                AgentEvent::ToolCallFinished {
+                    id: ToolCallId::new("t1"),
+                    summary: "ok".into(),
+                    is_error: true,
+                    size: None
+                },
+            ]
+        );
+        assert_eq!(clip("abcd", 2), "ab
+… (2자 생략)");
     }
 
     #[test]

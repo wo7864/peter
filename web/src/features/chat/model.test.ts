@@ -104,6 +104,13 @@ describe('toolLabel', () => {
     expect(toolLabel('windows_press_key', { key: 's', modifiers: ['ctrl'] })).toBe('ctrl+s 키 누름')
   })
 
+  it('describes Claude CLI built-in tools', () => {
+    expect(toolLabel('Edit', { file_path: 'C:\\repo\\src\\main.rs' })).toBe('main.rs 수정')
+    expect(toolLabel('Read', { file_path: '/repo/a.ts' })).toBe('a.ts 읽기')
+    expect(toolLabel('Bash', { command: 'cargo test' })).toBe('$ cargo test')
+    expect(toolLabel('Grep', { pattern: 'fn main' })).toBe('“fn main” 검색')
+  })
+
   it('returns null for unknown tools', () => {
     expect(toolLabel('rankingdak_ranking', {})).toBeNull()
   })
