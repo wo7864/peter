@@ -163,7 +163,10 @@ mod tests {
         assert_eq!(virtual_screen.to_image(-1, 700), Some((639, 175)));
         assert_eq!(virtual_screen.to_image(0, 700), Some((640, 175)));
         let (x, y) = virtual_screen.to_screen(320, 200).unwrap_or_default();
-        assert!((-1283..=-1277).contains(&x) && (799..=803).contains(&y), "({x}, {y})");
+        assert!(
+            (-1283..=-1277).contains(&x) && (799..=803).contains(&y),
+            "({x}, {y})"
+        );
 
         // 보조 모니터의 창. 창 기준 좌표는 축소 없이 그대로 이어진다.
         let window = Rect {

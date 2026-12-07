@@ -1,4 +1,4 @@
-//! SessionStore·ScheduleStore·CalendarStore·PushStore 어댑터(SQLite).
+//! SessionStore·ScheduleStore·CalendarStore·PushStore·ProjectStore 어댑터(SQLite).
 //!
 //! 연결 하나를 전용 스레드가 들고, 모든 작업을 채널로 받아 순서대로 처리한다.
 //! 이벤트 덧붙이기는 기다리지 않고, 한꺼번에 쌓인 것을 트랜잭션 하나로 묶어 쓴다.
@@ -20,7 +20,8 @@ use serde_json::Value;
 
 // 모든 문장이 `IF NOT EXISTS`라 이전 버전 DB에 다시 실행해도 빠진 테이블만 생긴다.
 // 5: 캘린더 테이블(4는 events.at). 6: Web Push 구독. 7: sessions.work_dir. 8: sessions.repo·branch.
-const SCHEMA_VERSION: i32 = 8;
+// 9: 프로젝트·세션 연결·아티팩트. 10: project_sessions.pending(스레드 대기열).
+const SCHEMA_VERSION: i32 = 10;
 
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS sessions (
@@ -129,6 +130,7 @@ fn migrate(connection: &Connection) -> rusqlite::Result<()> {
         connection.execute_batch(SCHEMA)?;
         connection.execute_batch(calendar::SCHEMA)?;
         connection.execute_batch(push::SCHEMA)?;
+        connection.execute_batch(project::SCHEMA)?;
         // v3이 두 갈래로 만들어졌다(events.at 또는 schedules.daily_at). 버전 대신 열이 있는지 보고 붙인다.
         if !has_column(connection, "events", "at")? {
             connection.execute_batch("ALTER TABLE events ADD COLUMN at INTEGER")?;
@@ -143,6 +145,9 @@ fn migrate(connection: &Connection) -> rusqlite::Result<()> {
             connection.execute_batch(
                 "ALTER TABLE sessions ADD COLUMN repo TEXT; ALTER TABLE sessions ADD COLUMN branch TEXT",
             )?;
+        }
+        if !has_column(connection, "project_sessions", "pending")? {
+            connection.execute_batch("ALTER TABLE project_sessions ADD COLUMN pending TEXT")?;
         }
         connection.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     }
@@ -478,6 +483,7 @@ fn store_error(error: rusqlite::Error) -> StoreError {
 }
 
 mod calendar;
+mod project;
 mod push;
 #[cfg(test)]
 mod tests;

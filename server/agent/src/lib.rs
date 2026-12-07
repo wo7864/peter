@@ -5,6 +5,7 @@ mod compaction;
 mod conversation;
 mod event_log;
 pub mod git;
+mod projects;
 mod prompt;
 mod push;
 mod registry;
@@ -22,6 +23,10 @@ pub use conversation::{
     AgentRuntime, BackendInfo, Conversation, ConversationFactory, ConversationOptions, TurnContext,
 };
 pub use event_log::EventLog;
+pub use projects::{
+    NewProject, ProjectDetail, ProjectError, ProjectPatch, ProjectService, Publish, ThreadLimits,
+    ThreadSummary, artifact_tab,
+};
 pub use prompt::{SYSTEM_PROMPT, system_prompt};
 pub use push::PushService;
 pub use registry::{RegistryError, ToolRegistry};

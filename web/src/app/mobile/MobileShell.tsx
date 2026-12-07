@@ -6,7 +6,8 @@ import { ChatView } from '../../features/chat/ChatView'
 import { GameZone } from '../../features/games/GameZone'
 import { routeHash, type Route } from '../../features/games/route'
 import { usePanelStore } from '../../features/panels/store'
-import { createBrowserTab, createDiffTab, createEmulatorTab } from '../../features/panels/tabs'
+import { createArtifactTab, createBrowserTab, createDiffTab, createEmulatorTab } from '../../features/panels/tabs'
+import { ProjectSection } from '../../features/projects/ProjectSection'
 import type { useSchedules } from '../../features/schedules/useSchedules'
 import { sessionTitle } from '../../features/sessions/model'
 import { SessionScreen } from '../../features/sessions/SessionScreen'
@@ -113,7 +114,22 @@ export function MobileShell({ token, route, sessions, schedules, usage, onOpenSc
       <main className="m-screen" ref={screen}>
         {route.page === 'sessions' && (
           <SessionScreen
-            list={sessions.list}
+            header={
+              <div className="m-projects">
+                <ProjectSection
+                  token={token}
+                  current={sessions.current}
+                  currentProject={current?.project}
+                  onOpenSession={openSession}
+                  onOpenArtifact={(artifact) => {
+                    openTab(createArtifactTab(artifact.id, artifact.title))
+                    pushHash('#more/panel')
+                  }}
+                  onChanged={() => void sessions.refresh()}
+                />
+              </div>
+            }
+            list={sessions.list.filter((session) => !session.project)}
             current={sessions.current}
             loaded={sessions.loaded}
             scrollRef={scroller}

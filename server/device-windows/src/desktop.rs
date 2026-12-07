@@ -209,7 +209,14 @@ impl WindowsDesktop {
             .await
     }
 
-    pub async fn post_scroll(&self, root: isize, x: i32, y: i32, dx: i32, dy: i32) -> Result<isize, String> {
+    pub async fn post_scroll(
+        &self,
+        root: isize,
+        x: i32,
+        y: i32,
+        dx: i32,
+        dy: i32,
+    ) -> Result<isize, String> {
         self.call(move |state| state.post_scroll(root, x, y, dx, dy))
             .await
     }
@@ -218,7 +225,12 @@ impl WindowsDesktop {
         self.call(move |state| state.post_text(window, &text)).await
     }
 
-    pub async fn post_keys(&self, window: isize, modifiers: Vec<Key>, key: Key) -> Result<(), String> {
+    pub async fn post_keys(
+        &self,
+        window: isize,
+        modifiers: Vec<Key>,
+        key: Key,
+    ) -> Result<(), String> {
         self.call(move |state| state.post_keys(window, &modifiers, key))
             .await
     }
@@ -263,7 +275,8 @@ impl WindowsDesktop {
 
     /// 마지막 UI 트리의 요소(또는 조상)를 ScrollPattern으로 스크롤한다.
     pub async fn scroll_element(&self, id: usize, dx: i32, dy: i32) -> Result<(), String> {
-        self.call(move |state| state.scroll_element(id, dx, dy)).await
+        self.call(move |state| state.scroll_element(id, dx, dy))
+            .await
     }
 
     /// 마지막 UI 트리의 요소가 속한 창 핸들.
@@ -288,7 +301,8 @@ fn encode(bgra: Bgra, max_long_side: u32) -> Result<Frame, String> {
         .chunks_exact(4)
         .flat_map(|pixel| [pixel[2], pixel[1], pixel[0]])
         .collect();
-    let image = RgbImage::from_raw(width, height, rgb).ok_or("captured pixels do not match the size")?;
+    let image =
+        RgbImage::from_raw(width, height, rgb).ok_or("captured pixels do not match the size")?;
     let (target_width, target_height) = crate::geometry::fit(width, height, max_long_side);
     let image = if (target_width, target_height) == (width, height) {
         image

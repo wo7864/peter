@@ -90,7 +90,9 @@ pub fn parse_key(name: &str) -> Result<Key, String> {
     {
         return Ok(key(u16::from(single.to_ascii_uppercase() as u8)));
     }
-    if let Some(number) = name.strip_prefix('f').and_then(|rest| rest.parse::<u16>().ok())
+    if let Some(number) = name
+        .strip_prefix('f')
+        .and_then(|rest| rest.parse::<u16>().ok())
         && (1..=24).contains(&number)
     {
         return Ok(key(0x70 + number - 1));
@@ -104,7 +106,11 @@ pub fn parse_key(name: &str) -> Result<Key, String> {
 /// 수정자 키(`ctrl`, `alt`, `shift`, `win`).
 pub fn parse_modifier(name: &str) -> Result<Key, String> {
     let name = normalize(name);
-    let name = if name == "control" { "ctrl".into() } else { name };
+    let name = if name == "control" {
+        "ctrl".into()
+    } else {
+        name
+    };
     if !MODIFIERS.contains(&name.as_str()) {
         return Err(format!(
             "Unknown modifier `{name}`. Use: {}.",
@@ -139,7 +145,10 @@ mod tests {
     fn builds_key_message_lparams() {
         assert_eq!(key_lparam(0x1E, false, false, false), 0x001E_0001);
         assert_eq!(key_lparam(0x1C, true, false, false), 0x011C_0001);
-        assert_eq!(key_lparam(0x1E, false, true, false), 0xC01E_0001_u32 as i32 as isize);
+        assert_eq!(
+            key_lparam(0x1E, false, true, false),
+            0xC01E_0001_u32 as i32 as isize
+        );
         assert_eq!(key_lparam(0x21, false, false, true), 0x2021_0001);
         assert_eq!(parse_modifier("ctrl"), Ok(CONTROL));
         assert_eq!(parse_modifier("win"), Ok(WIN));

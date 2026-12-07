@@ -26,4 +26,8 @@ pub enum WorkspaceTabKind {
     Diff {
         session: String,
     },
+    /// 에이전트가 발행한 아티팩트(문서·HTML 등). 마지막 버전을 보여 준다.
+    Artifact {
+        artifact: String,
+    },
 }

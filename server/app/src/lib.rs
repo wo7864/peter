@@ -13,8 +13,8 @@ use std::{
 };
 
 use agent::{
-    AgentConfig, AgentRuntime, BackendInfo, Clock, CompactionConfig, PushService, Scheduler,
-    SessionManager, ToolRegistry,
+    AgentConfig, AgentRuntime, BackendInfo, Clock, CompactionConfig, ProjectService, PushService,
+    Scheduler, SessionManager, ThreadLimits, ToolRegistry,
     calendar::{CalendarService, current_time_line},
     system_prompt, tools,
 };
@@ -150,7 +150,13 @@ pub async fn start(config: Config) -> anyhow::Result<RunningServer> {
     tracing::info!(path = %config.db.display(), "session db");
     let browser = Arc::new(Browser::new(config.browser.clone()));
     let calendar = build_calendar(&config, &db, &store)?;
-    let tools = build_tools(&config, &android, &browser, &calendar)?;
+    let projects = Arc::new(
+        ProjectService::new(Arc::clone(&db) as _).with_limits(ThreadLimits {
+            max_running: config.max_threads,
+            idle_ms: config.thread_idle_minutes.saturating_mul(60_000),
+        }),
+    );
+    let tools = build_tools(&config, &android, &browser, &calendar, &projects)?;
     let toolsets: Vec<_> = tools.toolsets().iter().map(Toolset::info).collect();
     let guide = Arc::new(api::Guide {
         playbooks: config.playbooks.clone(),
@@ -187,6 +193,8 @@ pub async fn start(config: Config) -> anyhow::Result<RunningServer> {
     tracing::info!(tools = mcp_tools.specs().len(), "mcp endpoint: /mcp");
     let (sessions, usage) = build_sessions(config, tools, Arc::clone(&store)).await?;
     let sessions = Arc::new(sessions);
+    projects.attach(Arc::clone(&sessions));
+    let relay_loop = tokio::spawn(Arc::clone(&projects).run_relay());
     resume_interrupted(&sessions);
     let schedules = Arc::new(Scheduler::new(Arc::clone(&sessions), Arc::clone(&db) as _));
     let schedule_loop = tokio::spawn(Arc::clone(&schedules).run(SCHEDULE_CHECK_PERIOD));
@@ -211,9 +219,9 @@ pub async fn start(config: Config) -> anyhow::Result<RunningServer> {
     let push_loop = push
         .clone()
         .map(|push| tokio::spawn(push.run_reminders(Arc::clone(&calendar))));
-    let turn_push_loop = push
-        .clone()
-        .map(|push| tokio::spawn(push.run_turn_alerts(Arc::clone(&sessions))));
+    let turn_push_loop = push.clone().map(|push| {
+        tokio::spawn(push.run_turn_alerts(Arc::clone(&sessions), Some(Arc::clone(&projects))))
+    });
     let reminder_loop = tokio::spawn(Arc::clone(&calendar).run_reminders(REMINDER_CHECK_PERIOD));
     let tailnet_loop = tokio::spawn(tailscale::watch(
         remote.clone(),
@@ -224,6 +232,7 @@ pub async fn start(config: Config) -> anyhow::Result<RunningServer> {
     let services = api::Services {
         calendar,
         sessions,
+        projects,
         schedules,
         devices: Arc::new(Devices {
             android: Arc::clone(&android),
@@ -247,6 +256,7 @@ pub async fn start(config: Config) -> anyhow::Result<RunningServer> {
             .await
             .context("server error");
         schedule_loop.abort();
+        relay_loop.abort();
         sync_loop.abort();
         reminder_loop.abort();
         tailnet_loop.abort();
@@ -490,11 +500,11 @@ fn with_vision_note(mut instructions: String, vision: bool) -> String {
     instructions
 }
 
-/// MCP로 노출할 도구. `agent` 툴셋(할 일, 서브에이전트)은 에이전트 세션 안에서만 의미가 있어 뺀다.
+/// MCP로 노출할 도구. `agent`·`project` 툴셋(할 일, 프로젝트 협업)은 에이전트 세션 안에서만 의미가 있어 뺀다.
 fn mcp_tools(tools: &ToolRegistry) -> anyhow::Result<ToolRegistry> {
     let mut registry = ToolRegistry::new();
     for toolset in tools.toolsets() {
-        if toolset.id != "agent" {
+        if toolset.id != "agent" && toolset.id != "project" {
             registry = registry.with_toolset(toolset.clone())?;
         }
     }
@@ -507,6 +517,7 @@ fn build_tools(
     android: &Arc<AndroidCatalog>,
     browser: &Arc<Browser>,
     calendar: &Arc<CalendarService>,
+    projects: &Arc<ProjectService>,
 ) -> anyhow::Result<ToolRegistry> {
     let playbooks = playbooks::load(&config.playbooks)
         .with_context(|| format!("failed to read playbooks in {}", config.playbooks.display()))?;
@@ -525,6 +536,8 @@ fn build_tools(
         ),
         tools::debug_toolset(),
         calendar::toolset(Arc::clone(calendar)),
+        tools::project_toolset(projects),
+        tools::peter_toolset(projects),
     ];
     match &config.gmail {
         Some(gmail) => available.push(gmail::toolset(Arc::new(GmailClient::new(gmail.clone())))),
@@ -549,6 +562,15 @@ fn build_tools(
                 )
             })?;
         registry = registry.with_toolset(toolset.clone())?;
+    }
+    // 프로젝트 협업과 앱 조작은 설정과 상관없이 늘 켠다(코디네이터가 기대는 기능이다).
+    for toolset in [
+        tools::project_toolset(projects),
+        tools::peter_toolset(projects),
+    ] {
+        if !config.toolsets.iter().any(|id| id == &toolset.id) {
+            registry = registry.with_toolset(toolset)?;
+        }
     }
     Ok(registry)
 }

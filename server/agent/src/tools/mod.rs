@@ -2,11 +2,13 @@
 
 mod echo;
 mod panel;
+mod project;
 mod sleep;
 mod todo;
 
 pub use echo::EchoTool;
 pub use panel::{PanelCloseTool, PanelOpenTool};
+pub use project::{peter_toolset, project_toolset};
 pub use sleep::SleepTool;
 pub use todo::TodoWriteTool;
 

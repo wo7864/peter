@@ -20,7 +20,9 @@ use tokio::sync::{broadcast, mpsc};
 use tokio_util::sync::CancellationToken;
 
 use crate::{
-    conversation::{Conversation, ConversationFactory, ConversationOptions, TurnContext},
+    conversation::{
+        BackendInfo, Conversation, ConversationFactory, ConversationOptions, TurnContext,
+    },
     event_log::EventLog,
     git::{self, RemoveError, Worktree},
     turn::Inbox,
@@ -135,13 +137,26 @@ impl Session {
 
     /// 사용자 메시지를 보낸다. 턴이 진행 중이면 다음 모델 요청에 함께 들어간다.
     pub fn send(&self, text: String) {
-        self.ensure_title(&text);
+        self.send_as(text.clone(), text);
+    }
+
+    /// 화면에는 `shown`을 보여 주고 모델에는 `text`를 보낸다(프로젝트 맥락을 덧붙일 때 등).
+    pub fn send_as(&self, shown: String, text: String) {
+        self.ensure_title(&shown);
         self.log.emit(AgentEvent::UserMessage {
-            text: text.clone(),
+            text: shown,
             queued: self.is_running(),
         });
         // 수신 쪽 액터는 세션이 살아 있는 동안 종료되지 않는다.
         let _ = self.inbox.send(text);
+    }
+
+    /// 제목을 바꾼다(프로젝트 스레드처럼 첫 메시지보다 나은 이름이 있을 때).
+    pub fn set_title(&self, title: &str) {
+        if let Err(error) = self.store.set_title(&self.id, title) {
+            tracing::error!(%error, session = %self.id, "failed to save the session title");
+        }
+        lock(&self.meta).title = Some(title.to_owned());
     }
 
     /// 진행 중인 턴을 중단한다. 진행 중이 아니면 아무 일도 하지 않는다.
@@ -320,6 +335,11 @@ impl SessionManager {
     pub fn with_clock(mut self, clock: Clock) -> Self {
         self.clock = Some(clock);
         self
+    }
+
+    /// 세션을 돌리는 백엔드.
+    pub fn backend(&self) -> BackendInfo {
+        self.factory.info()
     }
 
     /// 세션마다 작업 폴더를 정할 수 있는지.
@@ -628,7 +648,7 @@ fn resume_message(texts: &[String]) -> String {
 }
 
 /// 마지막 턴이 `TurnStarted` 뒤에 `TurnFinished` 없이 끝났는지.
-fn has_unfinished_turn(events: &[SessionEvent]) -> bool {
+pub(crate) fn has_unfinished_turn(events: &[SessionEvent]) -> bool {
     events
         .iter()
         .rev()

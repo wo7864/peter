@@ -7,6 +7,7 @@ pub mod game;
 pub mod ids;
 pub mod message;
 pub mod panel;
+pub mod project;
 pub mod provider;
 pub mod push;
 pub mod schedule;

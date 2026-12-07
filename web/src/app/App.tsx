@@ -8,7 +8,8 @@ import { GameZone } from '../features/games/GameZone'
 import { useRoute } from '../features/games/route'
 import { RightPanel } from '../features/panels/RightPanel'
 import { usePanelStore } from '../features/panels/store'
-import { createBrowserTab, createDiffTab, createEmulatorTab } from '../features/panels/tabs'
+import { createArtifactTab, createBrowserTab, createDiffTab, createEmulatorTab } from '../features/panels/tabs'
+import { ProjectSection } from '../features/projects/ProjectSection'
 import { SchedulePanel } from '../features/schedules/SchedulePanel'
 import { useSchedules } from '../features/schedules/useSchedules'
 import { SessionList } from '../features/sessions/SessionList'
@@ -226,8 +227,16 @@ function Workspace({ token }: { token: string }) {
           {sessions.error && <p className="hint error">{sessions.error}</p>}
           <div className={tabsCount > 0 ? 'workspace with-panel' : 'workspace'}>
             <div className="sidebar">
+              <ProjectSection
+                token={token}
+                current={sessions.current}
+                currentProject={currentSession?.project}
+                onOpenSession={sessions.open}
+                onOpenArtifact={(artifact) => openTab(createArtifactTab(artifact.id, artifact.title))}
+                onChanged={() => void refresh()}
+              />
               <SessionList
-                list={sessions.list}
+                list={sessions.list.filter((session) => !session.project)}
                 current={sessions.current}
                 onOpen={sessions.open}
                 onCreate={() => void sessions.create()}

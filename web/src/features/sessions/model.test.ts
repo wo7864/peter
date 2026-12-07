@@ -3,7 +3,7 @@ import type { SessionInfo } from '../../shared/types/SessionInfo'
 import { afterDelete, folderName, pickSession, placeLabel, sessionTime, sessionTitle } from './model'
 
 function session(id: string, title: string | null = null): SessionInfo {
-  return { id, title, created_at: 0, backend: 'codex', model: 'm', work_dir: null, repo: null, branch: null, running: false }
+  return { id, title, created_at: 0, backend: 'codex', model: 'm', work_dir: null, repo: null, branch: null, running: false, project: null, role: null }
 }
 
 const list = [session('b', '두 번째'), session('a')]

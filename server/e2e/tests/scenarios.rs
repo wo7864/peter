@@ -10,7 +10,8 @@ use std::{
 };
 
 use agent::{
-    ConversationFactory, Scheduler, SessionManager, ToolRegistry, calendar::CalendarService,
+    ConversationFactory, ProjectService, Scheduler, SessionManager, ToolRegistry,
+    calendar::CalendarService,
 };
 use api::{GuardConfig, ServerMessage, Services, SessionInfo, WS_PROTOCOL};
 use async_trait::async_trait;
@@ -119,8 +120,11 @@ async fn serve_with(
         )
         .unwrap(),
     );
+    let projects = Arc::new(ProjectService::new(Arc::clone(&store) as _));
+    projects.attach(Arc::clone(&sessions));
     let services = Services {
         calendar,
+        projects,
         schedules: Arc::new(Scheduler::new(Arc::clone(&sessions), store)),
         sessions: Arc::clone(&sessions),
         devices: Arc::new(NoDevices),

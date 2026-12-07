@@ -32,3 +32,12 @@ export function createDiffTab(session: string, title = '변경 사항'): Workspa
     kind: { type: 'diff', session },
   }
 }
+
+/** 에이전트가 발행한 아티팩트 탭. 아티팩트마다 하나. */
+export function createArtifactTab(artifact: string, title: string): WorkspaceTab {
+  return {
+    id: `artifact-${artifact}`,
+    title,
+    kind: { type: 'artifact', artifact },
+  }
+}

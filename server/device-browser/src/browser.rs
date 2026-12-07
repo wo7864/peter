@@ -152,7 +152,9 @@ impl Device for Browser {
     }
 
     async fn display_size(&self) -> Result<(u32, u32), DeviceError> {
-        Ok(self.running().map_or(VIEWPORT, |instance| instance.viewport()))
+        Ok(self
+            .running()
+            .map_or(VIEWPORT, |instance| instance.viewport()))
     }
 }
 

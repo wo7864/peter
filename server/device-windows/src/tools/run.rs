@@ -330,10 +330,7 @@ async fn list_windows(desktop: &WindowsDesktop) -> Outcome {
             } else {
                 &window.process
             };
-            format!(
-                "{:#x}\t{process}\t{state}\t{}",
-                window.handle, window.title
-            )
+            format!("{:#x}\t{process}\t{state}\t{}", window.handle, window.title)
         })
         .collect();
     Ok(ToolOutput::text(format!(
@@ -343,11 +340,16 @@ async fn list_windows(desktop: &WindowsDesktop) -> Outcome {
 }
 
 async fn ui_tree(desktop: &WindowsDesktop, input: &TreeInput) -> Outcome {
-    let max_depth = input.max_depth.unwrap_or(DEFAULT_MAX_DEPTH).clamp(1, MAX_DEPTH);
+    let max_depth = input
+        .max_depth
+        .unwrap_or(DEFAULT_MAX_DEPTH)
+        .clamp(1, MAX_DEPTH);
     let (handle, area) = match input.window.as_deref() {
         Some(query) => {
             let target = target(desktop, Some(query), false).await?;
-            let handle = target.handle.ok_or_else(|| failed("window not found".into()))?;
+            let handle = target
+                .handle
+                .ok_or_else(|| failed("window not found".into()))?;
             (handle, target.rect)
         }
         None => {
@@ -388,7 +390,11 @@ async fn ui_tree(desktop: &WindowsDesktop, input: &TreeInput) -> Outcome {
     Ok(ToolOutput::text(text))
 }
 
-async fn click(desktop: &WindowsDesktop, target: &Target, input: &ClickInput) -> Result<(String, Via), ToolOutput> {
+async fn click(
+    desktop: &WindowsDesktop,
+    target: &Target,
+    input: &ClickInput,
+) -> Result<(String, Via), ToolOutput> {
     let button = match input.button.as_deref().unwrap_or("left") {
         "left" => Button::Left,
         "right" => Button::Right,
@@ -399,7 +405,11 @@ async fn click(desktop: &WindowsDesktop, target: &Target, input: &ClickInput) ->
             )));
         }
     };
-    let verb = if input.double { "Double-clicked" } else { "Clicked" };
+    let verb = if input.double {
+        "Double-clicked"
+    } else {
+        "Clicked"
+    };
     let forced = input.foreground.unwrap_or(false);
     let real = real_input(desktop.mode(), forced).map_err(failed)?;
     match (input.element_id, input.x, input.y) {
@@ -420,7 +430,8 @@ async fn click(desktop: &WindowsDesktop, target: &Target, input: &ClickInput) ->
                 Some(window) => Some(window),
                 None => target.handle,
             };
-            let via = click_point(desktop, target, root, (x, y), button, input.double, real).await?;
+            let via =
+                click_point(desktop, target, root, (x, y), button, input.double, real).await?;
             Ok((format!("{verb} {label} {}.", via.describe()), via))
         }
         (None, Some(x), Some(y)) => {
@@ -430,7 +441,10 @@ async fn click(desktop: &WindowsDesktop, target: &Target, input: &ClickInput) ->
                 None => desktop.window_at(point.0, point.1).await.map_err(failed)?,
             };
             let via = click_point(desktop, target, root, point, button, input.double, real).await?;
-            Ok((format!("{verb} ({x}, {y}) in {} {}.", target.label, via.describe()), via))
+            Ok((
+                format!("{verb} ({x}, {y}) in {} {}.", target.label, via.describe()),
+                via,
+            ))
         }
         _ => Err(ToolOutput::error(
             "Pass either `element_id` or both `x` and `y`.",
@@ -456,12 +470,15 @@ impl Via {
     }
 }
 
-const BACKGROUND_ONLY: &str = "AGENT_WINDOWS_INPUT=background does not allow the real mouse and keyboard (SendInput)";
+const BACKGROUND_ONLY: &str =
+    "AGENT_WINDOWS_INPUT=background does not allow the real mouse and keyboard (SendInput)";
 
 /// 처음부터 실제 입력(SendInput)을 쓸지. `forced`는 도구 입력의 `foreground: true`다.
 fn real_input(mode: InputMode, forced: bool) -> Result<bool, String> {
     match (mode, forced) {
-        (InputMode::Background, true) => Err(format!("`foreground: true` is not available: {BACKGROUND_ONLY}.")),
+        (InputMode::Background, true) => Err(format!(
+            "`foreground: true` is not available: {BACKGROUND_ONLY}."
+        )),
         (InputMode::Foreground, _) | (_, true) => Ok(true),
         _ => Ok(false),
     }
@@ -507,7 +524,9 @@ async fn give_back_focus(
         return message;
     }
     match desktop.give_focus(before).await {
-        Ok(()) => format!("{message}\nThe app came to the front by itself, so focus was given back to the window the user was using."),
+        Ok(()) => format!(
+            "{message}\nThe app came to the front by itself, so focus was given back to the window the user was using."
+        ),
         Err(error) => {
             tracing::debug!(%error, "could not give the focus back");
             format!("{message}\nThe app came to the front by itself and took the user's focus.")
@@ -526,7 +545,10 @@ async fn bring_front(desktop: &WindowsDesktop, target: &Target) -> Result<(), To
 }
 
 /// 요소의 중심(화면 좌표). 화면 밖이면 에러.
-async fn element_center(desktop: &WindowsDesktop, element: &UiElement) -> Result<(i32, i32), ToolOutput> {
+async fn element_center(
+    desktop: &WindowsDesktop,
+    element: &UiElement,
+) -> Result<(i32, i32), ToolOutput> {
     let label = element_label(element);
     let (x, y) = element
         .bounds
@@ -570,7 +592,10 @@ async fn click_point(
 async fn focus_by_click(desktop: &WindowsDesktop, id: usize) -> Result<(), ToolOutput> {
     let element = desktop.element(id).map_err(failed)?;
     let (x, y) = element_center(desktop, &element).await?;
-    desktop.click(x, y, Button::Left, false).await.map_err(failed)
+    desktop
+        .click(x, y, Button::Left, false)
+        .await
+        .map_err(failed)
 }
 
 /// 글자·키 메시지를 받을 창: 요소가 있으면 그 요소의 창, 아니면 대상(또는 맨 앞) 창의 포커스 창.
@@ -594,7 +619,11 @@ async fn typing_window(
     desktop.focus_of(window).await.map_err(failed)
 }
 
-async fn type_text(desktop: &WindowsDesktop, target: &Target, input: &TextInput) -> Result<(String, Via), ToolOutput> {
+async fn type_text(
+    desktop: &WindowsDesktop,
+    target: &Target,
+    input: &TextInput,
+) -> Result<(String, Via), ToolOutput> {
     let count = input.text.chars().count();
     let forced = input.foreground.unwrap_or(false);
     let real = real_input(desktop.mode(), forced).map_err(failed)?;
@@ -619,7 +648,10 @@ async fn type_text(desktop: &WindowsDesktop, target: &Target, input: &TextInput)
         let window = typing_window(desktop, target, input.element_id).await?;
         match desktop.post_text(window, input.text.clone()).await {
             Ok(()) => {
-                return Ok((format!("Typed {count} characters {}.", Via::Message.describe()), Via::Message));
+                return Ok((
+                    format!("Typed {count} characters {}.", Via::Message.describe()),
+                    Via::Message,
+                ));
             }
             Err(why) => fallback(desktop.mode(), why).map_err(failed)?,
         }
@@ -628,8 +660,14 @@ async fn type_text(desktop: &WindowsDesktop, target: &Target, input: &TextInput)
     if let Some(id) = input.element_id {
         focus_by_click(desktop, id).await?;
     }
-    desktop.type_text(input.text.clone()).await.map_err(failed)?;
-    Ok((format!("Typed {count} characters {}.", Via::SendInput.describe()), Via::SendInput))
+    desktop
+        .type_text(input.text.clone())
+        .await
+        .map_err(failed)?;
+    Ok((
+        format!("Typed {count} characters {}.", Via::SendInput.describe()),
+        Via::SendInput,
+    ))
 }
 
 async fn scroll(
@@ -641,7 +679,12 @@ async fn scroll(
 ) -> Result<(String, Via), ToolOutput> {
     let forced = input.foreground.unwrap_or(false);
     let real = real_input(desktop.mode(), forced).map_err(failed)?;
-    let done = |via: Via, place: String| (format!("Scrolled dx={dx}, dy={dy} {place} {}.", via.describe()), via);
+    let done = |via: Via, place: String| {
+        (
+            format!("Scrolled dx={dx}, dy={dy} {place} {}.", via.describe()),
+            via,
+        )
+    };
     let (point, place, root) = match (input.element_id, input.x, input.y) {
         (Some(id), None, None) => {
             let element = desktop.element(id).map_err(failed)?;
@@ -684,7 +727,10 @@ async fn scroll(
         }
     }
     bring_front(desktop, target).await?;
-    desktop.scroll(point.0, point.1, dx, dy).await.map_err(failed)?;
+    desktop
+        .scroll(point.0, point.1, dx, dy)
+        .await
+        .map_err(failed)?;
     Ok(done(Via::SendInput, place))
 }
 
@@ -709,7 +755,11 @@ fn clipboard_text(text: Option<String>, tail: bool) -> String {
     };
     format!(
         "Clipboard text is {total} characters; showing the {which} {MAX_CLIPBOARD_CHARS}{}:\n{part}",
-        if tail { "" } else { " (pass `tail: true` for the end)" }
+        if tail {
+            ""
+        } else {
+            " (pass `tail: true` for the end)"
+        }
     )
 }
 
@@ -746,7 +796,9 @@ async fn after(
         Some(fresh) => (fresh, message),
         None if target.handle.is_some() => (
             whole(desktop).await?,
-            format!("{message}\nThe window closed or was minimized, so this shows the whole screen; coordinates now refer to it (omit `window`)."),
+            format!(
+                "{message}\nThe window closed or was minimized, so this shows the whole screen; coordinates now refer to it (omit `window`)."
+            ),
         ),
         None => (whole(desktop).await?, message),
     };
@@ -837,9 +889,7 @@ mod tests {
         assert_eq!(find_window(&windows, "메모장"), Ok(0x20));
         assert_eq!(find_window(&windows, "저장"), Ok(0x30));
         assert!(find_window(&windows, "없는 창").is_err());
-        let ambiguous = find_window(&windows, "메모")
-            .err()
-            .unwrap_or_default();
+        let ambiguous = find_window(&windows, "메모").err().unwrap_or_default();
         assert!(ambiguous.contains("0x10") && ambiguous.contains("0x20"));
     }
 
@@ -894,7 +944,9 @@ mod tests {
         let refused = fallback(InputMode::Background, "no window".into())
             .err()
             .unwrap_or_default();
-        assert!(refused.starts_with("no window.") && refused.contains("AGENT_WINDOWS_INPUT=background"));
+        assert!(
+            refused.starts_with("no window.") && refused.contains("AGENT_WINDOWS_INPUT=background")
+        );
     }
 
     #[test]
