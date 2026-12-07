@@ -2,7 +2,7 @@
 
 use axum::{
     Json,
-    extract::State,
+    extract::{Path, State},
     http::StatusCode,
     response::{IntoResponse, Response},
 };
@@ -16,18 +16,45 @@ use crate::AppState;
 
 pub async fn status(State(state): State<AppState>) -> Response {
     let Some(service) = &state.self_heal else {
-        return (StatusCode::SERVICE_UNAVAILABLE, "self-heal service is not configured")
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            "self-heal service is not configured",
+        )
             .into_response();
     };
     Json(service.status()).into_response()
 }
 
-pub async fn trigger(
-    State(state): State<AppState>,
-    Json(req): Json<TriggerRequest>,
-) -> Response {
+#[derive(Debug, Serialize)]
+struct ReportResponse {
+    incident_id: String,
+    markdown: String,
+}
+
+pub async fn report(State(state): State<AppState>, Path(id): Path<String>) -> Response {
     let Some(service) = &state.self_heal else {
-        return (StatusCode::SERVICE_UNAVAILABLE, "self-heal service is not configured")
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            "self-heal service is not configured",
+        )
+            .into_response();
+    };
+    match service.read_report(&id) {
+        Ok(markdown) => Json(ReportResponse {
+            incident_id: id,
+            markdown,
+        })
+        .into_response(),
+        Err(error) => (StatusCode::NOT_FOUND, error).into_response(),
+    }
+}
+
+pub async fn trigger(State(state): State<AppState>, Json(req): Json<TriggerRequest>) -> Response {
+    let Some(service) = &state.self_heal else {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            "self-heal service is not configured",
+        )
             .into_response();
     };
     match service.trigger_manual(req).await {
@@ -47,12 +74,12 @@ struct OkResponse {
     message: String,
 }
 
-pub async fn reset(
-    State(state): State<AppState>,
-    Json(req): Json<ResetRequest>,
-) -> Response {
+pub async fn reset(State(state): State<AppState>, Json(req): Json<ResetRequest>) -> Response {
     let Some(service) = &state.self_heal else {
-        return (StatusCode::SERVICE_UNAVAILABLE, "self-heal service is not configured")
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            "self-heal service is not configured",
+        )
             .into_response();
     };
     match service.reset_circuit(req.incident_key.as_deref()) {
@@ -85,7 +112,10 @@ pub async fn drain_restart(
     Json(req): Json<DrainRestartRequest>,
 ) -> Response {
     let Some(service) = &state.self_heal else {
-        return (StatusCode::SERVICE_UNAVAILABLE, "self-heal service is not configured")
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            "self-heal service is not configured",
+        )
             .into_response();
     };
     let exit_code = match req.mode.as_str() {
@@ -106,7 +136,11 @@ pub async fn drain_restart(
     state.schedules.set_draining(true);
     let accepted = service.drain().request_restart(exit_code, reason.clone());
     if !accepted {
-        return (StatusCode::CONFLICT, "이미 안전 종료(드레인)가 진행 중입니다.").into_response();
+        return (
+            StatusCode::CONFLICT,
+            "이미 안전 종료(드레인)가 진행 중입니다.",
+        )
+            .into_response();
     }
     tracing::info!(exit_code, reason, "accepted drain-restart request");
     (

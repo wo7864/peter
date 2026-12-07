@@ -12,6 +12,28 @@ import { useGameJournal, useGameStatus } from './useGuide'
 
 const number = (value: number | null) => (value === null ? '?' : value.toLocaleString('ko-KR'))
 
+interface BaselineMetricsView {
+  sample_runs: number
+  avg_level: number
+  max_level: number
+  avg_gold: number
+  purchase_runs: number
+  nav_timeout_rate: number
+}
+
+interface IncidentHistoryView {
+  id: string
+  key: string
+  category?: string
+  tier: string | null
+  status: string
+  summary: string
+  changes?: string[]
+  metrics_before?: BaselineMetricsView | null
+  metrics_after?: BaselineMetricsView | null
+  created_at_ms: number
+}
+
 interface SelfHealStatusResponse {
   enabled: boolean
   busy: boolean
@@ -20,6 +42,7 @@ interface SelfHealStatusResponse {
     active_verification: {
       incident_id: string
       incident_key: string
+      category?: string
       passed_runs: number
       target_runs: number
       tier: string
@@ -33,6 +56,7 @@ interface SelfHealStatusResponse {
         last_error: string | null
       }
     >
+    history?: IncidentHistoryView[]
   }
 }
 
@@ -84,7 +108,8 @@ function SelfHealBanner({ token }: { token: string }) {
   if (!status) return null
   const openCircuits = Object.entries(status.state.circuit_breakers).filter(([, entry]) => entry.open)
   const verifying = status.state.active_verification
-  if (!status.busy && !verifying && openCircuits.length === 0) return null
+  const recentHistory = (status.state.history ?? []).slice(0, 4)
+  if (!status.busy && !verifying && openCircuits.length === 0 && recentHistory.length === 0) return null
 
   const resetCircuit = async (key: string) => {
     setResetting(true)
@@ -96,14 +121,24 @@ function SelfHealBanner({ token }: { token: string }) {
     }
   }
 
+  const categoryLabel = (cat?: string) => {
+    if (cat === 'plateau') return '성장 정체'
+    if (cat === 'bottleneck') return '병목'
+    if (cat === 'agent_requested') return '자율 요청'
+    if (cat === 'stall') return '진행 중단'
+    if (cat === 'manual') return '수동'
+    return '오류'
+  }
+
   return (
     <section className={`overview-card self-heal-banner ${openCircuits.length > 0 ? 'warn' : ''}`}>
       <div className="overview-card-head">
-        <h3>셀프힐링 상태</h3>
-        {status.busy && <span className="screen-pill">진단·수정 중</span>}
+        <h3>자기개선 · 셀프힐링</h3>
+        {status.busy && <span className="screen-pill">진단·개선 중</span>}
         {verifying && (
           <span className="screen-pill">
-            검증 중 ({verifying.passed_runs}/{verifying.target_runs} · {verifying.tier})
+            검증 중 ({verifying.passed_runs}/{verifying.target_runs} · {categoryLabel(verifying.category)} ·{' '}
+            {verifying.tier})
           </span>
         )}
         {openCircuits.length > 0 && <span className="screen-pill warn">서킷브레이커 열림</span>}
@@ -118,6 +153,30 @@ function SelfHealBanner({ token }: { token: string }) {
           </button>
         </div>
       ))}
+      {recentHistory.length > 0 && (
+        <ul className="self-heal-history">
+          {recentHistory.map((item) => {
+            const b = item.metrics_before
+            const a = item.metrics_after
+            const metricsText =
+              b && a
+                ? `Lv ${Math.round(b.avg_level)}→${Math.round(a.avg_level)} · ${Math.round(b.avg_gold).toLocaleString('ko-KR')}G→${Math.round(a.avg_gold).toLocaleString('ko-KR')}G`
+                : b
+                  ? `기준선 Lv ${Math.round(b.avg_level)} · ${Math.round(b.avg_gold).toLocaleString('ko-KR')}G`
+                  : null
+            return (
+              <li key={item.id} className="overview-line">
+                <strong>
+                  [{categoryLabel(item.category)} · {item.status}
+                  {item.tier ? ` · ${item.tier}` : ''}]
+                </strong>{' '}
+                {item.summary.slice(0, 140)}
+                {metricsText && <span> ({metricsText})</span>}
+              </li>
+            )
+          })}
+        </ul>
+      )}
     </section>
   )
 }

@@ -155,6 +155,7 @@ pub fn router(guard: GuardConfig, services: Services) -> Router {
         .route("/api/browser/resize", post(browser::resize))
         .route("/api/browser/focus", post(browser::focus))
         .route("/api/self-heal/status", get(self_heal::status))
+        .route("/api/self-heal/reports/{id}", get(self_heal::report))
         .route("/api/self-heal/trigger", post(self_heal::trigger))
         .route("/api/self-heal/reset", post(self_heal::reset))
         .route("/api/admin/drain-restart", post(self_heal::drain_restart))

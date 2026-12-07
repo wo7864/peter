@@ -33,7 +33,7 @@ pub fn check_text_safety(label: &str, text: &str) -> Result<(), String> {
 }
 
 /// Tier 3 Rust 패치가 수정한 파일 목록을 검증하고, 포맷할 크레이트 이름을 추출한다.
-/// 허용 경로: `server/`(단 `self-heal` 자체 및 슈퍼바이저 제외 가능성 검증), `playbooks/`.
+/// 허용 경로: `server/`(단 `self-heal/src/guard.rs` 자체 수정 금지), `playbooks/`.
 /// 테스트 중 자동 생성되는 `web/src/shared/types/`는 호출자가 사전에 복원한다.
 pub fn validate_rust_patch_paths(paths: &[String]) -> Result<Vec<String>, String> {
     if paths.is_empty() {
@@ -49,6 +49,11 @@ pub fn validate_rust_patch_paths(paths: &[String]) -> Result<Vec<String>, String
             return Err(format!(
                 "슈퍼바이저 스크립트(`{norm}`) 자동 수정은 금지됩니다."
             ));
+        }
+        if norm == "server/self-heal/src/guard.rs" {
+            return Err(
+                "안전 가드(`server/self-heal/src/guard.rs`) 자동 수정은 금지됩니다.".into(),
+            );
         }
         if norm.starts_with("server/") {
             let mut parts = norm.split('/');
@@ -92,6 +97,7 @@ mod tests {
         assert_eq!(crates, vec!["inflation-rpg".to_owned()]);
 
         assert!(validate_rust_patch_paths(&["scripts/peter-supervisor.ps1".into()]).is_err());
+        assert!(validate_rust_patch_paths(&["server/self-heal/src/guard.rs".into()]).is_err());
         assert!(validate_rust_patch_paths(&[".env".into()]).is_err());
         assert!(validate_rust_patch_paths(&["web/src/App.tsx".into()]).is_err());
     }

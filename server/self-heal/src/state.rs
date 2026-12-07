@@ -13,6 +13,8 @@ use std::{
 use serde::{Deserialize, Serialize};
 use tokio::sync::Notify;
 
+use crate::watchdog::{BaselineMetrics, IncidentCategory, SessionDigest};
+
 /// 슈퍼바이저가 해석하는 종료 코드.
 pub const EXIT_UPGRADE_RESTART: i32 = 42;
 pub const EXIT_ROLLBACK_RESTART: i32 = 43;
@@ -21,6 +23,8 @@ pub const EXIT_SIMPLE_RESTART: i32 = 44;
 /// 서킷브레이커 기본 정책: 동일 인시던트 최대 3회(6시간 창).
 pub const DEFAULT_MAX_ATTEMPTS: u32 = 3;
 pub const CIRCUIT_WINDOW_MS: u64 = 6 * 60 * 60 * 1000;
+/// 성장 정체/병목 자기개선 성공 후 재트리거 방지 쿨다운(기본 2시간).
+pub const PLATEAU_COOLDOWN_MS: u64 = 2 * 60 * 60 * 1000;
 /// 수정 후 자동 검증에 필요한 정상 실행 횟수.
 pub const DEFAULT_VERIFY_RUNS: u32 = 2;
 const MAX_HISTORY: usize = 30;
@@ -30,6 +34,7 @@ const MAX_HISTORY: usize = 30;
 pub enum HealTier {
     Rules,
     DynamicScript,
+    Strategy,
     RustCode,
 }
 
@@ -45,6 +50,14 @@ pub enum RollbackRef {
         backup: Option<String>,
         was_created: bool,
     },
+    StrategyUpdate {
+        strategy_file_before: Option<String>,
+        schedule_prompt_before: Option<String>,
+        schedule_id: String,
+    },
+    Composite {
+        items: Vec<RollbackRef>,
+    },
     GitCommit {
         commit_sha: String,
         branch: String,
@@ -56,6 +69,8 @@ pub struct VerificationState {
     pub incident_id: String,
     pub incident_key: String,
     pub schedule_id: String,
+    #[serde(default)]
+    pub category: IncidentCategory,
     pub tier: HealTier,
     pub attempt: u32,
     pub target_runs: u32,
@@ -63,6 +78,14 @@ pub struct VerificationState {
     pub observed_sessions: Vec<String>,
     pub rollback_ref: RollbackRef,
     pub started_at_ms: u64,
+    #[serde(default)]
+    pub baseline: Option<BaselineMetrics>,
+    #[serde(default)]
+    pub post_digests: Vec<SessionDigest>,
+    #[serde(default)]
+    pub diagnosis: Option<String>,
+    #[serde(default)]
+    pub changes: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -101,9 +124,19 @@ pub struct IncidentRecord {
     pub id: String,
     pub key: String,
     pub schedule_id: String,
+    #[serde(default)]
+    pub category: IncidentCategory,
     pub tier: Option<HealTier>,
     pub status: String,
     pub summary: String,
+    #[serde(default)]
+    pub diagnosis: Option<String>,
+    #[serde(default)]
+    pub changes: Vec<String>,
+    #[serde(default)]
+    pub metrics_before: Option<BaselineMetrics>,
+    #[serde(default)]
+    pub metrics_after: Option<BaselineMetrics>,
     pub bundle_dir: Option<String>,
     pub report_path: Option<String>,
     pub created_at_ms: u64,
@@ -119,6 +152,9 @@ pub struct SelfHealState {
     pub history: Vec<IncidentRecord>,
     #[serde(default)]
     pub last_checked_sessions: BTreeMap<String, String>,
+    /// 성장 정체/병목 자기개선 후 재트리거 방지 쿨다운(schedule_id -> 만료 시각 ms).
+    #[serde(default)]
+    pub plateau_cooldowns: BTreeMap<String, u64>,
 }
 
 impl SelfHealState {
@@ -184,6 +220,20 @@ impl SelfHealState {
         self.circuit_breakers.get(key).is_some_and(|e| e.open)
     }
 
+    pub fn is_plateau_cooling_down(&self, schedule_id: &str) -> bool {
+        let now = now_millis();
+        self.plateau_cooldowns
+            .get(schedule_id)
+            .is_some_and(|until| *until > now)
+    }
+
+    pub fn set_plateau_cooldown(&mut self, schedule_id: &str, duration_ms: u64) {
+        self.plateau_cooldowns.insert(
+            schedule_id.to_owned(),
+            now_millis().saturating_add(duration_ms),
+        );
+    }
+
     /// 시도 횟수를 1 증가시키고 최대 횟수 도달 시 서킷을 연다.
     pub fn record_attempt(
         &mut self,
@@ -219,6 +269,7 @@ impl SelfHealState {
             }
             None => {
                 self.circuit_breakers.clear();
+                self.plateau_cooldowns.clear();
             }
         }
     }
@@ -303,6 +354,101 @@ pub fn write_human_report(
         base_dir.join("incidents").join(incident_id).display()
     );
     std::fs::write(&path, body).map_err(|error| format!("보고서 저장 실패: {error}"))?;
+    Ok(path)
+}
+
+/// 자기개선(Self-Evolution) 실행 전/후 결과 보고서를 `~/.agent/self-heal/reports/<incident_id>.md`에 기록한다.
+#[allow(clippy::too_many_arguments)]
+pub fn write_evolution_report(
+    base_dir: &Path,
+    incident_id: &str,
+    incident_key: &str,
+    category: IncidentCategory,
+    tier: Option<HealTier>,
+    verdict: &str,
+    diagnosis: Option<&str>,
+    changes: &[String],
+    before: Option<&BaselineMetrics>,
+    after: Option<&BaselineMetrics>,
+    summary: &str,
+) -> Result<PathBuf, String> {
+    let dir = base_dir.join("reports");
+    std::fs::create_dir_all(&dir).map_err(|error| format!("reports 폴더 생성 실패: {error}"))?;
+    let path = dir.join(format!("{incident_id}.md"));
+
+    let tier_str = tier.map_or("미정", |t| match t {
+        HealTier::Rules => "Tier 1 (규칙 패치)",
+        HealTier::DynamicScript => "Tier 2 (동적 도구)",
+        HealTier::Strategy => "Strategy (전략 메모리/프롬프트)",
+        HealTier::RustCode => "Tier 3 (Rust 시스템 코드)",
+    });
+
+    let changes_md = if changes.is_empty() {
+        "- (변경 기록 없음)".to_owned()
+    } else {
+        changes
+            .iter()
+            .map(|c| format!("- {c}"))
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+
+    let metrics_md = match (before, after) {
+        (Some(b), Some(a)) => format!(
+            "| 지표 | 개선 전 ({}판) | 개선 후 ({}판) |\n\
+             |---|---:|---:|\n\
+             | 평균 레벨 | {:.0} | {:.0} |\n\
+             | 최고 레벨 | {} | {} |\n\
+             | 평균 골드 | {:.0}G | {:.0}G |\n\
+             | 구매/해금 판 수 | {} | {} |\n\
+             | 누적 격파 보스 | {:?} | {:?} |\n\
+             | 이동 타임아웃율 | {:.0}% ({}/{}) | {:.0}% ({}/{}) |\n",
+            b.sample_runs,
+            a.sample_runs,
+            b.avg_level,
+            a.avg_level,
+            b.max_level,
+            a.max_level,
+            b.avg_gold,
+            a.avg_gold,
+            b.purchase_runs,
+            a.purchase_runs,
+            b.bosses_defeated,
+            a.bosses_defeated,
+            b.nav_timeout_rate * 100.0,
+            b.nav_timeouts,
+            b.nav_calls,
+            a.nav_timeout_rate * 100.0,
+            a.nav_timeouts,
+            a.nav_calls,
+        ),
+        (Some(b), None) => format!(
+            "- 개선 전 기준선({}판): 평균 Lv {:.0} (최고 Lv {}), 평균 {:.0}G, 구매 {}건, 이동 초과율 {:.0}%\n",
+            b.sample_runs,
+            b.avg_level,
+            b.max_level,
+            b.avg_gold,
+            b.purchase_runs,
+            b.nav_timeout_rate * 100.0
+        ),
+        _ => "- (정량 지표 없음)\n".to_owned(),
+    };
+
+    let body = format!(
+        "# Peter 자기개선(Self-Evolution) 리포트 ({incident_id})\n\n\
+         - **분류**: {} (`{incident_key}`)\n\
+         - **수정 계층**: {tier_str}\n\
+         - **최종 판정**: `{verdict}`\n\
+         - **진단 번들**: `{}`\n\n\
+         ## 진단 요약\n{}\n\n\
+         ## 적용된 변경\n{changes_md}\n\n\
+         ## 전/후 정량 지표\n{metrics_md}\n\
+         ## 검증 결과\n{summary}\n",
+        category.label(),
+        base_dir.join("incidents").join(incident_id).display(),
+        diagnosis.unwrap_or("(진단 요약 없음)"),
+    );
+    std::fs::write(&path, body).map_err(|error| format!("리포트 저장 실패: {error}"))?;
     Ok(path)
 }
 

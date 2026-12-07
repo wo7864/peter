@@ -1,4 +1,6 @@
-//! 셀프힐링 3단계: Watchdog + Maintainer 오케스트레이터 + 자동 검증/롤백 + 서킷브레이커.
+//! 셀프힐링·자기개선(Self-Evolution) 루프:
+//! Watchdog(오류·중단·성장 정체·병목 감지) + 진단 번들 + Maintainer 오케스트레이터(규칙·동적 도구·전략·Rust 코드)
+//! + 정량 검증/자동 롤백 + 서킷브레이커 + 투명성 리포트.
 
 pub mod bundle;
 pub mod guard;
@@ -26,10 +28,13 @@ use crate::{
     maintainer::{Tier3Config, apply_rollback, pause_schedule_and_wait, resume_schedule},
     state::{
         DEFAULT_MAX_ATTEMPTS, DEFAULT_VERIFY_RUNS, DrainController, EXIT_ROLLBACK_RESTART,
-        EXIT_UPGRADE_RESTART, IncidentRecord, SelfHealState, VerificationState, now_millis,
-        write_human_report,
+        EXIT_UPGRADE_RESTART, IncidentRecord, PLATEAU_COOLDOWN_MS, SelfHealState,
+        VerificationState, now_millis, write_evolution_report, write_human_report,
     },
-    watchdog::{DetectedIncident, SessionDigest, detect_incident, digest_session},
+    watchdog::{
+        DetectedIncident, IncidentCategory, QuantitativeVerdict, SessionDigest, compute_baseline,
+        detect_incident, digest_session, evaluate_quantitative_improvement, parse_journal_runs,
+    },
 };
 
 pub const WATCHDOG_PERIOD: Duration = Duration::from_secs(30);
@@ -40,6 +45,7 @@ pub struct SelfHealConfig {
     pub base_dir: PathBuf,
     pub journal_path: PathBuf,
     pub rules_path: PathBuf,
+    pub strategy_path: PathBuf,
     pub codex_home: PathBuf,
     pub max_attempts: u32,
     pub verify_runs: u32,
@@ -58,6 +64,9 @@ pub struct SelfHealStatus {
 pub struct TriggerRequest {
     pub schedule_id: String,
     pub reason: Option<String>,
+    /// 선택적 분류(`plateau` | `bottleneck` | `error` | `manual`). 지정 시 수동 트리거에도 정량 기준선을 포함한다.
+    #[serde(default)]
+    pub category: Option<IncidentCategory>,
     /// true면 예약 일시정지 + 진단 번들 수집까지만 수행하고 Maintainer 세션은 돌리지 않는다(안전 테스트용).
     #[serde(default)]
     pub bundle_only: bool,
@@ -67,9 +76,22 @@ pub struct TriggerRequest {
 pub struct TriggerResponse {
     pub incident_id: String,
     pub incident_key: String,
+    pub category: IncidentCategory,
     pub status: String,
     pub summary: String,
     pub bundle_dir: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct AgentImproveRequest {
+    id: String,
+    #[serde(default)]
+    category: String,
+    reason: String,
+    #[serde(default)]
+    suspected_layer: Option<String>,
+    #[serde(default)]
+    evidence: Option<String>,
 }
 
 pub struct SelfHealService {
@@ -129,11 +151,28 @@ impl SelfHealService {
         guard.save(&self.state_path())
     }
 
+    /// `~/.agent/self-heal/reports/<incident_id>.md` 보고서 원문을 안전하게 읽는다.
+    pub fn read_report(&self, incident_id: &str) -> Result<String, String> {
+        if incident_id.is_empty()
+            || !incident_id
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+        {
+            return Err("잘못된 인시던트 ID 형식입니다.".into());
+        }
+        let path = self
+            .config
+            .base_dir
+            .join("reports")
+            .join(format!("{incident_id}.md"));
+        std::fs::read_to_string(&path)
+            .map_err(|error| format!("리포트를 찾지 못했습니다({incident_id}): {error}"))
+    }
+
     /// 백그라운드 Watchdog 루프.
     pub async fn run(self: Arc<Self>, period: Duration) {
         let mut interval = tokio::time::interval(period);
         interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-        // 서버 기동 직후 첫 틱은 건너뛰고 한 주기 뒤에 감시를 시작한다.
         interval.tick().await;
         loop {
             interval.tick().await;
@@ -146,7 +185,8 @@ impl SelfHealService {
         }
     }
 
-    /// Watchdog 1회 점검: (1) 검증 중인 수정 평가 → (2) 반복 실패·정체 감지 및 Maintainer 실행.
+    /// Watchdog 1회 점검:
+    /// (1) 검증 중인 수정 평가 → (2) 에이전트 자율 요청 큐 확인 → (3) 반복 실패·정체·성장 병목 감지 및 Maintainer 실행.
     pub async fn tick(&self) -> Result<(), String> {
         if self.busy.load(Ordering::SeqCst) {
             return Ok(());
@@ -162,13 +202,62 @@ impl SelfHealService {
             return Ok(());
         }
 
-        // 2) 활성 예약 중 실패/정체 패턴 검사
+        // 2) 활성 예약 목록 조회
         let schedules = self
             .scheduler
             .list()
             .map_err(|error| format!("예약 목록 조회 실패: {error}"))?;
         let journal_text = std::fs::read_to_string(&self.config.journal_path).unwrap_or_default();
 
+        // 2a) 게임 에이전트가 `irpg_request_self_improve`로 등록한 요청 처리
+        if let Some(req) = self.pop_pending_agent_request()
+            && let Some(target) = schedules.iter().find(|s| {
+                s.schedule.enabled
+                    && !s.running
+                    && (s.schedule.prompt.contains("irpg_")
+                        || s.schedule.name.contains("인플레이션"))
+            })
+        {
+            let digests = self.recent_schedule_digests(&target.schedule.prompt, 6);
+            let all_runs = parse_journal_runs(&journal_text);
+            let win_start = all_runs.len().saturating_sub(4);
+            let baseline = if all_runs.is_empty() && digests.is_empty() {
+                None
+            } else {
+                Some(compute_baseline(
+                    &all_runs[win_start..],
+                    &all_runs,
+                    &digests,
+                ))
+            };
+            let mut reason = format!("에이전트 자율 개선 요청({}): {}", req.category, req.reason);
+            if let Some(layer) = &req.suspected_layer {
+                reason.push_str(&format!(" [의심 계층: {layer}]"));
+            }
+            let incident = DetectedIncident {
+                incident_key: format!(
+                    "schedule:{}:agent_req:{}",
+                    target.schedule.id.as_str(),
+                    req.id
+                ),
+                schedule_id: target.schedule.id.as_str().to_owned(),
+                category: IncidentCategory::AgentRequested,
+                reason,
+                failing_tool: None,
+                sample_errors: req.evidence.into_iter().collect(),
+                session_ids: digests.into_iter().take(4).map(|d| d.session_id).collect(),
+                baseline,
+            };
+            tracing::info!(
+                key = %incident.incident_key,
+                reason = %incident.reason,
+                "processing agent-requested self-evolution"
+            );
+            let _ = self.handle_incident(incident, false).await?;
+            return Ok(());
+        }
+
+        // 3) 활성 예약 중 실패·중단·성장 정체·병목 패턴 검사
         for status in schedules {
             if !status.schedule.enabled || status.running {
                 continue;
@@ -192,7 +281,6 @@ impl SelfHealService {
             }
 
             let digests = self.recent_schedule_digests(&status.schedule.prompt, 6);
-            // 이 세션까지 확인 완료로 기록
             if let Ok(mut guard) = self.state.lock() {
                 guard
                     .last_checked_sessions
@@ -208,6 +296,21 @@ impl SelfHealService {
                 continue;
             };
 
+            if incident.category.requires_quantitative_verification() {
+                let cooling_down = self
+                    .state
+                    .lock()
+                    .ok()
+                    .is_some_and(|g| g.is_plateau_cooling_down(status.schedule.id.as_str()));
+                if cooling_down {
+                    tracing::info!(
+                        key = %incident.incident_key,
+                        "plateau/bottleneck detected during cooldown window; skipping"
+                    );
+                    continue;
+                }
+            }
+
             let circuit_open = self
                 .state
                 .lock()
@@ -216,16 +319,20 @@ impl SelfHealService {
             if circuit_open {
                 tracing::warn!(
                     key = %incident.incident_key,
-                    "circuit breaker is OPEN; pausing schedule and skipping self-heal"
+                    "circuit breaker is OPEN; skipping self-heal"
                 );
-                let _ = pause_schedule_and_wait(&self.scheduler, &incident.schedule_id).await;
+                // 오류/중단 서킷 오픈은 예약을 일시정지하지만, 성장 정체 서킷 오픈은 게임 진행 자체를 막지 않는다.
+                if !incident.category.requires_quantitative_verification() {
+                    let _ = pause_schedule_and_wait(&self.scheduler, &incident.schedule_id).await;
+                }
                 continue;
             }
 
             tracing::warn!(
                 key = %incident.incident_key,
+                category = ?incident.category,
                 reason = %incident.reason,
-                "watchdog triggered self-healing"
+                "watchdog triggered self-evolution"
             );
             let _ = self.handle_incident(incident, false).await?;
             break;
@@ -248,16 +355,30 @@ impl SelfHealService {
         let journal_text = std::fs::read_to_string(&self.config.journal_path).unwrap_or_default();
         let incident =
             detect_incident(&req.schedule_id, &digests, &journal_text).unwrap_or_else(|| {
+                let category = req.category.unwrap_or(IncidentCategory::Manual);
+                let all_runs = parse_journal_runs(&journal_text);
+                let win_start = all_runs.len().saturating_sub(4);
+                let baseline = if all_runs.is_empty() && digests.is_empty() {
+                    None
+                } else {
+                    Some(compute_baseline(
+                        &all_runs[win_start..],
+                        &all_runs,
+                        &digests,
+                    ))
+                };
                 DetectedIncident {
                     incident_key: format!("schedule:{}:manual", req.schedule_id),
                     schedule_id: req.schedule_id.clone(),
+                    category,
                     reason: req
                         .reason
                         .clone()
-                        .unwrap_or_else(|| "운영자/API 수동 셀프힐링 트리거".into()),
+                        .unwrap_or_else(|| "운영자/API 수동 자기개선 트리거".into()),
                     failing_tool: None,
                     sample_errors: Vec::new(),
-                    session_ids: digests.into_iter().take(3).map(|d| d.session_id).collect(),
+                    session_ids: digests.into_iter().take(4).map(|d| d.session_id).collect(),
+                    baseline,
                 }
             });
         self.handle_incident(incident, req.bundle_only).await
@@ -291,6 +412,12 @@ impl SelfHealService {
             &uuid::Uuid::new_v4().to_string()[..6]
         );
 
+        let schedule_prompt = self.scheduler.list().ok().and_then(|list| {
+            list.into_iter()
+                .find(|s| s.schedule.id.as_str() == incident.schedule_id)
+                .map(|s| s.schedule.prompt)
+        });
+
         // 1) 대상 예약 자동 일시정지 + 진행 중 턴/기기 잠금 완료 대기
         pause_schedule_and_wait(&self.scheduler, &incident.schedule_id).await?;
 
@@ -299,7 +426,9 @@ impl SelfHealService {
             base_dir: &self.config.base_dir,
             journal_path: &self.config.journal_path,
             rules_path: &self.config.rules_path,
+            strategy_path: &self.config.strategy_path,
             codex_home: &self.config.codex_home,
+            schedule_prompt: schedule_prompt.as_deref(),
             sessions: &self.sessions,
             android: &self.android,
             dynamic_tools: &self.dynamic_tools,
@@ -312,6 +441,7 @@ impl SelfHealService {
                 id: incident_id.clone(),
                 key: incident.incident_key.clone(),
                 schedule_id: incident.schedule_id.clone(),
+                category: incident.category,
                 tier: None,
                 status: if bundle_only {
                     "bundle_collected".into()
@@ -319,6 +449,10 @@ impl SelfHealService {
                     "healing".into()
                 },
                 summary: incident.reason.clone(),
+                diagnosis: None,
+                changes: Vec::new(),
+                metrics_before: bundle.baseline.clone(),
+                metrics_after: None,
                 bundle_dir: Some(bundle_dir_str.clone()),
                 report_path: None,
                 created_at_ms: now_millis(),
@@ -328,20 +462,24 @@ impl SelfHealService {
         }
 
         if bundle_only {
+            // bundle_only 테스트 후에는 예약을 다시 켜 둔다.
+            let _ = resume_schedule(&self.scheduler, &incident.schedule_id);
             return Ok(TriggerResponse {
                 incident_id,
                 incident_key: incident.incident_key,
+                category: incident.category,
                 status: "bundle_collected".into(),
-                summary: "예약을 일시정지하고 진단 번들(DB 이벤트·저널·rollout·라이브 스크린샷)을 수집했습니다.".into(),
+                summary: "예약을 일시정지하고 진단 번들(도구 통계·저널 지표·전략·동적 도구 소스·라이브 스크린샷)을 수집했습니다.".into(),
                 bundle_dir: bundle_dir_str,
             });
         }
 
-        // 3) 우선순위 1→2→3 Maintainer 실행
+        // 3) 우선순위 전략/규칙/동적 도구 → Tier 3 Rust 코드 Maintainer 실행
         let tier12 = maintainer::run_tier12_maintainer_session(
             &self.sessions,
             &self.dynamic_tools,
             &self.config.rules_path,
+            &self.config.strategy_path,
             &bundle,
         )
         .await;
@@ -349,7 +487,6 @@ impl SelfHealService {
         let outcome = match tier12 {
             Ok(Some(outcome)) => Ok(outcome),
             Ok(None) => {
-                // Tier 1/2가 명시적으로 Tier 3 에스컬레이션 요청
                 if let Some(tier3) = &self.config.tier3 {
                     maintainer::run_tier3_rust_patch(tier3, &bundle).await
                 } else {
@@ -357,7 +494,6 @@ impl SelfHealService {
                 }
             }
             Err(err12) => {
-                // 이전 시도가 있었거나 Tier 1/2 실패 시 Tier 3 시도 여부 판단
                 let prior_attempts = self
                     .state
                     .lock()
@@ -391,17 +527,27 @@ impl SelfHealService {
                             .map(|c| c.attempts + 1)
                     })
                     .unwrap_or(1);
+                let target_runs = if incident.category.requires_quantitative_verification() {
+                    self.config.verify_runs.max(2)
+                } else {
+                    self.config.verify_runs.max(1)
+                };
                 let verify = VerificationState {
                     incident_id: incident_id.clone(),
                     incident_key: incident.incident_key.clone(),
                     schedule_id: incident.schedule_id.clone(),
+                    category: incident.category,
                     tier: outcome.tier,
                     attempt,
-                    target_runs: self.config.verify_runs.max(1),
+                    target_runs,
                     passed_runs: 0,
                     observed_sessions: Vec::new(),
                     rollback_ref: outcome.rollback_ref,
                     started_at_ms: now_millis(),
+                    baseline: bundle.baseline.clone(),
+                    post_digests: Vec::new(),
+                    diagnosis: outcome.diagnosis.clone(),
+                    changes: outcome.changes.clone(),
                 };
                 if let Ok(mut guard) = self.state.lock() {
                     guard.active_verification = Some(verify);
@@ -409,21 +555,23 @@ impl SelfHealService {
                         rec.tier = Some(outcome.tier);
                         rec.status = "verifying".into();
                         rec.summary = outcome.summary.clone();
+                        rec.diagnosis = outcome.diagnosis.clone();
+                        rec.changes = outcome.changes.clone();
                     }
                     let _ = guard.save(&self.state_path());
                 }
-                // 수정 반영 후 예약 재개
                 resume_schedule(&self.scheduler, &incident.schedule_id)?;
                 if outcome.requires_upgrade_restart {
                     self.scheduler.set_draining(true);
                     self.drain.request_restart(
                         EXIT_UPGRADE_RESTART,
-                        format!("Tier 3 Rust 셀프힐링 업그레이드({incident_id})"),
+                        format!("Tier 3 Rust 자기개선 업그레이드({incident_id})"),
                     );
                 }
                 Ok(TriggerResponse {
                     incident_id,
                     incident_key: incident.incident_key,
+                    category: incident.category,
                     status: "verifying".into(),
                     summary: outcome.summary,
                     bundle_dir: bundle_dir_str,
@@ -436,21 +584,20 @@ impl SelfHealService {
                     &incident.schedule_id,
                     &error,
                 );
-                // 서킷이 열리지 않았으면 예약은 일시정지 상태로 두거나 재개? 안전상 수정 실패 시 서킷 오픈 전이면
-                // 다음 주기에 다시 시도하지 않도록 1회 실패도 기록하고 서킷 오픈 시 예약 정지 유지.
-                if !open {
+                if !open || incident.category.requires_quantitative_verification() {
                     let _ = resume_schedule(&self.scheduler, &incident.schedule_id);
                 }
                 Ok(TriggerResponse {
                     incident_id,
                     incident_key: incident.incident_key,
+                    category: incident.category,
                     status: if open {
                         "circuit_open".into()
                     } else {
                         "failed".into()
                     },
                     summary: format!(
-                        "셀프힐링 실패(시도 {attempts}/{}): {error}{}",
+                        "자기개선 실패(시도 {attempts}/{}): {error}{}",
                         self.config.max_attempts,
                         report_str
                             .as_deref()
@@ -483,7 +630,6 @@ impl SelfHealService {
         if verify.observed_sessions.contains(&sid_str) {
             return Ok(());
         }
-        // 수정 시작 이전 세션은 무시
         if let Ok(list) = self.sessions.list()
             && let Some(meta) = list.into_iter().find(|s| s.meta.id.as_str() == sid_str)
             && meta.meta.created_at < verify.started_at_ms
@@ -495,7 +641,6 @@ impl SelfHealService {
         };
         let digest = digest_session(&sid_str, &events);
         if digest.is_transient {
-            // 기기 미연결 등 일시 오류는 검증 카운트에서 제외한다.
             verify.observed_sessions.push(sid_str);
             if let Ok(mut guard) = self.state.lock() {
                 guard.active_verification = Some(verify);
@@ -506,77 +651,225 @@ impl SelfHealService {
 
         verify.observed_sessions.push(sid_str.clone());
         let healthy = watchdog::is_verification_session_healthy(&digest, &verify.incident_key);
+        verify.post_digests.push(digest.clone());
 
-        if healthy {
-            verify.passed_runs += 1;
-            tracing::info!(
-                incident = %verify.incident_id,
-                passed = verify.passed_runs,
-                target = verify.target_runs,
-                session = %sid_str,
-                "self-heal verification run passed"
+        // 1) 즉각 회귀 검사: 새 오류나 턴 실패가 발생하면 즉시 자동 롤백!
+        if !healthy {
+            let reason = format!(
+                "검증 세션 `{sid_str}` 회귀 실패(오류: {:?})",
+                digest.tool_errors
             );
-            if verify.passed_runs >= verify.target_runs {
-                if let Ok(mut guard) = self.state.lock() {
-                    guard.active_verification = None;
-                    guard.reset_circuit(Some(&verify.incident_key));
-                    guard.update_history(
-                        &verify.incident_id,
-                        "resolved",
-                        Some(format!(
-                            "수정 후 {}회 연속 정상 실행으로 셀프힐링 검증 통과",
-                            verify.passed_runs
-                        )),
-                        true,
-                    );
-                    let _ = guard.save(&self.state_path());
-                }
-            } else if let Ok(mut guard) = self.state.lock() {
-                guard.active_verification = Some(verify);
-                let _ = guard.save(&self.state_path());
-            }
-            return Ok(());
+            return self.rollback_verification(&verify, None, &reason).await;
         }
 
-        // 검증 실패 → 자동 롤백!
+        verify.passed_runs += 1;
+
+        // 2) 성장 정체/병목/자율 요청 개선: 정량 지표 비교
+        if verify.category.requires_quantitative_verification()
+            && let Some(ref baseline) = verify.baseline
+        {
+            let journal_text =
+                std::fs::read_to_string(&self.config.journal_path).unwrap_or_default();
+            let all_runs = parse_journal_runs(&journal_text);
+            let new_runs: Vec<_> = all_runs
+                .iter()
+                .filter(|r| r.run_number > baseline.latest_run_number)
+                .cloned()
+                .collect();
+            let after = compute_baseline(&new_runs, &all_runs, &verify.post_digests);
+            let verdict = evaluate_quantitative_improvement(
+                verify.category,
+                baseline,
+                &after,
+                verify.target_runs as usize,
+            );
+            match verdict {
+                QuantitativeVerdict::Improved { summary } => {
+                    return self.finalize_verification_success(&verify, Some(after), &summary);
+                }
+                QuantitativeVerdict::Regressed { summary } => {
+                    return self
+                        .rollback_verification(&verify, Some(after), &summary)
+                        .await;
+                }
+                QuantitativeVerdict::NotEnoughRuns => {
+                    // 저널에 판이 기록되지 않는 예외 상황에서도 무한 대기하지 않도록 상한 적용.
+                    if verify.passed_runs >= verify.target_runs.saturating_mul(3) {
+                        let msg = format!(
+                            "검증 세션 {}회 경과 후에도 신규 완료 판이 부족해 보수적으로 롤백합니다.",
+                            verify.passed_runs
+                        );
+                        return self.rollback_verification(&verify, Some(after), &msg).await;
+                    }
+                    if let Ok(mut guard) = self.state.lock() {
+                        guard.active_verification = Some(verify);
+                        let _ = guard.save(&self.state_path());
+                    }
+                    return Ok(());
+                }
+            }
+        }
+
+        // 3) 일반 오류/중단/수동 트리거 검증: target_runs 연속 정상 통과
+        tracing::info!(
+            incident = %verify.incident_id,
+            passed = verify.passed_runs,
+            target = verify.target_runs,
+            session = %sid_str,
+            "self-heal verification run passed"
+        );
+        if verify.passed_runs >= verify.target_runs {
+            let msg = format!(
+                "수정 후 {}회 연속 정상 실행으로 검증 통과",
+                verify.passed_runs
+            );
+            return self.finalize_verification_success(&verify, None, &msg);
+        }
+
+        if let Ok(mut guard) = self.state.lock() {
+            guard.active_verification = Some(verify);
+            let _ = guard.save(&self.state_path());
+        }
+        Ok(())
+    }
+
+    fn finalize_verification_success(
+        &self,
+        verify: &VerificationState,
+        after: Option<watchdog::BaselineMetrics>,
+        summary: &str,
+    ) -> Result<(), String> {
+        let report_path = write_evolution_report(
+            &self.config.base_dir,
+            &verify.incident_id,
+            &verify.incident_key,
+            verify.category,
+            Some(verify.tier),
+            "resolved",
+            verify.diagnosis.as_deref(),
+            &verify.changes,
+            verify.baseline.as_ref(),
+            after.as_ref(),
+            summary,
+        )
+        .ok()
+        .map(|p| p.display().to_string());
+
+        if let Ok(mut guard) = self.state.lock() {
+            guard.active_verification = None;
+            guard.reset_circuit(Some(&verify.incident_key));
+            if verify.category.requires_quantitative_verification() {
+                guard.set_plateau_cooldown(&verify.schedule_id, PLATEAU_COOLDOWN_MS);
+            }
+            guard.update_history(
+                &verify.incident_id,
+                "resolved",
+                Some(summary.to_owned()),
+                true,
+            );
+            if let Some(rec) = guard
+                .history
+                .iter_mut()
+                .find(|r| r.id == verify.incident_id)
+            {
+                if after.is_some() {
+                    rec.metrics_after = after;
+                }
+                if report_path.is_some() {
+                    rec.report_path = report_path;
+                }
+            }
+            let _ = guard.save(&self.state_path());
+        }
+        Ok(())
+    }
+
+    async fn rollback_verification(
+        &self,
+        verify: &VerificationState,
+        after: Option<watchdog::BaselineMetrics>,
+        reason: &str,
+    ) -> Result<(), String> {
         tracing::warn!(
             incident = %verify.incident_id,
-            session = %sid_str,
-            "self-heal verification FAILED; rolling back"
+            %reason,
+            "self-evolution verification FAILED; rolling back"
         );
         let _ = pause_schedule_and_wait(&self.scheduler, &verify.schedule_id).await;
         let repo_root = self.config.tier3.as_ref().map(|t| t.repo_root.as_path());
         let (rb_msg, needs_rollback_restart) = apply_rollback(
             &verify.rollback_ref,
             &self.config.rules_path,
+            &self.config.strategy_path,
             &self.dynamic_tools,
+            &self.scheduler,
             repo_root,
         )
         .await
         .unwrap_or_else(|err| (format!("자동 롤백 중 오류: {err}"), false));
 
-        let reason = format!(
-            "검증 세션 `{sid_str}` 실패(오류: {:?}). {rb_msg}",
-            digest.tool_errors
-        );
+        let full_reason = format!("{reason}. {rb_msg}");
+        let evo_report = write_evolution_report(
+            &self.config.base_dir,
+            &verify.incident_id,
+            &verify.incident_key,
+            verify.category,
+            Some(verify.tier),
+            "rolled_back",
+            verify.diagnosis.as_deref(),
+            &verify.changes,
+            verify.baseline.as_ref(),
+            after.as_ref(),
+            &full_reason,
+        )
+        .ok()
+        .map(|p| p.display().to_string());
+
         let (open, _, _) = self.record_failure_and_maybe_trip(
             &verify.incident_id,
             &verify.incident_key,
             &verify.schedule_id,
-            &reason,
+            &full_reason,
         );
         if let Ok(mut guard) = self.state.lock() {
             guard.active_verification = None;
+            if let Some(rec) = guard
+                .history
+                .iter_mut()
+                .find(|r| r.id == verify.incident_id)
+            {
+                if after.is_some() {
+                    rec.metrics_after = after;
+                }
+                if rec.report_path.is_none() {
+                    rec.report_path = evo_report;
+                }
+            }
             let _ = guard.save(&self.state_path());
         }
-        if !open {
+        if !open || verify.category.requires_quantitative_verification() {
             let _ = resume_schedule(&self.scheduler, &verify.schedule_id);
         }
         if needs_rollback_restart {
             self.scheduler.set_draining(true);
-            self.drain.request_restart(EXIT_ROLLBACK_RESTART, reason);
+            self.drain
+                .request_restart(EXIT_ROLLBACK_RESTART, full_reason);
         }
         Ok(())
+    }
+
+    fn pop_pending_agent_request(&self) -> Option<AgentImproveRequest> {
+        let req_path = self.config.base_dir.join("requests.json");
+        let raw = std::fs::read_to_string(&req_path).ok()?;
+        let mut list: Vec<AgentImproveRequest> = serde_json::from_str(&raw).ok()?;
+        if list.is_empty() {
+            return None;
+        }
+        let first = list.remove(0);
+        if let Ok(serialized) = serde_json::to_string_pretty(&list) {
+            let _ = std::fs::write(&req_path, serialized);
+        }
+        Some(first)
     }
 
     fn record_failure_and_maybe_trip(
@@ -673,11 +966,13 @@ pub fn default_config(
     codex_home: PathBuf,
     tier3: Option<Tier3Config>,
 ) -> SelfHealConfig {
+    let strategy_path = journal_path.with_file_name("inflation-rpg-strategy.md");
     SelfHealConfig {
         enabled: true,
         base_dir,
         journal_path,
         rules_path,
+        strategy_path,
         codex_home,
         max_attempts: DEFAULT_MAX_ATTEMPTS,
         verify_runs: DEFAULT_VERIFY_RUNS,
@@ -702,6 +997,16 @@ mod tests {
 
         st.reset_circuit(Some(key));
         assert!(!st.is_circuit_open(key));
+    }
+
+    #[test]
+    fn plateau_cooldown_tracks_and_resets() {
+        let mut st = SelfHealState::default();
+        assert!(!st.is_plateau_cooling_down("sched-1"));
+        st.set_plateau_cooldown("sched-1", 60_000);
+        assert!(st.is_plateau_cooling_down("sched-1"));
+        st.reset_circuit(None);
+        assert!(!st.is_plateau_cooling_down("sched-1"));
     }
 
     #[test]

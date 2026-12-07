@@ -78,6 +78,8 @@ const INSTRUCTIONS: &str = "\
 - `irpg_new_run`: 게임 오버(또는 타이틀·캐릭터 선택)에서 고른 캐릭터로 새 판 지도까지 간다. 끝나지 않은 판이 있으면 '계속 하기'로 그 판을 이어 간다.
 - `irpg_rules_get` / `irpg_rules_patch` / `irpg_rules_rollback`: 도구가 모르는 화면·새 팝업·확인창·좌표 변화로 막히면 스크린샷으로 확인한 뒤 재컴파일 없이 외부 규칙(`inflation-rpg-rules.json`)에 화면 판별(`screen_rules`), 팝업 자동 닫기(`auto_dismiss`), 새 판 조작(`new_run_actions`), 버튼 좌표(`buttons`), 확장 맵·보스(`extra_maps`/`extra_bosses`)를 패치하고 즉시 반영한다. 잘못된 패치는 저장 전 거부되며 언제든 롤백할 수 있다.
 - `irpg_journal`: 판과 세션을 넘는 진행 기록. 시작할 때 읽고, 판이 끝날 때(결과, 산 것, 보스, 배운 점) 짧게 남긴다. 보스를 이기면 그 항목에 `보스 N 격파`(N은 보스 번호, 예: `보스 0 격파`)를 꼭 적는다. 게임존 엔딩 체크리스트가 이 글로 진행을 표시한다.
+- `irpg_strategy_update`: 자율 전략 메모(`inflation-rpg-strategy.md`)를 갱신한다. `irpg_journal` 조회 시 자동으로 함께 표시되므로, 주로 Self-Evolution Maintainer가 성장 정체 돌파 전략을 반영할 때 쓴다.
+- `irpg_request_self_improve`: 여러 판 연속 성장이 멈췄거나 이동/전투 도구에 반복 병목이 보일 때 Peter의 자기개선(Self-Evolution) 루프에 진단·개선을 요청한다(정상 성장 중에는 호출 금지).
 - 규칙·지도·전략은 inflation-rpg 플레이북을 따른다.";
 
 /// `journal`: 판과 세션을 넘어 남길 진행 기록 파일. 규칙 파일은 같은 폴더의 `inflation-rpg-rules.json`을 쓴다.
@@ -92,6 +94,8 @@ pub fn toolset_with_rules(
     rules_path: PathBuf,
 ) -> Toolset {
     rules::configure_path(rules_path.clone());
+    let strategy_path = journal.with_file_name("inflation-rpg-strategy.md");
+    let requests_path = journal.with_file_name("self-heal").join("requests.json");
     Toolset::new(
         "inflation_rpg",
         "인플레이션 RPG",
@@ -145,7 +149,14 @@ pub fn toolset_with_rules(
         catalog: catalog.clone(),
     })
     .with(InputTool { catalog })
-    .with(JournalTool { path: journal })
+    .with(JournalTool {
+        path: journal,
+        strategy_path: strategy_path.clone(),
+    })
+    .with(StrategyUpdateTool {
+        path: strategy_path,
+    })
+    .with(RequestSelfImproveTool { requests_path })
     .with(RulesGetTool {
         path: rules_path.clone(),
     })
@@ -2023,6 +2034,7 @@ const JOURNAL_DEFAULT_RECENT: usize = 10;
 
 struct JournalTool {
     path: PathBuf,
+    strategy_path: PathBuf,
 }
 
 #[derive(Deserialize)]
@@ -2218,7 +2230,15 @@ impl Tool for JournalTool {
                     return Ok(chars[start..].iter().collect());
                 }
                 let recent = input.recent.unwrap_or(JOURNAL_DEFAULT_RECENT);
-                return Ok(summarize_journal(&current, recent));
+                let mut body = summarize_journal(&current, recent);
+                if let Ok(strategy) = tokio::fs::read_to_string(&self.strategy_path).await {
+                    let trimmed = strategy.trim();
+                    if !trimmed.is_empty() {
+                        body.push_str("\n\n[자율 전략 메모 (self-evolution)]\n");
+                        body.push_str(trimmed);
+                    }
+                }
+                return Ok(body);
             };
             let mut text = current;
             if !text.is_empty() && !text.ends_with('\n') {
@@ -2236,6 +2256,158 @@ impl Tool for JournalTool {
         }
         .await;
         result.map_or_else(|error| error, ToolOutput::text)
+    }
+}
+
+// ---------- irpg_strategy_update / irpg_request_self_improve ----------
+
+struct StrategyUpdateTool {
+    path: PathBuf,
+}
+
+#[derive(Deserialize)]
+struct StrategyUpdateInput {
+    content: String,
+    #[serde(default)]
+    note: Option<String>,
+}
+
+#[async_trait]
+impl Tool for StrategyUpdateTool {
+    fn spec(&self) -> ToolSpec {
+        ToolSpec {
+            name: "irpg_strategy_update".into(),
+            description: "인플레이션 RPG 자율 전략 메모(`inflation-rpg-strategy.md`)를 갱신한다. 다음 판부터 `irpg_journal` 조회 시 자동으로 함께 로드되어 플레이 전략(돈벌이 세팅, 캐릭터 선택, 루트, 상점 우선순위)을 즉시 반영한다.".into(),
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "content": { "type": "string", "minLength": 10, "maxLength": 4000, "description": "새 전략 메모 전문(마크다운/핵심 지침)." },
+                    "note": { "type": "string", "maxLength": 200, "description": "변경 이유 한 줄 요약(선택)." }
+                },
+                "required": ["content"],
+                "additionalProperties": false
+            }),
+        }
+    }
+
+    fn kind(&self) -> ToolKind {
+        ToolKind::Act
+    }
+
+    async fn call(&self, input: Value, _ctx: &ToolContext<'_>) -> ToolOutput {
+        let result = async {
+            let input: StrategyUpdateInput = parse_input(input)?;
+            let trimmed = input.content.trim();
+            if trimmed.is_empty() {
+                return Err(ToolOutput::error("전략 메모 내용이 비어 있습니다."));
+            }
+            if let Some(parent) = self.path.parent() {
+                tokio::fs::create_dir_all(parent)
+                    .await
+                    .map_err(|e| ToolOutput::error(format!("폴더 생성 실패: {e}")))?;
+            }
+            tokio::fs::write(&self.path, format!("{trimmed}\n"))
+                .await
+                .map_err(|e| ToolOutput::error(format!("전략 메모 저장 실패: {e}")))?;
+            let suffix = input
+                .note
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map_or_else(String::new, |n| format!(" ({n})"));
+            Ok(format!(
+                "자율 전략 메모를 갱신했습니다({}자){suffix}. 다음 판 `irpg_journal` 조회부터 자동 반영됩니다.",
+                trimmed.chars().count()
+            ))
+        }
+        .await;
+        result.map_or_else(|e| e, ToolOutput::text)
+    }
+}
+
+struct RequestSelfImproveTool {
+    requests_path: PathBuf,
+}
+
+#[derive(Deserialize)]
+struct RequestSelfImproveInput {
+    #[serde(default = "default_improve_category")]
+    category: String,
+    reason: String,
+    #[serde(default)]
+    suspected_layer: Option<String>,
+    #[serde(default)]
+    evidence: Option<String>,
+}
+
+fn default_improve_category() -> String {
+    "plateau".to_owned()
+}
+
+#[async_trait]
+impl Tool for RequestSelfImproveTool {
+    fn spec(&self) -> ToolSpec {
+        ToolSpec {
+            name: "irpg_request_self_improve".into(),
+            description: "여러 판 연속 성장 정체나 이동·전투 시스템 병목이 확인되었을 때 Peter의 자기개선(Self-Evolution) 오케스트레이터에 원인 진단과 자율 개선(전략·동적 도구·규칙·Rust 코드)을 요청한다. 현재 세션이 끝나면 자동으로 실행된다.".into(),
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "category": { "type": "string", "enum": ["plateau", "bottleneck", "bug"], "description": "요청 분류. 기본 plateau." },
+                    "reason": { "type": "string", "minLength": 10, "maxLength": 600, "description": "정체 또는 병목의 구체적 증상." },
+                    "suspected_layer": { "type": "string", "enum": ["strategy", "tool", "rules", "rust"], "description": "의심되는 원인 계층(선택)." },
+                    "evidence": { "type": "string", "maxLength": 1000, "description": "관련 판 번호·골드·레벨·도구 오류 등 근거(선택)." }
+                },
+                "required": ["reason"],
+                "additionalProperties": false
+            }),
+        }
+    }
+
+    fn kind(&self) -> ToolKind {
+        ToolKind::Act
+    }
+
+    async fn call(&self, input: Value, _ctx: &ToolContext<'_>) -> ToolOutput {
+        let result = async {
+            let input: RequestSelfImproveInput = parse_input(input)?;
+            let reason = input.reason.trim();
+            if reason.is_empty() {
+                return Err(ToolOutput::error("개선 요청 사유(reason)가 비어 있습니다."));
+            }
+            if let Some(parent) = self.requests_path.parent() {
+                tokio::fs::create_dir_all(parent)
+                    .await
+                    .map_err(|e| ToolOutput::error(format!("self-heal 폴더 생성 실패: {e}")))?;
+            }
+            let mut list: Vec<Value> = match tokio::fs::read_to_string(&self.requests_path).await {
+                Ok(raw) => serde_json::from_str(&raw).unwrap_or_default(),
+                Err(_) => Vec::new(),
+            };
+            let now_ms = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
+            list.push(json!({
+                "id": format!("req-{now_ms}"),
+                "category": input.category,
+                "reason": reason,
+                "suspected_layer": input.suspected_layer,
+                "evidence": input.evidence,
+                "created_at_ms": now_ms,
+            }));
+            if list.len() > 10 {
+                let drop_n = list.len() - 10;
+                list.drain(0..drop_n);
+            }
+            let body = serde_json::to_string_pretty(&list)
+                .map_err(|e| ToolOutput::error(format!("요청 직렬화 실패: {e}")))?;
+            tokio::fs::write(&self.requests_path, body)
+                .await
+                .map_err(|e| ToolOutput::error(format!("요청 저장 실패: {e}")))?;
+            Ok("자기개선(Self-Evolution) 요청을 등록했습니다. 현재 세션이 끝나면 Watchdog이 진단 번들을 수집하고 자율 개선을 실행합니다.".to_owned())
+        }
+        .await;
+        result.map_or_else(|e| e, ToolOutput::text)
     }
 }
 
