@@ -55,6 +55,8 @@ pub struct TurnResult {
 
 pub trait CliParser: StreamParser {
     fn finish(&mut self) -> TurnResult;
+    /// 지금까지 본 CLI 세션 id.
+    fn session_id(&self) -> Option<&str>;
 }
 
 #[async_trait]
@@ -69,6 +71,40 @@ pub trait Cli: Send + Sync + 'static {
     }
     /// 대화를 지울 때 CLI 쪽 자원을 정리한다.
     fn discard(&self, _key: &str, _session: Option<&str>) {}
+    /// 대화별 CLI 세션 id를 적어 둘 폴더. 턴 도중 서버가 꺼져도 다음에 그 세션을 잇는 데 쓴다.
+    fn sessions_dir(&self) -> Option<PathBuf> {
+        None
+    }
+}
+
+/// 대화 키별로 적어 둔 CLI 세션 id 파일.
+fn session_file<C: Cli>(cli: &C, key: &str) -> Option<PathBuf> {
+    Some(cli.sessions_dir()?.join(key))
+}
+
+fn save_session<C: Cli>(cli: &C, key: &str, session: Option<&str>) {
+    let Some(file) = session_file(cli, key) else {
+        return;
+    };
+    let written = match session {
+        Some(session) => file
+            .parent()
+            .map_or(Ok(()), std::fs::create_dir_all)
+            .and_then(|()| std::fs::write(&file, session)),
+        None => match std::fs::remove_file(&file) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
+            _ => Ok(()),
+        },
+    };
+    if let Err(error) = written {
+        tracing::warn!(%error, file = %file.display(), "failed to save the cli session id");
+    }
+}
+
+fn load_session<C: Cli>(cli: &C, key: &str) -> Option<String> {
+    let text = std::fs::read_to_string(session_file(cli, key)?).ok()?;
+    let text = text.trim();
+    (!text.is_empty()).then(|| text.to_owned())
 }
 
 pub(crate) struct Shared<C> {
@@ -137,7 +173,9 @@ impl<C: Cli> ConversationFactory for CliBackend<C> {
         options: &ConversationOptions,
     ) -> Result<Box<dyn Conversation>, String> {
         let key = state["key"].as_str().map_or_else(new_key, str::to_owned);
-        let session = state["session"].as_str().map(str::to_owned);
+        // 저장한 상태는 턴이 끝날 때 쓴다. 턴 도중에 꺼졌으면 따로 적어 둔 세션 id가 더 새롭다.
+        let session = load_session(&self.shared.cli, &key)
+            .or_else(|| state["session"].as_str().map(str::to_owned));
         Ok(Box::new(self.conversation(key, session, options)))
     }
 
@@ -155,6 +193,7 @@ impl<C: Cli> ConversationFactory for CliBackend<C> {
     fn discard(&self, state: &Value) {
         if let Some(key) = state["key"].as_str() {
             self.shared.cli.discard(key, state["session"].as_str());
+            save_session(&self.shared.cli, key, None);
         }
     }
 }
@@ -257,6 +296,7 @@ impl<C: Cli> CliConversation<C> {
             tries += 1;
             // 실패한 시도의 세션은 이번 요청이 반쯤 들어 있을 수 있어 버리고 원래 세션에서 다시 한다.
             self.session = session;
+            save_session(&shared.cli, &self.key, self.session.as_deref());
             context.sink.emit(AgentEvent::ThinkingDelta {
                 text: format!(
                     "{} CLI 실패({}), 다시 시도합니다({tries}/{}).\n",
@@ -295,11 +335,17 @@ impl<C: Cli> CliConversation<C> {
             .map_err(Failure::Fatal)?;
         let mut parser = shared.cli.parser();
         let tools: &ToolRegistry = shared.bridge.tools();
+        let mut watch = Watch {
+            parser: parser.as_mut(),
+            cli: &shared.cli,
+            key: &self.key,
+            known: self.session.clone(),
+        };
         let end = run::run(
             launch,
             &mut bridge,
             tools,
-            parser.as_mut(),
+            &mut watch,
             context,
             shared.policy.idle_timeout,
         )
@@ -348,6 +394,25 @@ impl<C: Cli> CliConversation<C> {
                     "{provider} CLI가 결과 없이 끝났습니다(성공 종료: {success})."
                 )))
             }
+        }
+    }
+}
+
+/// 파서에 줄을 넘기면서, CLI 세션 id를 처음 보거나 바뀌면 바로 파일에 적는다.
+struct Watch<'a, C> {
+    parser: &'a mut dyn CliParser,
+    cli: &'a C,
+    key: &'a str,
+    known: Option<String>,
+}
+
+impl<C: Cli> StreamParser for Watch<'_, C> {
+    fn line(&mut self, line: &Value, sink: &dyn EventSink) {
+        self.parser.line(line, sink);
+        let seen = self.parser.session_id();
+        if seen.is_some() && seen != self.known.as_deref() {
+            self.known = seen.map(str::to_owned);
+            save_session(self.cli, self.key, seen);
         }
     }
 }

@@ -19,7 +19,7 @@ use cli_agents::{
 };
 use domain::{
     device::{Device, DeviceCatalog, DeviceError, EmulatorControl},
-    event::{AgentEvent, SessionEvent, TurnEndReason},
+    event::{AgentEvent, EventSink, SessionEvent, TurnEndReason},
 };
 use futures_util::StreamExt;
 use serde_json::{Value, json};
@@ -93,9 +93,17 @@ impl EmulatorControl for NoDevices {
 
 /// 실제 포트에 서버를 띄운다. 세션 워크트리는 `scratch/worktrees`에 만든다.
 async fn serve(factory: impl ConversationFactory + 'static, scratch: &Path) -> String {
+    let store = Arc::new(SqliteStore::open_in_memory().unwrap());
+    serve_with(factory, scratch, store).await.0
+}
+
+async fn serve_with(
+    factory: impl ConversationFactory + 'static,
+    scratch: &Path,
+    store: Arc<SqliteStore>,
+) -> (String, Arc<SessionManager>) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
-    let store = Arc::new(SqliteStore::open_in_memory().unwrap());
     let sessions = Arc::new(
         SessionManager::new(factory, Arc::clone(&store) as _)
             .with_worktrees(scratch.join("worktrees")),
@@ -112,7 +120,7 @@ async fn serve(factory: impl ConversationFactory + 'static, scratch: &Path) -> S
     let services = Services {
         calendar,
         schedules: Arc::new(Scheduler::new(Arc::clone(&sessions), store)),
-        sessions,
+        sessions: Arc::clone(&sessions),
         devices: Arc::new(NoDevices),
         emulators: Arc::new(NoDevices),
         browser: None,
@@ -134,7 +142,7 @@ async fn serve(factory: impl ConversationFactory + 'static, scratch: &Path) -> S
         services,
         std::future::pending(),
     ));
-    address_url(address)
+    (address_url(address), sessions)
 }
 
 fn address_url(address: SocketAddr) -> String {
@@ -450,4 +458,84 @@ async fn the_router_moves_a_limited_model_to_the_other_one() {
     assert_eq!(end(&second), TurnEndReason::Completed);
     assert!(text(&second).contains("model=hydrogen-fake"));
     assert!(thinking(&second).contains("다른 모델 한도 초과"));
+}
+
+#[tokio::test]
+async fn a_turn_cut_by_a_restart_resumes_in_the_same_cli_session() {
+    let scratch = Scratch::new();
+    let store = Arc::new(SqliteStore::open(&scratch.0.join("sessions.db")).unwrap());
+    let (base, before) = serve_with(
+        fake_cli(&scratch.0, "fake", fast_policy()),
+        &scratch.0,
+        Arc::clone(&store),
+    )
+    .await;
+    let (_client, info) = Client::create(&base, json!({})).await;
+    let id = info.id.clone();
+
+    // 첫 턴 도중 서버가 꺼진 상황: 요청과 턴 시작만 기록됐고, CLI 세션 id는 턴 도중 파일에 적혔다.
+    let session = before.get(&id).unwrap();
+    session.log().emit(AgentEvent::UserMessage {
+        text: "FAKE:write resumed.txt yes".into(),
+        queued: false,
+    });
+    session.log().emit(AgentEvent::TurnStarted);
+    let state = store_state(&store, &id);
+    let key = state["key"]
+        .as_str()
+        .expect("the conversation key is saved at creation");
+    let sessions_dir = scratch.0.join("claude-fake").join("sessions");
+    std::fs::create_dir_all(&sessions_dir).unwrap();
+    std::fs::write(sessions_dir.join(key), "fake-cut-session").unwrap();
+    drop(session);
+
+    // 다시 띄운 서버가 끊긴 턴을 같은 CLI 세션으로 이어 한다.
+    let after = Arc::new(SessionManager::new(
+        fake_cli(&scratch.0, "fake", fast_policy()),
+        Arc::clone(&store) as _,
+    ));
+    assert_eq!(
+        after.resume_interrupted(Duration::from_secs(60)),
+        vec![id.clone()]
+    );
+    let events = tokio::time::timeout(TURN_WAIT, async {
+        loop {
+            let events: Vec<AgentEvent> = after
+                .saved_events(&id)
+                .unwrap()
+                .into_iter()
+                .map(|entry| entry.event)
+                .collect();
+            let finished = events
+                .iter()
+                .filter(|event| matches!(event, AgentEvent::TurnFinished { .. }))
+                .count();
+            // 끊긴 턴의 표시(취소) 하나와 이어 한 턴 하나.
+            if finished >= 2 {
+                return events;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .expect("the resumed turn did not finish");
+    assert!(events.iter().any(|event| matches!(
+        event,
+        AgentEvent::TurnFinished {
+            reason: TurnEndReason::Cancelled
+        }
+    )));
+    assert_eq!(end(&events), TurnEndReason::Completed);
+    assert!(
+        text(&events).contains("session=fake-cut-session"),
+        "{events:?}"
+    );
+    assert!(scratch.0.join("claude-fake").join("resumed.txt").is_file());
+    // 이미 이어 한 턴은 다시 잇지 않는다.
+    assert!(after.resume_interrupted(Duration::from_secs(60)).is_empty());
+}
+
+fn store_state(store: &SqliteStore, id: &domain::ids::SessionId) -> Value {
+    use domain::session::SessionStore;
+    store.load_state(id).unwrap().unwrap()
 }

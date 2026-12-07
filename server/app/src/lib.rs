@@ -187,6 +187,7 @@ pub async fn start(config: Config) -> anyhow::Result<RunningServer> {
     tracing::info!(tools = mcp_tools.specs().len(), "mcp endpoint: /mcp");
     let (sessions, usage) = build_sessions(config, tools, Arc::clone(&store)).await?;
     let sessions = Arc::new(sessions);
+    resume_interrupted(&sessions);
     let schedules = Arc::new(Scheduler::new(Arc::clone(&sessions), Arc::clone(&db) as _));
     let schedule_loop = tokio::spawn(Arc::clone(&schedules).run(SCHEDULE_CHECK_PERIOD));
     let sync_loop = tokio::spawn(Arc::clone(&calendar).run_sync());
@@ -398,6 +399,22 @@ async fn build_sessions(
     };
     Ok((sessions.with_clock(clock), usage))
 }
+
+/// 서버가 꺼지며 끊긴 최근 턴을 이어서 한다. `AGENT_RESUME_INTERRUPTED=0`이면 끊긴 표시만 남긴다.
+fn resume_interrupted(sessions: &SessionManager) {
+    let off = std::env::var("AGENT_RESUME_INTERRUPTED")
+        .is_ok_and(|value| matches!(value.trim(), "0" | "false" | "off"));
+    if off {
+        return;
+    }
+    let resumed = sessions.resume_interrupted(RESUME_WITHIN);
+    if !resumed.is_empty() {
+        tracing::info!(count = resumed.len(), "resumed interrupted turns");
+    }
+}
+
+/// 이보다 오래전에 시작해 끊긴 턴은 이어 하지 않는다.
+const RESUME_WITHIN: std::time::Duration = std::time::Duration::from_secs(30 * 60);
 
 fn claude_cli(config: cli_agents::ClaudeConfig, instructions: &str) -> anyhow::Result<ClaudeCli> {
     let dir = config.work_dir.clone();

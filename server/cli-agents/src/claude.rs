@@ -141,6 +141,10 @@ impl Cli for ClaudeCli {
         Box::new(ClaudeParser::default())
     }
 
+    fn sessions_dir(&self) -> Option<PathBuf> {
+        Some(self.config.work_dir.join("sessions"))
+    }
+
     fn discard(&self, key: &str, _session: Option<&str>) {
         let _ = std::fs::remove_file(self.config.work_dir.join("mcp").join(format!("{key}.json")));
     }
@@ -314,6 +318,10 @@ fn clip(text: &str, max: usize) -> String {
 impl CliParser for ClaudeParser {
     fn finish(&mut self) -> TurnResult {
         std::mem::take(&mut self.result)
+    }
+
+    fn session_id(&self) -> Option<&str> {
+        self.result.session_id.as_deref()
     }
 }
 

@@ -124,6 +124,7 @@ impl Config {
     /// - `AGENT_GEMINI_BIN`: Antigravity CLI(`agy`) 실행 파일 (기본: PATH, `%LOCALAPPDATA%\agy\bin` 순서로 찾음)
     /// - `AGENT_GEMINI_MODEL`: Gemini 모델 (기본 `gemini-4-hydrogen-medium`, 목록은 `agy models`)
     /// - `AGENT_ROUTER_DEFAULT`: 라우터가 규칙에 걸리지 않은 메시지를 보낼 곳 `gemini` | `claude` (기본 `gemini`)
+    /// - `AGENT_RESUME_INTERRUPTED`: 서버가 꺼지며 끊긴 30분 안의 턴을 시작할 때 이어서 할지 (기본 켜짐, `0`이면 끔)
     /// - `AGENT_CLI_IDLE_TIMEOUT_SECS`, `AGENT_CLI_RETRIES`: CLI가 출력 없이 멈춘 것으로 볼 초(기본 900), 일시적 실패 뒤 재시도 횟수(기본 2)
     /// - `AGENT_MODEL`: 모델 ID (기본: codex `gpt-6.1-terra`, anthropic `claude-opus-5-5`; openai·ollama는 필수)
     /// - `AGENT_EFFORT`: 추론 강도 (기본: codex `medium`, anthropic `high`, openai 보내지 않음)

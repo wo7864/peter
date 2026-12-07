@@ -398,9 +398,14 @@ impl SessionManager {
             Vec::new(),
         ));
         let id = meta.id.clone();
+        let conversation = self.factory.create(&options);
+        // 첫 턴이 끝나기 전에 서버가 꺼져도 대화(백엔드의 대화 키 등)를 이어 가도록 바로 저장한다.
+        if let Err(error) = self.store.save_state(&id, &conversation.state()) {
+            tracing::warn!(%error, session = %id, "failed to save the initial conversation state");
+        }
         let session = Arc::new(Session::spawn(
             meta,
-            self.factory.create(&options),
+            conversation,
             log,
             Arc::clone(&self.store),
             self.clock.clone(),
@@ -467,6 +472,40 @@ impl SessionManager {
             self.clock.clone(),
             self.notices.clone(),
         )))
+    }
+
+    /// 서버가 꺼지며 중단된 턴 가운데 `within` 안에 시작한 것을 이어서 한다. 세션을 되살려
+    /// (중단 표시가 남는다) 원래 요청을 담은 이어 하기 메시지를 보낸다. 이어 간 세션 id를 돌려준다.
+    /// 최근에 만든 세션부터 `RESUME_SCAN`개만 살핀다.
+    pub fn resume_interrupted(&self, within: std::time::Duration) -> Vec<SessionId> {
+        let metas = match self.store.list() {
+            Ok(metas) => metas,
+            Err(error) => {
+                tracing::warn!(%error, "cannot list sessions to resume");
+                return Vec::new();
+            }
+        };
+        let since =
+            now_millis().saturating_sub(u64::try_from(within.as_millis()).unwrap_or(u64::MAX));
+        let mut resumed = Vec::new();
+        for meta in metas.into_iter().take(RESUME_SCAN) {
+            if lock(&self.live).contains_key(&meta.id) {
+                continue;
+            }
+            let Ok(events) = self.store.events(&meta.id) else {
+                continue;
+            };
+            let Some(texts) = interrupted_request(&events, since) else {
+                continue;
+            };
+            let Some(session) = self.get(&meta.id) else {
+                continue;
+            };
+            tracing::info!(session = %meta.id, "resuming an interrupted turn");
+            session.send(resume_message(&texts));
+            resumed.push(meta.id);
+        }
+        resumed
     }
 
     /// 메모리에 올라온 세션이 턴을 진행 중인지. 저장소에서 되살리지는 않는다.
@@ -545,6 +584,47 @@ pub(crate) fn session_worktree(meta: &SessionMeta) -> Option<Worktree> {
         path: PathBuf::from(meta.work_dir.as_ref()?),
         branch: meta.branch.clone()?,
     })
+}
+
+/// 서버 시작 때 중단된 턴을 찾아볼 최근 세션 수.
+const RESUME_SCAN: usize = 50;
+
+/// 마지막 턴이 `since`(Unix 밀리초) 뒤에 시작해 끝나지 않았으면 그 턴의 사용자 메시지들.
+fn interrupted_request(events: &[SessionEvent], since: u64) -> Option<Vec<String>> {
+    if !has_unfinished_turn(events) {
+        return None;
+    }
+    let tail_start = events
+        .iter()
+        .rposition(|entry| matches!(entry.event, AgentEvent::TurnFinished { .. }))
+        .map_or(0, |at| at + 1);
+    let tail = &events[tail_start..];
+    let started = tail
+        .iter()
+        .find(|entry| matches!(entry.event, AgentEvent::TurnStarted))?;
+    if started.at_ms.is_none_or(|at| at < since) {
+        return None;
+    }
+    let texts: Vec<String> = tail
+        .iter()
+        .filter_map(|entry| match &entry.event {
+            AgentEvent::UserMessage { text, .. } => Some(text.clone()),
+            _ => None,
+        })
+        .collect();
+    (!texts.is_empty()).then_some(texts)
+}
+
+fn resume_message(texts: &[String]) -> String {
+    format!(
+        "[서버 재시작 후 이어 하기] 아래 요청을 처리하던 중 서버가 재시작되어 턴이 끊겼습니다.          이미 한 일은 대화 기록과 작업 폴더 상태로 확인하고, 남은 일을 이어서 끝내 주세요.
+
+원래 요청:
+{}",
+        texts.join("
+
+")
+    )
 }
 
 /// 마지막 턴이 `TurnStarted` 뒤에 `TurnFinished` 없이 끝났는지.

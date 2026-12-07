@@ -190,6 +190,10 @@ impl Cli for GeminiCli {
         quota
     }
 
+    fn sessions_dir(&self) -> Option<PathBuf> {
+        Some(self.config.root.join("sessions"))
+    }
+
     fn discard(&self, key: &str, _session: Option<&str>) {
         let home = self.home(key);
         if home.is_dir()
@@ -338,6 +342,10 @@ impl GeminiParser {
 impl CliParser for GeminiParser {
     fn finish(&mut self) -> TurnResult {
         std::mem::take(&mut self.result)
+    }
+
+    fn session_id(&self) -> Option<&str> {
+        self.result.session_id.as_deref()
     }
 }
 
