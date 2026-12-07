@@ -6,7 +6,7 @@ import {
   type KeyboardEvent,
   type PointerEvent,
 } from 'react'
-import type { SocketStatus } from '../../shared/api/events'
+import type { SocketStatus } from '../../shared/api/socket'
 import { postJson } from '../../shared/api/http'
 import { ScreenSocket } from '../../shared/api/screen'
 import type { DeviceInfo } from '../../shared/types/DeviceInfo'
@@ -58,12 +58,11 @@ export interface AgentTap {
 const AGENT_MARK_MS = 1_200
 
 interface Props {
-  token: string
   device: DeviceInfo
   agentTap?: AgentTap | null
 }
 
-export function ScreenView({ token, device, agentTap }: Props) {
+export function ScreenView({ device, agentTap }: Props) {
   const [image, setImage] = useState<string | null>(null)
   const [showVideo, setShowVideo] = useState(false)
   const [size, setSize] = useState<{ width: number; height: number } | null>(null)
@@ -122,7 +121,6 @@ export function ScreenView({ token, device, agentTap }: Props) {
     }
 
     const socket = new ScreenSocket({
-      token,
       device: device.id,
       codec: player ? 'h264' : undefined,
       onStatus: setStatus,
@@ -151,14 +149,14 @@ export function ScreenView({ token, device, agentTap }: Props) {
       player?.close()
       if (imageUrl) URL.revokeObjectURL(imageUrl)
     }
-  }, [token, device.id, generation])
+  }, [device.id, generation])
 
   // 입력은 순서가 중요하므로 큐로 하나씩 보낸다.
   const [queue] = useState(
     () =>
       new InputQueue(
         (input) =>
-          postJson(`/api/devices/${encodeURIComponent(device.id)}/input`, token, input).then(() =>
+          postJson(`/api/devices/${encodeURIComponent(device.id)}/input`, input).then(() =>
             // 이전 실패 안내는 다음 입력이 성공하면 지운다.
             setNotice(null),
           ),

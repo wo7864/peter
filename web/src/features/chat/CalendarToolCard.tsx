@@ -59,7 +59,7 @@ function calendarLink(event: EventView): string {
 }
 
 /** 대화 안의 캘린더 도구 결과 카드: 일정 요약, "캘린더에서 보기", "되돌리기". */
-export function CalendarToolCard({ name, summary, token }: { name: string; summary: string | null; token: string }) {
+export function CalendarToolCard({ name, summary }: { name: string; summary: string | null }) {
   const result = parseCalendarResult(summary)
   const [undo, setUndo] = useState<'idle' | 'busy' | 'done' | string>('idle')
   const event = result?.event ?? null
@@ -78,7 +78,7 @@ export function CalendarToolCard({ name, summary, token }: { name: string; summa
     if (!result?.undo_id) return
     setUndo('busy')
     try {
-      await postJson(`/api/calendar/undo/${encodeURIComponent(result.undo_id)}`, token)
+      await postJson(`/api/calendar/undo/${encodeURIComponent(result.undo_id)}`)
       setUndo('done')
     } catch (cause) {
       setUndo(cause instanceof Error ? cause.message : String(cause))

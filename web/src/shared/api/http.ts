@@ -1,4 +1,5 @@
 import { apiUrl } from '../platform/server'
+import { authToken } from './auth'
 
 export class HttpError extends Error {
   readonly status: number
@@ -9,11 +10,11 @@ export class HttpError extends Error {
   }
 }
 
-async function request(path: string, token: string, init: RequestInit = {}): Promise<Response> {
+async function request(path: string, init: RequestInit = {}): Promise<Response> {
   const response = await fetch(apiUrl(path), {
     ...init,
     headers: {
-      Authorization: `Bearer ${token}`,
+      Authorization: `Bearer ${authToken()}`,
       ...(init.body ? { 'Content-Type': 'application/json' } : {}),
     },
   })
@@ -28,13 +29,13 @@ async function request(path: string, token: string, init: RequestInit = {}): Pro
   return response
 }
 
-export async function getJson<T>(path: string, token: string): Promise<T> {
-  return (await (await request(path, token)).json()) as T
+export async function getJson<T>(path: string): Promise<T> {
+  return (await (await request(path)).json()) as T
 }
 
 /** 본문이 없는 응답(202 등)이면 `null`을 돌려준다. */
-export async function postJson<T>(path: string, token: string, body?: unknown): Promise<T | null> {
-  const response = await request(path, token, {
+export async function postJson<T>(path: string, body?: unknown): Promise<T | null> {
+  const response = await request(path, {
     method: 'POST',
     body: body === undefined ? undefined : JSON.stringify(body),
   })
@@ -42,16 +43,16 @@ export async function postJson<T>(path: string, token: string, body?: unknown): 
   return text ? (JSON.parse(text) as T) : null
 }
 
-export async function patchJson<T>(path: string, token: string, body: unknown): Promise<T> {
-  const response = await request(path, token, { method: 'PATCH', body: JSON.stringify(body) })
+export async function patchJson<T>(path: string, body: unknown): Promise<T> {
+  const response = await request(path, { method: 'PATCH', body: JSON.stringify(body) })
   return (await response.json()) as T
 }
 
-export async function putJson<T>(path: string, token: string, body: unknown): Promise<T> {
-  const response = await request(path, token, { method: 'PUT', body: JSON.stringify(body) })
+export async function putJson<T>(path: string, body: unknown): Promise<T> {
+  const response = await request(path, { method: 'PUT', body: JSON.stringify(body) })
   return (await response.json()) as T
 }
 
-export async function deleteRequest(path: string, token: string): Promise<void> {
-  await request(path, token, { method: 'DELETE' })
+export async function deleteRequest(path: string): Promise<void> {
+  await request(path, { method: 'DELETE' })
 }

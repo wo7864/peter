@@ -13,7 +13,7 @@ pub struct SessionMeta {
     pub created_at: u64,
     /// 첫 사용자 메시지에서 만든 제목. 메시지를 보내기 전에는 없다.
     pub title: Option<String>,
-    /// 에이전트 루프를 돌리는 쪽(`codex`, `anthropic` 등).
+    /// 에이전트 루프를 돌리는 쪽(`codex`, `claude` 등).
     pub backend: String,
     pub model: String,
     /// CLI가 일할 폴더(절대 경로). 없으면 백엔드의 기본 폴더에서 일한다.

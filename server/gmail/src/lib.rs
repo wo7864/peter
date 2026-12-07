@@ -14,6 +14,7 @@ mod message;
 #[cfg(test)]
 mod tests;
 
+use domain::tool::parse_input;
 use std::{
     collections::{HashMap, HashSet},
     sync::Arc,
@@ -25,7 +26,7 @@ use domain::{
     tool::{Tool, ToolContext, ToolKind, ToolOutput, Toolset},
 };
 use futures_util::future::join_all;
-use serde::{Deserialize, de::DeserializeOwned};
+use serde::Deserialize;
 use serde_json::{Value, json};
 
 pub use client::{GmailClient, GmailConfig, GmailError, Label};
@@ -82,11 +83,6 @@ pub fn toolset(client: Arc<GmailClient>) -> Toolset {
         client: Arc::clone(&client),
     })
     .with(ModifyTool { client })
-}
-
-fn parse_input<T: DeserializeOwned>(input: Value) -> Result<T, ToolOutput> {
-    serde_json::from_value(input)
-        .map_err(|error| ToolOutput::error(format!("Invalid input: {error}")))
 }
 
 fn failed(error: &GmailError) -> ToolOutput {

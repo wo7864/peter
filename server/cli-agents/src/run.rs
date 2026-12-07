@@ -9,6 +9,7 @@ use std::{
 };
 
 use agent::{ToolRegistry, TurnContext};
+use domain::sys::lock;
 use domain::{
     event::{AgentEvent, EventSink},
     ids::{SessionId, ToolCallId},
@@ -21,10 +22,7 @@ use tokio::{
 };
 use tokio_util::sync::CancellationToken;
 
-use crate::{
-    bridge::{BridgeTurn, ToolRequest},
-    meter::lock,
-};
+use crate::bridge::{BridgeTurn, ToolRequest};
 
 const CANCELLED_RESULT: &str = "The user cancelled this tool call.";
 /// 오류 안내에 붙일 표준 오류의 최대 길이.
@@ -74,8 +72,7 @@ pub async fn run(
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .kill_on_drop(true);
-    #[cfg(windows)]
-    command.creation_flags(CREATE_NO_WINDOW);
+    domain::sys::hide_window(command.as_std_mut());
     let mut child = command.spawn().map_err(|error| {
         format!(
             "{}을 실행하지 못했습니다: {error}",
@@ -165,9 +162,6 @@ async fn finish_stderr(
     }
     tail(&lock(stderr), STDERR_TAIL)
 }
-
-#[cfg(windows)]
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 async fn call_tool(
     tools: &ToolRegistry,

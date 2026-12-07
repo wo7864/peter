@@ -7,8 +7,7 @@ use std::{
 };
 
 use agent::{
-    AgentConfig, AgentRuntime, BackendInfo, CompactionConfig, Scheduler, SessionManager,
-    ToolRegistry, calendar::CalendarService,
+    Scheduler, SessionManager, ToolRegistry, calendar::CalendarService, testing::ScriptedFactory,
 };
 use api::{GuardConfig, ScheduleInfo, ServerMessage, Services, SessionInfo, WS_PROTOCOL};
 use async_trait::async_trait;
@@ -23,37 +22,13 @@ use domain::{
     event::{AgentEvent, SessionEvent},
     game::{GameStatus, GameStatusSource},
     ids::DeviceId,
-    message::{ContentBlock, Message as ChatMessage, Role},
-    provider::{ChatRequest, Provider, ProviderStream, StopReason, StreamEvent, Usage},
 };
-use futures_util::{SinkExt, StreamExt, stream};
+use futures_util::{SinkExt, StreamExt};
 use store_sqlite::SqliteStore;
 use tokio::net::TcpListener;
 use tokio_tungstenite::tungstenite::{Message, client::IntoClientRequest, http::HeaderValue};
 
 const TOKEN: &str = "test-token";
-
-/// 항상 "pong"으로 답하는 제공자.
-struct PongProvider;
-
-impl Provider for PongProvider {
-    fn stream(&self, _request: ChatRequest) -> ProviderStream {
-        let events = vec![
-            StreamEvent::TextDelta("pong".into()),
-            StreamEvent::Completed {
-                message: ChatMessage {
-                    role: Role::Assistant,
-                    content: vec![ContentBlock::Text {
-                        text: "pong".into(),
-                    }],
-                },
-                stop: StopReason::EndTurn,
-                usage: Usage::default(),
-            },
-        ];
-        stream::iter(events.into_iter().map(Ok)).boxed()
-    }
-}
 
 /// 탭만 기록하는 가짜 디바이스 하나.
 #[derive(Default)]
@@ -155,19 +130,7 @@ async fn spawn_server_extras(
     };
     let store = Arc::new(SqliteStore::open_in_memory().unwrap());
     let sessions = Arc::new(SessionManager::new(
-        AgentRuntime {
-            provider: Arc::new(PongProvider),
-            tools: ToolRegistry::new(),
-            config: AgentConfig {
-                system_prompt: "test".into(),
-                max_iterations: 5,
-                compaction: CompactionConfig::default(),
-            },
-            info: BackendInfo {
-                backend: "test".into(),
-                model: "pong".into(),
-            },
-        },
+        ScriptedFactory::always("pong"),
         Arc::clone(&store) as _,
     ));
     let calendar = Arc::new(
@@ -311,7 +274,7 @@ async fn a_work_folder_needs_a_backend_that_supports_it() {
         .await
         .unwrap();
     assert_eq!(created.work_dir, None);
-    // 테스트 백엔드(우리 루프)는 작업 폴더를 지원하지 않는다.
+    // 테스트 백엔드는 작업 폴더를 지원하지 않는다.
     let dir = std::env::temp_dir();
     let response = create(serde_json::json!({ "work_dir": dir }))
         .await
@@ -335,7 +298,7 @@ async fn sessions_are_listed_and_deleted() {
         .unwrap();
     assert_eq!(
         (created.backend.as_str(), created.model.as_str()),
-        ("test", "pong")
+        ("test", "scripted")
     );
     assert_eq!(created.title, None);
 

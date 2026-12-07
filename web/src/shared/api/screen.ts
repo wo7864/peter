@@ -1,12 +1,7 @@
-import { wsUrl } from '../platform/server'
 import type { ScreenMessage } from '../types/ScreenMessage'
-import { PROTOCOL, type SocketStatus } from './events'
-
-const RETRY_MIN_MS = 1_000
-const RETRY_MAX_MS = 10_000
+import { ReconnectingSocket, type SocketStatus } from './socket'
 
 export interface ScreenSocketOptions {
-  token: string
   device: string
   /** 디코딩할 수 있으면 `h264`. 서버가 영상을 지원하지 않으면 JPEG로 보낸다. */
   codec?: 'h264'
@@ -16,52 +11,27 @@ export interface ScreenSocketOptions {
   onMessage: (message: ScreenMessage) => void
 }
 
-/** 디바이스 화면 WebSocket. 끊기면 지수 백오프로 다시 연결한다. */
+/** 디바이스 화면 WebSocket. */
 export class ScreenSocket {
-  private socket: WebSocket | null = null
-  private retryMs = RETRY_MIN_MS
-  private retryTimer: number | undefined
-  private disposed = false
-  private readonly options: ScreenSocketOptions
+  private readonly socket: ReconnectingSocket
 
   constructor(options: ScreenSocketOptions) {
-    this.options = options
-    this.connect()
+    this.socket = new ReconnectingSocket({
+      path: () => {
+        const query = new URLSearchParams({ device: options.device })
+        if (options.codec) query.set('codec', options.codec)
+        return `/ws/screen?${query}`
+      },
+      binary: true,
+      onStatus: options.onStatus,
+      onMessage: (data) => {
+        if (typeof data === 'string') options.onMessage(JSON.parse(data) as ScreenMessage)
+        else options.onBinary(data)
+      },
+    })
   }
 
   dispose(): void {
-    this.disposed = true
-    window.clearTimeout(this.retryTimer)
-    this.socket?.close()
-  }
-
-  private connect(): void {
-    const query = new URLSearchParams({ device: this.options.device })
-    if (this.options.codec) query.set('codec', this.options.codec)
-    const socket = new WebSocket(wsUrl(`/ws/screen?${query}`), [
-      PROTOCOL,
-      `bearer.${this.options.token}`,
-    ])
-    socket.binaryType = 'arraybuffer'
-    this.socket = socket
-    this.options.onStatus('connecting')
-
-    socket.onopen = () => {
-      this.retryMs = RETRY_MIN_MS
-      this.options.onStatus('open')
-    }
-    socket.onmessage = (event: MessageEvent<ArrayBuffer | string>) => {
-      if (typeof event.data === 'string') {
-        this.options.onMessage(JSON.parse(event.data) as ScreenMessage)
-      } else {
-        this.options.onBinary(event.data)
-      }
-    }
-    socket.onclose = () => {
-      if (this.disposed) return
-      this.options.onStatus('closed')
-      this.retryTimer = window.setTimeout(() => this.connect(), this.retryMs)
-      this.retryMs = Math.min(this.retryMs * 2, RETRY_MAX_MS)
-    }
+    this.socket.dispose()
   }
 }

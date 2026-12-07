@@ -87,8 +87,7 @@ async fn query() -> Option<SelfInfo> {
         .stderr(std::process::Stdio::null())
         .kill_on_drop(true);
     // 트레이 앱(Tauri)에서 콘솔 창이 깜빡이지 않게 한다.
-    #[cfg(windows)]
-    command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    domain::sys::hide_window(command.as_std_mut());
     let output = tokio::time::timeout(COMMAND_TIMEOUT, command.output())
         .await
         .ok()?

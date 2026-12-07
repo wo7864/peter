@@ -20,6 +20,7 @@ tracing.workspace = true
 ts-rs.workspace = true
 
 [dev-dependencies]
+agent = { workspace = true, features = ["testing"] }
 chrono-tz.workspace = true
 async-trait.workspace = true
 futures-util.workspace = true

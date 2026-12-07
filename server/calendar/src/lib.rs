@@ -6,6 +6,7 @@
 #[cfg(test)]
 mod tests;
 
+use domain::tool::parse_input;
 use std::sync::Arc;
 
 use agent::calendar::{Actor, CalendarError, CalendarService, CreateOutcome, EventFilter, time};
@@ -16,7 +17,7 @@ use domain::{
     provider::ToolSpec,
     tool::{Tool, ToolContext, ToolKind, ToolOutput, Toolset},
 };
-use serde::{Deserialize, de::DeserializeOwned};
+use serde::Deserialize;
 use serde_json::{Value, json};
 
 const INSTRUCTIONS: &str = "\
@@ -51,11 +52,6 @@ pub fn toolset(service: Arc<CalendarService>) -> Toolset {
         service: Arc::clone(&service),
     })
     .with(DeleteEventTool { service })
-}
-
-fn parse_input<T: DeserializeOwned>(input: Value) -> Result<T, ToolOutput> {
-    serde_json::from_value(input)
-        .map_err(|error| ToolOutput::error(format!("Invalid input: {error}")))
 }
 
 fn failed(error: &CalendarError) -> ToolOutput {

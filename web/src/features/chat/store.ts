@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import type { SocketStatus } from '../../shared/api/events'
+import type { SocketStatus } from '../../shared/api/socket'
 import type { SessionEvent } from '../../shared/types/SessionEvent'
 import type { WorkspaceTab } from '../../shared/types/WorkspaceTab'
 import {

@@ -1,5 +1,12 @@
 //! 도구 실행. 실패는 모두 `ToolOutput::error`로 바꿔 모델이 보고 복구하게 한다.
 
+use device_kit::{
+    geometry::{SCREENSHOT_LONG_SIDE, fit, rescale},
+    settle::{self, Outcome},
+    wait::{self, Read, WaitSpec, Waited},
+};
+use domain::sys::lock;
+use domain::tool::parse_input;
 use std::time::Duration;
 
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -8,33 +15,24 @@ use domain::{
     message::ToolResultContent,
     tool::ToolOutput,
 };
-use serde::{Deserialize, de::DeserializeOwned};
+use serde::Deserialize;
 use serde_json::Value;
-use tokio::time::Instant;
+use std::sync::Mutex;
 
 use super::Action;
 use crate::{
     browser::Browser,
     chrome::VIEWPORT,
-    geometry::{fit, rescale},
     instance::{Instance, LOAD_TIMEOUT, Tab, normalize_url},
     keys,
     page_tree::{self, PageElement, PageSnapshot},
 };
 
-/// 모델에 보내는 스크린샷의 긴 변 최대 크기.
-const SCREENSHOT_LONG_SIDE: u32 = 1280;
-/// 조작 후 화면이 안정될 때까지 기다리는 시간.
-const SETTLE: Duration = Duration::from_millis(500);
 const DEFAULT_MAX_ELEMENTS: usize = 300;
 const MAX_ELEMENTS: usize = 2000;
-const DEFAULT_WAIT_MS: u64 = 10_000;
-const MAX_WAIT_MS: u64 = 30_000;
 const WAIT_POLL: Duration = Duration::from_millis(500);
 /// `browser_wait_for`가 보여줄 최대 일치 요소 수.
 const MAX_MATCHES: usize = 20;
-
-type Outcome = Result<ToolOutput, ToolOutput>;
 
 pub async fn run(browser: &Browser, action: Action, input: Value) -> ToolOutput {
     let instance = match browser.ensure().await {
@@ -52,12 +50,12 @@ async fn dispatch(instance: &Instance, action: Action, input: Value) -> Outcome 
     match action {
         Action::ListTabs => list_tabs(instance).await,
         Action::Screenshot => {
-            let input: TabInput = parse(input)?;
+            let input: TabInput = parse_input(input)?;
             let tab = instance.select(input.tab).await.map_err(failed)?;
             screenshot(instance, &tab, None).await
         }
         Action::GetPageTree => {
-            let input: TreeInput = parse(input)?;
+            let input: TreeInput = parse_input(input)?;
             let tab = instance.select(input.tab).await.map_err(failed)?;
             let session = instance.session(&tab.target).await.map_err(failed)?;
             let snapshot = instance.snapshot(&tab, &session).await.map_err(failed)?;
@@ -71,15 +69,15 @@ async fn dispatch(instance: &Instance, action: Action, input: Value) -> Outcome 
             ))
         }
         Action::WaitFor => {
-            let input: WaitInput = parse(input)?;
+            let input: WaitInput = parse_input(input)?;
             wait_for(instance, &input).await
         }
         Action::Navigate => {
-            let input: NavigateInput = parse(input)?;
+            let input: NavigateInput = parse_input(input)?;
             navigate(instance, input).await
         }
         Action::NewTab => {
-            let input: NewTabInput = parse(input)?;
+            let input: NewTabInput = parse_input(input)?;
             let tab = instance
                 .new_tab(input.url.as_deref())
                 .await
@@ -88,13 +86,13 @@ async fn dispatch(instance: &Instance, action: Action, input: Value) -> Outcome 
             after(instance, input.screenshot, message).await
         }
         Action::SwitchTab => {
-            let input: TabRequired = parse(input)?;
+            let input: TabRequired = parse_input(input)?;
             let tab = instance.switch(input.tab).await.map_err(failed)?;
             let message = format!("Switched to tab {} ({}).", tab.number, tab.url);
             after(instance, input.screenshot, message).await
         }
         Action::CloseTab => {
-            let input: TabRequired = parse(input)?;
+            let input: TabRequired = parse_input(input)?;
             let closed = instance.close_tab(input.tab).await.map_err(failed)?;
             let current = instance.current_tab().await.map_err(failed)?;
             let message = format!(
@@ -104,7 +102,7 @@ async fn dispatch(instance: &Instance, action: Action, input: Value) -> Outcome 
             after(instance, input.screenshot, message).await
         }
         Action::Click => {
-            let input: ClickInput = parse(input)?;
+            let input: ClickInput = parse_input(input)?;
             let (tab, session) = selected(instance, input.tab).await?;
             let (at, label) =
                 target(instance, &tab, &session, input.element_id, input.x, input.y).await?;
@@ -125,7 +123,7 @@ async fn dispatch(instance: &Instance, action: Action, input: Value) -> Outcome 
             after(instance, input.screenshot, format!("{verb} {label}.")).await
         }
         Action::TypeText => {
-            let input: TypeInput = parse(input)?;
+            let input: TypeInput = parse_input(input)?;
             let (tab, session) = selected(instance, input.tab).await?;
             let mut message = String::new();
             if let Some(id) = input.element_id {
@@ -150,7 +148,7 @@ async fn dispatch(instance: &Instance, action: Action, input: Value) -> Outcome 
             after(instance, input.screenshot, message).await
         }
         Action::PressKey => {
-            let input: KeyInput = parse(input)?;
+            let input: KeyInput = parse_input(input)?;
             let (_, session) = selected(instance, input.tab).await?;
             let mut combo = input.modifiers.unwrap_or_default();
             combo.push(input.key);
@@ -160,7 +158,7 @@ async fn dispatch(instance: &Instance, action: Action, input: Value) -> Outcome 
             after(instance, input.screenshot, format!("Pressed {combo}.")).await
         }
         Action::Scroll => {
-            let input: ScrollInput = parse(input)?;
+            let input: ScrollInput = parse_input(input)?;
             let (tab, session) = selected(instance, input.tab).await?;
             let (at, label) = match (input.element_id, input.x, input.y) {
                 (None, None, None) => (
@@ -178,7 +176,7 @@ async fn dispatch(instance: &Instance, action: Action, input: Value) -> Outcome 
             after(instance, input.screenshot, message).await
         }
         Action::HandleDialog => {
-            let input: DialogInput = parse(input)?;
+            let input: DialogInput = parse_input(input)?;
             let dialog = instance
                 .handle_dialog(input.accept, input.text.as_deref())
                 .await
@@ -279,11 +277,6 @@ struct DialogInput {
     accept: bool,
     text: Option<String>,
     screenshot: Option<bool>,
-}
-
-fn parse<T: DeserializeOwned>(input: Value) -> Result<T, ToolOutput> {
-    serde_json::from_value(input)
-        .map_err(|error| ToolOutput::error(format!("Invalid input: {error}")))
 }
 
 fn failed(error: DeviceError) -> ToolOutput {
@@ -491,58 +484,67 @@ async fn wait_for(instance: &Instance, input: &WaitInput) -> Outcome {
         return Err(ToolOutput::error("`text` must not be empty."));
     }
     let tab = instance.select(input.tab).await.map_err(failed)?;
-    let timeout =
-        Duration::from_millis(input.timeout_ms.unwrap_or(DEFAULT_WAIT_MS).min(MAX_WAIT_MS));
-    let started = Instant::now();
-    loop {
-        let error = match read_tree(instance, &tab).await {
+    let spec = WaitSpec::new(input.gone, input.timeout_ms, WAIT_POLL);
+    // 마지막으로 읽은 트리의 세션·제목·주소. 결과 문구와 요소 위치 계산에 쓴다.
+    let last = Mutex::new((String::new(), String::new(), String::new()));
+    let waited = wait::wait_for(&spec, || async {
+        match read_tree(instance, &tab).await {
             Ok((session, snapshot)) => {
-                let matches: Vec<&PageElement> = snapshot
+                let matches: Vec<PageElement> = snapshot
                     .elements
                     .iter()
                     .filter(|element| element.matches(&needle))
+                    .cloned()
                     .collect();
-                let seconds = started.elapsed().as_secs_f32();
-                if input.gone && matches.is_empty() {
-                    return Ok(ToolOutput::text(format!(
-                        "\"{}\" is gone after {seconds:.1}s.",
-                        input.text
-                    )));
-                }
-                if !input.gone && !matches.is_empty() {
-                    let total = matches.len();
-                    let shown: Vec<&PageElement> = matches.into_iter().take(MAX_MATCHES).collect();
-                    let lines = format_elements(instance, &session, &shown, false).await;
-                    let more = if total > shown.len() {
-                        format!("\n… {} more matches.", total - shown.len())
-                    } else {
-                        String::new()
-                    };
-                    return Ok(ToolOutput::text(format!(
-                        "Found \"{}\" after {seconds:.1}s on \"{}\" {} (element ids refer to this new page tree):\n{lines}{more}",
-                        input.text, snapshot.title, snapshot.url
-                    )));
-                }
-                None
+                *lock(&last) = (session, snapshot.title, snapshot.url);
+                Read::Matches(matches)
             }
-            Err(error) => Some(error.to_string()),
-        };
-        if started.elapsed() >= timeout {
+            Err(error) => Read::Failed(error.to_string()),
+        }
+    })
+    .await;
+    match waited {
+        Waited::Gone { seconds } => Ok(ToolOutput::text(format!(
+            "\"{}\" is gone after {seconds:.1}s.",
+            input.text
+        ))),
+        Waited::Appeared { seconds, matches } => {
+            let (session, title, url) = lock(&last).clone();
+            let total = matches.len();
+            let shown: Vec<&PageElement> = matches.iter().take(MAX_MATCHES).collect();
+            let lines = format_elements(instance, &session, &shown, false).await;
+            let more = if total > shown.len() {
+                format!(
+                    "
+… {} more matches.",
+                    total - shown.len()
+                )
+            } else {
+                String::new()
+            };
+            Ok(ToolOutput::text(format!(
+                "Found \"{}\" after {seconds:.1}s on \"{title}\" {url} (element ids refer to this new page tree):
+{lines}{more}",
+                input.text
+            )))
+        }
+        Waited::TimedOut {
+            seconds,
+            last_error,
+        } => {
             let state = if input.gone {
                 "still present"
             } else {
                 "not found"
             };
-            let detail = error
+            let detail = last_error
                 .map(|error| format!(" Last error: {error}"))
                 .unwrap_or_default();
-            return Err(ToolOutput::error(format!(
-                "\"{}\" was {state} after {:.1}s.{detail} Read the page tree or take a screenshot to see the page.",
-                input.text,
-                timeout.as_secs_f32()
-            )));
+            Err(ToolOutput::error(format!(
+                "\"{}\" was {state} after {seconds:.1}s.{detail} Read the page tree or take a screenshot to see the page.",
+                input.text
+            )))
         }
-        tokio::time::sleep(WAIT_POLL).await;
     }
 }
 
@@ -602,17 +604,23 @@ fn element(instance: &Instance, tab: &Tab, id: usize) -> Result<PageElement, Too
 /// 조작 결과. 요청하면(기본) 화면이 안정된 뒤 스크린샷을 붙인다.
 async fn after(instance: &Instance, screenshot_after: Option<bool>, message: String) -> Outcome {
     if let Some(note) = dialog_note(instance) {
-        return Ok(ToolOutput::text(format!("{message}\n{note}")));
+        return Ok(ToolOutput::text(format!(
+            "{message}
+{note}"
+        )));
     }
-    if !screenshot_after.unwrap_or(true) {
-        return Ok(ToolOutput::text(message));
-    }
-    tokio::time::sleep(SETTLE).await;
-    if let Some(note) = dialog_note(instance) {
-        return Ok(ToolOutput::text(format!("{message}\n{note}")));
-    }
-    let tab = instance.current_tab().await.map_err(failed)?;
-    screenshot(instance, &tab, Some(message)).await
+    settle::screenshot_after(screenshot_after, message, |message| async move {
+        // 기다리는 사이 대화상자가 열렸을 수 있다.
+        if let Some(note) = dialog_note(instance) {
+            return Ok(ToolOutput::text(format!(
+                "{message}
+{note}"
+            )));
+        }
+        let tab = instance.current_tab().await.map_err(failed)?;
+        screenshot(instance, &tab, Some(message)).await
+    })
+    .await
 }
 
 fn dialog_note(instance: &Instance) -> Option<String> {

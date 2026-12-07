@@ -1,6 +1,6 @@
 //! 예약 실행 REST API.
 
-use agent::{ScheduleError, ScheduleStatus};
+use agent::ScheduleStatus;
 use axum::{
     Json,
     extract::{Path, State},
@@ -14,7 +14,7 @@ use domain::{
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::AppState;
+use crate::{AppState, error::failed};
 
 #[derive(Debug, Serialize, Deserialize, TS)]
 #[ts(export)]
@@ -73,17 +73,4 @@ pub async fn run(State(state): State<AppState>, Path(id): Path<String>) -> Respo
         Ok(status) => Json(ScheduleInfo::from(status)).into_response(),
         Err(error) => failed(&error),
     }
-}
-
-fn failed(error: &ScheduleError) -> Response {
-    let status = match error {
-        ScheduleError::Store(_) => {
-            tracing::error!(%error, "schedule store failed");
-            StatusCode::INTERNAL_SERVER_ERROR
-        }
-        ScheduleError::NotFound => StatusCode::NOT_FOUND,
-        ScheduleError::Invalid(_) => StatusCode::BAD_REQUEST,
-        ScheduleError::Busy => StatusCode::CONFLICT,
-    };
-    (status, error.to_string()).into_response()
 }

@@ -5,9 +5,10 @@
 //!   세션 맥락(`ToolContext`, 이벤트 싱크)을 갖고 한다. 그래야 `agent` 툴셋도 쓰고 UI에 도구 호출이 보인다.
 //! - 키는 턴이 끝나면 닫힌다. 키를 모르는 요청은 도구 목록도 받지 못한다.
 
+use domain::sys::lock;
 use std::{
     collections::HashMap,
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    sync::{Arc, Mutex},
 };
 
 use agent::ToolRegistry;
@@ -220,8 +221,4 @@ fn to_result(output: ToolOutput) -> CallToolResult {
     } else {
         CallToolResult::success(content)
     }
-}
-
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }

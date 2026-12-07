@@ -6,9 +6,10 @@ mod spec;
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use device_kit::actions::{ActionHost, ActionSet, action_toolset};
 use domain::{
     provider::ToolSpec,
-    tool::{Tool, ToolContext, ToolKind, ToolOutput, Toolset},
+    tool::{ToolKind, ToolOutput, Toolset},
 };
 use serde_json::Value;
 
@@ -28,24 +29,18 @@ const INSTRUCTIONS: &str = "\
 - 기기가 하나면 `device`를 생략한다.";
 
 /// `android` 툴셋을 만든다.
-pub fn toolset(catalog: Arc<AndroidCatalog>) -> Toolset {
-    let mut toolset = Toolset::new(
+pub fn toolset(host: Arc<AndroidCatalog>) -> Toolset {
+    action_toolset(
         "android",
         "안드로이드",
         "adb로 안드로이드 에뮬레이터를 보고 조작한다.",
+        INSTRUCTIONS,
+        &host,
     )
-    .instructions(INSTRUCTIONS);
-    for action in Action::ALL {
-        toolset = toolset.with(AndroidTool {
-            catalog: Arc::clone(&catalog),
-            action,
-        });
-    }
-    toolset
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Action {
+pub enum Action {
     ListDevices,
     Screenshot,
     GetUiTree,
@@ -60,8 +55,8 @@ enum Action {
     LaunchApp,
 }
 
-impl Action {
-    const ALL: [Self; 12] = [
+impl ActionSet for Action {
+    const ALL: &'static [Self] = &[
         Self::ListDevices,
         Self::Screenshot,
         Self::GetUiTree,
@@ -75,6 +70,10 @@ impl Action {
         Self::PressKey,
         Self::LaunchApp,
     ];
+
+    fn spec(self) -> ToolSpec {
+        spec::spec(self)
+    }
 
     fn kind(self) -> ToolKind {
         match self {
@@ -94,23 +93,12 @@ impl Action {
     }
 }
 
-struct AndroidTool {
-    catalog: Arc<AndroidCatalog>,
-    action: Action,
-}
-
 #[async_trait]
-impl Tool for AndroidTool {
-    fn spec(&self) -> ToolSpec {
-        spec::spec(self.action)
-    }
+impl ActionHost for AndroidCatalog {
+    type Action = Action;
 
-    fn kind(&self) -> ToolKind {
-        self.action.kind()
-    }
-
-    async fn call(&self, input: Value, _ctx: &ToolContext<'_>) -> ToolOutput {
-        run::run(&self.catalog, self.action, input)
+    async fn run(&self, action: Action, input: Value) -> ToolOutput {
+        run::run(self, action, input)
             .await
             .unwrap_or_else(|error| error)
     }
@@ -124,12 +112,6 @@ mod tests {
     #[test]
     fn every_tool_is_prefixed_and_unique() {
         let toolset = toolset(Arc::new(AndroidCatalog::new(AndroidSdk::locate())));
-        let names: Vec<String> = toolset.tools.iter().map(|tool| tool.spec().name).collect();
-        assert_eq!(names.len(), Action::ALL.len());
-        assert!(names.iter().all(|name| name.starts_with("android_")));
-        let mut unique = names.clone();
-        unique.sort();
-        unique.dedup();
-        assert_eq!(unique.len(), names.len());
+        device_kit::actions::check_toolset::<Action>(&toolset).unwrap();
     }
 }

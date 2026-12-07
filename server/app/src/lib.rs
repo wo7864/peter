@@ -13,24 +13,20 @@ use std::{
 };
 
 use agent::{
-    AgentConfig, AgentRuntime, BackendInfo, Clock, CompactionConfig, ProjectService, PushService,
-    Scheduler, SessionManager, ThreadLimits, ToolRegistry,
+    Clock, ProjectService, PushService, Scheduler, SessionManager, ThreadLimits, ToolRegistry,
     calendar::{CalendarService, current_time_line},
     system_prompt, tools,
 };
 use anyhow::Context;
-use cli_agents::{ClaudeCli, CliBackend, GeminiCli, RouteSide, RouterBackend, ToolBridge};
-use codex::CodexBackend;
+use cli_agents::{
+    ClaudeCli, CliBackend, CodexCli, GeminiCli, RouteSide, RouterBackend, ToolBridge,
+};
 use device_android::{AndroidCatalog, AndroidSdk};
 use device_browser::Browser;
 use device_windows::WindowsDesktop;
-use domain::{
-    calendar::CalendarRemote, provider::Provider, session::SessionStore, tool::Toolset,
-    usage::UsageSource,
-};
+use domain::{calendar::CalendarRemote, session::SessionStore, tool::Toolset, usage::UsageSource};
 use gmail::GmailClient;
 use google_calendar::GoogleCalendarClient;
-use llm::{anthropic::AnthropicProvider, ollama::OllamaProvider, openai::OpenAiProvider};
 use store_sqlite::SqliteStore;
 use tokio::sync::oneshot;
 use web_push::WebPushClient;
@@ -97,28 +93,7 @@ pub async fn start(config: Config) -> anyhow::Result<RunningServer> {
     let bound_address = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
 
     match &config.backend {
-        Backend::Codex(codex) => tracing::info!(
-            model = %codex.model,
-            effort = %codex.effort,
-            program = %codex.program.display(),
-            home = %codex.home.display(),
-            "Peter backend: codex app-server"
-        ),
-        Backend::Anthropic(anthropic) => {
-            if anthropic.api_key.is_none() {
-                tracing::warn!("ANTHROPIC_API_KEY is not set; chat requests will fail until it is");
-            }
-            tracing::info!(model = %anthropic.model, effort = %anthropic.effort, "Peter backend: anthropic");
-        }
-        Backend::OpenAi(openai) => {
-            if openai.api_key.is_none() {
-                tracing::warn!("OPENAI_API_KEY is not set; chat requests will fail until it is");
-            }
-            tracing::info!(model = %openai.model, base_url = %openai.base_url, vision = openai.vision, "agent backend: openai");
-        }
-        Backend::Ollama(ollama) => {
-            tracing::info!(model = %ollama.model, base_url = %ollama.base_url, "agent backend: ollama");
-        }
+        Backend::Codex(_) => tracing::info!("Peter backend: codex cli"),
         Backend::Claude(_) => tracing::info!("Peter backend: claude cli"),
         Backend::Gemini(_) => tracing::info!("Peter backend: gemini cli (agy)"),
         Backend::Router { .. } => tracing::info!("Peter backend: router (claude cli + gemini cli)"),
@@ -288,12 +263,6 @@ pub async fn run(
     server.shutdown().await
 }
 
-/// 비전 미지원 모델에 알리는 글(기획서 부록 A.2). 도구가 돌려준 이미지는 어댑터가 안내 글로 바꾼다.
-const NO_VISION_PROMPT: &str = "
-# Environment
-Your model cannot see images. Screenshots come back as a placeholder; rely on the UI tree tools to observe the screen, and pass `screenshot: false` to action tools.
-";
-
 async fn build_sessions(
     config: Config,
     tools: ToolRegistry,
@@ -305,61 +274,11 @@ async fn build_sessions(
     let worktrees_dir = config.db.parent().map(|dir| dir.join("worktrees"));
     let (sessions, usage) = match config.backend {
         Backend::Codex(codex) => {
-            let home = codex.home.clone();
-            let backend = CodexBackend::new(codex, tools, instructions)
-                .with_context(|| format!("failed to prepare CODEX_HOME {}", home.display()))?;
+            let bridge = Arc::new(ToolBridge::new(tools));
+            let backend = CliBackend::new(codex_cli(codex, &instructions)?, bridge);
+            backend.spawn_check();
             let usage = backend.usage_source();
             (SessionManager::new(backend, store), Some(usage))
-        }
-        Backend::Anthropic(anthropic) => {
-            let info = BackendInfo {
-                backend: "anthropic".into(),
-                model: anthropic.model.clone(),
-            };
-            let provider = Arc::new(AnthropicProvider::new(anthropic));
-            native(
-                provider,
-                tools,
-                instructions,
-                config.max_iterations,
-                info,
-                store,
-            )
-        }
-        Backend::OpenAi(openai) => {
-            let info = BackendInfo {
-                backend: "openai".into(),
-                model: openai.model.clone(),
-            };
-            let provider = OpenAiProvider::new(openai);
-            let instructions = with_vision_note(instructions, provider.vision());
-            let provider = Arc::new(provider);
-            native(
-                provider,
-                tools,
-                instructions,
-                config.max_iterations,
-                info,
-                store,
-            )
-        }
-        Backend::Ollama(ollama) => {
-            let info = BackendInfo {
-                backend: "ollama".into(),
-                model: ollama.model.clone(),
-            };
-            let provider = OllamaProvider::new(ollama).await;
-            tracing::info!(vision = provider.vision(), "ollama model capabilities");
-            let instructions = with_vision_note(instructions, provider.vision());
-            let provider = Arc::new(provider);
-            native(
-                provider,
-                tools,
-                instructions,
-                config.max_iterations,
-                info,
-                store,
-            )
         }
         Backend::Claude(claude) => {
             let bridge = Arc::new(ToolBridge::new(tools));
@@ -437,6 +356,13 @@ fn claude_cli(config: cli_agents::ClaudeConfig, instructions: &str) -> anyhow::R
         .with_context(|| format!("failed to prepare the claude work dir {}", dir.display()))
 }
 
+fn codex_cli(config: cli_agents::CodexConfig, instructions: &str) -> anyhow::Result<CodexCli> {
+    let home = config.home.clone();
+    tracing::info!(program = %config.program.display(), model = %config.model, effort = %config.effort, "codex cli");
+    CodexCli::new(config, instructions)
+        .with_context(|| format!("failed to prepare CODEX_HOME {}", home.display()))
+}
+
 fn gemini_cli(config: cli_agents::GeminiConfig, instructions: &str) -> anyhow::Result<GeminiCli> {
     let dir = config.root.clone();
     tracing::info!(program = %config.program.display(), model = %config.model, "gemini cli (agy)");
@@ -469,35 +395,6 @@ fn build_calendar(
     )
     .context("failed to open the calendar")?;
     Ok(Arc::new(service))
-}
-
-/// 우리 루프로 도는 세션 관리자.
-fn native(
-    provider: Arc<dyn Provider>,
-    tools: ToolRegistry,
-    system_prompt: String,
-    max_iterations: u32,
-    info: BackendInfo,
-    store: Arc<dyn SessionStore>,
-) -> (SessionManager, Option<Arc<dyn UsageSource>>) {
-    let runtime = AgentRuntime {
-        provider,
-        tools,
-        config: AgentConfig {
-            system_prompt,
-            max_iterations,
-            compaction: CompactionConfig::default(),
-        },
-        info,
-    };
-    (SessionManager::new(runtime, store), None)
-}
-
-fn with_vision_note(mut instructions: String, vision: bool) -> String {
-    if !vision {
-        instructions.push_str(NO_VISION_PROMPT);
-    }
-    instructions
 }
 
 /// MCP로 노출할 도구. `agent`·`project` 툴셋(할 일, 프로젝트 협업)은 에이전트 세션 안에서만 의미가 있어 뺀다.

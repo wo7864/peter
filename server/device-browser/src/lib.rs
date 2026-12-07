@@ -3,7 +3,6 @@
 mod browser;
 mod cdp;
 mod chrome;
-mod geometry;
 mod input;
 mod instance;
 mod keys;

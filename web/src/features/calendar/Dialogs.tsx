@@ -1,4 +1,6 @@
-import { useEffect, useState, type CSSProperties, type FormEvent, type ReactNode } from 'react'
+import { pad2 as pad } from '../../shared/time'
+import { Modal } from '../../shared/ui/Modal'
+import { useState, type CSSProperties, type FormEvent, type ReactNode } from 'react'
 import type { CalendarSettings } from '../../shared/types/CalendarSettings'
 import type { CalendarView } from '../../shared/types/CalendarView'
 import type { EditScope } from '../../shared/types/EditScope'
@@ -27,26 +29,11 @@ import {
   type RepeatKind,
 } from './model'
 
-export function Modal({ title, onClose, children, wide }: { title: string; onClose: () => void; children: ReactNode; wide?: boolean }) {
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onClose()
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [onClose])
+function CalendarModal({ title, onClose, children, wide }: { title: string; onClose: () => void; children: ReactNode; wide?: boolean }) {
   return (
-    <div className="cal-modal-backdrop" onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
-      <div className={`cal-modal${wide ? ' wide' : ''}`} role="dialog" aria-modal="true" aria-label={title}>
-        <div className="cal-modal-head">
-          <h2>{title}</h2>
-          <button type="button" className="tiny" onClick={onClose} aria-label="닫기">
-            ✕
-          </button>
-        </div>
-        {children}
-      </div>
-    </div>
+    <Modal title={title} onClose={onClose} className={wide ? 'cal-modal wide' : 'cal-modal'} backdropClassName="cal-modal-backdrop">
+      {children}
+    </Modal>
   )
 }
 
@@ -78,7 +65,6 @@ function initialTimes(event: EventView | null, day: string, hour?: number) {
       : { start: toLocalInput(start), end: toLocalInput(end), startDay: toKey(start), lastDay: toKey(end) }
   }
   const startHour = hour ?? Math.min(new Date().getHours() + 1, 23)
-  const pad = (value: number) => String(value).padStart(2, '0')
   return {
     start: `${day}T${pad(startHour)}:00`,
     end: startHour === 23 ? `${addDays(day, 1)}T00:00` : `${day}T${pad(startHour + 1)}:00`,
@@ -158,7 +144,7 @@ export function EventEditor({ event, day, hour, calendars, defaultCalendar, onSu
   }
 
   return (
-    <Modal title={event ? '일정 수정' : '일정 추가'} onClose={onClose}>
+    <CalendarModal title={event ? '일정 수정' : '일정 추가'} onClose={onClose}>
       <form className="cal-form" onSubmit={(form) => void submit(form)}>
         <input
           className="title-input"
@@ -235,7 +221,7 @@ export function EventEditor({ event, day, hour, calendars, defaultCalendar, onSu
           </button>
         </div>
       </form>
-    </Modal>
+    </CalendarModal>
   )
 }
 
@@ -376,7 +362,7 @@ export function ScopeDialog({
   const options = SCOPES.filter(([scope]) => allowThis || scope !== 'this')
   const [scope, setScope] = useState<EditScope>(options[0][0])
   return (
-    <Modal title={`반복 일정 ${action}`} onClose={onClose}>
+    <CalendarModal title={`반복 일정 ${action}`} onClose={onClose}>
       <div className="cal-form">
         {options.map(([value, label]) => (
           <label key={value} className="inline">
@@ -394,7 +380,7 @@ export function ScopeDialog({
           </button>
         </div>
       </div>
-    </Modal>
+    </CalendarModal>
   )
 }
 
@@ -415,7 +401,7 @@ export function SettingsDialog({ calendars, settings, sync, onSave, onToggleImpo
   const defaultId = calendars.find((calendar) => calendar.agent_default)?.id ?? ''
   const save = (patch: Partial<CalendarSettings>) => void onSave({ ...settings, ...patch })
   return (
-    <Modal title="캘린더 설정" onClose={onClose} wide>
+    <CalendarModal title="캘린더 설정" onClose={onClose} wide>
       <div className="cal-settings">
         <section className="card">
           <h3>계정</h3>
@@ -480,7 +466,7 @@ export function SettingsDialog({ calendars, settings, sync, onSave, onToggleImpo
           ))}
         </section>
       </div>
-    </Modal>
+    </CalendarModal>
   )
 }
 

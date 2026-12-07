@@ -6,9 +6,10 @@ mod spec;
 use std::sync::Arc;
 
 use async_trait::async_trait;
+use device_kit::actions::{ActionHost, ActionSet, action_toolset};
 use domain::{
     provider::ToolSpec,
-    tool::{Tool, ToolContext, ToolKind, ToolOutput, Toolset},
+    tool::{ToolKind, ToolOutput, Toolset},
 };
 use serde_json::Value;
 
@@ -29,24 +30,18 @@ const INSTRUCTIONS: &str = "\
 - If a UAC prompt, the lock screen or a window run as administrator blocks input, stop and ask the user to handle it.";
 
 /// `windows` 툴셋을 만든다.
-pub fn toolset(desktop: Arc<WindowsDesktop>) -> Toolset {
-    let mut toolset = Toolset::new(
+pub fn toolset(host: Arc<WindowsDesktop>) -> Toolset {
+    action_toolset(
         "windows",
         "Windows",
         "Observe and operate Windows desktop apps with UI Automation and simulated input.",
+        INSTRUCTIONS,
+        &host,
     )
-    .instructions(INSTRUCTIONS);
-    for action in Action::ALL {
-        toolset = toolset.with(WindowsTool {
-            desktop: Arc::clone(&desktop),
-            action,
-        });
-    }
-    toolset
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Action {
+pub enum Action {
     ListWindows,
     Screenshot,
     GetUiTree,
@@ -57,8 +52,8 @@ enum Action {
     ReadClipboard,
 }
 
-impl Action {
-    const ALL: [Self; 8] = [
+impl ActionSet for Action {
+    const ALL: &'static [Self] = &[
         Self::ListWindows,
         Self::Screenshot,
         Self::GetUiTree,
@@ -68,6 +63,10 @@ impl Action {
         Self::Scroll,
         Self::ReadClipboard,
     ];
+
+    fn spec(self) -> ToolSpec {
+        spec::spec(self)
+    }
 
     fn kind(self) -> ToolKind {
         match self {
@@ -79,23 +78,12 @@ impl Action {
     }
 }
 
-struct WindowsTool {
-    desktop: Arc<WindowsDesktop>,
-    action: Action,
-}
-
 #[async_trait]
-impl Tool for WindowsTool {
-    fn spec(&self) -> ToolSpec {
-        spec::spec(self.action)
-    }
+impl ActionHost for WindowsDesktop {
+    type Action = Action;
 
-    fn kind(&self) -> ToolKind {
-        self.action.kind()
-    }
-
-    async fn call(&self, input: Value, _ctx: &ToolContext<'_>) -> ToolOutput {
-        run::run(&self.desktop, self.action, input)
+    async fn run(&self, action: Action, input: Value) -> ToolOutput {
+        run::run(self, action, input)
             .await
             .unwrap_or_else(|error| error)
     }
@@ -108,17 +96,12 @@ mod tests {
     #[test]
     fn every_tool_is_prefixed_unique_and_has_a_closed_schema() {
         let toolset = toolset(Arc::new(WindowsDesktop::default()));
-        let specs: Vec<ToolSpec> = toolset.tools.iter().map(|tool| tool.spec()).collect();
-        assert_eq!(specs.len(), Action::ALL.len());
-        assert!(specs.iter().all(|spec| spec.name.starts_with("windows_")));
+        device_kit::actions::check_toolset::<Action>(&toolset).unwrap();
         assert!(
-            specs
+            toolset
+                .tools
                 .iter()
-                .all(|spec| spec.input_schema["additionalProperties"] == false)
+                .all(|tool| tool.spec().input_schema["additionalProperties"] == false)
         );
-        let mut names: Vec<&str> = specs.iter().map(|spec| spec.name.as_str()).collect();
-        names.sort_unstable();
-        names.dedup();
-        assert_eq!(names.len(), specs.len());
     }
 }

@@ -1,3 +1,4 @@
+import { confirmDialog } from '../../shared/ui/confirmStore'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { getJson, postJson } from '../../shared/api/http'
 import type { CommitRequest } from '../../shared/types/CommitRequest'
@@ -8,7 +9,7 @@ import { splitPatch, STATUS_LABEL } from './model'
 import './changes.css'
 
 /** 세션 작업 폴더의 커밋하지 않은 변경을 보여 주고 커밋·버리기를 한다. */
-export function DiffView({ token, sessionId }: { token: string; sessionId: string }) {
+export function DiffView({ sessionId }: { sessionId: string }) {
   const [changes, setChanges] = useState<SessionChanges | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -20,14 +21,14 @@ export function DiffView({ token, sessionId }: { token: string; sessionId: strin
   const base = `/api/sessions/${sessionId}/changes`
 
   const load = useCallback(() => {
-    getJson<SessionChanges>(base, token).then(
+    getJson<SessionChanges>(base).then(
       (next) => {
         setChanges(next)
         setError(null)
       },
       (cause: unknown) => setError(`변경 사항을 읽지 못했습니다: ${String(cause)}`),
     )
-  }, [base, token])
+  }, [base])
 
   useEffect(() => {
     load()
@@ -49,15 +50,15 @@ export function DiffView({ token, sessionId }: { token: string; sessionId: strin
   const commit = () =>
     act(async () => {
       const body: CommitRequest = { message: message.trim() }
-      await postJson(`${base}/commit`, token, body)
+      await postJson(`${base}/commit`, body)
       setMessage('')
     })
 
-  const discard = (path?: string) => {
+  const discard = async (path?: string) => {
     const question = path ? `${path}의 변경을 버릴까요? 되돌릴 수 없습니다.` : '커밋하지 않은 변경을 모두 버릴까요? 되돌릴 수 없습니다.'
-    if (!window.confirm(question)) return
+    if (!(await confirmDialog(question, '버리기'))) return
     const body: DiscardRequest = path ? { path } : {}
-    void act(() => postJson(`${base}/discard`, token, body))
+    void act(() => postJson(`${base}/discard`, body))
   }
 
   const patches = useMemo(() => splitPatch(changes?.patch ?? ''), [changes?.patch])

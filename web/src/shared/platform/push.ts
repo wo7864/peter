@@ -98,8 +98,8 @@ export async function getPushState(): Promise<PushState> {
   return subscription && Notification.permission === 'granted' ? 'on' : 'off'
 }
 
-async function saveSubscription(token: string, subscription: PushSubscription): Promise<void> {
-  await postJson('/api/push/subscriptions', token, {
+async function saveSubscription(subscription: PushSubscription): Promise<void> {
+  await postJson('/api/push/subscriptions', {
     ...subscription.toJSON(),
     label: deviceLabel(navigator.userAgent, navigator.maxTouchPoints),
   })
@@ -109,13 +109,13 @@ async function saveSubscription(token: string, subscription: PushSubscription): 
  * 알림 권한을 받고 이 기기를 구독한다. iOS는 사용자 탭 안에서 바로 권한을 물어야 하므로
  * 버튼 클릭 핸들러에서 다른 `await`보다 먼저 호출해야 한다.
  */
-export async function enablePush(token: string): Promise<PushState> {
+export async function enablePush(): Promise<PushState> {
   if (!pushSupported()) return getPushState()
   const permission = await Notification.requestPermission()
   if (permission !== 'granted') return permission === 'denied' ? 'denied' : 'off'
   const reg = await registration()
   if (!reg) return 'unsupported'
-  const { key } = await getJson<{ key: string }>('/api/push/key', token)
+  const { key } = await getJson<{ key: string }>('/api/push/key')
   const serverKey = decodeBase64Url(key)
   let subscription = await reg.pushManager.getSubscription()
   // 서버 키가 바뀌었으면(키 파일을 새로 만든 경우) 다시 구독한다.
@@ -124,36 +124,36 @@ export async function enablePush(token: string): Promise<PushState> {
     subscription = null
   }
   subscription ??= await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: serverKey })
-  await saveSubscription(token, subscription)
+  await saveSubscription(subscription)
   return 'on'
 }
 
-export async function disablePush(token: string): Promise<PushState> {
+export async function disablePush(): Promise<PushState> {
   const reg = await registration()
   const subscription = await reg?.pushManager.getSubscription()
   if (subscription) {
-    await postJson('/api/push/unsubscribe', token, { endpoint: subscription.endpoint }).catch(() => null)
+    await postJson('/api/push/unsubscribe', { endpoint: subscription.endpoint }).catch(() => null)
     await subscription.unsubscribe()
   }
   return getPushState()
 }
 
 /** 이 기기로 테스트 알림을 보낸다. 받은 기기 수. */
-export async function sendTestPush(token: string): Promise<number> {
+export async function sendTestPush(): Promise<number> {
   const reg = await registration()
   const subscription = await reg?.pushManager.getSubscription()
   if (!subscription) return 0
-  const result = await postJson<{ sent: number }>('/api/push/test', token, { endpoint: subscription.endpoint })
+  const result = await postJson<{ sent: number }>('/api/push/test', { endpoint: subscription.endpoint })
   return result?.sent ?? 0
 }
 
 /** 구독이 있으면 서버에 다시 알린다(서버 DB를 지웠거나 다른 PC로 옮긴 경우). 구독 중이면 `true`. */
-export async function syncPushSubscription(token: string): Promise<boolean> {
+export async function syncPushSubscription(): Promise<boolean> {
   if (!pushSupported() || Notification.permission !== 'granted') return false
   const reg = await registration()
   const subscription = await reg?.pushManager.getSubscription()
   if (!subscription) return false
-  await saveSubscription(token, subscription).catch(() => {})
+  await saveSubscription(subscription).catch(() => {})
   return true
 }
 

@@ -3,15 +3,13 @@
 //! - 일시적 실패(응답 없음, 결과 없이 끝남, 서버 과부하·연결 오류)는 같은 CLI로 다시 해 본다.
 //! - 한도 실패는 다시 해도 소용없으니 라우터가 다른 모델로 넘기고, 초기화 시각까지 그 모델을 피한다.
 
-use std::{
-    collections::VecDeque,
-    sync::Mutex,
-    time::{Duration, SystemTime, UNIX_EPOCH},
-};
+use domain::sys::now_secs;
+use std::{collections::VecDeque, sync::Mutex, time::Duration};
 
 use domain::status::{CliCall, ProviderStatus};
 
-use crate::meter::{Quota, lock};
+use crate::meter::Quota;
+use domain::sys::lock;
 
 /// 기억해 두는 최근 실행 수.
 const RECENT_CALLS: usize = 30;
@@ -268,20 +266,6 @@ impl Health {
             lock(&self.state).limited_until = Some(until);
         }
     }
-}
-
-pub(crate) fn now_millis() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |elapsed| {
-            u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX)
-        })
-}
-
-pub(crate) fn now_secs() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |elapsed| elapsed.as_secs())
 }
 
 #[cfg(test)]

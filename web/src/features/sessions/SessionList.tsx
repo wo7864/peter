@@ -1,3 +1,4 @@
+import { confirmDialog } from '../../shared/ui/confirmStore'
 import type { SessionInfo } from '../../shared/types/SessionInfo'
 import { placeLabel, sessionTime, sessionTitle } from './model'
 import './sessions.css'
@@ -13,8 +14,8 @@ interface Props {
 }
 
 export function SessionList({ list, current, onOpen, onCreate, onCreateInFolder, onDelete }: Props) {
-  const confirmDelete = (session: SessionInfo) => {
-    if (window.confirm(`"${sessionTitle(session)}" 대화를 삭제할까요?`)) onDelete(session.id)
+  const confirmDelete = async (session: SessionInfo) => {
+    if (await confirmDialog(`"${sessionTitle(session)}" 대화를 삭제할까요?`, '삭제')) onDelete(session.id)
   }
 
   return (

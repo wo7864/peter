@@ -3,13 +3,12 @@
 use std::{collections::HashMap, path::PathBuf, str::FromStr, sync::OnceLock};
 
 use anyhow::{Context, bail};
-use cli_agents::{ClaudeConfig, GeminiConfig, Route};
-use codex::CodexConfig;
+use cli_agents::{ClaudeConfig, CodexConfig, GeminiConfig, Route};
 use device_browser::BrowserConfig;
 use device_windows::InputMode;
 use gmail::GmailConfig;
 use google_calendar::GoogleCalendarConfig;
-use llm::{anthropic::AnthropicConfig, ollama::OllamaConfig, openai::OpenAiConfig};
+use google_oauth::Credentials;
 
 const DEFAULT_PORT: u16 = 7878;
 const DEFAULT_WEB_ORIGIN: &str = "http://localhost:5173";
@@ -20,8 +19,6 @@ const DEFAULT_EXTRA_ORIGINS: &[&str] = &[
     "https://tauri.localhost",
     "tauri://localhost",
 ];
-const DEFAULT_MAX_TOKENS: u32 = 64_000;
-const DEFAULT_MAX_ITERATIONS: u32 = 100;
 const DEFAULT_MAX_THREADS: usize = 3;
 const DEFAULT_THREAD_IDLE_MINUTES: u64 = 20;
 /// 기본으로 켜는 툴셋. Gmail 인증값이 있으면 `gmail`도 자동으로 더한다.
@@ -41,7 +38,6 @@ pub struct Config {
     pub web_origin: String,
     /// `guard`와 CORS가 허용할 전체 Origin 목록.
     pub web_origins: Vec<String>,
-    pub max_iterations: u32,
     /// 프로젝트 스레드를 동시에 몇 개까지 돌릴지. 넘으면 대기열에 둔다.
     pub max_threads: usize,
     /// 프로젝트 스레드가 이만큼(분) 아무 진행이 없으면 멈춘 것으로 보고 취소한다. 0이면 감시하지 않는다.
@@ -84,14 +80,8 @@ pub struct RemoteConfig {
 
 /// 에이전트 루프를 누가 돌리는지.
 pub enum Backend {
-    /// Codex app-server가 루프를 돌리고, 도구는 우리가 실행한다.
+    /// Codex CLI(`codex exec`)가 루프를 돌리고, 도구는 MCP 다리로 우리가 실행한다.
     Codex(CodexConfig),
-    /// 우리 루프가 Anthropic Messages API를 호출한다.
-    Anthropic(AnthropicConfig),
-    /// 우리 루프가 OpenAI Chat Completions API를 호출한다.
-    OpenAi(OpenAiConfig),
-    /// 우리 루프가 Ollama의 OpenAI 호환 API를 호출한다.
-    Ollama(OllamaConfig),
     /// Claude Code CLI가 루프를 돌리고, 도구는 MCP 다리로 우리가 실행한다.
     Claude(ClaudeConfig),
     /// Antigravity CLI(Gemini 모델)가 루프를 돌리고, 도구는 MCP 다리로 우리가 실행한다.
@@ -109,7 +99,6 @@ impl Config {
     /// - `AGENT_PORT`: 서버 포트 (기본 7878)
     /// - `AGENT_TOKEN`: 인증 토큰 (없으면 실행할 때마다 랜덤 생성)
     /// - `AGENT_WEB_ORIGIN`: 허용할 웹 UI Origin (기본 `http://localhost:5173`)
-    /// - `AGENT_MAX_ITERATIONS`: 우리 루프의 한 턴 최대 모델 호출 횟수 (기본 100)
     /// - `AGENT_MAX_THREADS`: 프로젝트 스레드 동시 실행 수 (기본 3, 넘으면 대기열)
     /// - `AGENT_THREAD_IDLE_MINUTES`: 진행 없는 스레드를 멈춘 것으로 보고 취소할 시간 (기본 20분, 0이면 끔)
     /// - `AGENT_TOOLSETS`: 켤 툴셋, 쉼표로 구분 (기본: `agent,android,windows,playbook,rankingdak,inflation_rpg`, Gmail 인증값이 있으면 `gmail` 포함)
@@ -124,7 +113,7 @@ impl Config {
     /// - `AGENT_CHROME`: 내장 브라우저 실행 파일 (기본: Chrome 기본 설치 경로 → Edge)
     /// - `AGENT_BROWSER_PROFILE`: 내장 브라우저 프로필 폴더 (기본 `~/.agent/browser-profile`). 서버를 둘 띄울 때 나눈다.
     /// - `AGENT_BROWSER_HEADLESS`: `true`면 창 없이(헤드리스) 띄운다 (기본 `false`: 실제 Chrome 창)
-    /// - `AGENT_BACKEND`: `codex` | `anthropic` | `openai` | `ollama` | `claude` | `gemini` | `router` (기본 `codex`)
+    /// - `AGENT_BACKEND`: `router` | `claude` | `gemini` | `codex` (기본 `router`)
     ///   `claude`·`gemini`는 각 CLI가 루프를 돈다. `router`는 메시지마다 둘 중 하나를 고른다
     ///   (생각·계획은 Claude, 코딩·가벼운 일은 Gemini. 메시지 앞에 `/think`·`/code`로 직접 고를 수 있다).
     /// - `CLAUDE_BIN`: claude 실행 파일 (기본: PATH, npm 설치 폴더 순서로 찾음)
@@ -134,15 +123,10 @@ impl Config {
     /// - `AGENT_ROUTER_DEFAULT`: 라우터가 규칙에 걸리지 않은 메시지를 보낼 곳 `gemini` | `claude` (기본 `gemini`)
     /// - `AGENT_RESUME_INTERRUPTED`: 서버가 꺼지며 끊긴 30분 안의 턴을 시작할 때 이어서 할지 (기본 켜짐, `0`이면 끔)
     /// - `AGENT_CLI_IDLE_TIMEOUT_SECS`, `AGENT_CLI_RETRIES`: CLI가 출력 없이 멈춘 것으로 볼 초(기본 900), 일시적 실패 뒤 재시도 횟수(기본 2)
-    /// - `AGENT_MODEL`: 모델 ID (기본: codex `gpt-6.1-terra`, anthropic `claude-opus-5-5`; openai·ollama는 필수)
-    /// - `AGENT_EFFORT`: 추론 강도 (기본: codex `medium`, anthropic `high`, openai 보내지 않음)
-    /// - `AGENT_VISION`: 모델의 비전 지원 여부 `true` | `false` (기본: openai `true`, ollama는 서버에 물어봄)
+    /// - `AGENT_MODEL`: 모델 ID (codex 기본 `gpt-6-luna`, claude 기본 `claude-opus-5-5`)
+    /// - `AGENT_EFFORT`: 추론 강도 (기본: codex `medium`, claude `high`)
     /// - `CODEX_BIN`: codex 실행 파일 (기본: PATH, 설치된 Codex 앱 순서로 찾음)
     /// - `AGENT_CODEX_HOME`: 에이전트 전용 CODEX_HOME (기본 `~/.agent/codex-home`)
-    /// - `ANTHROPIC_API_KEY`: Anthropic API 키
-    /// - `OPENAI_API_KEY`: OpenAI API 키
-    /// - `OPENAI_BASE_URL`: OpenAI 호환 API 주소, `/v1`까지 (기본 `https://api.openai.com/v1`)
-    /// - `OLLAMA_HOST`: Ollama 서버 주소 (기본 `http://localhost:11434`)
     /// - `GMAIL_CLIENT_ID`, `GMAIL_CLIENT_SECRET`, `GMAIL_REFRESH_TOKEN`: `gmail` 툴셋의 OAuth 값
     /// - `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REFRESH_TOKEN`: Gmail과 같은 OAuth 클라이언트로
     ///   `gmail.modify`와 `calendar` 범위를 함께 승인해 받은 값. 있으면 Gmail도 이 값을 쓰고 캘린더 동기화를 켠다
@@ -159,11 +143,8 @@ impl Config {
         let google = google_from_env()?;
         let gmail = match &google {
             Some(google) => Some(GmailConfig {
-                client_id: google.client_id.clone(),
-                client_secret: google.client_secret.clone(),
-                refresh_token: google.refresh_token.clone(),
+                credentials: google.credentials.clone(),
                 api_base: GmailConfig::DEFAULT_API_BASE.to_owned(),
-                token_url: GmailConfig::DEFAULT_TOKEN_URL.to_owned(),
             }),
             None => gmail_from_env()?,
         };
@@ -178,7 +159,6 @@ impl Config {
             token,
             web_origin,
             web_origins,
-            max_iterations: parse_env("AGENT_MAX_ITERATIONS", DEFAULT_MAX_ITERATIONS)?,
             max_threads: parse_env("AGENT_MAX_THREADS", DEFAULT_MAX_THREADS)?,
             thread_idle_minutes: parse_env(
                 "AGENT_THREAD_IDLE_MINUTES",
@@ -292,11 +272,8 @@ fn gmail_from_env() -> anyhow::Result<Option<GmailConfig>> {
         env("GMAIL_REFRESH_TOKEN"),
     ) {
         (Some(client_id), Some(client_secret), Some(refresh_token)) => Ok(Some(GmailConfig {
-            client_id,
-            client_secret,
-            refresh_token,
+            credentials: Credentials::new(client_id, client_secret, refresh_token),
             api_base: GmailConfig::DEFAULT_API_BASE.to_owned(),
-            token_url: GmailConfig::DEFAULT_TOKEN_URL.to_owned(),
         })),
         (None, None, None) => Ok(None),
         _ => bail!("set all of GMAIL_CLIENT_ID, GMAIL_CLIENT_SECRET and GMAIL_REFRESH_TOKEN"),
@@ -312,11 +289,8 @@ fn google_from_env() -> anyhow::Result<Option<GoogleCalendarConfig>> {
     ) {
         (Some(client_id), Some(client_secret), Some(refresh_token)) => {
             Ok(Some(GoogleCalendarConfig {
-                client_id,
-                client_secret,
-                refresh_token,
+                credentials: Credentials::new(client_id, client_secret, refresh_token),
                 api_base: GoogleCalendarConfig::DEFAULT_API_BASE.to_owned(),
-                token_url: GoogleCalendarConfig::DEFAULT_TOKEN_URL.to_owned(),
             }))
         }
         (None, None, None) => Ok(None),
@@ -346,7 +320,7 @@ fn time_zone_from_env() -> anyhow::Result<chrono_tz::Tz> {
 fn backend_from_env() -> anyhow::Result<Backend> {
     let model = env("AGENT_MODEL");
     let effort = env("AGENT_EFFORT");
-    match env("AGENT_BACKEND").as_deref().unwrap_or("codex") {
+    match env("AGENT_BACKEND").as_deref().unwrap_or("router") {
         "codex" => Ok(Backend::Codex(CodexConfig {
             program: env("CODEX_BIN").map_or_else(find_codex, PathBuf::from),
             home: match env("AGENT_CODEX_HOME") {
@@ -355,37 +329,6 @@ fn backend_from_env() -> anyhow::Result<Backend> {
             },
             model: model.unwrap_or_else(|| CodexConfig::DEFAULT_MODEL.to_owned()),
             effort: effort.unwrap_or_else(|| "medium".to_owned()),
-        })),
-        "anthropic" => Ok(Backend::Anthropic(AnthropicConfig {
-            api_key: env("ANTHROPIC_API_KEY"),
-            base_url: AnthropicConfig::DEFAULT_BASE_URL.to_owned(),
-            model: model.unwrap_or_else(|| AnthropicConfig::DEFAULT_MODEL.to_owned()),
-            effort: effort.unwrap_or_else(|| "high".to_owned()),
-            max_tokens: DEFAULT_MAX_TOKENS,
-        })),
-        "openai" => Ok(Backend::OpenAi(OpenAiConfig {
-            api_key: env("OPENAI_API_KEY"),
-            base_url: env("OPENAI_BASE_URL")
-                .unwrap_or_else(|| OpenAiConfig::DEFAULT_BASE_URL.to_owned()),
-            model: model.context("AGENT_MODEL is required for the openai backend")?,
-            effort,
-            max_tokens: None,
-            vision: vision_env()?.unwrap_or(true),
-        })),
-        "ollama" => Ok(Backend::Ollama(OllamaConfig {
-            base_url: env("OLLAMA_HOST").map_or_else(
-                || OllamaConfig::DEFAULT_BASE_URL.to_owned(),
-                |host| {
-                    // Ollama는 `127.0.0.1:11434`처럼 스킴 없는 값도 받는다.
-                    if host.contains("://") {
-                        host
-                    } else {
-                        format!("http://{host}")
-                    }
-                },
-            ),
-            model: model.context("AGENT_MODEL is required for the ollama backend")?,
-            vision: vision_env()?,
         })),
         "claude" => Ok(Backend::Claude(claude_from_env(model, effort)?)),
         "gemini" => Ok(Backend::Gemini(gemini_from_env(model)?)),
@@ -400,9 +343,7 @@ fn backend_from_env() -> anyhow::Result<Backend> {
             })
         }
         other => {
-            bail!(
-                "AGENT_BACKEND must be `codex`, `anthropic`, `openai`, `ollama`, `claude`, `gemini` or `router`, got `{other}`"
-            )
+            bail!("AGENT_BACKEND must be `codex`, `claude`, `gemini` or `router`, got `{other}`")
         }
     }
 }
@@ -442,6 +383,12 @@ fn on_path(name: &str) -> Option<PathBuf> {
         .find(|path| path.is_file())
 }
 
+/// 환경 변수가 가리키는 폴더 아래의 파일. 있을 때만 돌려준다.
+fn file_under(var: &str, relative: &str) -> Option<PathBuf> {
+    let path = PathBuf::from(env(var)?).join(relative);
+    path.is_file().then_some(path)
+}
+
 /// claude 실행 파일. npm 설치는 PATH에 `claude.cmd`만 두므로 그 옆 패키지 안의 `claude.exe`를 쓴다
 /// (`.cmd`를 거치면 cmd.exe의 인자 처리와 길이 제한을 받는다).
 fn find_claude() -> PathBuf {
@@ -455,10 +402,7 @@ fn find_claude() -> PathBuf {
                     exe.is_file().then_some(exe)
                 })
             })
-            .or_else(|| {
-                let exe = PathBuf::from(env("USERPROFILE")?).join(r".local\bin\claude.exe");
-                exe.is_file().then_some(exe)
-            })
+            .or_else(|| file_under("USERPROFILE", r".local\bin\claude.exe"))
     } else {
         on_path("claude")
     };
@@ -468,10 +412,7 @@ fn find_claude() -> PathBuf {
 /// Antigravity CLI(`agy`) 실행 파일.
 fn find_agy() -> PathBuf {
     let found = if cfg!(windows) {
-        on_path("agy.exe").or_else(|| {
-            let exe = PathBuf::from(env("LOCALAPPDATA")?).join(r"agy\bin\agy.exe");
-            exe.is_file().then_some(exe)
-        })
+        on_path("agy.exe").or_else(|| file_under("LOCALAPPDATA", r"agy\bin\agy.exe"))
     } else {
         on_path("agy")
     };
@@ -483,12 +424,9 @@ fn find_agy() -> PathBuf {
 /// 못 찾으면 `codex`를 그대로 돌려줘 실행 단계에서 안내 오류가 나게 한다.
 fn find_codex() -> PathBuf {
     let name = if cfg!(windows) { "codex.exe" } else { "codex" };
-    let on_path = std::env::var_os("PATH")
-        .into_iter()
-        .flat_map(|paths| std::env::split_paths(&paths).collect::<Vec<_>>())
-        .map(|dir| dir.join(name))
-        .find(|path| path.is_file());
-    let found = on_path.or_else(codex_app_binary).or_else(codex_app_cli);
+    let found = on_path(name)
+        .or_else(codex_app_binary)
+        .or_else(codex_app_cli);
     match found {
         Some(path) => {
             tracing::info!(path = %path.display(), "found codex");
@@ -503,7 +441,7 @@ fn codex_app_binary() -> Option<PathBuf> {
     if !cfg!(windows) {
         return None;
     }
-    let output = std::process::Command::new("powershell.exe")
+    let output = domain::sys::hide_window(&mut std::process::Command::new("powershell.exe"))
         .args([
             "-NoProfile",
             "-NonInteractive",
@@ -542,16 +480,6 @@ fn browser_from_env() -> anyhow::Result<BrowserConfig> {
             .map_or_else(|| home.join("browser-profile"), PathBuf::from),
         downloads: home.join("downloads"),
     })
-}
-
-fn vision_env() -> anyhow::Result<Option<bool>> {
-    env("AGENT_VISION")
-        .map(|value| {
-            value
-                .parse()
-                .with_context(|| format!("AGENT_VISION must be `true` or `false`, got `{value}`"))
-        })
-        .transpose()
 }
 
 /// 에이전트 데이터 폴더 `~/.agent`. 전용 CODEX_HOME(사용자의 `~/.codex`와 분리)과 세션 DB를 둔다.

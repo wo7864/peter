@@ -1,5 +1,11 @@
 //! 도구 실행. 실패는 모두 `ToolOutput::error`로 바꿔 모델이 보고 복구하게 한다.
 
+use device_kit::{
+    geometry::{SCREENSHOT_LONG_SIDE, fit, rescale},
+    settle::{self, Outcome},
+    wait::{self, Read, WaitSpec, Waited},
+};
+use domain::tool::parse_input;
 use std::time::Duration;
 
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -8,71 +14,63 @@ use domain::{
     message::ToolResultContent,
     tool::ToolOutput,
 };
-use serde::{Deserialize, de::DeserializeOwned};
+use serde::Deserialize;
 use serde_json::Value;
-use tokio::time::Instant;
 
 use super::Action;
 use crate::{
     catalog::AndroidCatalog,
-    command::{fit, to_device},
     device::AndroidDevice,
     ui_tree::{self, UiElement, UiSnapshot},
 };
 
 /// 모델에 보내는 스크린샷의 긴 변 최대 크기.
-pub const SCREENSHOT_LONG_SIDE: u32 = 1280;
 /// 조작 후 화면이 안정될 때까지 기다리는 시간.
-const SETTLE: Duration = Duration::from_millis(500);
 const DEFAULT_LONG_PRESS_MS: u32 = 800;
 const DEFAULT_SWIPE_MS: u32 = 300;
 /// UI 트리에 보여줄 최대 요소 수.
 const MAX_ELEMENTS: usize = 300;
-const DEFAULT_WAIT_MS: u64 = 10_000;
-const MAX_WAIT_MS: u64 = 30_000;
 const WAIT_POLL: Duration = Duration::from_millis(700);
-
-type Outcome = Result<ToolOutput, ToolOutput>;
 
 pub async fn run(catalog: &AndroidCatalog, action: Action, input: Value) -> Outcome {
     match action {
         Action::ListDevices => list_devices(catalog).await,
         Action::Screenshot => {
-            let input: Target = parse(input)?;
+            let input: Target = parse_input(input)?;
             let device = resolve(catalog, input.device.as_deref()).await?;
             screenshot(&device, None).await
         }
         Action::GetUiTree => {
-            let input: Target = parse(input)?;
+            let input: Target = parse_input(input)?;
             let device = resolve(catalog, input.device.as_deref()).await?;
             let snapshot = device.ui_snapshot().await.map_err(failed)?;
             Ok(ToolOutput::text(describe_tree(&device, &snapshot)))
         }
         Action::WaitFor => {
-            let input: WaitInput = parse(input)?;
+            let input: WaitInput = parse_input(input)?;
             let device = resolve(catalog, input.device.as_deref()).await?;
             wait_for(&device, &input).await
         }
         Action::CurrentApp => {
-            let input: Target = parse(input)?;
+            let input: Target = parse_input(input)?;
             let device = resolve(catalog, input.device.as_deref()).await?;
             let app = device.current_app().await.map_err(failed)?;
             Ok(ToolOutput::text(format!("앞에 뜬 앱: {app}")))
         }
         Action::ListApps => {
-            let input: ListApps = parse(input)?;
+            let input: ListApps = parse_input(input)?;
             let device = resolve(catalog, input.device.as_deref()).await?;
             list_apps(&device, input.filter, input.include_system.unwrap_or(false)).await
         }
         Action::Tap => {
-            let input: PointInput = parse(input)?;
+            let input: PointInput = parse_input(input)?;
             let device = resolve(catalog, input.device.as_deref()).await?;
             let (at, label) = target(&device, &input).await?;
             device.tap(at).await.map_err(failed)?;
             after(&device, input.screenshot, format!("{label}을 눌렀습니다.")).await
         }
         Action::LongPress => {
-            let input: PointInput = parse(input)?;
+            let input: PointInput = parse_input(input)?;
             let device = resolve(catalog, input.device.as_deref()).await?;
             let (at, label) = target(&device, &input).await?;
             let duration = input.duration_ms.unwrap_or(DEFAULT_LONG_PRESS_MS);
@@ -81,7 +79,7 @@ pub async fn run(catalog: &AndroidCatalog, action: Action, input: Value) -> Outc
             after(&device, input.screenshot, message).await
         }
         Action::Swipe => {
-            let input: SwipeInput = parse(input)?;
+            let input: SwipeInput = parse_input(input)?;
             let device = resolve(catalog, input.device.as_deref()).await?;
             let from = device_point(&device, input.x1, input.y1).await?;
             let to = device_point(&device, input.x2, input.y2).await?;
@@ -94,14 +92,14 @@ pub async fn run(catalog: &AndroidCatalog, action: Action, input: Value) -> Outc
             after(&device, input.screenshot, message).await
         }
         Action::TypeText => {
-            let input: TextInput = parse(input)?;
+            let input: TextInput = parse_input(input)?;
             let device = resolve(catalog, input.device.as_deref()).await?;
             device.type_text(&input.text).await.map_err(failed)?;
             let message = format!("{}글자를 쳤습니다.", input.text.chars().count());
             after(&device, input.screenshot, message).await
         }
         Action::PressKey => {
-            let input: KeyInput = parse(input)?;
+            let input: KeyInput = parse_input(input)?;
             let device = resolve(catalog, input.device.as_deref()).await?;
             device.press_key(&input.key).await.map_err(failed)?;
             after(
@@ -112,7 +110,7 @@ pub async fn run(catalog: &AndroidCatalog, action: Action, input: Value) -> Outc
             .await
         }
         Action::LaunchApp => {
-            let input: AppInput = parse(input)?;
+            let input: AppInput = parse_input(input)?;
             let device = resolve(catalog, input.device.as_deref()).await?;
             device.launch_app(&input.package).await.map_err(failed)?;
             after(
@@ -188,11 +186,6 @@ struct WaitInput {
     timeout_ms: Option<u64>,
 }
 
-fn parse<T: DeserializeOwned>(input: Value) -> Result<T, ToolOutput> {
-    serde_json::from_value(input)
-        .map_err(|error| ToolOutput::error(format!("입력이 잘못됐습니다: {error}")))
-}
-
 fn failed(error: DeviceError) -> ToolOutput {
     ToolOutput::error(error.to_string())
 }
@@ -241,10 +234,9 @@ async fn list_apps(
 fn to_image(screen: (u32, u32)) -> impl Fn(Point) -> Point {
     let (device_width, device_height) = screen;
     let (width, height) = fit(device_width, device_height, SCREENSHOT_LONG_SIDE);
-    // `to_device`는 크기가 다른 두 좌표계 사이의 비례 변환이라 반대 방향에도 쓸 수 있다.
     move |point| Point {
-        x: to_device(point.x, device_width.max(1), width),
-        y: to_device(point.y, device_height.max(1), height),
+        x: rescale(point.x, device_width.max(1), width),
+        y: rescale(point.y, device_height.max(1), height),
     }
 }
 
@@ -287,55 +279,60 @@ async fn wait_for(device: &AndroidDevice, input: &WaitInput) -> Outcome {
     if needle.is_empty() {
         return Err(ToolOutput::error("`text`가 비어 있으면 안 됩니다."));
     }
-    let timeout =
-        Duration::from_millis(input.timeout_ms.unwrap_or(DEFAULT_WAIT_MS).min(MAX_WAIT_MS));
-    let started = Instant::now();
-    loop {
-        let error = match device.ui_snapshot().await {
+    let spec = WaitSpec::new(input.gone, input.timeout_ms, WAIT_POLL);
+    let waited = wait::wait_for(&spec, || async {
+        match device.ui_snapshot().await {
             Ok(snapshot) => {
+                let screen = snapshot.screen.unwrap_or((1, 1));
                 let matches: Vec<&UiElement> = snapshot
                     .elements
                     .iter()
                     .filter(|element| element.matches(&needle))
                     .collect();
-                let seconds = started.elapsed().as_secs_f32();
-                if input.gone && matches.is_empty() {
-                    return Ok(ToolOutput::text(format!(
-                        "\"{}\"가 {seconds:.1}초 뒤 사라졌습니다.",
-                        input.text
-                    )));
-                }
-                if !input.gone && !matches.is_empty() {
-                    let screen = snapshot.screen.unwrap_or((1, 1));
-                    let lines = format_elements(matches.into_iter(), screen);
-                    // 일치한 요소만 보여주므로 트리 들여쓰기는 뺀다.
-                    let lines: Vec<&str> = lines.lines().map(str::trim_start).collect();
-                    return Ok(ToolOutput::text(format!(
-                        "{seconds:.1}초 뒤 \"{}\"를 찾았습니다(요소 id는 이 새 UI 트리 기준):\n{}",
-                        input.text,
-                        lines.join("\n")
-                    )));
-                }
-                None
+                // 일치한 요소만 보여주므로 트리 들여쓰기는 뺀다.
+                let lines = format_elements(matches.iter().copied(), screen);
+                Read::Matches(
+                    lines
+                        .lines()
+                        .map(|line| line.trim_start().to_owned())
+                        .collect(),
+                )
             }
-            Err(error) => Some(error.to_string()),
-        };
-        if started.elapsed() >= timeout {
+            Err(error) => Read::Failed(error.to_string()),
+        }
+    })
+    .await;
+    match waited {
+        Waited::Gone { seconds } => Ok(ToolOutput::text(format!(
+            "\"{}\"가 {seconds:.1}초 뒤 사라졌습니다.",
+            input.text
+        ))),
+        Waited::Appeared { seconds, matches } => Ok(ToolOutput::text(format!(
+            "{seconds:.1}초 뒤 \"{}\"를 찾았습니다(요소 id는 이 새 UI 트리 기준):
+{}",
+            input.text,
+            matches.join(
+                "
+"
+            )
+        ))),
+        Waited::TimedOut {
+            seconds,
+            last_error,
+        } => {
             let state = if input.gone {
                 "아직 보임"
             } else {
                 "찾지 못함"
             };
-            let detail = error
+            let detail = last_error
                 .map(|error| format!(" 마지막 오류: {error}"))
                 .unwrap_or_default();
-            return Err(ToolOutput::error(format!(
-                "\"{}\": {:.1}초 뒤에도 {state}.{detail} 스크린샷으로 화면을 확인하세요.",
-                input.text,
-                timeout.as_secs_f32()
-            )));
+            Err(ToolOutput::error(format!(
+                "\"{}\": {seconds:.1}초 뒤에도 {state}.{detail} 스크린샷으로 화면을 확인하세요.",
+                input.text
+            )))
         }
-        tokio::time::sleep(WAIT_POLL).await;
     }
 }
 
@@ -369,18 +366,17 @@ async fn device_point(device: &AndroidDevice, x: u32, y: u32) -> Result<Point, T
         )));
     }
     Ok(Point {
-        x: to_device(x, width, device_width),
-        y: to_device(y, height, device_height),
+        x: rescale(x, width, device_width),
+        y: rescale(y, height, device_height),
     })
 }
 
 /// 조작 결과. 요청하면(기본) 화면이 안정된 뒤 스크린샷을 붙인다.
 async fn after(device: &AndroidDevice, screenshot_after: Option<bool>, message: String) -> Outcome {
-    if !screenshot_after.unwrap_or(true) {
-        return Ok(ToolOutput::text(message));
-    }
-    tokio::time::sleep(SETTLE).await;
-    screenshot(device, Some(message)).await
+    settle::screenshot_after(screenshot_after, message, |message| {
+        screenshot(device, Some(message))
+    })
+    .await
 }
 
 async fn screenshot(device: &AndroidDevice, message: Option<String>) -> Outcome {

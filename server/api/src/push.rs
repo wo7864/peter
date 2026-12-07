@@ -7,6 +7,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use domain::push::{PushMessage, PushSubscription};
+use domain::sys::now_millis;
 use serde::Deserialize;
 
 use crate::AppState;
@@ -95,12 +96,4 @@ pub async fn test(State(state): State<AppState>, Json(request): Json<EndpointReq
     };
     let sent = push.notify(&message, request.endpoint.as_deref()).await;
     Json(serde_json::json!({ "sent": sent })).into_response()
-}
-
-fn now_millis() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |elapsed| {
-            u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX)
-        })
 }

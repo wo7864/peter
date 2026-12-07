@@ -25,16 +25,15 @@ const QUICK_ACTIONS = [
 ] as const
 
 interface Props {
-  token: string
   sessionId: string
   onSessionLost: () => void
   /** 휴대폰 상단 바. 넘기면 상태줄 대신 이 바를 그린다. */
   header?: ChatHeaderProps
 }
 
-export function ChatView({ token, sessionId, onSessionLost, header }: Props) {
+export function ChatView({ sessionId, onSessionLost, header }: Props) {
   const narrow = useNarrowScreen()
-  const { send, cancel } = useChatSession(token, sessionId, onSessionLost)
+  const { send, cancel } = useChatSession(sessionId, onSessionLost)
   const items = useChatStore((state) => state.items)
   const running = useChatStore((state) => state.running)
   const socket = useChatStore((state) => state.socket)
@@ -139,12 +138,12 @@ export function ChatView({ token, sessionId, onSessionLost, header }: Props) {
         {narrow
           ? groupTools(visible).map((entry) =>
               entry.kind === 'tools' ? (
-                <ToolGroup key={entry.key} tools={entry.tools} token={token} />
+                <ToolGroup key={entry.key} tools={entry.tools} />
               ) : (
-                <ChatItemView key={entry.item.key} item={entry.item} token={token} sessionId={sessionId} />
+                <ChatItemView key={entry.item.key} item={entry.item} sessionId={sessionId} />
               ),
             )
-          : visible.map((item) => <ChatItemView key={item.key} item={item} token={token} sessionId={sessionId} />)}
+          : visible.map((item) => <ChatItemView key={item.key} item={item} sessionId={sessionId} />)}
         <div ref={endRef} />
       </div>
 

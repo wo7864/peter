@@ -2,8 +2,10 @@
 //! 방치형 게임처럼 몇 시간마다 들어가 보상을 받는 작업이나, 매일 아침 메일 정리처럼
 //! 정해진 시각에 하는 작업을 에이전트에게 맡기는 데 쓴다.
 
+use domain::sys::lock;
+use domain::sys::now_millis;
 use std::{
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    sync::{Arc, Mutex},
     time::Duration,
 };
 
@@ -14,10 +16,7 @@ use domain::{
     session::StoreError,
 };
 
-use crate::{
-    conversation::ConversationOptions,
-    session::{SessionManager, now_millis},
-};
+use crate::{conversation::ConversationOptions, session::SessionManager};
 
 /// 예약 목록에 붙이는 실행 상태.
 #[derive(Debug, Clone)]
@@ -294,10 +293,6 @@ fn next_daily<Tz: TimeZone>(zone: &Tz, from: u64, minute: u16) -> u64 {
 
 fn after(start: u64, minutes: u32) -> u64 {
     start.saturating_add(u64::from(minutes) * 60_000)
-}
-
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 #[cfg(test)]

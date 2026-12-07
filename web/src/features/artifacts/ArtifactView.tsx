@@ -1,5 +1,6 @@
 import { createElement, useEffect, useState } from 'react'
 import { getJson } from '../../shared/api/http'
+import { usePolled } from '../../shared/api/usePolled'
 import type { Artifact } from '../../shared/types/Artifact'
 import type { ArtifactVersion } from '../../shared/types/ArtifactVersion'
 import { artifactRenderer, openableType } from './renderers'
@@ -9,44 +10,32 @@ import './artifacts.css'
 const POLL_MS = 4_000
 
 /** 아티팩트 한 개: 버전 고르기와 종류별 렌더러. 기본은 마지막 버전을 따라간다. */
-export function ArtifactView({ token, artifactId }: { token: string; artifactId: string }) {
-  const [artifact, setArtifact] = useState<Artifact | null>(null)
+export function ArtifactView({ artifactId }: { artifactId: string }) {
+  const polled = usePolled<Artifact>(`/api/artifacts/${artifactId}`, {
+    intervalMs: POLL_MS,
+    errorLabel: '아티팩트를 불러올 수 없습니다',
+    // 같은 버전·제목이면 이전 객체를 유지해 렌더러가 다시 그려지지 않게 한다.
+    keep: (previous, next) => (previous.version === next.version && previous.title === next.title ? previous : next),
+  })
+  const artifact = polled.data
   /** 사용자가 고른 버전. `null`이면 마지막 버전을 따라간다. */
   const [picked, setPicked] = useState<number | null>(null)
   const [version, setVersion] = useState<ArtifactVersion | null>(null)
-  const [error, setError] = useState<string | null>(null)
-
-  useEffect(() => {
-    let cancelled = false
-    const load = () =>
-      getJson<Artifact>(`/api/artifacts/${artifactId}`, token).then(
-        (next) => {
-          if (cancelled) return
-          setArtifact((previous) => (previous && previous.version === next.version && previous.title === next.title ? previous : next))
-          setError(null)
-        },
-        (cause: unknown) => !cancelled && setError(`아티팩트를 불러올 수 없습니다: ${String(cause)}`),
-      )
-    void load()
-    const timer = window.setInterval(() => void load(), POLL_MS)
-    return () => {
-      cancelled = true
-      window.clearInterval(timer)
-    }
-  }, [token, artifactId])
+  const [versionError, setVersionError] = useState<string | null>(null)
+  const error = polled.error ?? versionError
 
   const shown = picked ?? artifact?.version ?? null
   useEffect(() => {
     if (shown === null) return
     let cancelled = false
-    getJson<ArtifactVersion>(`/api/artifacts/${artifactId}/versions/${shown}`, token).then(
+    getJson<ArtifactVersion>(`/api/artifacts/${artifactId}/versions/${shown}`).then(
       (next) => !cancelled && setVersion(next),
-      (cause: unknown) => !cancelled && setError(`버전을 불러올 수 없습니다: ${String(cause)}`),
+      (cause: unknown) => !cancelled && setVersionError(`버전을 불러올 수 없습니다: ${String(cause)}`),
     )
     return () => {
       cancelled = true
     }
-  }, [token, artifactId, shown])
+  }, [artifactId, shown])
 
   if (error && !artifact) return <p className="hint error">{error}</p>
   if (!artifact) return <p className="hint">아티팩트를 불러오는 중…</p>

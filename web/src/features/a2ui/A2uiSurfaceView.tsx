@@ -1,3 +1,4 @@
+import { Modal } from '../../shared/ui/Modal'
 import { createContext, useContext, useState, type CSSProperties, type ReactNode } from 'react'
 import { Markdown } from '../chat/MarkdownView'
 import {
@@ -296,14 +297,12 @@ function ModalView({ c, scope, depth }: { c: A2uiComponent; scope: Scope; depth:
         <Child id={trigger} scope={scope} depth={depth} />
       </div>
       {open && (
-        <div className="a2ui-modal-backdrop" onClick={() => setOpen(false)}>
-          <div className="a2ui-modal" role="dialog" aria-modal="true" onClick={(event) => event.stopPropagation()}>
-            <button type="button" className="a2ui-modal-close" aria-label="닫기" onClick={() => setOpen(false)}>
-              ✕
-            </button>
-            <Child id={content} scope={scope} depth={depth} />
-          </div>
-        </div>
+        <Modal title="상세" className="a2ui-modal" header={false} onClose={() => setOpen(false)}>
+          <button type="button" className="a2ui-modal-close" aria-label="닫기" onClick={() => setOpen(false)}>
+            ✕
+          </button>
+          <Child id={content} scope={scope} depth={depth} />
+        </Modal>
       )}
     </>
   )

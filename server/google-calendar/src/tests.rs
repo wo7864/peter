@@ -12,6 +12,7 @@ use axum::{
     response::{IntoResponse, Response},
     routing::{get, post},
 };
+use google_oauth::Credentials;
 use serde_json::{Value, json};
 
 use super::*;
@@ -145,11 +146,11 @@ async fn fake_google() -> (GoogleCalendarClient, Shared) {
     let base = format!("http://{}", listener.local_addr().unwrap());
     tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
     let client = GoogleCalendarClient::new(GoogleCalendarConfig {
-        client_id: "id".into(),
-        client_secret: "secret".into(),
-        refresh_token: "refresh".into(),
+        credentials: Credentials {
+            token_url: format!("{base}/token"),
+            ..Credentials::new("id".into(), "secret".into(), "refresh".into())
+        },
         api_base: base.clone(),
-        token_url: format!("{base}/token"),
     });
     (client, fake)
 }

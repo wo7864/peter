@@ -8,6 +8,7 @@
 //! 본문(절차)
 //! ```
 
+use domain::tool::parse_input;
 use std::{
     io,
     path::{Path, PathBuf},
@@ -169,9 +170,9 @@ impl Tool for ReadPlaybook {
     }
 
     async fn call(&self, input: Value, _ctx: &ToolContext<'_>) -> ToolOutput {
-        let input: Input = match serde_json::from_value(input) {
+        let input: Input = match parse_input(input) {
             Ok(input) => input,
-            Err(error) => return ToolOutput::error(format!("입력이 잘못됐습니다: {error}")),
+            Err(output) => return output,
         };
         match read(&self.dir, &input.name).await {
             Ok((_, body)) => ToolOutput::text(body),

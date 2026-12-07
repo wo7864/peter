@@ -9,6 +9,7 @@ use axum::{
 };
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use domain::event::EventSink;
+use google_oauth::Credentials;
 use serde_json::{Value, json};
 
 use super::*;
@@ -132,11 +133,11 @@ async fn fake_gmail() -> (Arc<GmailClient>, Shared) {
     let base = format!("http://{}", listener.local_addr().unwrap());
     tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
     let client = GmailClient::new(GmailConfig {
-        client_id: "id".into(),
-        client_secret: "secret".into(),
-        refresh_token: "refresh".into(),
+        credentials: Credentials {
+            token_url: format!("{base}/token"),
+            ..Credentials::new("id".into(), "secret".into(), "refresh".into())
+        },
         api_base: base.clone(),
-        token_url: format!("{base}/token"),
     });
     (Arc::new(client), fake)
 }

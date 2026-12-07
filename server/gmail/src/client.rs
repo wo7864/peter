@@ -1,32 +1,25 @@
 //! Gmail REST API 클라이언트. OAuth 새로고침 토큰으로 액세스 토큰을 받아 캐시한다.
 
-use std::time::{Duration, Instant};
-
 use futures_util::future::try_join_all;
+use google_oauth::{Credentials, RefreshError, TokenSource};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use tokio::sync::Mutex;
 
 use crate::message::Message;
 
 /// 만료 이만큼 전이면 토큰을 새로 받는다.
-const TOKEN_MARGIN: Duration = Duration::from_secs(60);
 /// 오류 응답 본문을 이 길이까지만 보여 준다.
 const MAX_ERROR_CHARS: usize = 500;
 
 #[derive(Debug, Clone)]
 pub struct GmailConfig {
-    pub client_id: String,
-    pub client_secret: String,
-    /// `https://www.googleapis.com/auth/gmail.modify` 범위로 받은 새로고침 토큰.
-    pub refresh_token: String,
+    /// 새로고침 토큰은 `https://www.googleapis.com/auth/gmail.modify` 범위로 받은 것이다.
+    pub credentials: Credentials,
     pub api_base: String,
-    pub token_url: String,
 }
 
 impl GmailConfig {
     pub const DEFAULT_API_BASE: &str = "https://gmail.googleapis.com";
-    pub const DEFAULT_TOKEN_URL: &str = "https://oauth2.googleapis.com/token";
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -52,15 +45,15 @@ pub struct Label {
 pub struct GmailClient {
     http: reqwest::Client,
     config: GmailConfig,
-    token: Mutex<Option<(String, Instant)>>,
+    token: TokenSource,
 }
 
 impl GmailClient {
     pub fn new(config: GmailConfig) -> Self {
         Self {
             http: reqwest::Client::new(),
+            token: TokenSource::new(config.credentials.clone()),
             config,
-            token: Mutex::new(None),
         }
     }
 
@@ -186,7 +179,7 @@ impl GmailClient {
             return Ok(response);
         }
         if status == reqwest::StatusCode::UNAUTHORIZED {
-            *self.token.lock().await = None;
+            self.token.forget().await;
         }
         let text = response.text().await.unwrap_or_default();
         Err(GmailError(format!(
@@ -196,49 +189,15 @@ impl GmailClient {
     }
 
     async fn access_token(&self) -> Result<String> {
-        #[derive(Deserialize)]
-        struct Token {
-            access_token: String,
-            #[serde(default = "default_expiry")]
-            expires_in: u64,
-        }
-        fn default_expiry() -> u64 {
-            3600
-        }
-
-        let mut cached = self.token.lock().await;
-        if let Some((token, expires)) = cached.as_ref()
-            && Instant::now() + TOKEN_MARGIN < *expires
-        {
-            return Ok(token.clone());
-        }
-        let response = self
-            .http
-            .post(&self.config.token_url)
-            .form(&[
-                ("client_id", self.config.client_id.as_str()),
-                ("client_secret", self.config.client_secret.as_str()),
-                ("refresh_token", self.config.refresh_token.as_str()),
-                ("grant_type", "refresh_token"),
-            ])
-            .send()
+        self.token
+            .access_token(&self.http)
             .await
-            .map_err(network)?;
-        let status = response.status();
-        if !status.is_success() {
-            let text = response.text().await.unwrap_or_default();
-            return Err(GmailError(format!(
-                "Google OAuth token refresh failed ({status}): {}. Check GMAIL_CLIENT_ID, GMAIL_CLIENT_SECRET and GMAIL_REFRESH_TOKEN.",
-                crate::message::truncate(text.trim(), MAX_ERROR_CHARS)
-            )));
-        }
-        let token: Token = response
-            .json()
-            .await
-            .map_err(|error| GmailError(format!("bad OAuth token response: {error}")))?;
-        let expires = Instant::now() + Duration::from_secs(token.expires_in);
-        *cached = Some((token.access_token.clone(), expires));
-        Ok(token.access_token)
+            .map_err(|error| match error {
+                RefreshError::Rejected { .. } => GmailError(format!(
+                    "Google OAuth {error}. Check GMAIL_CLIENT_ID, GMAIL_CLIENT_SECRET and GMAIL_REFRESH_TOKEN."
+                )),
+                other => GmailError(format!("Google OAuth {other}")),
+            })
     }
 }
 

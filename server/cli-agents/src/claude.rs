@@ -138,7 +138,7 @@ impl Cli for ClaudeCli {
         })
     }
 
-    fn parser(&self) -> Box<dyn CliParser> {
+    fn parser(&self, _key: &str) -> Box<dyn CliParser> {
         Box::new(ClaudeParser::default())
     }
 
@@ -162,12 +162,9 @@ impl Cli for ClaudeCli {
                 "--mcp-config",
                 "--resume",
             ],
+            output_format: Some("stream-json"),
             tested: "2.1",
         }
-    }
-
-    fn sessions_dir(&self) -> Option<PathBuf> {
-        Some(self.config.work_dir.join("sessions"))
     }
 
     fn discard(&self, key: &str, _session: Option<&str>) {

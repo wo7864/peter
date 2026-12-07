@@ -17,6 +17,9 @@ import { useSessions } from '../features/sessions/useSessions'
 import { CliStatusButton } from '../features/status/CliStatus'
 import { UsageBadge } from '../features/usage/UsageBadge'
 import { useAccountUsage } from '../features/usage/useAccountUsage'
+import { ConfirmHost } from '../shared/ui/ConfirmHost'
+import { ToastHost } from '../shared/ui/Toast'
+import { setAuthToken } from '../shared/api/auth'
 import { clearToken, loadToken, requestToken, saveToken } from '../shared/api/token'
 import { initServerConnection } from '../shared/platform/server'
 import { useNarrowScreen } from '../shared/platform/viewport'
@@ -93,27 +96,28 @@ export function App() {
     )
   }
 
+  // 아래 화면의 API 호출과 소켓이 읽는 토큰. 바뀌면 `key`로 트리를 새로 만든다.
+  setAuthToken(state.token)
   return (
     // 토큰이 바뀌면 이전 연결 상태를 버리고 새로 시작한다.
     <AuthGate
       key={state.token}
-      token={state.token}
       onUnauthorized={renew}
       waiting={narrow ? <ConnectScreen /> : undefined}
     >
-      <Workspace token={state.token} />
+      <Workspace />
     </AuthGate>
   )
 }
 
-function Workspace({ token }: { token: string }) {
+function Workspace() {
   const narrow = useNarrowScreen()
-  const sessions = useSessions(token)
-  const schedules = useSchedules(token)
+  const sessions = useSessions()
+  const schedules = useSchedules()
   const running = useChatStore((state) => state.running)
   const tabsCount = usePanelStore((state) => state.tabs.length)
   const openTab = usePanelStore((state) => state.openTab)
-  const usage = useAccountUsage(token, running)
+  const usage = useAccountUsage(running)
   const { refresh } = sessions
   const { refresh: refreshSchedules } = schedules
   const [fullRoute, navigate] = useRoute()
@@ -137,7 +141,6 @@ function Workspace({ token }: { token: string }) {
   if (narrow) {
     return (
       <MobileShell
-        token={token}
         route={route}
         sessions={sessions}
         schedules={schedules}
@@ -200,12 +203,11 @@ function Workspace({ token }: { token: string }) {
             </div>
           )}
           <UsageBadge usages={usage} />
-          <CliStatusButton token={token} />
+          <CliStatusButton />
         </div>
       </header>
       {route.page === 'calendar' ? (
         <CalendarPage
-          token={token}
           onOpenSession={(id) => {
             navigate({ page: 'work' })
             openScheduledSession(id)
@@ -213,7 +215,6 @@ function Workspace({ token }: { token: string }) {
         />
       ) : route.page === 'games' ? (
         <GameZone
-          token={token}
           route={route}
           onNavigate={navigate}
           schedules={schedules}
@@ -228,7 +229,6 @@ function Workspace({ token }: { token: string }) {
           <div className={tabsCount > 0 ? 'workspace with-panel' : 'workspace'}>
             <div className="sidebar">
               <ProjectSection
-                token={token}
                 current={sessions.current}
                 currentProject={currentSession?.project}
                 onOpenSession={sessions.open}
@@ -251,18 +251,19 @@ function Workspace({ token }: { token: string }) {
             {sessions.current ? (
               <ChatView
                 key={sessions.current}
-                token={token}
                 sessionId={sessions.current}
                 onSessionLost={() => void sessions.recover()}
               />
             ) : (
               <div />
             )}
-            <RightPanel token={token} />
+            <RightPanel />
           </div>
         </>
       )}
-      <ReminderCenter token={token} />
+      <ReminderCenter />
+      <ConfirmHost />
+      <ToastHost />
     </main>
   )
 }

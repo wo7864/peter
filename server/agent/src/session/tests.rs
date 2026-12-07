@@ -2,50 +2,18 @@
 
 use std::time::Duration;
 
-use domain::{
-    event::{SessionEvent, TurnEndReason},
-    message::Role,
-};
+use domain::event::{SessionEvent, TurnEndReason};
 use store_sqlite::SqliteStore;
 
 use super::*;
-use crate::{
-    compaction::CompactionConfig,
-    conversation::{AgentRuntime, BackendInfo},
-    registry::ToolRegistry,
-    testing::{MockProvider, text_response},
-    turn::AgentConfig,
-};
+use crate::testing::ScriptedFactory;
 
 fn store() -> Arc<dyn SessionStore> {
     Arc::new(SqliteStore::open_in_memory().unwrap())
 }
 
-fn manager(provider: MockProvider, store: &Arc<dyn SessionStore>) -> SessionManager {
-    manager_with(provider, store, CompactionConfig::default())
-}
-
-fn manager_with(
-    provider: MockProvider,
-    store: &Arc<dyn SessionStore>,
-    compaction: CompactionConfig,
-) -> SessionManager {
-    SessionManager::new(
-        AgentRuntime {
-            provider: Arc::new(provider),
-            tools: ToolRegistry::new(),
-            config: AgentConfig {
-                system_prompt: "test".into(),
-                max_iterations: 5,
-                compaction,
-            },
-            info: BackendInfo {
-                backend: "test".into(),
-                model: "mock".into(),
-            },
-        },
-        Arc::clone(store),
-    )
+fn manager(factory: ScriptedFactory, store: &Arc<dyn SessionStore>) -> SessionManager {
+    SessionManager::new(factory, Arc::clone(store))
 }
 
 fn finished_turns(events: &[SessionEvent]) -> usize {
@@ -70,7 +38,7 @@ async fn wait_for_turns(session: &Session, turns: usize) -> Vec<SessionEvent> {
 #[tokio::test]
 async fn send_runs_a_turn_and_logs_numbered_events() {
     let store = store();
-    let manager = manager(MockProvider::new(vec![text_response("hello")]), &store);
+    let manager = manager(ScriptedFactory::new(&["hello"]), &store);
     let session = manager.create(ConversationOptions::default()).unwrap();
 
     session.send("hi".into());
@@ -97,7 +65,7 @@ async fn send_runs_a_turn_and_logs_numbered_events() {
 #[tokio::test]
 async fn a_new_manager_restores_events_and_history() {
     let store = store();
-    let first = manager(MockProvider::new(vec![text_response("hello")]), &store);
+    let first = manager(ScriptedFactory::new(&["hello"]), &store);
     let session = first.create(ConversationOptions::default()).unwrap();
     let id = session.id().clone();
     session.send("hi".into());
@@ -105,8 +73,8 @@ async fn a_new_manager_restores_events_and_history() {
     drop(session);
     drop(first);
 
-    let provider = MockProvider::new(vec![text_response("again")]);
-    let second = manager(provider.clone(), &store);
+    let factory = ScriptedFactory::new(&["again"]);
+    let second = manager(factory.clone(), &store);
     let restored = second.get(&id).expect("restored session");
     let (events, _) = restored.log().subscribe(0);
     assert_eq!(events, before);
@@ -115,65 +83,12 @@ async fn a_new_manager_restores_events_and_history() {
     let after = wait_for_turns(&restored, 2).await;
     assert_eq!(after[before.len()].seq, before.len() as u64 + 1);
 
-    let request = &provider.requests.lock().unwrap()[0];
-    let roles: Vec<Role> = request.messages.iter().map(|m| m.role).collect();
-    assert_eq!(roles, [Role::User, Role::Assistant, Role::User]);
-    assert_eq!(store.events(&id).unwrap(), after);
-}
-
-#[tokio::test]
-async fn compacted_history_is_saved_and_restored() {
-    let store = store();
-    let compaction = CompactionConfig {
-        context_window: 1000,
-        keep_recent: 1,
-        ..CompactionConfig::default()
-    };
-    let provider = MockProvider::new(vec![
-        text_response("a1"),
-        text_response("a2"),
-        text_response("SUMMARY"),
-        text_response("a3"),
-    ]);
-    let first = manager_with(provider.clone(), &store, compaction.clone());
-    let session = first.create(ConversationOptions::default()).unwrap();
-    let id = session.id().clone();
-    session.send("hi".into());
-    wait_for_turns(&session, 1).await;
-    // 임계치를 넘지만 요약할 이전 구간이 아직 없다.
-    session.send("x".repeat(3000));
-    wait_for_turns(&session, 2).await;
-    session.send("third".into());
-    let events = wait_for_turns(&session, 3).await;
-    assert_eq!(provider.request_count(), 4);
-    assert!(events.iter().any(
-        |e| matches!(&e.event, AgentEvent::Compacted { replaced, .. } if replaced.len() == 3)
-    ));
-    drop(session);
-    drop(first);
-
-    let provider = MockProvider::new(vec![text_response("again")]);
-    let second = manager_with(provider.clone(), &store, compaction);
-    let restored = second.get(&id).expect("restored session");
-    restored.send("next".into());
-    wait_for_turns(&restored, 4).await;
-
-    let request = &provider.requests.lock().unwrap()[0];
-    let roles: Vec<Role> = request.messages.iter().map(|m| m.role).collect();
+    // 대화 상태(끝낸 턴 수)가 이어진다.
     assert_eq!(
-        roles,
-        [
-            Role::User,
-            Role::Assistant,
-            Role::User,
-            Role::Assistant,
-            Role::User
-        ]
+        *factory.received.lock().unwrap(),
+        [(1, vec!["next".to_string()])]
     );
-    assert!(matches!(
-        &request.messages[0].content[0],
-        domain::message::ContentBlock::Text { text } if text.contains("SUMMARY")
-    ));
+    assert_eq!(store.events(&id).unwrap(), after);
 }
 
 #[tokio::test]
@@ -213,7 +128,7 @@ async fn restoring_closes_a_turn_cut_off_by_a_restart() {
         );
     }
 
-    let manager = manager(MockProvider::default(), &store);
+    let manager = manager(ScriptedFactory::hanging(), &store);
     let session = manager.get(&id).unwrap();
     let (events, _) = session.log().subscribe(0);
     let tail: Vec<&AgentEvent> = events[3..].iter().map(|e| &e.event).collect();
@@ -229,7 +144,7 @@ async fn restoring_closes_a_turn_cut_off_by_a_restart() {
     // 한 번 닫은 턴은 다시 열어도 또 닫지 않는다.
     drop(session);
     drop(manager);
-    let again = self::manager(MockProvider::default(), &store);
+    let again = self::manager(ScriptedFactory::hanging(), &store);
     let (events, _) = again.get(&id).unwrap().log().subscribe(0);
     assert_eq!(events.len(), 5);
 }
@@ -237,7 +152,7 @@ async fn restoring_closes_a_turn_cut_off_by_a_restart() {
 #[tokio::test]
 async fn delete_removes_the_session() {
     let store = store();
-    let manager = manager(MockProvider::default(), &store);
+    let manager = manager(ScriptedFactory::hanging(), &store);
     let id = manager
         .create(ConversationOptions::default())
         .unwrap()
@@ -255,8 +170,7 @@ async fn a_repo_folder_gets_its_own_worktree() {
     let repo = crate::git::tests::TempRepo::new();
     let root = repo.0.with_extension("worktrees");
     let store = store();
-    let manager = manager(MockProvider::new(vec![text_response("done")]), &store)
-        .with_worktrees(root.clone());
+    let manager = manager(ScriptedFactory::new(&["done"]), &store).with_worktrees(root.clone());
 
     let meta = manager.create_in(&repo.0, true).unwrap().meta();
     let work_dir = PathBuf::from(meta.work_dir.clone().unwrap());

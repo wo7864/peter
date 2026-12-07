@@ -6,6 +6,7 @@ publish.workspace = true
 
 [dependencies]
 domain.workspace = true
+device-kit.workspace = true
 async-trait.workspace = true
 base64.workspace = true
 image.workspace = true

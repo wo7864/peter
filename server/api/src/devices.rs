@@ -7,13 +7,13 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use domain::{
-    device::{DeviceError, DeviceInfo, Point},
+    device::{DeviceInfo, Point},
     ids::DeviceId,
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::AppState;
+use crate::{AppState, error::failed};
 
 const DEFAULT_SWIPE_MS: u32 = 300;
 
@@ -50,7 +50,7 @@ pub async fn list(State(state): State<AppState>) -> Response {
             let infos: Vec<DeviceInfo> = devices.iter().map(|device| device.info()).collect();
             Json(infos).into_response()
         }
-        Err(error) => error_response(&error),
+        Err(error) => failed(&error),
     }
 }
 
@@ -61,7 +61,7 @@ pub async fn input(
 ) -> Response {
     let device = match state.devices.device(&DeviceId::new(id)).await {
         Ok(device) => device,
-        Err(error) => return error_response(&error),
+        Err(error) => return failed(&error),
     };
     let result = match input {
         DeviceInput::Tap { at } => device.tap(at).await,
@@ -80,30 +80,20 @@ pub async fn input(
     };
     match result {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
-        Err(error) => error_response(&error),
+        Err(error) => failed(&error),
     }
 }
 
 pub async fn emulators(State(state): State<AppState>) -> Response {
     match state.emulators.emulators().await {
         Ok(names) => Json(names).into_response(),
-        Err(error) => error_response(&error),
+        Err(error) => failed(&error),
     }
 }
 
 pub async fn start_emulator(State(state): State<AppState>, Path(name): Path<String>) -> Response {
     match state.emulators.start_emulator(&name).await {
         Ok(()) => StatusCode::ACCEPTED.into_response(),
-        Err(error) => error_response(&error),
+        Err(error) => failed(&error),
     }
-}
-
-pub fn error_response(error: &DeviceError) -> Response {
-    let status = match error {
-        DeviceError::NotFound(_) => StatusCode::NOT_FOUND,
-        DeviceError::InvalidInput(_) => StatusCode::BAD_REQUEST,
-        DeviceError::Failed(_) => StatusCode::BAD_GATEWAY,
-        DeviceError::Unsupported(_) => StatusCode::NOT_IMPLEMENTED,
-    };
-    (status, error.to_string()).into_response()
 }

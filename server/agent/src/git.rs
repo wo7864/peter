@@ -28,11 +28,7 @@ pub fn git_with(dir: &Path, args: &[&str], envs: &[(&str, &OsStr)]) -> Result<St
     for (key, value) in envs {
         command.env(key, value);
     }
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        command.creation_flags(CREATE_NO_WINDOW);
-    }
+    domain::sys::hide_window(&mut command);
     let output = command
         .output()
         .map_err(|error| format!("git을 실행하지 못했습니다: {error}"))?;
@@ -43,9 +39,6 @@ pub fn git_with(dir: &Path, args: &[&str], envs: &[(&str, &OsStr)]) -> Result<St
         Err(format!("git {}: {}", args.join(" "), stderr.trim()))
     }
 }
-
-#[cfg(windows)]
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 /// `dir`이 git 저장소 안이면 그 최상위 폴더.
 pub fn toplevel(dir: &Path) -> Option<PathBuf> {

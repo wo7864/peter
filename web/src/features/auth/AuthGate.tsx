@@ -13,12 +13,10 @@ const RETRY_MS = 2_000
 
 /** 토큰으로 서버 인증을 확인한 뒤에만 `children`을 보여준다. 서버가 아직 없으면 주기적으로 다시 확인한다. */
 export function AuthGate({
-  token,
   children,
   onUnauthorized,
   waiting,
 }: {
-  token: string
   children: ReactNode
   /** 확인 중이거나 서버에 닿지 않을 때 문구 대신 보여 줄 화면(휴대폰 연결 화면). */
   waiting?: ReactNode
@@ -31,7 +29,7 @@ export function AuthGate({
     let cancelled = false
     let timer: number | undefined
     const check = () =>
-      getJson('/api/health', token)
+      getJson('/api/health')
         .then(() => !cancelled && setState('ok'))
         .catch((error: unknown) => {
           if (cancelled) return
@@ -48,7 +46,7 @@ export function AuthGate({
       cancelled = true
       window.clearTimeout(timer)
     }
-  }, [token, onUnauthorized])
+  }, [onUnauthorized])
 
   if (state === 'ok') return children
   if (waiting && state !== 'unauthorized') return waiting

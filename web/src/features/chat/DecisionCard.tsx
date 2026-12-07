@@ -1,3 +1,4 @@
+import { showToast } from '../../shared/ui/toastStore'
 import { useState } from 'react'
 import { postJson } from '../../shared/api/http'
 import type { Decision } from './decision'
@@ -7,12 +8,10 @@ const answered = new Map<string, string>()
 /** 에이전트가 사용자에게 고르라고 띄운 카드. 고른 답은 `[결정] …` 메시지로 보낸다. */
 export function DecisionCard({
   decision,
-  token,
   sessionId,
   cardKey,
 }: {
   decision: Decision
-  token: string
   sessionId: string
   cardKey: string
 }) {
@@ -24,13 +23,13 @@ export function DecisionCard({
   const pick = async (answer: string) => {
     setBusy(true)
     try {
-      await postJson(`/api/sessions/${sessionId}/messages`, token, {
+      await postJson(`/api/sessions/${sessionId}/messages`, {
         text: `[결정] ${decision.question}\n→ ${answer}`,
       })
       answered.set(memoKey, answer)
       setChoice(answer)
     } catch (cause) {
-      window.alert(`보내지 못했습니다: ${String(cause)}`)
+      showToast(`보내지 못했습니다: ${String(cause)}`, 'error')
     } finally {
       setBusy(false)
     }

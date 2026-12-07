@@ -13,7 +13,7 @@ const FRESH_EVENT_MS = 60_000
 const NOTIFY_BODY_CHARS = 120
 
 /** 세션 이벤트 스트림을 스토어에 연결하고, 메시지 전송·중단 명령을 제공한다. */
-export function useChatSession(token: string, sessionId: string, onSessionLost: () => void) {
+export function useChatSession(sessionId: string, onSessionLost: () => void) {
   useEffect(() => {
     const store = useChatStore.getState()
     store.reset()
@@ -22,7 +22,6 @@ export function useChatSession(token: string, sessionId: string, onSessionLost: 
       void isAppFocused().then((visible) => socket.send({ type: 'visible', visible }))
     }
     const socket = new EventSocket({
-      token,
       session: sessionId,
       lastSeq: () => useChatStore.getState().lastSeq,
       onStatus: (status) => {
@@ -46,42 +45,34 @@ export function useChatSession(token: string, sessionId: string, onSessionLost: 
         }
       },
     })
-    // 휴대폰은 백그라운드에서 소켓이 끊긴다. 앱이 다시 보이거나 온라인이 되면 바로 다시 붙는다.
-    const resume = () => {
-      if (document.visibilityState === 'visible') socket.reconnectNow()
-    }
-    document.addEventListener('visibilitychange', resume)
-    window.addEventListener('online', resume)
     document.addEventListener('visibilitychange', reportVisible)
     window.addEventListener('focus', reportVisible)
     window.addEventListener('blur', reportVisible)
     return () => {
-      document.removeEventListener('visibilitychange', resume)
-      window.removeEventListener('online', resume)
       document.removeEventListener('visibilitychange', reportVisible)
       window.removeEventListener('focus', reportVisible)
       window.removeEventListener('blur', reportVisible)
       socket.dispose()
     }
-  }, [token, sessionId])
+  }, [sessionId])
 
   const send = useCallback(
     async (text: string) => {
       const body: SendMessageRequest = { text }
       try {
-        await postJson(`/api/sessions/${sessionId}/messages`, token, body)
+        await postJson(`/api/sessions/${sessionId}/messages`, body)
       } catch (error) {
         // 다른 탭에서 세션을 삭제했으면 서버에 없다.
         if (error instanceof Error && 'status' in error && error.status === 404) onSessionLost()
         else throw error
       }
     },
-    [token, sessionId, onSessionLost],
+    [sessionId, onSessionLost],
   )
 
   const cancel = useCallback(async () => {
-    await postJson(`/api/sessions/${sessionId}/cancel`, token)
-  }, [token, sessionId])
+    await postJson(`/api/sessions/${sessionId}/cancel`)
+  }, [sessionId])
 
   return { send, cancel }
 }

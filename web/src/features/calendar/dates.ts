@@ -1,3 +1,4 @@
+import { pad2 as pad } from '../../shared/time'
 import type { EventView } from '../../shared/types/EventView'
 
 /** 날짜는 이 PC 시간대의 `YYYY-MM-DD`로 다룬다(서버가 같은 PC에서 돈다). */
@@ -8,8 +9,6 @@ export const WEEKDAYS = ['일', '월', '화', '수', '목', '금', '토']
 const DAY_MS = 86_400_000
 /** 목록 보기가 보여 주는 기간(일). */
 export const LIST_DAYS = 30
-
-const pad = (value: number) => String(value).padStart(2, '0')
 
 export function toKey(date: Date): string {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`

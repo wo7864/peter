@@ -1,14 +1,15 @@
 //! 세션: 대화 이력을 가진 액터. 사용자 메시지를 받아 턴을 실행하고, 이벤트를 로그에 남긴다.
 //! 세션 메타데이터, 이벤트, 대화 상태는 `SessionStore`에 저장해 서버를 재시작해도 이어 간다.
 
+use domain::sys::lock;
+use domain::sys::now_millis;
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
     sync::{
-        Arc, Mutex, MutexGuard, PoisonError,
+        Arc, Mutex,
         atomic::{AtomicBool, AtomicUsize, Ordering},
     },
-    time::{SystemTime, UNIX_EPOCH},
 };
 
 use domain::{
@@ -21,12 +22,26 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{
     conversation::{
-        BackendInfo, Conversation, ConversationFactory, ConversationOptions, TurnContext,
+        BackendInfo, Conversation, ConversationFactory, ConversationOptions, Inbox, StateSaver,
+        TurnContext,
     },
     event_log::EventLog,
     git::{self, RemoveError, Worktree},
-    turn::Inbox,
 };
+
+/// 대화가 턴 도중에 알려 주는 상태를 저장소에 바로 쓴다.
+struct StoreSaver {
+    store: Arc<dyn SessionStore>,
+    id: SessionId,
+}
+
+impl StateSaver for StoreSaver {
+    fn save(&self, state: &serde_json::Value) {
+        if let Err(error) = self.store.save_state(&self.id, state) {
+            tracing::warn!(%error, session = %self.id, "failed to save the conversation state");
+        }
+    }
+}
 
 /// 제목으로 쓸 첫 사용자 메시지의 최대 글자 수.
 const TITLE_CHARS: usize = 40;
@@ -221,11 +236,16 @@ async fn run_actor(mut actor: Actor, mut inbox: mpsc::UnboundedReceiver<String>)
             actor.log.emit(AgentEvent::Checkpoint { commit });
         }
 
+        let saver = StoreSaver {
+            store: Arc::clone(&actor.store),
+            id: actor.id.clone(),
+        };
         let context = TurnContext {
             inbox: &mut inbox,
             sink: actor.log.as_ref(),
             cancel: &cancel,
             session_id: &actor.id,
+            state: &saver,
         };
         let reason = actor.conversation.run_turn(texts, context).await;
         tracing::debug!(?reason, "turn finished");
@@ -658,18 +678,6 @@ pub(crate) fn has_unfinished_turn(events: &[SessionEvent]) -> bool {
             _ => None,
         })
         .unwrap_or(false)
-}
-
-pub(crate) fn now_millis() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |elapsed| {
-            u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX)
-        })
-}
-
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 #[cfg(test)]
