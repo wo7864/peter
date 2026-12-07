@@ -384,6 +384,12 @@ fn on_path(name: &str) -> Option<PathBuf> {
         .find(|path| path.is_file())
 }
 
+/// 환경 변수가 가리키는 폴더 아래의 파일. 있을 때만 돌려준다.
+fn file_under(var: &str, relative: &str) -> Option<PathBuf> {
+    let path = PathBuf::from(env(var)?).join(relative);
+    path.is_file().then_some(path)
+}
+
 /// claude 실행 파일. npm 설치는 PATH에 `claude.cmd`만 두므로 그 옆 패키지 안의 `claude.exe`를 쓴다
 /// (`.cmd`를 거치면 cmd.exe의 인자 처리와 길이 제한을 받는다).
 fn find_claude() -> PathBuf {
@@ -397,10 +403,7 @@ fn find_claude() -> PathBuf {
                     exe.is_file().then_some(exe)
                 })
             })
-            .or_else(|| {
-                let exe = PathBuf::from(env("USERPROFILE")?).join(r".local\bin\claude.exe");
-                exe.is_file().then_some(exe)
-            })
+            .or_else(|| file_under("USERPROFILE", r".local\bin\claude.exe"))
     } else {
         on_path("claude")
     };
@@ -410,10 +413,7 @@ fn find_claude() -> PathBuf {
 /// Antigravity CLI(`agy`) 실행 파일.
 fn find_agy() -> PathBuf {
     let found = if cfg!(windows) {
-        on_path("agy.exe").or_else(|| {
-            let exe = PathBuf::from(env("LOCALAPPDATA")?).join(r"agy\bin\agy.exe");
-            exe.is_file().then_some(exe)
-        })
+        on_path("agy.exe").or_else(|| file_under("LOCALAPPDATA", r"agy\bin\agy.exe"))
     } else {
         on_path("agy")
     };

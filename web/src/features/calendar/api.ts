@@ -16,26 +16,25 @@ const BASE = '/api/calendar'
 const id = (value: string) => encodeURIComponent(value)
 
 export const calendarApi = {
-  calendars: (token: string) => getJson<CalendarView[]>(`${BASE}/calendars`, token),
-  updateCalendar: (token: string, calendar: string, update: CalendarUpdate) =>
-    patchJson<CalendarView>(`${BASE}/calendars/${id(calendar)}`, token, update),
-  events: (token: string, from: string, to: string, schedules: boolean) =>
+  calendars: () => getJson<CalendarView[]>(`${BASE}/calendars`),
+  updateCalendar: (calendar: string, update: CalendarUpdate) =>
+    patchJson<CalendarView>(`${BASE}/calendars/${id(calendar)}`, update),
+  events: (from: string, to: string, schedules: boolean) =>
     getJson<EventList>(
       `${BASE}/events?${new URLSearchParams({ from, to, schedules: String(schedules) })}`,
-      token,
     ),
-  event: (token: string, event: string) => getJson<EventView>(`${BASE}/events/${id(event)}`, token),
-  create: (token: string, draft: EventDraft) => postJson<EventChange>(`${BASE}/events`, token, draft),
-  update: (token: string, event: string, request: EventUpdateRequest) =>
-    patchJson<EventChange>(`${BASE}/events/${id(event)}`, token, request),
-  remove: (token: string, event: string, scope: EditScope | null) =>
-    deleteRequest(`${BASE}/events/${id(event)}${scope ? `?scope=${scope}` : ''}`, token),
-  undo: (token: string, undoId: string) => postJson<EventChange>(`${BASE}/undo/${id(undoId)}`, token),
-  sync: (token: string) => postJson<SyncStatus>(`${BASE}/sync`, token),
-  settings: (token: string) => getJson<CalendarSettingsView>(`${BASE}/settings`, token),
-  saveSettings: (token: string, settings: CalendarSettings) =>
-    putJson<CalendarSettingsView>(`${BASE}/settings`, token, settings),
-  missedReminders: (token: string) => getJson<Reminder[]>(`${BASE}/reminders/missed`, token),
-  snooze: (token: string, reminder: string, minutes: number) =>
-    postJson<Reminder>(`${BASE}/reminders/${id(reminder)}/snooze`, token, { minutes }),
+  event: (event: string) => getJson<EventView>(`${BASE}/events/${id(event)}`),
+  create: (draft: EventDraft) => postJson<EventChange>(`${BASE}/events`, draft),
+  update: (event: string, request: EventUpdateRequest) =>
+    patchJson<EventChange>(`${BASE}/events/${id(event)}`, request),
+  remove: (event: string, scope: EditScope | null) =>
+    deleteRequest(`${BASE}/events/${id(event)}${scope ? `?scope=${scope}` : ''}`),
+  undo: (undoId: string) => postJson<EventChange>(`${BASE}/undo/${id(undoId)}`),
+  sync: () => postJson<SyncStatus>(`${BASE}/sync`),
+  settings: () => getJson<CalendarSettingsView>(`${BASE}/settings`),
+  saveSettings: (settings: CalendarSettings) =>
+    putJson<CalendarSettingsView>(`${BASE}/settings`, settings),
+  missedReminders: () => getJson<Reminder[]>(`${BASE}/reminders/missed`),
+  snooze: (reminder: string, minutes: number) =>
+    postJson<Reminder>(`${BASE}/reminders/${id(reminder)}/snooze`, { minutes }),
 }

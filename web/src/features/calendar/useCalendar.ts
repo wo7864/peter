@@ -19,7 +19,7 @@ function loadOverlay(): boolean {
 }
 
 /** 캘린더 페이지의 서버 상태: 캘린더 목록, 보고 있는 기간의 일정, 설정, 동기화 상태. */
-export function useCalendar(token: string, range: { from: string; to: string }) {
+export function useCalendar(range: { from: string; to: string }) {
   const [calendars, setCalendars] = useState<CalendarView[]>([])
   const [events, setEvents] = useState<EventView[]>([])
   const [runs, setRuns] = useState<ScheduleRun[]>([])
@@ -31,7 +31,7 @@ export function useCalendar(token: string, range: { from: string; to: string }) 
 
   const loadEvents = useCallback(() => {
     const request = ++latest.current
-    return calendarApi.events(token, range.from, range.to, showSchedules).then(
+    return calendarApi.events(range.from, range.to, showSchedules).then(
       (list) => {
         // 기간을 빨리 넘기면 늦게 온 이전 응답은 버린다.
         if (request !== latest.current) return
@@ -43,11 +43,11 @@ export function useCalendar(token: string, range: { from: string; to: string }) 
         if (request === latest.current) setError(`일정을 불러올 수 없습니다: ${String(cause)}`)
       },
     )
-  }, [token, range.from, range.to, showSchedules])
+  }, [range.from, range.to, showSchedules])
 
   const loadCalendars = useCallback(
     () =>
-      Promise.all([calendarApi.calendars(token), calendarApi.settings(token)]).then(
+      Promise.all([calendarApi.calendars(), calendarApi.settings()]).then(
         ([list, view]) => {
           setCalendars(list)
           setSettings(view.settings)
@@ -55,7 +55,7 @@ export function useCalendar(token: string, range: { from: string; to: string }) 
         },
         (cause: unknown) => setError(`캘린더를 불러올 수 없습니다: ${String(cause)}`),
       ),
-    [token],
+    [],
   )
 
   useEffect(() => {
@@ -65,12 +65,12 @@ export function useCalendar(token: string, range: { from: string; to: string }) 
   // 페이지를 열 때 캘린더 목록을 읽고 동기화한다.
   useEffect(() => {
     void loadCalendars()
-    void calendarApi.sync(token).catch(() => {})
-  }, [token, loadCalendars])
+    void calendarApi.sync().catch(() => {})
+  }, [loadCalendars])
 
   useEffect(
     () =>
-      subscribeCalendar(token, (notice) => {
+      subscribeCalendar((notice) => {
         if (notice.type === 'events_changed') {
           void loadEvents()
           void loadCalendars()
@@ -78,7 +78,7 @@ export function useCalendar(token: string, range: { from: string; to: string }) 
           setSync(notice.status)
         }
       }),
-    [token, loadEvents, loadCalendars],
+    [loadEvents, loadCalendars],
   )
 
   /** 실패하면 오류를 보여 주고 `false`. */
@@ -95,19 +95,19 @@ export function useCalendar(token: string, range: { from: string; to: string }) 
 
   const updateCalendar = (id: string, update: CalendarUpdate) =>
     attempt('캘린더를 바꾸지 못했습니다', async () => {
-      const next = await calendarApi.updateCalendar(token, id, update)
+      const next = await calendarApi.updateCalendar(id, update)
       setCalendars((list) => list.map((item) => (item.id === next.id ? next : item)))
       if (update.enabled !== undefined) await loadEvents()
     })
 
   const saveSettings = (next: CalendarSettings) =>
     attempt('설정을 저장하지 못했습니다', async () => {
-      const view = await calendarApi.saveSettings(token, next)
+      const view = await calendarApi.saveSettings(next)
       setSettings(view.settings)
       await loadCalendars()
     })
 
-  const syncNow = () => attempt('동기화하지 못했습니다', () => calendarApi.sync(token))
+  const syncNow = () => attempt('동기화하지 못했습니다', () => calendarApi.sync())
 
   const toggleSchedules = () =>
     setShowSchedules((value) => {

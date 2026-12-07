@@ -10,8 +10,8 @@ const POLL_MS = 30_000
 const EMPTY: ScheduleInfo[] = []
 
 /** 예약 실행 목록과 조작. */
-export function useSchedules(token: string) {
-  const polled = usePolled<ScheduleInfo[]>(token, '/api/schedules', {
+export function useSchedules() {
+  const polled = usePolled<ScheduleInfo[]>('/api/schedules', {
     intervalMs: POLL_MS,
     errorLabel: '예약 목록을 불러올 수 없습니다',
   })
@@ -44,7 +44,7 @@ export function useSchedules(token: string) {
 
   const create = async (draft: ScheduleDraft): Promise<boolean> => {
     const created = await attempt('예약을 만들 수 없습니다', () =>
-      postJson<ScheduleInfo>('/api/schedules', token, draft),
+      postJson<ScheduleInfo>('/api/schedules', draft),
     )
     if (created) setList((previous) => [...previous, created])
     return created !== null
@@ -52,7 +52,7 @@ export function useSchedules(token: string) {
 
   const update = async (id: string, change: ScheduleUpdate) => {
     const next = await attempt('예약을 바꿀 수 없습니다', () =>
-      patchJson<ScheduleInfo>(`/api/schedules/${id}`, token, change),
+      patchJson<ScheduleInfo>(`/api/schedules/${id}`, change),
     )
     if (next) replace(next)
   }
@@ -60,7 +60,7 @@ export function useSchedules(token: string) {
   /** 지금 실행하고, 만든 세션 ID를 돌려준다. */
   const run = async (id: string): Promise<string | null> => {
     const next = await attempt('예약을 실행할 수 없습니다', () =>
-      postJson<ScheduleInfo>(`/api/schedules/${id}/run`, token),
+      postJson<ScheduleInfo>(`/api/schedules/${id}/run`),
     )
     if (!next) return null
     replace(next)
@@ -69,7 +69,7 @@ export function useSchedules(token: string) {
 
   const remove = async (id: string) => {
     const done = await attempt('예약을 삭제할 수 없습니다', () =>
-      deleteRequest(`/api/schedules/${id}`, token),
+      deleteRequest(`/api/schedules/${id}`),
     )
     if (done !== null) setList((previous) => previous.filter((item) => item.id !== id))
   }

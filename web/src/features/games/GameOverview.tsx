@@ -18,13 +18,11 @@ const number = (value: number | null) => (value === null ? '?' : value.toLocaleS
 
 /** 지금 판과 자동 플레이. 실시간 화면은 오른쪽 기기 패널이 보여 준다. */
 export function GameOverview({
-  token,
   game,
   toolset,
   schedules,
   onOpenSession,
 }: {
-  token: string
   game: GameInfo
   toolset: ToolsetInfo | undefined
   schedules: ReturnType<typeof useSchedules>
@@ -32,8 +30,8 @@ export function GameOverview({
 }) {
   return (
     <div className="overview-tab">
-      <StatusCard token={token} game={game} />
-      <EndingCard token={token} game={game} />
+      <StatusCard game={game} />
+      <EndingCard game={game} />
       <AutoPlayCard
         list={gameSchedules(schedules.list, toolset)}
         error={schedules.error}
@@ -56,8 +54,8 @@ function screenTexts(summary: string): string[] {
     .filter(Boolean)
 }
 
-function StatusCard({ token, game }: { token: string; game: GameInfo }) {
-  const { status, error, loading, refresh } = useGameStatus(token, game.id)
+function StatusCard({ game }: { game: GameInfo }) {
+  const { status, error, loading, refresh } = useGameStatus(game.id)
   const live = status?.hud_live ?? false
   // 서버가 기억한 마지막 정보칸 값. 상점·게임 오버 화면에서도 보인다.
   const hud = status?.hud_read_at != null ? status : null
@@ -117,8 +115,8 @@ function StatusCard({ token, game }: { token: string; game: GameInfo }) {
 }
 
 /** 엔딩까지의 단계. 진행 기록에 `보스 N 격파`가 있으면 체크한다. */
-function EndingCard({ token, game }: { token: string; game: GameInfo }) {
-  const journal = useGameJournal(token, game.id)
+function EndingCard({ game }: { game: GameInfo }) {
+  const journal = useGameJournal(game.id)
   if (game.milestones.length === 0) return null
   const text = journal.data?.text ?? ''
   const done = game.milestones.filter((milestone) => milestoneDone(text, milestone)).length

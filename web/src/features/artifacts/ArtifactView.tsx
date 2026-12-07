@@ -10,8 +10,8 @@ import './artifacts.css'
 const POLL_MS = 4_000
 
 /** 아티팩트 한 개: 버전 고르기와 종류별 렌더러. 기본은 마지막 버전을 따라간다. */
-export function ArtifactView({ token, artifactId }: { token: string; artifactId: string }) {
-  const polled = usePolled<Artifact>(token, `/api/artifacts/${artifactId}`, {
+export function ArtifactView({ artifactId }: { artifactId: string }) {
+  const polled = usePolled<Artifact>(`/api/artifacts/${artifactId}`, {
     intervalMs: POLL_MS,
     errorLabel: '아티팩트를 불러올 수 없습니다',
     // 같은 버전·제목이면 이전 객체를 유지해 렌더러가 다시 그려지지 않게 한다.
@@ -28,14 +28,14 @@ export function ArtifactView({ token, artifactId }: { token: string; artifactId:
   useEffect(() => {
     if (shown === null) return
     let cancelled = false
-    getJson<ArtifactVersion>(`/api/artifacts/${artifactId}/versions/${shown}`, token).then(
+    getJson<ArtifactVersion>(`/api/artifacts/${artifactId}/versions/${shown}`).then(
       (next) => !cancelled && setVersion(next),
       (cause: unknown) => !cancelled && setVersionError(`버전을 불러올 수 없습니다: ${String(cause)}`),
     )
     return () => {
       cancelled = true
     }
-  }, [token, artifactId, shown])
+  }, [artifactId, shown])
 
   if (error && !artifact) return <p className="hint error">{error}</p>
   if (!artifact) return <p className="hint">아티팩트를 불러오는 중…</p>

@@ -2,7 +2,6 @@ import type { ScreenMessage } from '../types/ScreenMessage'
 import { ReconnectingSocket, type SocketStatus } from './socket'
 
 export interface ScreenSocketOptions {
-  token: string
   device: string
   /** 디코딩할 수 있으면 `h264`. 서버가 영상을 지원하지 않으면 JPEG로 보낸다. */
   codec?: 'h264'
@@ -18,7 +17,6 @@ export class ScreenSocket {
 
   constructor(options: ScreenSocketOptions) {
     this.socket = new ReconnectingSocket({
-      token: options.token,
       path: () => {
         const query = new URLSearchParams({ device: options.device })
         if (options.codec) query.set('codec', options.codec)

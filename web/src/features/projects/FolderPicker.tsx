@@ -6,19 +6,18 @@ import type { DirEntry } from '../../shared/types/DirEntry'
 import type { DirListing } from '../../shared/types/DirListing'
 
 interface Props {
-  token: string
   /** 처음 열 폴더. 없거나 못 찾으면 최근 폴더·시작 위치를 보여 준다. */
   initial?: string
   onPick: (path: string) => void
   onClose: () => void
 }
 
-function fetchListing(token: string, path?: string): Promise<DirListing> {
-  return getJson<DirListing>(`/api/fs/dirs${path ? `?path=${encodeURIComponent(path)}` : ''}`, token)
+function fetchListing(path?: string): Promise<DirListing> {
+  return getJson<DirListing>(`/api/fs/dirs${path ? `?path=${encodeURIComponent(path)}` : ''}`)
 }
 
 /** PC 폴더를 둘러보고 작업 폴더를 고른다. 경로를 치기 어려운 휴대폰에서도 쓸 수 있게 탭으로 이동한다. */
-export function FolderPicker({ token, initial, onPick, onClose }: Props) {
+export function FolderPicker({ initial, onPick, onClose }: Props) {
   const [listing, setListing] = useState<DirListing | null>(null)
   const [typed, setTyped] = useState('')
   const [error, setError] = useState<string | null>(null)
@@ -36,7 +35,7 @@ export function FolderPicker({ token, initial, onPick, onClose }: Props) {
     setBusy(true)
     setError(null)
     try {
-      show(await fetchListing(token, path))
+      show(await fetchListing(path))
     } catch (cause) {
       setError(String(cause))
     } finally {
@@ -49,11 +48,11 @@ export function FolderPicker({ token, initial, onPick, onClose }: Props) {
     let cancelled = false
     const start = initial?.trim()
     const first = start
-      ? fetchListing(token, start).catch((cause: unknown) => {
+      ? fetchListing(start).catch((cause: unknown) => {
           if (!cancelled) setError(String(cause))
-          return fetchListing(token)
+          return fetchListing()
         })
-      : fetchListing(token)
+      : fetchListing()
     first.then(
       (next) => {
         if (!cancelled) show(next)
@@ -65,7 +64,7 @@ export function FolderPicker({ token, initial, onPick, onClose }: Props) {
     return () => {
       cancelled = true
     }
-  }, [token, initial, show])
+  }, [initial, show])
 
   const make = async () => {
     const name = newName?.trim()
@@ -74,7 +73,7 @@ export function FolderPicker({ token, initial, onPick, onClose }: Props) {
     setError(null)
     try {
       const body: CreateDirRequest = { parent: listing.path, name, git_init: gitInit }
-      const made = await postJson<DirEntry>('/api/fs/dirs', token, body)
+      const made = await postJson<DirEntry>('/api/fs/dirs', body)
       if (made) onPick(made.path)
     } catch (cause) {
       setError(String(cause))

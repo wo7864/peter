@@ -3,7 +3,6 @@ import type { ServerMessage } from '../types/ServerMessage'
 import { ReconnectingSocket, type SocketStatus } from './socket'
 
 export interface EventSocketOptions {
-  token: string
   /** 구독할 세션. 없으면 연결 확인용 `hello`만 받는다. */
   session?: string
   /** 다시 연결할 때 이 번호 이후의 이벤트부터 받는다. */
@@ -18,7 +17,6 @@ export class EventSocket {
 
   constructor(options: EventSocketOptions) {
     this.socket = new ReconnectingSocket({
-      token: options.token,
       path: () => {
         const params = new URLSearchParams()
         if (options.session) {

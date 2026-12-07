@@ -8,7 +8,7 @@ import { createBrowserTab, createEmulatorTab } from './tabs'
 import './panels.css'
 
 /** 작업 공간 우측 멀티탭 패널. 에이전트가 연 탭과 사용자가 직접 연 탭을 함께 보여 준다. */
-export function RightPanel({ token }: { token: string }) {
+export function RightPanel() {
   const tabs = usePanelStore((state) => state.tabs)
   const activeTabId = usePanelStore((state) => state.activeTabId)
   const openTab = usePanelStore((state) => state.openTab)
@@ -87,18 +87,16 @@ export function RightPanel({ token }: { token: string }) {
         {active.kind.type === 'emulator' ? (
           <DevicePanel
             key={active.id}
-            token={token}
             initialDevice={active.kind.device ?? null}
             embedded
           />
         ) : active.kind.type === 'diff' ? (
-          <DiffView key={active.id} token={token} sessionId={active.kind.session} />
+          <DiffView key={active.id} sessionId={active.kind.session} />
         ) : active.kind.type === 'artifact' ? (
-          <ArtifactView key={active.id} token={token} artifactId={active.kind.artifact} />
+          <ArtifactView key={active.id} artifactId={active.kind.artifact} />
         ) : (
           <CdpBrowserPane
             key={active.id}
-            token={token}
             initialUrl={active.kind.type === 'browser' ? active.kind.url || undefined : undefined}
           />
         )}
@@ -108,8 +106,8 @@ export function RightPanel({ token }: { token: string }) {
 }
 
 /** 서버의 내장 CDP Chrome(`device-browser`)을 연결해 렌더링하는 브라우저 탭. */
-function CdpBrowserPane({ token, initialUrl }: { token: string; initialUrl?: string }) {
-  const { devices, error } = useDevices(token)
+function CdpBrowserPane({ initialUrl }: { initialUrl?: string }) {
+  const { devices, error } = useDevices()
   const browserDevice = devices?.find((device) => device.platform === 'browser') ?? null
 
   return (
@@ -122,7 +120,7 @@ function CdpBrowserPane({ token, initialUrl }: { token: string; initialUrl?: str
         </p>
       )}
       {browserDevice && (
-        <BrowserView token={token} device={browserDevice} initialUrl={initialUrl} />
+        <BrowserView device={browserDevice} initialUrl={initialUrl} />
       )}
     </div>
   )

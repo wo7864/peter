@@ -42,12 +42,12 @@ function chatSurfaces(items: ChatItem[]): ChatSurfaces {
 }
 
 /** 에이전트 답변 본문. A2UI 블록이 없으면 마크다운만 그린다. */
-export function AssistantContent({ text, itemKey, token, sessionId }: { text: string; itemKey: string; token: string; sessionId?: string }) {
+export function AssistantContent({ text, itemKey, sessionId }: { text: string; itemKey: string; sessionId?: string }) {
   if (!hasA2ui(text)) return <Markdown text={text} />
-  return <A2uiAssistant text={text} itemKey={itemKey} token={token} sessionId={sessionId} />
+  return <A2uiAssistant text={text} itemKey={itemKey} sessionId={sessionId} />
 }
 
-function A2uiAssistant({ text, itemKey, token, sessionId }: { text: string; itemKey: string; token: string; sessionId?: string }) {
+function A2uiAssistant({ text, itemKey, sessionId }: { text: string; itemKey: string; sessionId?: string }) {
   const items = useChatStore((state) => state.items)
   const { set, placement } = chatSurfaces(items)
   const onAction = useCallback<A2uiActionHandler>(
@@ -56,12 +56,12 @@ function A2uiAssistant({ text, itemKey, token, sessionId }: { text: string; item
       const summary = event.userMessage || (label ? `‘${label}’ 선택` : event.name)
       const body: SendMessageRequest = { text: actionText(summary, actionMessage(event, dataModel)) }
       try {
-        await postJson(`/api/sessions/${sessionId}/messages`, token, body)
+        await postJson(`/api/sessions/${sessionId}/messages`, body)
       } catch (cause) {
         showToast(`보내지 못했습니다: ${String(cause)}`, 'error')
       }
     },
-    [sessionId, token],
+    [sessionId],
   )
   return (
     <>

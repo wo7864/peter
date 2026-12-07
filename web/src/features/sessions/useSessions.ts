@@ -47,7 +47,7 @@ function store(id: string): void {
  * 세션 목록과 현재 세션. 처음에는 탭에 저장된 세션(없으면 가장 최근 세션)을 열고,
  * 세션이 하나도 없으면 새로 만든다.
  */
-export function useSessions(token: string) {
+export function useSessions() {
   const [list, setList] = useState<SessionInfo[]>([])
   const [current, setCurrent] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -61,7 +61,7 @@ export function useSessions(token: string) {
 
   const refresh = useCallback(
     (): Promise<SessionInfo[] | null> =>
-      getJson<SessionInfo[]>('/api/sessions', token).then(
+      getJson<SessionInfo[]>('/api/sessions').then(
         (next) => {
           setList(next)
           setLoaded(true)
@@ -72,7 +72,7 @@ export function useSessions(token: string) {
           return null
         },
       ),
-    [token],
+    [],
   )
 
   /** `workDir`을 주면 에이전트가 그 PC 폴더에서 파일을 고치고 명령을 실행한다. 만들었으면 `true`. */
@@ -80,7 +80,7 @@ export function useSessions(token: string) {
     async (workDir?: string): Promise<boolean> => {
       try {
         const body: CreateSessionRequest | undefined = workDir ? { work_dir: workDir } : undefined
-        const session = await postJson<SessionInfo>('/api/sessions', token, body)
+        const session = await postJson<SessionInfo>('/api/sessions', body)
         if (!session) throw new Error('empty response')
         setList((previous) => [session, ...previous])
         select(session.id)
@@ -91,7 +91,7 @@ export function useSessions(token: string) {
         return false
       }
     },
-    [token, select],
+    [select],
   )
 
   /** 작업 폴더를 물어 그 폴더에서 일하는 세션을 만든다. 취소하면 아무것도 하지 않고 `false`. */
@@ -156,13 +156,13 @@ export function useSessions(token: string) {
   const remove = useCallback(
     async (id: string) => {
       try {
-        await deleteRequest(`/api/sessions/${id}`, token)
+        await deleteRequest(`/api/sessions/${id}`)
       } catch (cause) {
         if (cause instanceof HttpError && cause.status === 409) {
           // 세션 워크트리에 커밋하지 않은 변경이 있다.
           if (!(await confirmDialog('이 대화의 작업 폴더에 커밋하지 않은 변경이 있습니다. 변경을 버리고 삭제할까요?', '버리고 삭제'))) return
           try {
-            await deleteRequest(`/api/sessions/${id}?force=true`, token)
+            await deleteRequest(`/api/sessions/${id}?force=true`)
           } catch (again) {
             setError(`세션을 삭제할 수 없습니다: ${String(again)}`)
             return
@@ -176,7 +176,7 @@ export function useSessions(token: string) {
       setList(next.list)
       select(next.current)
     },
-    [token, list, current, select],
+    [list, current, select],
   )
 
   /** 열려 있던 세션이 서버에 없을 때(다른 탭에서 삭제 등). */

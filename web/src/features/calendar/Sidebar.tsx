@@ -19,7 +19,6 @@ import type { SyncStatus } from '../../shared/types/SyncStatus'
 import { WEEKDAYS, addMonths, formatAgo, fromKey, monthWeeks, todayKey } from './dates'
 
 interface Props {
-  token: string
   date: string
   calendars: CalendarView[]
   sync: SyncStatus | null
@@ -68,14 +67,14 @@ export function CalendarSidebar(props: Props) {
         <span className="chk dashed" />
         예약 실행
       </label>
-      <NotificationSettings token={props.token} />
+      <NotificationSettings />
     </aside>
   )
 }
 
 /** 비서 알림 설정(Web Push 또는 브라우저·데스크톱 알림). 휴대폰은 더보기 > 알림에서도 연다. */
-export function NotificationSettings({ token }: { token: string }) {
-  return pushSupported() || isPushInstallable() ? <PushNotice token={token} /> : <BrowserNotice />
+export function NotificationSettings() {
+  return pushSupported() || isPushInstallable() ? <PushNotice /> : <BrowserNotice />
 }
 
 /**
@@ -141,7 +140,7 @@ function isPushInstallable(): boolean {
  * 홈 화면 앱(아이폰 PWA)·Web Push를 지원하는 브라우저의 알림. 서버가 비서 알림을 푸시로 보내
  * 앱을 닫아 두거나 잠금화면이어도 OS 알림으로 받는다.
  */
-function PushNotice({ token }: { token: string }) {
+function PushNotice() {
   const [state, setState] = useState<PushState | null>(null)
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState<string | null>(null)
@@ -182,7 +181,7 @@ function PushNotice({ token }: { token: string }) {
       {state === 'off' && (
         <>
           <p className="cal-note">앱을 닫아 두거나 잠금화면이어도 일정 알림을 받습니다.</p>
-          <button type="button" disabled={busy} onClick={() => void run(async () => setState(await enablePush(token)))}>
+          <button type="button" disabled={busy} onClick={() => void run(async () => setState(await enablePush()))}>
             알림 켜기
           </button>
         </>
@@ -195,14 +194,14 @@ function PushNotice({ token }: { token: string }) {
             disabled={busy}
             onClick={() =>
               void run(async () => {
-                const sent = await sendTestPush(token)
+                const sent = await sendTestPush()
                 setMessage(sent > 0 ? '테스트 알림을 보냈습니다.' : '보내지 못했습니다. 알림을 껐다 다시 켜 보세요.')
               })
             }
           >
             테스트 알림 보내기
           </button>
-          <button type="button" disabled={busy} onClick={() => void run(async () => setState(await disablePush(token)))}>
+          <button type="button" disabled={busy} onClick={() => void run(async () => setState(await disablePush()))}>
             알림 끄기
           </button>
         </>

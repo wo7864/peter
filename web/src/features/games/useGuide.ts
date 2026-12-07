@@ -18,7 +18,7 @@ export type Guide = {
 }
 
 /** 게임 목록, 켜진 툴셋, 플레이북 목록을 한 번 읽는다. 서버가 켤 때 정해지는 값이다. */
-export function useGuide(token: string): Guide {
+export function useGuide(): Guide {
   const [guide, setGuide] = useState<Guide>({
     games: [],
     toolsets: [],
@@ -30,9 +30,9 @@ export function useGuide(token: string): Guide {
   useEffect(() => {
     let cancelled = false
     Promise.all([
-      getJson<GameInfo[]>('/api/games', token),
-      getJson<ToolsetInfo[]>('/api/toolsets', token),
-      getJson<PlaybookSummary[]>('/api/playbooks', token),
+      getJson<GameInfo[]>('/api/games'),
+      getJson<ToolsetInfo[]>('/api/toolsets'),
+      getJson<PlaybookSummary[]>('/api/playbooks'),
     ]).then(
       ([games, toolsets, playbooks]) => {
         if (!cancelled) setGuide({ games, toolsets, playbooks, loading: false, error: null })
@@ -50,7 +50,7 @@ export function useGuide(token: string): Guide {
     return () => {
       cancelled = true
     }
-  }, [token])
+  }, [])
 
   return guide
 }
@@ -61,13 +61,13 @@ export type PlaybookState =
   | { status: 'error'; message: string }
 
 /** 플레이북 본문. 파일을 고치면 다시 열 때 새 내용이 보인다. */
-export function usePlaybook(token: string, name: string | null): PlaybookState | null {
+export function usePlaybook(name: string | null): PlaybookState | null {
   const [state, setState] = useState<{ name: string; value: PlaybookState } | null>(null)
 
   useEffect(() => {
     if (!name) return
     let cancelled = false
-    getJson<Playbook>(`/api/playbooks/${encodeURIComponent(name)}`, token).then(
+    getJson<Playbook>(`/api/playbooks/${encodeURIComponent(name)}`).then(
       (playbook) => {
         if (!cancelled) setState({ name, value: { status: 'ready', playbook } })
       },
@@ -80,7 +80,7 @@ export function usePlaybook(token: string, name: string | null): PlaybookState |
     return () => {
       cancelled = true
     }
-  }, [token, name])
+  }, [name])
 
   if (!name) return null
   // 다른 플레이북을 고른 직후에는 이전 본문 대신 불러오는 중으로 보인다.
@@ -100,7 +100,7 @@ export type GameStatusState = {
 type StatusRead = { game: string; status: GameStatus | null; error: string | null; loading: boolean }
 
 /** 에이전트 없이 게임 화면을 읽은 지금 상태. 실패해도 마지막으로 읽은 값은 남긴다. */
-export function useGameStatus(token: string, game: string): GameStatusState {
+export function useGameStatus(game: string): GameStatusState {
   const [state, setState] = useState<StatusRead | null>(null)
 
   /** 응답이 오면 상태를 바꾼다. 그사이 다른 게임으로 바뀌었으면 버린다. */
@@ -113,12 +113,12 @@ export function useGameStatus(token: string, game: string): GameStatusState {
         ...change,
         loading: false,
       }))
-    getJson<GameStatus>(`/api/games/${encodeURIComponent(game)}/status`, token).then(
+    getJson<GameStatus>(`/api/games/${encodeURIComponent(game)}/status`).then(
       (status) => settle({ status }),
       (cause: unknown) =>
         settle({ error: `화면을 읽을 수 없습니다: ${cause instanceof Error ? cause.message : String(cause)}` }),
     )
-  }, [token, game])
+  }, [game])
 
   useEffect(() => {
     load()
@@ -137,11 +137,11 @@ export function useGameStatus(token: string, game: string): GameStatusState {
 }
 
 /** 판과 세션을 넘는 진행 기록. 에이전트가 판마다 덧붙인다. */
-export function useGameJournal(token: string, game: string): Polled<GameJournal> {
-  return usePolled<GameJournal>(token, `/api/games/${encodeURIComponent(game)}/journal`, { intervalMs: 30_000, errorLabel: '진행 기록을 읽을 수 없습니다' })
+export function useGameJournal(game: string): Polled<GameJournal> {
+  return usePolled<GameJournal>(`/api/games/${encodeURIComponent(game)}/journal`, { intervalMs: 30_000, errorLabel: '진행 기록을 읽을 수 없습니다' })
 }
 
 /** 이 게임 도구를 부른 최근 세션. */
-export function useGameSessions(token: string, game: string): Polled<PlaySession[]> {
-  return usePolled<PlaySession[]>(token, `/api/games/${encodeURIComponent(game)}/sessions`, { intervalMs: 30_000, errorLabel: '최근 세션을 읽을 수 없습니다' })
+export function useGameSessions(game: string): Polled<PlaySession[]> {
+  return usePolled<PlaySession[]>(`/api/games/${encodeURIComponent(game)}/sessions`, { intervalMs: 30_000, errorLabel: '최근 세션을 읽을 수 없습니다' })
 }

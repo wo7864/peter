@@ -35,7 +35,7 @@ function openReminderTarget(date: string, instanceId: string) {
  * 모든 페이지 공통 비서 알림. `/ws/calendar`의 `reminder`를 받아 오른쪽 아래에 카드로 띄우고,
  * 탭이 백그라운드면 브라우저 알림도 띄운다. 접속할 때 놓친 알림을 모아 보여 준다.
  */
-export function ReminderCenter({ token }: { token: string }) {
+export function ReminderCenter() {
   const [active, setActive] = useState<Reminder[]>([])
   const [missed, setMissed] = useState<Reminder[]>([])
   const [error, setError] = useState<string | null>(null)
@@ -44,23 +44,23 @@ export function ReminderCenter({ token }: { token: string }) {
   useEffect(() => {
     // 서버는 한 번 돌려준 놓친 알림을 다시 주지 않는다. 요청이 겹치면(개발 모드의 이중 실행 등)
     // 뒤에 온 빈 응답이 앞의 목록을 지우지 않도록 합친다.
-    calendarApi.missedReminders(token).then(
+    calendarApi.missedReminders().then(
       (list) => setMissed((previous) => [...previous, ...list.filter((item) => !previous.some((old) => old.id === item.id))]),
       () => {},
     )
-  }, [token])
+  }, [])
 
   // 이 기기가 Web Push를 구독 중이면 서버에 다시 알리고(서버 DB 초기화 대비), 알림은 서비스 워커가 띄운다.
   const pushing = useRef(false)
   useEffect(() => {
     let cancelled = false
-    void syncPushSubscription(token).then((on) => {
+    void syncPushSubscription().then((on) => {
       if (!cancelled) pushing.current = on
     })
     return () => {
       cancelled = true
     }
-  }, [token])
+  }, [])
 
   // 푸시 알림을 눌러 이미 열린 앱으로 돌아오면 서비스 워커가 보낸 경로로 이동한다.
   useEffect(
@@ -83,7 +83,7 @@ export function ReminderCenter({ token }: { token: string }) {
 
   useEffect(
     () =>
-      subscribeCalendar(token, (notice) => {
+      subscribeCalendar((notice) => {
         if (notice.type !== 'reminder') return
         const { reminder } = notice
         setActive((list) => [...list.filter((item) => item.id !== reminder.id), reminder])
@@ -104,7 +104,7 @@ export function ReminderCenter({ token }: { token: string }) {
           )
         })
       }),
-    [token],
+    [],
   )
 
   // "30분 뒤"가 흘러가도록 1분마다 다시 그린다.
@@ -117,7 +117,7 @@ export function ReminderCenter({ token }: { token: string }) {
   const dismiss = (id: string) => setActive((list) => list.filter((item) => item.id !== id))
   const snooze = async (reminder: Reminder) => {
     try {
-      await calendarApi.snooze(token, reminder.id, SNOOZE_MINUTES)
+      await calendarApi.snooze(reminder.id, SNOOZE_MINUTES)
       dismiss(reminder.id)
       setMissed((list) => list.filter((item) => item.id !== reminder.id))
       setError(null)

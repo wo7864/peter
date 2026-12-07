@@ -13,16 +13,9 @@ type Listener = (notice: CalendarNotice) => void
 class CalendarSocket {
   private socket: ReconnectingSocket | null = null
   private listeners = new Set<Listener>()
-  private readonly token: string
-
-  constructor(token: string) {
-    this.token = token
-  }
-
   subscribe(listener: Listener): () => void {
     this.listeners.add(listener)
     this.socket ??= new ReconnectingSocket({
-      token: this.token,
       path: () => '/ws/calendar',
       maxRetryMs: RETRY_MAX_MS,
       onOpen: (reconnected) => {
@@ -44,13 +37,8 @@ class CalendarSocket {
   }
 }
 
-const sockets = new Map<string, CalendarSocket>()
+const calendarSocket = new CalendarSocket()
 
-export function subscribeCalendar(token: string, listener: Listener): () => void {
-  let socket = sockets.get(token)
-  if (!socket) {
-    socket = new CalendarSocket(token)
-    sockets.set(token, socket)
-  }
-  return socket.subscribe(listener)
+export function subscribeCalendar(listener: Listener): () => void {
+  return calendarSocket.subscribe(listener)
 }

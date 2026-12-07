@@ -30,18 +30,17 @@ type PendingScope =
   | { action: '수정'; event: EventView; result: Extract<EditorResult, { mode: 'edit' }> }
 
 interface Props {
-  token: string
   onOpenSession: (id: string) => void
 }
 
 /** 캘린더 페이지: 왼쪽 목록·작은 달력, 가운데 월·주·목록 보기, 오른쪽 상세. */
-export function CalendarPage({ token, onOpenSession }: Props) {
+export function CalendarPage({ onOpenSession }: Props) {
   const narrow = useNarrowScreen()
   const [route, navigate] = useCalendarRoute()
   // 휴대폰은 주 보기 주소(비서 알림·대화 카드가 연다)를 월로 보여 주므로 월 기간을 읽는다.
   const shownView: ViewMode = narrow && route.view === 'week' ? 'month' : route.view
   const range = useMemo(() => viewRange(shownView, route.date), [shownView, route.date])
-  const data = useCalendar(token, range)
+  const data = useCalendar(range)
   const [editor, setEditor] = useState<Editor | null>(null)
   const [pending, setPending] = useState<PendingScope | null>(null)
   const [settingsOpen, setSettingsOpen] = useState(false)
@@ -68,14 +67,14 @@ export function CalendarPage({ token, onOpenSession }: Props) {
   useEffect(() => {
     if (!route.event || inRange) return
     let cancelled = false
-    calendarApi.event(token, route.event).then(
+    calendarApi.event(route.event).then(
       (event) => !cancelled && setFetched(event),
       () => !cancelled && setFetched(null),
     )
     return () => {
       cancelled = true
     }
-  }, [token, route.event, inRange, data.events])
+  }, [route.event, inRange, data.events])
   const selected = inRange ?? (fetched && fetched.id === route.event ? fetched : null)
 
   const go = (patch: Partial<typeof route>) => navigate({ ...route, ...patch })
@@ -92,7 +91,7 @@ export function CalendarPage({ token, onOpenSession }: Props) {
   const submitEditor = async (result: EditorResult): Promise<boolean> => {
     if (result.mode === 'create') {
       return data.attempt('일정을 추가하지 못했습니다', async () => {
-        const change = await calendarApi.create(token, result.draft)
+        const change = await calendarApi.create(result.draft)
         const created = change?.events[0]
         if (created) go({ event: created.id, date: startDay(created) })
       })
@@ -108,14 +107,14 @@ export function CalendarPage({ token, onOpenSession }: Props) {
 
   const applyUpdate = (event: EventView, result: Extract<EditorResult, { mode: 'edit' }>, scope: EditScope | null) =>
     data.attempt('일정을 고치지 못했습니다', async () => {
-      const change = await calendarApi.update(token, event.id, { ...result.patch, ...(scope ? { scope } : {}) })
+      const change = await calendarApi.update(event.id, { ...result.patch, ...(scope ? { scope } : {}) })
       const shown = change.events[0]
       if (shown) go({ event: shown.id })
     })
 
   const remove = (event: EventView, scope: EditScope | null) =>
     data.attempt('일정을 지우지 못했습니다', async () => {
-      await calendarApi.remove(token, event.id, scope)
+      await calendarApi.remove(event.id, scope)
       go({ event: null })
     })
 
@@ -137,7 +136,6 @@ export function CalendarPage({ token, onOpenSession }: Props) {
 
   const sidebar = (
     <CalendarSidebar
-        token={token}
         date={route.date}
         calendars={data.calendars}
         sync={data.sync}

@@ -17,7 +17,6 @@ import { Icon, type IconName } from '../../shared/ui/icons'
 import { TopBar } from '../../shared/ui/TopBar'
 
 interface Props {
-  token: string
   section: MoreSection | null
   schedules: ReturnType<typeof useSchedules>
   usage: AccountUsage[]
@@ -28,9 +27,9 @@ interface Props {
 const TITLE: Record<MoreSection, string> = { schedules: '예약 실행', panel: '화면', notify: '알림' }
 
 /** 휴대폰 더보기 탭: 예약 실행, 화면·브라우저, 알림, 사용량·연결 상태. */
-export function MoreScreen({ token, section, schedules, usage, scrollRef, onOpenSession }: Props) {
+export function MoreScreen({ section, schedules, usage, scrollRef, onOpenSession }: Props) {
   const openTab = usePanelStore((state) => state.openTab)
-  const cliStatus = useCliStatus(token, OPEN_POLL_MS)
+  const cliStatus = useCliStatus(OPEN_POLL_MS)
   const tabs = usePanelStore((state) => state.tabs)
 
   if (section) {
@@ -42,12 +41,12 @@ export function MoreScreen({ token, section, schedules, usage, scrollRef, onOpen
           {section === 'notify' && (
             <div className="more-notify cal-side">
               <p className="cal-note">일정 알림을 이 기기로 받습니다. PC가 켜져 있어야 알림이 옵니다.</p>
-              <NotificationSettings token={token} />
+              <NotificationSettings />
             </div>
           )}
           {section === 'panel' &&
             (tabs.length > 0 ? (
-              <RightPanel token={token} />
+              <RightPanel />
             ) : (
               <EmptyState
                 icon="screen"

@@ -23,14 +23,12 @@ const TABS: { id: GameTab; label: string }[] = [
 
 /** 에이전트가 플레이하는 게임을 모아 보는 페이지. */
 export function GameZone({
-  token,
   route,
   onNavigate,
   schedules,
   onOpenSession,
   onOpenScreen,
 }: {
-  token: string
   route: GamesRoute
   onNavigate: (next: Route) => void
   schedules: ReturnType<typeof useSchedules>
@@ -39,7 +37,7 @@ export function GameZone({
   /** 휴대폰: 옆 디바이스 패널 대신 전체 화면 뷰어를 연다. 있으면 옆 패널을 그리지 않는다. */
   onOpenScreen?: () => void
 }) {
-  const guide = useGuide(token)
+  const guide = useGuide()
   const game = guide.games.find((item) => item.id === route.game) ?? guide.games[0] ?? null
   const go = (change: Partial<GamesRoute>) => onNavigate({ ...route, game: game?.id ?? null, ...change })
 
@@ -97,19 +95,17 @@ export function GameZone({
             {route.tab === 'overview' ? (
               <GameOverview
                 key={game.id}
-                token={token}
                 game={game}
                 toolset={guide.toolsets.find((toolset) => toolset.id === game.toolset)}
                 schedules={schedules}
                 onOpenSession={onOpenSession}
               />
             ) : route.tab === 'journal' ? (
-              <JournalTab key={game.id} token={token} game={game} />
+              <JournalTab key={game.id} game={game} />
             ) : route.tab === 'sessions' ? (
-              <SessionsTab key={game.id} token={token} game={game} onOpenSession={onOpenSession} />
+              <SessionsTab key={game.id} game={game} onOpenSession={onOpenSession} />
             ) : route.tab === 'guide' ? (
               <GuideTab
-                token={token}
                 playbooks={guide.playbooks.filter((playbook) =>
                   playbook.name.startsWith(game.playbook_prefix),
                 )}
@@ -123,7 +119,7 @@ export function GameZone({
         )}
       </div>
 
-      {!onOpenScreen && <DevicePanel token={token} />}
+      {!onOpenScreen && <DevicePanel />}
     </div>
   )
 }
@@ -135,18 +131,16 @@ function splitDescription(playbook: PlaybookSummary): { title: string; detail: s
 }
 
 function GuideTab({
-  token,
   playbooks,
   doc,
   onOpen,
 }: {
-  token: string
   playbooks: PlaybookSummary[]
   doc: string | null
   onOpen: (name: string) => void
 }) {
   const current = playbooks.find((playbook) => playbook.name === doc)?.name ?? playbooks[0]?.name ?? null
-  const state = usePlaybook(token, current)
+  const state = usePlaybook(current)
 
   if (playbooks.length === 0) {
     return <p className="hint game-empty">이 게임의 플레이북이 없습니다.</p>

@@ -17,7 +17,6 @@ const POLL_MS = 4_000
 const WORK_DIR_KEY = 'agent.workDir'
 
 interface Props {
-  token: string
   /** 지금 열린 대화(코디네이터·스레드 표시용). */
   current: string | null
   /** 지금 열린 대화가 속한 프로젝트. */
@@ -29,21 +28,21 @@ interface Props {
 }
 
 /** 프로젝트 목록. 프로젝트를 누르면 코디네이터 대화를 열고 스레드·아티팩트를 펼친다. */
-export function ProjectSection({ token, current, currentProject, onOpenSession, onOpenArtifact, onChanged }: Props) {
+export function ProjectSection({ current, currentProject, onOpenSession, onOpenArtifact, onChanged }: Props) {
   const [projects, setProjects] = useState<Project[]>([])
   const [expanded, setExpanded] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
 
   const refresh = useCallback(
     () =>
-      getJson<Project[]>('/api/projects', token).then(
+      getJson<Project[]>('/api/projects').then(
         (next) => {
           setProjects(next)
           setError(null)
         },
         (cause: unknown) => setError(`프로젝트를 불러올 수 없습니다: ${String(cause)}`),
       ),
-    [token],
+    [],
   )
 
   useEffect(() => {
@@ -58,7 +57,7 @@ export function ProjectSection({ token, current, currentProject, onOpenSession, 
   const create = async (name: string, workDir: string) => {
     const body: CreateProjectRequest = { name, work_dir: workDir.trim() || undefined }
     try {
-      const project = await postJson<Project>('/api/projects', token, body)
+      const project = await postJson<Project>('/api/projects', body)
       if (!project) return
       try {
         if (workDir.trim()) localStorage.setItem(WORK_DIR_KEY, workDir.trim())
@@ -109,7 +108,6 @@ export function ProjectSection({ token, current, currentProject, onOpenSession, 
             </button>
             {shown === project.id && (
               <ProjectBody
-                token={token}
                 project={project}
                 current={current}
                 onOpenSession={onOpenSession}
@@ -125,7 +123,7 @@ export function ProjectSection({ token, current, currentProject, onOpenSession, 
           </li>
         ))}
       </ul>
-      {creating && <NewProject token={token} onCancel={() => setCreating(false)} onCreate={create} />}
+      {creating && <NewProject onCancel={() => setCreating(false)} onCreate={create} />}
     </section>
   )
 }
@@ -139,7 +137,7 @@ function lastWorkDir(): string {
 }
 
 /** 작업 폴더 입력칸과 폴더 고르기 버튼. */
-function WorkDirField({ token, value, onChange }: { token: string; value: string; onChange: (value: string) => void }) {
+function WorkDirField({ value, onChange }: { value: string; onChange: (value: string) => void }) {
   const [picking, setPicking] = useState(false)
   return (
     <label>
@@ -159,7 +157,6 @@ function WorkDirField({ token, value, onChange }: { token: string; value: string
       </span>
       {picking && (
         <FolderPicker
-          token={token}
           initial={value.trim() || undefined}
           onClose={() => setPicking(false)}
           onPick={(path) => {
@@ -174,11 +171,9 @@ function WorkDirField({ token, value, onChange }: { token: string; value: string
 
 /** 새 프로젝트: 이름과 작업 폴더. */
 function NewProject({
-  token,
   onCancel,
   onCreate,
 }: {
-  token: string
   onCancel: () => void
   onCreate: (name: string, workDir: string) => Promise<void>
 }) {
@@ -202,7 +197,7 @@ function NewProject({
           이름
           <input value={name} onChange={(event) => setName(event.target.value)} autoFocus />
         </label>
-        <WorkDirField token={token} value={workDir} onChange={setWorkDir} />
+        <WorkDirField value={workDir} onChange={setWorkDir} />
         <div className="modal-actions">
           <button type="button" onClick={onCancel} disabled={busy}>
             취소
@@ -216,7 +211,6 @@ function NewProject({
 }
 
 function ProjectBody({
-  token,
   project,
   current,
   onOpenSession,
@@ -224,7 +218,6 @@ function ProjectBody({
   onUpdated,
   onDeleted,
 }: {
-  token: string
   project: Project
   current: string | null
   onOpenSession: (id: string) => void
@@ -233,12 +226,12 @@ function ProjectBody({
   onDeleted: () => void
 }) {
   const [settings, setSettings] = useState(false)
-  const { data: detail } = usePolled<ProjectDetailInfo>(token, `/api/projects/${project.id}`, { intervalMs: POLL_MS })
+  const { data: detail } = usePolled<ProjectDetailInfo>(`/api/projects/${project.id}`, { intervalMs: POLL_MS })
 
   const remove = async () => {
     if (!(await confirmDialog(`"${project.name}" 프로젝트를 지울까요? 대화와 워크트리, 아티팩트는 남습니다.`, '지우기'))) return
     try {
-      await deleteRequest(`/api/projects/${project.id}`, token)
+      await deleteRequest(`/api/projects/${project.id}`)
       onDeleted()
     } catch (cause) {
       showToast(`지우지 못했습니다: ${String(cause)}`, 'error')
@@ -309,7 +302,6 @@ function ProjectBody({
       </div>
       {settings && (
         <ProjectSettings
-          token={token}
           project={detail?.project ?? project}
           onClose={() => setSettings(false)}
           onSaved={(next) => {
@@ -324,12 +316,10 @@ function ProjectBody({
 
 /** 프로젝트 이름·작업 폴더·지침·메모리 고치기. */
 function ProjectSettings({
-  token,
   project,
   onClose,
   onSaved,
 }: {
-  token: string
   project: Project
   onClose: () => void
   onSaved: (project: Project) => void
@@ -344,7 +334,7 @@ function ProjectSettings({
     setBusy(true)
     const body: UpdateProjectRequest = { name, work_dir: workDir, instructions, memory }
     try {
-      onSaved(await patchJson<Project>(`/api/projects/${project.id}`, token, body))
+      onSaved(await patchJson<Project>(`/api/projects/${project.id}`, body))
     } catch (cause) {
       showToast(`저장하지 못했습니다: ${String(cause)}`, 'error')
     } finally {
@@ -359,7 +349,7 @@ function ProjectSettings({
           이름
           <input value={name} onChange={(event) => setName(event.target.value)} />
         </label>
-        <WorkDirField token={token} value={workDir} onChange={setWorkDir} />
+        <WorkDirField value={workDir} onChange={setWorkDir} />
         <label>
           지침 (코디네이터와 모든 스레드가 받음)
           <textarea rows={6} value={instructions} onChange={(event) => setInstructions(event.target.value)} />

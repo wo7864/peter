@@ -10,7 +10,7 @@ const STATUS_TEXT = { pending: '실행 중', running: '실행 중', done: '완�
  * 휴대폰 대화의 도구 호출 묶음 한 줄: `도구 3개 · 화면 누르기 ✓`.
  * 누르면 바텀 시트에서 각 호출의 인자·결과를 펼쳐 본다.
  */
-export function ToolGroup({ tools, token }: { tools: ToolItem[]; token: string }) {
+export function ToolGroup({ tools }: { tools: ToolItem[] }) {
   const [open, setOpen] = useState(false)
   const status = groupStatus(tools)
   // 진행 중이면 지금 실행 중인 도구, 아니면 마지막 도구를 대표로 보여 준다.
@@ -38,7 +38,7 @@ export function ToolGroup({ tools, token }: { tools: ToolItem[]; token: string }
         <BottomSheet title={count === '도구' ? '도구 호출' : `${count} 호출`} onClose={() => setOpen(false)}>
           <div className="tool-sheet">
             {tools.map((tool) => (
-              <ChatItemView key={tool.key} item={tool} token={token} />
+              <ChatItemView key={tool.key} item={tool} />
             ))}
           </div>
         </BottomSheet>

@@ -28,7 +28,6 @@ import '../../shared/ui/ui.css'
 import './mobile.css'
 
 interface Props {
-  token: string
   route: Route
   sessions: ReturnType<typeof useSessions>
   schedules: ReturnType<typeof useSchedules>
@@ -55,7 +54,7 @@ function tabOf(route: Route): MobileTab {
 const TAB_HOME: Record<MobileTab, string> = { chat: '', calendar: CALENDAR_PREFIX, games: '#games', more: '#more' }
 
 /** 휴대폰(아이폰 PWA) 화면 틀: 화면 단계 이동, 하단 탭 바, 가장자리 스와이프 뒤로, 연결 상태. */
-export function MobileShell({ token, route, sessions, schedules, usage, onOpenScheduledSession }: Props) {
+export function MobileShell({ route, sessions, schedules, usage, onOpenScheduledSession }: Props) {
   const tabsCount = usePanelStore((state) => state.tabs.length)
   const openTab = usePanelStore((state) => state.openTab)
   const screen = useRef<HTMLElement>(null)
@@ -118,7 +117,6 @@ export function MobileShell({ token, route, sessions, schedules, usage, onOpenSc
             header={
               <div className="m-projects">
                 <ProjectSection
-                  token={token}
                   current={sessions.current}
                   currentProject={current?.project}
                   onOpenSession={openSession}
@@ -151,7 +149,6 @@ export function MobileShell({ token, route, sessions, schedules, usage, onOpenSc
           (sessions.current ? (
             <ChatView
               key={sessions.current}
-              token={token}
               sessionId={sessions.current}
               onSessionLost={() => void sessions.recover()}
               header={{
@@ -178,7 +175,6 @@ export function MobileShell({ token, route, sessions, schedules, usage, onOpenSc
           ))}
         {route.page === 'calendar' && (
           <CalendarPage
-            token={token}
             onOpenSession={(id) => {
               onOpenScheduledSession(id)
               pushHash('')
@@ -190,7 +186,6 @@ export function MobileShell({ token, route, sessions, schedules, usage, onOpenSc
             <TopBar title="게임존" large />
             <div className="m-scroll m-games">
               <GameZone
-                token={token}
                 route={route}
                 onNavigate={(next) => switchHash(routeHash(next))}
                 schedules={schedules}
@@ -205,7 +200,6 @@ export function MobileShell({ token, route, sessions, schedules, usage, onOpenSc
         )}
         {route.page === 'more' && (
           <MoreScreen
-            token={token}
             section={route.section}
             schedules={schedules}
             usage={usage}
@@ -223,7 +217,7 @@ export function MobileShell({ token, route, sessions, schedules, usage, onOpenSc
         working={sessions.list.some((session) => session.running)}
         onSelect={selectTab}
       />
-      <ReminderCenter token={token} />
+      <ReminderCenter />
       <ConfirmHost />
       <ToastHost />
     </div>

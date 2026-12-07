@@ -16,7 +16,7 @@ const TOOL_STATUS_LABEL = {
   error: '오류',
 } as const
 
-export function ChatItemView({ item, token, sessionId }: { item: ChatItem; token: string; sessionId?: string }) {
+export function ChatItemView({ item, sessionId }: { item: ChatItem; sessionId?: string }) {
   switch (item.kind) {
     case 'user':
       return (
@@ -28,7 +28,7 @@ export function ChatItemView({ item, token, sessionId }: { item: ChatItem; token
     case 'assistant':
       return (
         <div className="item assistant">
-          <AssistantContent text={item.text} itemKey={item.key} token={token} sessionId={sessionId} />
+          <AssistantContent text={item.text} itemKey={item.key} sessionId={sessionId} />
         </div>
       )
     case 'thinking':
@@ -41,12 +41,12 @@ export function ChatItemView({ item, token, sessionId }: { item: ChatItem; token
     case 'tool':
       // 캘린더 도구는 성공하면 일반 도구 카드 대신 일정 카드로 보여 준다.
       if (item.name.startsWith('calendar_') && item.status === 'done') {
-        return <CalendarToolCard name={item.name} summary={item.summary} token={token} />
+        return <CalendarToolCard name={item.name} summary={item.summary} />
       }
       // 코디네이터의 결정 카드(`ask_user`)는 고를 수 있는 버튼으로 보여 준다.
       if (item.name === 'ask_user' && sessionId) {
         const decision = decisionOf(item.input)
-        if (decision) return <DecisionCard decision={decision} token={token} sessionId={sessionId} cardKey={item.key} />
+        if (decision) return <DecisionCard decision={decision} sessionId={sessionId} cardKey={item.key} />
       }
       return (
         <details className="item tool" data-status={item.status}>
@@ -63,7 +63,7 @@ export function ChatItemView({ item, token, sessionId }: { item: ChatItem; token
     case 'notice':
       return <p className={`item notice ${item.level}`}>{item.text}</p>
     case 'checkpoint':
-      return sessionId ? <CheckpointView commit={item.commit} before={item.before} token={token} sessionId={sessionId} /> : null
+      return sessionId ? <CheckpointView commit={item.commit} before={item.before} sessionId={sessionId} /> : null
   }
 }
 
@@ -71,12 +71,10 @@ export function ChatItemView({ item, token, sessionId }: { item: ChatItem; token
 function CheckpointView({
   commit,
   before,
-  token,
   sessionId,
 }: {
   commit: string
   before: 'turn' | 'restore'
-  token: string
   sessionId: string
 }) {
   const running = useChatStore((state) => state.running)
@@ -90,7 +88,7 @@ function CheckpointView({
     if (!(await confirmDialog(question, '되돌리기'))) return
     setBusy(true)
     try {
-      await postJson(`/api/sessions/${sessionId}/checkpoints/${commit}/restore`, token)
+      await postJson(`/api/sessions/${sessionId}/checkpoints/${commit}/restore`)
     } catch (cause) {
       showToast(`되돌리지 못했습니다: ${String(cause)}`, 'error')
     } finally {

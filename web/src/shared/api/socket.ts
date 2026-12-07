@@ -1,4 +1,5 @@
 import { wsUrl } from '../platform/server'
+import { authToken } from './auth'
 
 /** 서버가 선택하는 서브프로토콜. 서버의 `api::WS_PROTOCOL`과 같아야 한다. */
 export const PROTOCOL = 'agent.v1'
@@ -9,7 +10,6 @@ const DEFAULT_RETRY_MAX_MS = 10_000
 export type SocketStatus = 'connecting' | 'open' | 'closed'
 
 export interface ReconnectingSocketOptions {
-  token: string
   /** 연결할 때마다 부른다. 쿼리에 다시 연결 위치 같은 값을 담을 수 있다. 예: `/ws/events?session=...`. */
   path: () => string
   /** 바이너리 프레임을 `ArrayBuffer`로 받는다. */
@@ -68,8 +68,8 @@ export class ReconnectingSocket {
   }
 
   private connect(): void {
-    const { token, path, binary, maxRetryMs = DEFAULT_RETRY_MAX_MS, onStatus, onOpen, onMessage } = this.options
-    const socket = new WebSocket(wsUrl(path()), [PROTOCOL, `bearer.${token}`])
+    const { path, binary, maxRetryMs = DEFAULT_RETRY_MAX_MS, onStatus, onOpen, onMessage } = this.options
+    const socket = new WebSocket(wsUrl(path()), [PROTOCOL, `bearer.${authToken()}`])
     if (binary) socket.binaryType = 'arraybuffer'
     this.socket = socket
     onStatus?.('connecting')

@@ -9,15 +9,13 @@ import './devices.css'
 type ToolItem = Extract<ChatItem, { kind: 'tool' }>
 
 export function DevicePanel({
-  token,
   initialDevice = null,
   embedded = false,
 }: {
-  token: string
   initialDevice?: string | null
   embedded?: boolean
 }) {
-  const { devices: allDevices, error } = useDevices(token)
+  const { devices: allDevices, error } = useDevices()
   // 브라우저는 전용 브라우저 탭(`BrowserView`)이 다루므로 여기서는 에뮬레이터·기기만 보여준다.
   const devices = allDevices?.filter((device) => device.platform !== 'browser') ?? null
   const [selected, setSelected] = useState<string | null>(initialDevice)
@@ -63,18 +61,17 @@ export function DevicePanel({
       {current && (
         <ScreenView
           key={current.id}
-          token={token}
           device={current}
           agentTap={lastTool?.status === 'running' ? agentTap(lastTool) : null}
         />
       )}
-      {devices?.length === 0 && <EmulatorLauncher token={token} />}
+      {devices?.length === 0 && <EmulatorLauncher />}
     </aside>
   )
 }
 
-function EmulatorLauncher({ token }: { token: string }) {
-  const { names, started, error, start } = useEmulators(token)
+function EmulatorLauncher() {
+  const { names, started, error, start } = useEmulators()
 
   return (
     <div className="launcher">

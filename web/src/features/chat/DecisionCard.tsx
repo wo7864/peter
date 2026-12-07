@@ -8,12 +8,10 @@ const answered = new Map<string, string>()
 /** 에이전트가 사용자에게 고르라고 띄운 카드. 고른 답은 `[결정] …` 메시지로 보낸다. */
 export function DecisionCard({
   decision,
-  token,
   sessionId,
   cardKey,
 }: {
   decision: Decision
-  token: string
   sessionId: string
   cardKey: string
 }) {
@@ -25,7 +23,7 @@ export function DecisionCard({
   const pick = async (answer: string) => {
     setBusy(true)
     try {
-      await postJson(`/api/sessions/${sessionId}/messages`, token, {
+      await postJson(`/api/sessions/${sessionId}/messages`, {
         text: `[결정] ${decision.question}\n→ ${answer}`,
       })
       answered.set(memoKey, answer)

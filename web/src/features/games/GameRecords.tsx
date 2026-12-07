@@ -4,8 +4,8 @@ import { parseJournal } from './journal'
 import { useGameJournal, useGameSessions } from './useGuide'
 
 /** 에이전트가 판마다 남긴 진행 기록. 최근 항목이 위에 온다. */
-export function JournalTab({ token, game }: { token: string; game: GameInfo }) {
-  const journal = useGameJournal(token, game.id)
+export function JournalTab({ game }: { game: GameInfo }) {
+  const journal = useGameJournal(game.id)
   const entries = parseJournal(journal.data?.text ?? '')
 
   return (
@@ -41,15 +41,13 @@ export function JournalTab({ token, game }: { token: string; game: GameInfo }) {
 
 /** 이 게임 도구를 부른 세션. 열면 작업 공간에서 그 대화를 본다. */
 export function SessionsTab({
-  token,
   game,
   onOpenSession,
 }: {
-  token: string
   game: GameInfo
   onOpenSession: (id: string) => void
 }) {
-  const sessions = useGameSessions(token, game.id)
+  const sessions = useGameSessions(game.id)
   const list = sessions.data ?? []
 
   return (

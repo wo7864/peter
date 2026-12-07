@@ -27,7 +27,7 @@ type State<T> = { path: string; data: T | null; error: string | null }
  * `path`를 읽고 `intervalMs`마다 다시 읽는다. 실패해도 마지막으로 읽은 값은 남긴다.
  * `path`가 `null`이면 읽지 않는다. 다른 `path`로 바뀌면 이전 경로의 값은 보이지 않는다.
  */
-export function usePolled<T>(token: string, path: string | null, options: PolledOptions<T>): Polled<T> {
+export function usePolled<T>(path: string | null, options: PolledOptions<T>): Polled<T> {
   const { intervalMs, errorLabel, reloadKey, keep } = options
   const [state, setState] = useState<State<T> | null>(null)
   // 호출할 때마다 바뀌는 옵션은 ref로 들고 있어 읽기 효과가 다시 돌지 않게 한다.
@@ -41,7 +41,7 @@ export function usePolled<T>(token: string, path: string | null, options: Polled
     if (path === null) return
     let cancelled = false
     load.current = () =>
-      getJson<T>(path, token).then(
+      getJson<T>(path).then(
         (data) => {
           if (cancelled) return
           setState((previous) => {
@@ -67,7 +67,7 @@ export function usePolled<T>(token: string, path: string | null, options: Polled
       cancelled = true
       window.clearInterval(timer)
     }
-  }, [token, path, intervalMs, reloadKey])
+  }, [path, intervalMs, reloadKey])
 
   const refresh = useCallback(() => load.current(), [])
   const setData = useCallback(

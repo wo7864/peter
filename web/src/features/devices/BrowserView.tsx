@@ -6,15 +6,13 @@ import { useBrowser } from './useBrowser'
 
 /** 내장 브라우저 화면. 꺼져 있으면 실행 버튼을, 켜져 있으면 이동 막대와 스크린캐스트를 보여준다. */
 export function BrowserView({
-  token,
   device,
   initialUrl,
 }: {
-  token: string
   device: DeviceInfo
   initialUrl?: string
 }) {
-  const { status, starting, error, start, navigate, resize, focus } = useBrowser(token)
+  const { status, starting, error, start, navigate, resize, focus } = useBrowser()
   const appliedUrl = useRef<string | null>(null)
   const autoStarted = useRef(false)
   const stageRef = useRef<HTMLDivElement>(null)
@@ -114,7 +112,7 @@ export function BrowserView({
       <BrowserBar url={status.url ?? ''} navigate={navigate} />
       {error && <p className="hint error">{error}</p>}
       <div className="browser-stage" ref={stageRef}>
-        <ScreenView token={token} device={device} />
+        <ScreenView device={device} />
       </div>
     </>
   )

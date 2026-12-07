@@ -80,10 +80,10 @@ function CallRow({ call }: { call: CliCall }) {
 }
 
 /** 상단 바의 "모델 상태" 단추. 누르면 상태를 띄운다. 문제가 있으면 경고색이 된다. */
-export function CliStatusButton({ token }: { token: string }) {
+export function CliStatusButton() {
   const [open, setOpen] = useState(false)
   // 닫혀 있어도 경고색을 보이려고 1분마다는 읽는다.
-  const status = useCliStatus(token, open ? OPEN_POLL_MS : CLOSED_POLL_MS)
+  const status = useCliStatus(open ? OPEN_POLL_MS : CLOSED_POLL_MS)
   const trouble = hasTrouble(status)
   useEffect(() => {
     if (!open) return
