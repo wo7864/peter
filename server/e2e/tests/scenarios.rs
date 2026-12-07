@@ -506,7 +506,7 @@ async fn a_turn_cut_by_a_restart_resumes_in_the_same_cli_session() {
     let (_client, info) = Client::create(&base, json!({})).await;
     let id = info.id.clone();
 
-    // 첫 턴 도중 서버가 꺼진 상황: 요청과 턴 시작만 기록됐고, CLI 세션 id는 턴 도중 파일에 적혔다.
+    // 첫 턴 도중 서버가 꺼진 상황: 요청과 턴 시작만 기록됐고, CLI 세션 id는 턴 도중 상태로 저장됐다.
     let session = before.get(&id).unwrap();
     session.log().emit(AgentEvent::UserMessage {
         text: "FAKE:write resumed.txt yes".into(),
@@ -517,9 +517,12 @@ async fn a_turn_cut_by_a_restart_resumes_in_the_same_cli_session() {
     let key = state["key"]
         .as_str()
         .expect("the conversation key is saved at creation");
-    let sessions_dir = scratch.0.join("claude-fake").join("sessions");
-    std::fs::create_dir_all(&sessions_dir).unwrap();
-    std::fs::write(sessions_dir.join(key), "fake-cut-session").unwrap();
+    domain::session::SessionStore::save_state(
+        store.as_ref(),
+        &id,
+        &json!({ "key": key, "session": "fake-cut-session" }),
+    )
+    .unwrap();
     drop(session);
 
     // 다시 띄운 서버가 끊긴 턴을 같은 CLI 세션으로 이어 한다.

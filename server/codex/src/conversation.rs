@@ -2,7 +2,7 @@
 
 use std::{sync::Arc, time::Duration};
 
-use agent::{Conversation, TurnContext};
+use agent::{Conversation, StateSaver, TurnContext};
 use async_trait::async_trait;
 use domain::{
     event::{AgentEvent, EventSink, TurnEndReason},
@@ -54,7 +54,11 @@ impl CodexConversation {
     }
 
     /// 스레드가 없거나 app-server가 다시 떴으면 스레드를 연다. 저장된 스레드가 있으면 그것을 다시 연다.
-    async fn thread(&mut self, sink: &dyn EventSink) -> Result<&mut Thread, String> {
+    async fn thread(
+        &mut self,
+        sink: &dyn EventSink,
+        saver: &dyn StateSaver,
+    ) -> Result<&mut Thread, String> {
         let client = self.shared.client().await?;
         let reusable = self
             .thread
@@ -78,6 +82,8 @@ impl CodexConversation {
                 None => self.start_thread(client).await?,
             };
             self.thread_id = Some(thread.id.clone());
+            // 턴 도중에 서버가 꺼져도 이 스레드를 이어 가도록 바로 저장한다.
+            saver.save(&self.state());
             self.thread = Some(thread);
         }
         self.thread
@@ -128,7 +134,7 @@ impl CodexConversation {
         context: &mut TurnContext<'_>,
     ) -> Result<TurnEndReason, String> {
         let shared = Arc::clone(&self.shared);
-        let thread = self.thread(context.sink).await?;
+        let thread = self.thread(context.sink, context.state).await?;
         let mut input = texts;
         loop {
             let response = thread

@@ -10,7 +10,7 @@ use domain::event::{AgentEvent, EventSink, TurnEndReason};
 use serde_json::{Value, json};
 
 use crate::conversation::{
-    BackendInfo, Conversation, ConversationFactory, ConversationOptions, TurnContext,
+    BackendInfo, Conversation, ConversationFactory, ConversationOptions, StateSaver, TurnContext,
 };
 
 /// 미리 정한 답을 턴마다 하나씩 내는 대화 공장. 답이 바닥나면 [`Fallback`]대로 한다.
@@ -139,5 +139,22 @@ impl RecordingSink {
 impl EventSink for RecordingSink {
     fn emit(&self, event: AgentEvent) {
         self.events.lock().unwrap().push(event);
+    }
+}
+
+/// 저장하라는 요청을 버리는 저장기.
+pub struct DiscardState;
+
+impl StateSaver for DiscardState {
+    fn save(&self, _state: &Value) {}
+}
+
+/// 저장하라는 요청을 순서대로 모아 두는 저장기.
+#[derive(Default)]
+pub struct SavedStates(pub Mutex<Vec<Value>>);
+
+impl StateSaver for SavedStates {
+    fn save(&self, state: &Value) {
+        self.0.lock().unwrap().push(state.clone());
     }
 }

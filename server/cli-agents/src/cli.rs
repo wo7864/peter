@@ -10,7 +10,8 @@ use std::{
 };
 
 use agent::{
-    BackendInfo, Conversation, ConversationFactory, ConversationOptions, ToolRegistry, TurnContext,
+    BackendInfo, Conversation, ConversationFactory, ConversationOptions, StateSaver, ToolRegistry,
+    TurnContext,
 };
 use async_trait::async_trait;
 use domain::{
@@ -74,42 +75,13 @@ pub trait Cli: Send + Sync + 'static {
     }
     /// 대화를 지울 때 CLI 쪽 자원을 정리한다.
     fn discard(&self, _key: &str, _session: Option<&str>) {}
-    /// 대화별 CLI 세션 id를 적어 둘 폴더. 턴 도중 서버가 꺼져도 다음에 그 세션을 잇는 데 쓴다.
-    fn sessions_dir(&self) -> Option<PathBuf> {
-        None
-    }
     /// 시작할 때 점검할 기준(실행 파일, 쓰는 옵션, 확인한 버전).
     fn check_spec(&self) -> CheckSpec<'_>;
 }
 
-/// 대화 키별로 적어 둔 CLI 세션 id 파일.
-fn session_file<C: Cli>(cli: &C, key: &str) -> Option<PathBuf> {
-    Some(cli.sessions_dir()?.join(key))
-}
-
-fn save_session<C: Cli>(cli: &C, key: &str, session: Option<&str>) {
-    let Some(file) = session_file(cli, key) else {
-        return;
-    };
-    let written = match session {
-        Some(session) => file
-            .parent()
-            .map_or(Ok(()), std::fs::create_dir_all)
-            .and_then(|()| std::fs::write(&file, session)),
-        None => match std::fs::remove_file(&file) {
-            Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
-            _ => Ok(()),
-        },
-    };
-    if let Err(error) = written {
-        tracing::warn!(%error, file = %file.display(), "failed to save the cli session id");
-    }
-}
-
-fn load_session<C: Cli>(cli: &C, key: &str) -> Option<String> {
-    let text = std::fs::read_to_string(session_file(cli, key)?).ok()?;
-    let text = text.trim();
-    (!text.is_empty()).then(|| text.to_owned())
+/// 저장할 대화 상태. `CliBackend::restore`가 읽는다.
+fn cli_state(key: &str, session: Option<&str>) -> Value {
+    json!({ "key": key, "session": session })
 }
 
 pub(crate) struct Shared<C> {
@@ -196,9 +168,7 @@ impl<C: Cli> ConversationFactory for CliBackend<C> {
         options: &ConversationOptions,
     ) -> Result<Box<dyn Conversation>, String> {
         let key = state["key"].as_str().map_or_else(new_key, str::to_owned);
-        // 저장한 상태는 턴이 끝날 때 쓴다. 턴 도중에 꺼졌으면 따로 적어 둔 세션 id가 더 새롭다.
-        let session = load_session(&self.shared.cli, &key)
-            .or_else(|| state["session"].as_str().map(str::to_owned));
+        let session = state["session"].as_str().map(str::to_owned);
         Ok(Box::new(self.conversation(key, session, options)))
     }
 
@@ -216,7 +186,6 @@ impl<C: Cli> ConversationFactory for CliBackend<C> {
     fn discard(&self, state: &Value) {
         if let Some(key) = state["key"].as_str() {
             self.shared.cli.discard(key, state["session"].as_str());
-            save_session(&self.shared.cli, key, None);
         }
     }
 }
@@ -298,6 +267,7 @@ impl<C: Cli> CliConversation<C> {
                 sink: &track,
                 cancel: context.cancel,
                 session_id: context.session_id,
+                state: context.state,
             };
             let started = now_millis();
             let clock = std::time::Instant::now();
@@ -349,7 +319,9 @@ impl<C: Cli> CliConversation<C> {
             tries += 1;
             // 실패한 시도의 세션은 이번 요청이 반쯤 들어 있을 수 있어 버리고 원래 세션에서 다시 한다.
             self.session = session;
-            save_session(&shared.cli, &self.key, self.session.as_deref());
+            context
+                .state
+                .save(&cli_state(&self.key, self.session.as_deref()));
             context.sink.emit(AgentEvent::ThinkingDelta {
                 text: format!(
                     "{} CLI 실패({}), 다시 시도합니다({tries}/{}).\n",
@@ -390,7 +362,7 @@ impl<C: Cli> CliConversation<C> {
         let tools: &ToolRegistry = shared.bridge.tools();
         let mut watch = Watch {
             parser: parser.as_mut(),
-            cli: &shared.cli,
+            saver: context.state,
             key: &self.key,
             known: self.session.clone(),
             lines: 0,
@@ -462,24 +434,24 @@ impl<C: Cli> CliConversation<C> {
     }
 }
 
-/// 파서에 줄을 넘기면서, CLI 세션 id를 처음 보거나 바뀌면 바로 파일에 적는다.
-struct Watch<'a, C> {
+/// 파서에 줄을 넘기면서, CLI 세션 id를 처음 보거나 바뀌면 바로 저장한다.
+struct Watch<'a> {
     parser: &'a mut dyn CliParser,
-    cli: &'a C,
+    saver: &'a dyn StateSaver,
     key: &'a str,
     known: Option<String>,
     /// 받은 JSON 줄 수.
     lines: usize,
 }
 
-impl<C: Cli> StreamParser for Watch<'_, C> {
+impl StreamParser for Watch<'_> {
     fn line(&mut self, line: &Value, sink: &dyn EventSink) {
         self.lines += 1;
         self.parser.line(line, sink);
         let seen = self.parser.session_id();
         if seen.is_some() && seen != self.known.as_deref() {
             self.known = seen.map(str::to_owned);
-            save_session(self.cli, self.key, seen);
+            self.saver.save(&cli_state(self.key, seen));
         }
     }
 }
@@ -530,7 +502,7 @@ impl<C: Cli> Conversation for CliConversation<C> {
     }
 
     fn state(&self) -> Value {
-        json!({ "key": self.key, "session": self.session })
+        cli_state(&self.key, self.session.as_deref())
     }
 }
 

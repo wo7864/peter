@@ -9,7 +9,9 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 
-use agent::{BackendInfo, Conversation, ConversationFactory, ConversationOptions, TurnContext};
+use agent::{
+    BackendInfo, Conversation, ConversationFactory, ConversationOptions, StateSaver, TurnContext,
+};
 use async_trait::async_trait;
 use domain::{
     event::{AgentEvent, EventSink, TurnEndReason},
@@ -283,7 +285,31 @@ struct RoutedConversation {
     health: [Arc<Health>; 2],
 }
 
+/// 안쪽 대화가 알려 주는 상태를 라우터의 상태에 끼워 넣어 저장한다.
+struct NestedSaver<'a> {
+    outer: &'a dyn StateSaver,
+    /// 턴을 시작할 때의 라우터 상태.
+    base: Value,
+    key: &'static str,
+}
+
+impl StateSaver for NestedSaver<'_> {
+    fn save(&self, state: &Value) {
+        let mut whole = self.base.clone();
+        whole[self.key] = state.clone();
+        self.outer.save(&whole);
+    }
+}
+
 impl RoutedConversation {
+    fn saver<'a>(&self, route: Route, outer: &'a dyn StateSaver) -> NestedSaver<'a> {
+        NestedSaver {
+            outer,
+            base: self.state(),
+            key: route.name(),
+        }
+    }
+
     /// 이 모델이 놓친 대화를 붙인 입력.
     fn with_recap(&self, route: Route, text: String) -> String {
         let missed = &self.exchanges[self.seen[route.index()]..];
@@ -336,6 +362,7 @@ impl Conversation for RoutedConversation {
         let model = &self.models[route.index()];
         tracing::info!(route = route.name(), %model, reason, "routed turn");
         let collect = Collect::new(context.sink, Some(format!("→ {model} ({reason})\n")), true);
+        let saver = self.saver(route, context.state);
         let mut end = self.inner[route.index()]
             .run_turn(
                 vec![self.with_recap(route, text.clone())],
@@ -344,6 +371,7 @@ impl Conversation for RoutedConversation {
                     sink: &collect,
                     cancel: context.cancel,
                     session_id: context.session_id,
+                    state: &saver,
                 },
             )
             .await;
@@ -381,6 +409,7 @@ impl Conversation for RoutedConversation {
             );
             // 턴 시작은 이미 알렸다. 생각 글로 넘긴 사실만 알린다.
             collect.started();
+            let saver = self.saver(route, context.state);
             end = self.inner[route.index()]
                 .run_turn(
                     vec![self.with_recap(route, text.clone())],
@@ -389,6 +418,7 @@ impl Conversation for RoutedConversation {
                         sink: &collect,
                         cancel: context.cancel,
                         session_id: context.session_id,
+                        state: &saver,
                     },
                 )
                 .await;
@@ -679,6 +709,7 @@ mod tests {
                     sink: &events,
                     cancel: &cancel,
                     session_id: &session,
+                    state: &agent::testing::DiscardState,
                 },
             )
             .await;

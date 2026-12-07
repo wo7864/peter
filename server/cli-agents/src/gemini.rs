@@ -206,10 +206,6 @@ impl Cli for GeminiCli {
         }
     }
 
-    fn sessions_dir(&self) -> Option<PathBuf> {
-        Some(self.config.root.join("sessions"))
-    }
-
     fn discard(&self, key: &str, _session: Option<&str>) {
         let home = self.home(key);
         if home.is_dir()

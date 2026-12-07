@@ -17,7 +17,8 @@ pub mod tools;
 pub mod testing;
 
 pub use conversation::{
-    BackendInfo, Conversation, ConversationFactory, ConversationOptions, Inbox, TurnContext,
+    BackendInfo, Conversation, ConversationFactory, ConversationOptions, Inbox, StateSaver,
+    TurnContext,
 };
 pub use event_log::EventLog;
 pub use projects::{

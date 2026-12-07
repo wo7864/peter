@@ -3,7 +3,8 @@
 use std::{path::PathBuf, sync::Mutex};
 
 use agent::{
-    Inbox, ToolRegistry, TurnContext,
+    Inbox, StateSaver, ToolRegistry, TurnContext,
+    testing::{DiscardState, SavedStates},
     tools::{EchoTool, TodoWriteTool},
 };
 use domain::{
@@ -106,6 +107,15 @@ async fn run(
     sink: &Sink,
     cancel: &CancellationToken,
 ) -> TurnEndReason {
+    run_saving(conversation, sink, cancel, &DiscardState).await
+}
+
+async fn run_saving(
+    conversation: &mut CodexConversation,
+    sink: &Sink,
+    cancel: &CancellationToken,
+    saved: &dyn StateSaver,
+) -> TurnEndReason {
     let mut inbox = NoInbox;
     conversation
         .run_turn(
@@ -115,6 +125,7 @@ async fn run(
                 sink,
                 cancel,
                 session_id: &SessionId::new("test"),
+                state: saved,
             },
         )
         .await
@@ -140,6 +151,7 @@ async fn streams_text_and_runs_our_tool_for_codex() {
     let (mut conversation, mut server) = setup();
     let sink = Sink::default();
     let cancel = CancellationToken::new();
+    let saved = SavedStates::default();
 
     let script = async {
         start_turn(&mut server).await;
@@ -183,9 +195,14 @@ async fn streams_text_and_runs_our_tool_for_codex() {
         completed["turn"] = json!({ "id": TURN, "status": "completed" });
         server.notify("turn/completed", completed).await;
     };
-    let (reason, ()) = tokio::join!(run(&mut conversation, &sink, &cancel), script);
+    let (reason, ()) = tokio::join!(
+        run_saving(&mut conversation, &sink, &cancel, &saved),
+        script
+    );
 
     assert_eq!(reason, TurnEndReason::Completed);
+    // 스레드를 열자마자 상태를 저장해, 턴 도중에 꺼져도 이어 갈 수 있다.
+    assert_eq!(saved.0.lock().unwrap()[0], json!({ "thread_id": THREAD }));
     let events = sink.0.lock().unwrap().clone();
     let texts: Vec<&str> = events
         .iter()

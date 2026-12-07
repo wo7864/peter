@@ -21,13 +21,27 @@ use tokio::sync::{broadcast, mpsc};
 use tokio_util::sync::CancellationToken;
 
 use crate::{
-    conversation::Inbox,
     conversation::{
-        BackendInfo, Conversation, ConversationFactory, ConversationOptions, TurnContext,
+        BackendInfo, Conversation, ConversationFactory, ConversationOptions, Inbox, StateSaver,
+        TurnContext,
     },
     event_log::EventLog,
     git::{self, RemoveError, Worktree},
 };
+
+/// 대화가 턴 도중에 알려 주는 상태를 저장소에 바로 쓴다.
+struct StoreSaver {
+    store: Arc<dyn SessionStore>,
+    id: SessionId,
+}
+
+impl StateSaver for StoreSaver {
+    fn save(&self, state: &serde_json::Value) {
+        if let Err(error) = self.store.save_state(&self.id, state) {
+            tracing::warn!(%error, session = %self.id, "failed to save the conversation state");
+        }
+    }
+}
 
 /// 제목으로 쓸 첫 사용자 메시지의 최대 글자 수.
 const TITLE_CHARS: usize = 40;
@@ -222,11 +236,16 @@ async fn run_actor(mut actor: Actor, mut inbox: mpsc::UnboundedReceiver<String>)
             actor.log.emit(AgentEvent::Checkpoint { commit });
         }
 
+        let saver = StoreSaver {
+            store: Arc::clone(&actor.store),
+            id: actor.id.clone(),
+        };
         let context = TurnContext {
             inbox: &mut inbox,
             sink: actor.log.as_ref(),
             cancel: &cancel,
             session_id: &actor.id,
+            state: &saver,
         };
         let reason = actor.conversation.run_turn(texts, context).await;
         tracing::debug!(?reason, "turn finished");

@@ -16,6 +16,12 @@ pub trait Inbox {
     fn drain(&mut self) -> Vec<String>;
 }
 
+/// 대화 상태를 바로 저장하는 쪽. 턴 도중에 서버가 꺼져도 이어 가려면, 대화가 이어 가는 데 필요한
+/// 새 상태(예: CLI 세션 id, Codex 스레드 id)를 알게 되는 즉시 `save`를 부른다.
+pub trait StateSaver: Send + Sync {
+    fn save(&self, state: &Value);
+}
+
 /// 한 턴을 실행하는 데 필요한 세션 쪽 자원.
 pub struct TurnContext<'a> {
     /// 턴 진행 중에 도착한 사용자 메시지.
@@ -24,6 +30,8 @@ pub struct TurnContext<'a> {
     pub cancel: &'a CancellationToken,
     /// 이 대화의 세션. 도구가 출처 기록 등에 쓴다.
     pub session_id: &'a SessionId,
+    /// 대화 상태를 바로 저장한다. 턴이 끝나면 세션이 `Conversation::state`도 저장한다.
+    pub state: &'a dyn StateSaver,
 }
 
 /// 세션 하나의 대화 상태와 턴 실행.

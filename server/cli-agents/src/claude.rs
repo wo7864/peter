@@ -166,10 +166,6 @@ impl Cli for ClaudeCli {
         }
     }
 
-    fn sessions_dir(&self) -> Option<PathBuf> {
-        Some(self.config.work_dir.join("sessions"))
-    }
-
     fn discard(&self, key: &str, _session: Option<&str>) {
         let _ = std::fs::remove_file(self.config.work_dir.join("mcp").join(format!("{key}.json")));
     }
