@@ -195,7 +195,12 @@ pub fn project_toolset(projects: &Arc<ProjectService>) -> Toolset {
             };
             match projects.start_thread(&project, &input.title, &input.brief) {
                 Ok(thread) => ToolOutput::text(format!(
-                    "스레드를 띄웠습니다: {} (브랜치 {}).",
+                    "스레드를 {}: {} (브랜치 {}).",
+                    if projects.is_queued(thread.id()) {
+                        "만들었지만 동시 실행 한도가 차서 대기열에 넣었습니다. 앞 스레드가 끝나면 자동으로 시작합니다"
+                    } else {
+                        "띄웠습니다"
+                    },
                     thread.id(),
                     thread.meta().branch.as_deref().unwrap_or("없음")
                 )),

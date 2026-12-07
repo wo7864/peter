@@ -73,6 +73,11 @@ impl EventLog {
         error.unwrap_or(text)
     }
 
+    /// 마지막 이벤트의 기록 시각(Unix 밀리초). 이벤트가 없거나 시각이 없으면 `None`.
+    pub fn last_at(&self) -> Option<u64> {
+        self.lock().last().and_then(|entry| entry.at_ms)
+    }
+
     fn lock(&self) -> MutexGuard<'_, Vec<SessionEvent>> {
         self.events.lock().unwrap_or_else(PoisonError::into_inner)
     }

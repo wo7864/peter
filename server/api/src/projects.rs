@@ -23,6 +23,8 @@ pub struct ThreadInfo {
     pub title: Option<String>,
     pub running: bool,
     pub resolved: bool,
+    /// 동시 실행 한도에 걸려 대기열에 있는지.
+    pub queued: bool,
     pub branch: Option<String>,
     pub work_dir: Option<String>,
     #[ts(type = "number")]
@@ -36,6 +38,7 @@ impl From<ThreadSummary> for ThreadInfo {
             title: thread.title,
             running: thread.running,
             resolved: thread.resolved,
+            queued: thread.queued,
             branch: thread.branch,
             work_dir: thread.work_dir,
             created_at: thread.created_at,

@@ -10,4 +10,8 @@ export type ProjectSession = { session: SessionId, project: ProjectId, role: Pro
 /**
  * 스레드가 끝났다고(해결) 표시했는지.
  */
-resolved: boolean, };
+resolved: boolean, 
+/**
+ * 동시 실행 한도에 걸려 아직 보내지 못한 첫 지시(브리프). 있으면 대기열에 있다.
+ */
+pending: string | null, };

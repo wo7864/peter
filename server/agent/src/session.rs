@@ -568,7 +568,7 @@ pub(crate) fn session_worktree(meta: &SessionMeta) -> Option<Worktree> {
 }
 
 /// 마지막 턴이 `TurnStarted` 뒤에 `TurnFinished` 없이 끝났는지.
-fn has_unfinished_turn(events: &[SessionEvent]) -> bool {
+pub(crate) fn has_unfinished_turn(events: &[SessionEvent]) -> bool {
     events
         .iter()
         .rev()

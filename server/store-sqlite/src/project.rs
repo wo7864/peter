@@ -24,7 +24,8 @@ CREATE TABLE IF NOT EXISTS project_sessions (
     project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
     role TEXT NOT NULL,
     resolved INTEGER NOT NULL DEFAULT 0,
-    created_at INTEGER NOT NULL
+    created_at INTEGER NOT NULL,
+    pending TEXT
 );
 CREATE TABLE IF NOT EXISTS artifacts (
     id TEXT PRIMARY KEY,
@@ -70,6 +71,7 @@ fn read_link(row: &rusqlite::Row<'_>) -> rusqlite::Result<ProjectSession> {
         project: ProjectId::new(row.get::<_, String>(1)?),
         role: ProjectRole::parse(&role).unwrap_or(ProjectRole::Thread),
         resolved: row.get::<_, i64>(3)? != 0,
+        pending: row.get(4)?,
     })
 }
 
@@ -162,16 +164,18 @@ impl ProjectStore for SqliteStore {
         let link = link.clone();
         self.call(move |connection| {
             connection.execute(
-                "INSERT INTO project_sessions (session_id, project_id, role, resolved, created_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5)
+                "INSERT INTO project_sessions (session_id, project_id, role, resolved, created_at, pending)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)
                  ON CONFLICT (session_id) DO UPDATE SET
-                     project_id = excluded.project_id, role = excluded.role, resolved = excluded.resolved",
+                     project_id = excluded.project_id, role = excluded.role, resolved = excluded.resolved,
+                     pending = excluded.pending",
                 params![
                     link.session.as_str(),
                     link.project.as_str(),
                     link.role.as_str(),
                     i64::from(link.resolved),
-                    to_i64(crate::now_millis())
+                    to_i64(crate::now_millis()),
+                    link.pending
                 ],
             )?;
             Ok(())
@@ -183,7 +187,7 @@ impl ProjectStore for SqliteStore {
         self.call(move |connection| {
             connection
                 .query_row(
-                    "SELECT session_id, project_id, role, resolved FROM project_sessions WHERE session_id = ?1",
+                    "SELECT session_id, project_id, role, resolved, pending FROM project_sessions WHERE session_id = ?1",
                     [session],
                     read_link,
                 )
@@ -195,7 +199,7 @@ impl ProjectStore for SqliteStore {
         let project = project.as_str().to_owned();
         self.call(move |connection| {
             let mut query = connection.prepare(
-                "SELECT session_id, project_id, role, resolved FROM project_sessions
+                "SELECT session_id, project_id, role, resolved, pending FROM project_sessions
                  WHERE project_id = ?1 ORDER BY created_at",
             )?;
             query.query_map([project], read_link)?.collect()
@@ -205,7 +209,7 @@ impl ProjectStore for SqliteStore {
     fn all_session_links(&self) -> Result<Vec<ProjectSession>, StoreError> {
         self.call(|connection| {
             let mut query = connection.prepare(
-                "SELECT session_id, project_id, role, resolved FROM project_sessions ORDER BY created_at",
+                "SELECT session_id, project_id, role, resolved, pending FROM project_sessions ORDER BY created_at",
             )?;
             query.query_map([], read_link)?.collect()
         })
@@ -217,6 +221,18 @@ impl ProjectStore for SqliteStore {
             connection.execute(
                 "UPDATE project_sessions SET resolved = ?2 WHERE session_id = ?1",
                 params![session, i64::from(resolved)],
+            )?;
+            Ok(())
+        })
+    }
+
+    fn set_pending(&self, session: &SessionId, pending: Option<&str>) -> Result<(), StoreError> {
+        let session = session.as_str().to_owned();
+        let pending = pending.map(str::to_owned);
+        self.call(move |connection| {
+            connection.execute(
+                "UPDATE project_sessions SET pending = ?2 WHERE session_id = ?1",
+                params![session, pending],
             )?;
             Ok(())
         })

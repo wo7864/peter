@@ -8,8 +8,10 @@
 //! - 도구가 세션 관리자를 써야 하는데 도구는 세션 관리자보다 먼저 만든다. 그래서 세션 관리자는 나중에 붙인다.
 
 use std::{
+    collections::{HashMap, HashSet},
     path::{Path, PathBuf},
-    sync::{Arc, OnceLock},
+    sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError},
+    time::Duration,
 };
 
 use domain::{
@@ -19,14 +21,19 @@ use domain::{
     project::{Artifact, Project, ProjectRole, ProjectSession, ProjectStore},
     session::StoreError,
 };
-use tokio::sync::broadcast::error::RecvError;
+use tokio::{sync::broadcast::error::RecvError, time::MissedTickBehavior};
 
-use crate::{ConversationOptions, Session, SessionManager, TurnNotice, session::now_millis};
+use crate::{
+    ConversationOptions, Session, SessionManager, TurnNotice,
+    session::{has_unfinished_turn, now_millis},
+};
 
 /// 코디네이터에게 넘길 스레드 결과의 최대 글자 수.
 const RELAY_CHARS: usize = 6000;
 /// `thread_read`가 돌려줄 최대 글자 수.
 const READ_CHARS: usize = 12000;
+/// 멈춘 스레드·대기열을 살피는 간격.
+const WATCH_PERIOD: Duration = Duration::from_secs(30);
 /// 아티팩트 내용의 최대 크기(바이트).
 pub const ARTIFACT_MAX_BYTES: usize = 4 * 1024 * 1024;
 
@@ -66,6 +73,8 @@ pub struct ThreadSummary {
     pub title: Option<String>,
     pub running: bool,
     pub resolved: bool,
+    /// 동시 실행 한도에 걸려 대기열에 있는지.
+    pub queued: bool,
     pub branch: Option<String>,
     pub work_dir: Option<String>,
     pub created_at: u64,
@@ -107,9 +116,32 @@ pub struct Publish {
     pub note: Option<String>,
 }
 
+/// 스레드 실행 한도.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ThreadLimits {
+    /// 동시에 도는 스레드 수. 넘으면 새 스레드는 대기열에 들어간다(0이면 한도 없음).
+    pub max_running: usize,
+    /// 턴 중인 스레드가 이 시간 동안 아무 이벤트도 내지 않으면 멈춘 것으로 보고 취소한다(0이면 감시 안 함).
+    pub idle_ms: u64,
+}
+
+impl Default for ThreadLimits {
+    fn default() -> Self {
+        Self {
+            max_running: 3,
+            idle_ms: 20 * 60 * 1000,
+        }
+    }
+}
+
 pub struct ProjectService {
     store: Arc<dyn ProjectStore>,
     sessions: OnceLock<Arc<SessionManager>>,
+    limits: ThreadLimits,
+    /// 브리프를 보내 턴을 시작시켰지만 아직 턴 끝 알림을 받지 않은 스레드(턴이 막 시작되기 전도 센다).
+    active: Mutex<HashSet<SessionId>>,
+    /// 감시가 멈췄다고 보고 취소한 스레드. 턴 끝 알림을 코디네이터에 넘길 때 이유를 붙인다.
+    stalled: Mutex<HashSet<SessionId>>,
 }
 
 impl ProjectService {
@@ -117,7 +149,15 @@ impl ProjectService {
         Self {
             store,
             sessions: OnceLock::new(),
+            limits: ThreadLimits::default(),
+            active: Mutex::default(),
+            stalled: Mutex::default(),
         }
+    }
+
+    pub fn with_limits(mut self, limits: ThreadLimits) -> Self {
+        self.limits = limits;
+        self
     }
 
     /// 세션 관리자를 붙인다. 한 번만 붙는다.
@@ -184,6 +224,7 @@ impl ProjectService {
             project: project.id.clone(),
             role: ProjectRole::Coordinator,
             resolved: false,
+            pending: None,
         })?;
         project.coordinator = Some(coordinator.id().clone());
         self.store.update_project(&project)?;
@@ -234,6 +275,7 @@ impl ProjectService {
                     title: meta.title,
                     running: session.is_running(),
                     resolved: link.resolved,
+                    queued: link.pending.is_some(),
                     branch: meta.branch,
                     work_dir: meta.work_dir,
                     created_at: meta.created_at,
@@ -266,22 +308,87 @@ impl ProjectService {
                 .map_err(ProjectError::Invalid)?,
             _ => sessions.create(ConversationOptions::default())?,
         };
+        let title = title.trim();
+        if !title.is_empty() {
+            session.set_title(title);
+        }
+        // 한도가 찼으면 브리프를 대기열에 두고, 앞 스레드가 끝나면 보낸다.
+        let queued = self.is_full();
         self.store.link_session(&ProjectSession {
             session: session.id().clone(),
             project: project.id.clone(),
             role: ProjectRole::Thread,
             resolved: false,
+            pending: queued.then(|| brief.to_owned()),
         })?;
-        let title = title.trim();
-        if !title.is_empty() {
-            session.set_title(title);
+        if !queued {
+            self.dispatch(&session, brief.to_owned());
         }
-        self.deliver(&session, brief.to_owned(), brief.to_owned());
         Ok(session)
     }
 
+    /// 스레드가 대기열에 있는지.
+    pub fn is_queued(&self, session: &SessionId) -> bool {
+        self.link(session)
+            .is_some_and(|link| link.pending.is_some())
+    }
+
+    /// 지금 도는 스레드 수(시작시킨 직후로 아직 턴이 시작되지 않은 것 포함).
+    fn running_threads(&self) -> usize {
+        let Some(sessions) = self.sessions.get() else {
+            return 0;
+        };
+        let active = lock(&self.active);
+        self.links()
+            .iter()
+            .filter(|link| link.role == ProjectRole::Thread)
+            .filter(|link| active.contains(&link.session) || sessions.is_running(&link.session))
+            .count()
+    }
+
+    fn is_full(&self) -> bool {
+        self.limits.max_running > 0 && self.running_threads() >= self.limits.max_running
+    }
+
+    /// 스레드에 브리프를 보내 턴을 시작시킨다.
+    fn dispatch(&self, session: &Session, brief: String) {
+        lock(&self.active).insert(session.id().clone());
+        self.deliver(session, brief.clone(), brief);
+    }
+
+    /// 한도가 남는 만큼 대기열의 스레드를 먼저 들어온 순서로 시작시킨다.
+    pub fn dispatch_queued(&self) {
+        let Some(sessions) = self.sessions.get() else {
+            return;
+        };
+        for link in self.links() {
+            let Some(brief) = link.pending else {
+                continue;
+            };
+            if self.is_full() {
+                return;
+            }
+            if let Err(error) = self.store.set_pending(&link.session, None) {
+                tracing::error!(%error, session = %link.session, "failed to clear a queued brief");
+                return;
+            }
+            match sessions.get(&link.session) {
+                Some(session) => {
+                    tracing::info!(session = %link.session, "starting a queued project thread");
+                    self.dispatch(&session, brief);
+                }
+                None => tracing::warn!(session = %link.session, "a queued thread is gone"),
+            }
+        }
+    }
+
     /// 사용자(또는 코디네이터)가 세션에 메시지를 보낸다. 프로젝트 세션이면 맥락을 붙인다.
+    /// 대기열의 스레드에 사용자가 직접 보내면 한도와 상관없이 바로 시작시킨다.
     pub fn send(&self, session: &Session, text: String) {
+        if let Some(brief) = self.link(session.id()).and_then(|link| link.pending) {
+            let _ = self.store.set_pending(session.id(), None);
+            self.dispatch(session, brief);
+        }
         self.deliver(session, text.clone(), text);
     }
 
@@ -317,6 +424,12 @@ impl ProjectService {
     ) -> Result<(), ProjectError> {
         let session = self.thread_of(from, thread)?;
         let _ = self.store.set_resolved(thread, false);
+        // 대기열에 있으면 시작할 때 함께 가도록 브리프에 덧붙인다.
+        if let Some(brief) = self.link(thread).and_then(|link| link.pending) {
+            let brief = format!("{brief}\n\n<coordinator-message>\n{text}\n</coordinator-message>");
+            self.store.set_pending(thread, Some(&brief))?;
+            return Ok(());
+        }
         self.deliver(
             &session,
             format!("[코디네이터] {text}"),
@@ -415,6 +528,8 @@ impl ProjectService {
         for thread in &detail.threads {
             let state = if thread.running {
                 "진행 중"
+            } else if thread.queued {
+                "대기열"
             } else if thread.resolved {
                 "해결됨"
             } else {
@@ -535,16 +650,111 @@ impl ProjectService {
             return;
         };
         let mut notices = sessions.subscribe_turns();
+        self.recover_interrupted();
+        self.dispatch_queued();
+        let mut watch = tokio::time::interval(WATCH_PERIOD);
+        watch.set_missed_tick_behavior(MissedTickBehavior::Delay);
         loop {
-            let notice = match notices.recv().await {
-                Ok(notice) => notice,
-                Err(RecvError::Lagged(skipped)) => {
-                    tracing::warn!(skipped, "project relay fell behind turn notices");
-                    continue;
+            tokio::select! {
+                received = notices.recv() => match received {
+                    Ok(notice) => {
+                        self.relay(&notice);
+                        self.dispatch_queued();
+                    }
+                    Err(RecvError::Lagged(skipped)) => {
+                        tracing::warn!(skipped, "project relay fell behind turn notices");
+                    }
+                    Err(RecvError::Closed) => return,
+                },
+                _ = watch.tick() => {
+                    self.cancel_stalled(now_millis());
+                    self.dispatch_queued();
                 }
-                Err(RecvError::Closed) => return,
+            }
+        }
+    }
+
+    /// 턴 중인데 `idle_ms` 넘게 아무 이벤트도 없는 스레드를 취소한다. 취소한 스레드 수를 돌려준다.
+    /// 취소된 턴의 끝 알림이 코디네이터에게 "멈춤"으로 넘어간다.
+    pub fn cancel_stalled(&self, now: u64) -> usize {
+        if self.limits.idle_ms == 0 {
+            return 0;
+        }
+        let Some(sessions) = self.sessions.get() else {
+            return 0;
+        };
+        let mut cancelled = 0;
+        for link in self.links() {
+            if link.role != ProjectRole::Thread || !sessions.is_running(&link.session) {
+                continue;
+            }
+            let Some(session) = sessions.get(&link.session) else {
+                continue;
             };
-            self.relay(&notice);
+            let Some(last) = session.log().last_at() else {
+                continue;
+            };
+            if now.saturating_sub(last) < self.limits.idle_ms {
+                continue;
+            }
+            tracing::warn!(session = %link.session, idle_ms = now - last, "cancelling a stalled project thread");
+            lock(&self.stalled).insert(link.session.clone());
+            session.cancel();
+            cancelled += 1;
+        }
+        cancelled
+    }
+
+    /// 서버가 재시작되어 턴이 끊긴 스레드를 코디네이터에게 알린다(프로젝트마다 메시지 하나).
+    pub fn recover_interrupted(&self) {
+        let Some(sessions) = self.sessions.get() else {
+            return;
+        };
+        let mut by_project: HashMap<ProjectId, Vec<(SessionId, String)>> = HashMap::new();
+        for link in self.links() {
+            if link.role != ProjectRole::Thread || link.resolved || link.pending.is_some() {
+                continue;
+            }
+            let interrupted = sessions
+                .saved_events(&link.session)
+                .is_ok_and(|events| has_unfinished_turn(&events));
+            if !interrupted {
+                continue;
+            }
+            // 되살리면 세션이 끊긴 턴을 "중단됨"으로 마무리한다.
+            let Some(session) = sessions.get(&link.session) else {
+                continue;
+            };
+            let title = session.meta().title.unwrap_or_else(|| "스레드".into());
+            by_project
+                .entry(link.project.clone())
+                .or_default()
+                .push((link.session.clone(), title));
+        }
+        for (project, threads) in by_project {
+            let Some(coordinator) = self
+                .get(&project)
+                .ok()
+                .and_then(|project| project.coordinator)
+                .and_then(|id| sessions.get(&id))
+            else {
+                continue;
+            };
+            tracing::info!(%project, count = threads.len(), "telling the coordinator about interrupted threads");
+            let list: Vec<String> = threads
+                .iter()
+                .map(|(id, title)| format!("- {id} `{title}`"))
+                .collect();
+            self.deliver(
+                &coordinator,
+                format!("[재시작] 서버 재시작으로 중단된 스레드 {}개", threads.len()),
+                format!(
+                    "<threads-interrupted>\n서버가 재시작되어 아래 스레드의 턴이 중간에 끊겼다. 워크트리의 작업은 남아 있다. \
+                     `thread_read`로 어디까지 했는지 보고, 이어서 할 일은 `thread_message`로 다시 시켜라. \
+                     사용자에게는 무엇이 끊겼고 어떻게 하는지 짧게 알린다.\n{}\n</threads-interrupted>",
+                    list.join("\n")
+                ),
+            );
         }
     }
 
@@ -555,6 +765,8 @@ impl ProjectService {
         if link.role != ProjectRole::Thread {
             return;
         }
+        lock(&self.active).remove(&notice.session);
+        let stalled = lock(&self.stalled).remove(&notice.session);
         let Some(coordinator) = self
             .get(&link.project)
             .ok()
@@ -565,15 +777,27 @@ impl ProjectService {
         };
         let title = notice.title.as_deref().unwrap_or("스레드");
         let state = match notice.reason {
+            _ if stalled => "stalled",
             TurnEndReason::Completed => "completed",
             TurnEndReason::Cancelled => "cancelled",
             TurnEndReason::Error => "error",
             _ => "stopped",
         };
-        let text = tail_chars(notice.text.trim(), RELAY_CHARS);
+        let mut text = tail_chars(notice.text.trim(), RELAY_CHARS);
+        if stalled {
+            text = format!(
+                "{}분 넘게 진행이 없어 Peter가 이 턴을 취소했다. `thread_read`로 상태를 보고 다시 시키거나 접근을 바꿔라.\n\n{text}",
+                self.limits.idle_ms / 60_000
+            );
+        }
+        let label = if stalled {
+            "멈춤(진행 없음)"
+        } else {
+            state_label(&notice.reason)
+        };
         self.deliver(
             &coordinator,
-            format!("[스레드 업데이트] {title} · {}", state_label(&notice.reason)),
+            format!("[스레드 업데이트] {title} · {label}"),
             format!(
                 "<thread-update thread=\"{}\" title=\"{}\" state=\"{state}\">\n{text}\n</thread-update>",
                 notice.session,
@@ -706,6 +930,133 @@ fn clean_dir(dir: Option<String>) -> Result<Option<String>, ProjectError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{
+        AgentRuntime, BackendInfo, ToolRegistry, compaction::CompactionConfig, turn::AgentConfig,
+    };
+    use domain::{
+        provider::{ChatRequest, Provider, ProviderStream},
+        session::SessionStore,
+    };
+    use futures_util::StreamExt;
+    use store_sqlite::SqliteStore;
+
+    /// 답하지 않고 끝없이 기다리는 제공자(턴이 멈춘 상태를 흉내 낸다).
+    struct Hang;
+
+    impl Provider for Hang {
+        fn stream(&self, _request: ChatRequest) -> ProviderStream {
+            futures_util::stream::pending().boxed()
+        }
+    }
+
+    fn manager(store: &Arc<SqliteStore>) -> Arc<SessionManager> {
+        Arc::new(SessionManager::new(
+            AgentRuntime {
+                provider: Arc::new(Hang),
+                tools: ToolRegistry::new(),
+                config: AgentConfig {
+                    system_prompt: "test".into(),
+                    max_iterations: 5,
+                    compaction: CompactionConfig::default(),
+                },
+                info: BackendInfo {
+                    backend: "test".into(),
+                    model: "hang".into(),
+                },
+            },
+            Arc::clone(store) as Arc<dyn SessionStore>,
+        ))
+    }
+
+    fn service(
+        store: &Arc<SqliteStore>,
+        limits: ThreadLimits,
+    ) -> (Arc<ProjectService>, Arc<SessionManager>) {
+        let sessions = manager(store);
+        let projects = Arc::new(ProjectService::new(Arc::clone(store) as _).with_limits(limits));
+        projects.attach(Arc::clone(&sessions));
+        (projects, sessions)
+    }
+
+    async fn eventually(mut check: impl FnMut() -> bool) {
+        for _ in 0..200 {
+            if check() {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("condition not met in time");
+    }
+
+    fn user_texts(sessions: &SessionManager, id: &SessionId) -> Vec<String> {
+        let session = sessions.get(id).unwrap();
+        let (events, _) = session.log().subscribe(0);
+        events
+            .into_iter()
+            .filter_map(|entry| match entry.event {
+                AgentEvent::UserMessage { text, .. } => Some(text),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn queues_threads_over_the_limit_and_cancels_stalled_ones() {
+        let store = Arc::new(SqliteStore::open_in_memory().unwrap());
+        let (projects, sessions) = service(
+            &store,
+            ThreadLimits {
+                max_running: 1,
+                idle_ms: 1000,
+            },
+        );
+        let project = projects
+            .create(NewProject {
+                name: "p".into(),
+                ..NewProject::default()
+            })
+            .unwrap();
+        tokio::spawn(Arc::clone(&projects).run_relay());
+
+        let first = projects.start_thread(&project.id, "first", "do a").unwrap();
+        let second = projects
+            .start_thread(&project.id, "second", "do b")
+            .unwrap();
+        assert!(!projects.is_queued(first.id()));
+        assert!(projects.is_queued(second.id()));
+        eventually(|| first.is_running()).await;
+        assert!(user_texts(&sessions, second.id()).is_empty());
+
+        // 진행이 없는 첫 스레드를 취소하면 코디네이터가 "멈춤"을 받고, 대기열의 스레드가 시작한다.
+        assert_eq!(projects.cancel_stalled(now_millis() + 5_000), 1);
+        eventually(|| !projects.is_queued(second.id())).await;
+        assert_eq!(user_texts(&sessions, second.id()), ["do b"]);
+        let coordinator = project.coordinator.unwrap();
+        eventually(|| !user_texts(&sessions, &coordinator).is_empty()).await;
+        assert!(user_texts(&sessions, &coordinator)[0].contains("멈춤"));
+    }
+
+    #[tokio::test]
+    async fn tells_the_coordinator_about_threads_cut_by_a_restart() {
+        let store = Arc::new(SqliteStore::open_in_memory().unwrap());
+        let (before, _) = service(&store, ThreadLimits::default());
+        let project = before
+            .create(NewProject {
+                name: "p".into(),
+                ..NewProject::default()
+            })
+            .unwrap();
+        let thread = before.start_thread(&project.id, "work", "do it").unwrap();
+        eventually(|| thread.is_running()).await;
+        store.flush();
+
+        // 같은 DB로 새 서버가 뜬 것처럼.
+        let (after, sessions) = service(&store, ThreadLimits::default());
+        after.recover_interrupted();
+        let texts = user_texts(&sessions, &project.coordinator.unwrap());
+        assert_eq!(texts.len(), 1);
+        assert!(texts[0].starts_with("[재시작]"));
+    }
 
     #[test]
     fn transcript_keeps_messages_and_text() {
@@ -742,4 +1093,8 @@ mod tests {
         assert_eq!(tail_chars("abcdef", 3), "…(앞부분 생략)\ndef");
         assert_eq!(tail_chars("abc", 3), "abc");
     }
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }

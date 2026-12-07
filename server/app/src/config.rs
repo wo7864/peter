@@ -22,6 +22,8 @@ const DEFAULT_EXTRA_ORIGINS: &[&str] = &[
 ];
 const DEFAULT_MAX_TOKENS: u32 = 64_000;
 const DEFAULT_MAX_ITERATIONS: u32 = 100;
+const DEFAULT_MAX_THREADS: usize = 3;
+const DEFAULT_THREAD_IDLE_MINUTES: u64 = 20;
 /// 기본으로 켜는 툴셋. Gmail 인증값이 있으면 `gmail`도 자동으로 더한다.
 /// 필요할 때만 `AGENT_TOOLSETS`로 일부만 고르거나 `debug`를 켠다.
 const DEFAULT_TOOLSETS: &str =
@@ -40,6 +42,10 @@ pub struct Config {
     /// `guard`와 CORS가 허용할 전체 Origin 목록.
     pub web_origins: Vec<String>,
     pub max_iterations: u32,
+    /// 프로젝트 스레드를 동시에 몇 개까지 돌릴지. 넘으면 대기열에 둔다.
+    pub max_threads: usize,
+    /// 프로젝트 스레드가 이만큼(분) 아무 진행이 없으면 멈춘 것으로 보고 취소한다. 0이면 감시하지 않는다.
+    pub thread_idle_minutes: u64,
     /// 켤 툴셋 id 목록.
     pub toolsets: Vec<String>,
     /// 플레이북 폴더.
@@ -104,6 +110,8 @@ impl Config {
     /// - `AGENT_TOKEN`: 인증 토큰 (없으면 실행할 때마다 랜덤 생성)
     /// - `AGENT_WEB_ORIGIN`: 허용할 웹 UI Origin (기본 `http://localhost:5173`)
     /// - `AGENT_MAX_ITERATIONS`: 우리 루프의 한 턴 최대 모델 호출 횟수 (기본 100)
+    /// - `AGENT_MAX_THREADS`: 프로젝트 스레드 동시 실행 수 (기본 3, 넘으면 대기열)
+    /// - `AGENT_THREAD_IDLE_MINUTES`: 진행 없는 스레드를 멈춘 것으로 보고 취소할 시간 (기본 20분, 0이면 끔)
     /// - `AGENT_TOOLSETS`: 켤 툴셋, 쉼표로 구분 (기본: `agent,android,windows,playbook,rankingdak,inflation_rpg`, Gmail 인증값이 있으면 `gmail` 포함)
     /// - `AGENT_PLAYBOOKS`: 플레이북 폴더 (기본: 저장소의 `playbooks/`)
     /// - `AGENT_DB`: 세션 DB 파일 (기본 `~/.agent/agent.db`)
@@ -169,6 +177,11 @@ impl Config {
             web_origin,
             web_origins,
             max_iterations: parse_env("AGENT_MAX_ITERATIONS", DEFAULT_MAX_ITERATIONS)?,
+            max_threads: parse_env("AGENT_MAX_THREADS", DEFAULT_MAX_THREADS)?,
+            thread_idle_minutes: parse_env(
+                "AGENT_THREAD_IDLE_MINUTES",
+                DEFAULT_THREAD_IDLE_MINUTES,
+            )?,
             playbooks: env("AGENT_PLAYBOOKS")
                 .map_or_else(|| PathBuf::from(DEFAULT_PLAYBOOKS), PathBuf::from),
             toolsets: env("AGENT_TOOLSETS")

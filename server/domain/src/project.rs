@@ -64,6 +64,9 @@ pub struct ProjectSession {
     pub role: ProjectRole,
     /// 스레드가 끝났다고(해결) 표시했는지.
     pub resolved: bool,
+    /// 동시 실행 한도에 걸려 아직 보내지 못한 첫 지시(브리프). 있으면 대기열에 있다.
+    #[serde(default)]
+    pub pending: Option<String>,
 }
 
 /// 아티팩트 종류. 웹은 종류마다 렌더러를 고른다(`html`, `markdown`, `a2ui` 등). 모르는 종류는 원문으로 보여 준다.
@@ -117,6 +120,8 @@ pub trait ProjectStore: Send + Sync {
     /// 모든 세션 연결(세션 목록에 프로젝트를 표시할 때).
     fn all_session_links(&self) -> Result<Vec<ProjectSession>, StoreError>;
     fn set_resolved(&self, session: &SessionId, resolved: bool) -> Result<(), StoreError>;
+    /// 대기열의 첫 지시를 바꾸거나(`Some`) 비운다(`None`, 보냈을 때).
+    fn set_pending(&self, session: &SessionId, pending: Option<&str>) -> Result<(), StoreError>;
 
     /// 새 아티팩트면 버전 1로 만들고, 있으면 버전을 하나 올린다. 저장한 아티팩트를 돌려준다.
     fn publish_artifact(

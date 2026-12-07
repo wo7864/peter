@@ -199,6 +199,7 @@ function ProjectBody({
         >
           {thread.running && <span className="running-dot" aria-hidden="true" />}
           <span className="project-item-title">{thread.title ?? '스레드'}</span>
+          {thread.queued && <span className="project-item-meta">대기</span>}
         </button>
       ))}
       {resolved.length > 0 && (

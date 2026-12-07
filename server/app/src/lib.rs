@@ -14,7 +14,7 @@ use std::{
 
 use agent::{
     AgentConfig, AgentRuntime, BackendInfo, Clock, CompactionConfig, ProjectService, PushService,
-    Scheduler, SessionManager, ToolRegistry,
+    Scheduler, SessionManager, ThreadLimits, ToolRegistry,
     calendar::{CalendarService, current_time_line},
     system_prompt, tools,
 };
@@ -150,7 +150,12 @@ pub async fn start(config: Config) -> anyhow::Result<RunningServer> {
     tracing::info!(path = %config.db.display(), "session db");
     let browser = Arc::new(Browser::new(config.browser.clone()));
     let calendar = build_calendar(&config, &db, &store)?;
-    let projects = Arc::new(ProjectService::new(Arc::clone(&db) as _));
+    let projects = Arc::new(
+        ProjectService::new(Arc::clone(&db) as _).with_limits(ThreadLimits {
+            max_running: config.max_threads,
+            idle_ms: config.thread_idle_minutes.saturating_mul(60_000),
+        }),
+    );
     let tools = build_tools(&config, &android, &browser, &calendar, &projects)?;
     let toolsets: Vec<_> = tools.toolsets().iter().map(Toolset::info).collect();
     let guide = Arc::new(api::Guide {
