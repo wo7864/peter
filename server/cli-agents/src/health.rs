@@ -4,11 +4,17 @@
 //! - 한도 실패는 다시 해도 소용없으니 라우터가 다른 모델로 넘기고, 초기화 시각까지 그 모델을 피한다.
 
 use std::{
+    collections::VecDeque,
     sync::Mutex,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
+use domain::status::{CliCall, ProviderStatus};
+
 use crate::meter::{Quota, lock};
+
+/// 기억해 두는 최근 실행 수.
+const RECENT_CALLS: usize = 30;
 
 /// 초기화 시각을 모를 때 한도에 걸린 모델을 피하는 시간.
 const DEFAULT_LIMIT_PAUSE: Duration = Duration::from_secs(30 * 60);
@@ -70,6 +76,15 @@ pub enum Failure {
 }
 
 impl Failure {
+    /// 상태 화면에 쓰는 이름.
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Self::Limit { .. } => "limit",
+            Self::Transient(_) => "transient",
+            Self::Fatal(_) => "fatal",
+        }
+    }
+
     pub fn message(&self) -> &str {
         match self {
             Self::Limit { message, .. } | Self::Transient(message) | Self::Fatal(message) => {
@@ -168,6 +183,15 @@ pub struct Health {
 struct HealthState {
     /// 이 시각(Unix 초)까지 한도에 걸려 있다.
     limited_until: Option<u64>,
+    calls: u32,
+    failures: u32,
+    /// 끝까지 간 실행의 응답 시간 합과 수.
+    completed_ms: u64,
+    completed: u32,
+    last_error: Option<(u64, String)>,
+    recent: VecDeque<CliCall>,
+    version: Option<String>,
+    warning: Option<String>,
 }
 
 impl Health {
@@ -182,6 +206,52 @@ impl Health {
         self.limited_until().is_some()
     }
 
+    /// CLI 실행 한 번을 기록한다.
+    pub(crate) fn record_call(&self, call: CliCall) {
+        let mut state = lock(&self.state);
+        state.calls += 1;
+        match call.outcome.as_str() {
+            "completed" => {
+                state.completed += 1;
+                state.completed_ms += call.duration_ms;
+            }
+            "cancelled" => {}
+            _ => {
+                state.failures += 1;
+                if let Some(error) = &call.error {
+                    state.last_error = Some((call.at_ms + call.duration_ms, error.clone()));
+                }
+            }
+        }
+        state.recent.push_front(call);
+        state.recent.truncate(RECENT_CALLS);
+    }
+
+    /// 시작할 때 확인한 CLI 버전과 문제.
+    pub fn set_check(&self, version: Option<String>, warning: Option<String>) {
+        let mut state = lock(&self.state);
+        state.version = version;
+        state.warning = warning;
+    }
+
+    pub fn status(&self, provider: &str, model: &str) -> ProviderStatus {
+        let limited_until = self.limited_until();
+        let state = lock(&self.state).clone();
+        ProviderStatus {
+            provider: provider.to_owned(),
+            model: model.to_owned(),
+            limited_until,
+            calls: state.calls,
+            failures: state.failures,
+            avg_ms: (state.completed > 0).then(|| state.completed_ms / u64::from(state.completed)),
+            last_error_at: state.last_error.as_ref().map(|(at, _)| *at),
+            last_error: state.last_error.map(|(_, error)| error),
+            version: state.version,
+            warning: state.warning,
+            recent: state.recent.into_iter().collect(),
+        }
+    }
+
     pub(crate) fn record_success(&self) {
         lock(&self.state).limited_until = None;
     }
@@ -193,6 +263,14 @@ impl Health {
             lock(&self.state).limited_until = Some(until);
         }
     }
+}
+
+pub(crate) fn now_millis() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |elapsed| {
+            u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX)
+        })
 }
 
 pub(crate) fn now_secs() -> u64 {

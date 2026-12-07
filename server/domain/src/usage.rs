@@ -64,4 +64,9 @@ pub trait UsageSource: Send + Sync {
     async fn usages(&self) -> Vec<AccountUsage> {
         self.usage().await.into_iter().collect()
     }
+
+    /// 공급자별 실행 상태(최근 호출, 오류, 응답 시간). 모르면 빈 목록.
+    async fn status(&self) -> Vec<crate::status::ProviderStatus> {
+        Vec::new()
+    }
 }

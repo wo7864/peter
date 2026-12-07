@@ -13,6 +13,7 @@ import { SchedulePanel } from '../features/schedules/SchedulePanel'
 import { useSchedules } from '../features/schedules/useSchedules'
 import { SessionList } from '../features/sessions/SessionList'
 import { useSessions } from '../features/sessions/useSessions'
+import { CliStatusButton } from '../features/status/CliStatus'
 import { UsageBadge } from '../features/usage/UsageBadge'
 import { useAccountUsage } from '../features/usage/useAccountUsage'
 import { clearToken, loadToken, requestToken, saveToken } from '../shared/api/token'
@@ -198,6 +199,7 @@ function Workspace({ token }: { token: string }) {
             </div>
           )}
           <UsageBadge usages={usage} />
+          <CliStatusButton token={token} />
         </div>
       </header>
       {route.page === 'calendar' ? (

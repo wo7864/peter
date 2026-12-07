@@ -15,13 +15,14 @@ use async_trait::async_trait;
 use domain::{
     event::{AgentEvent, EventSink, TurnEndReason},
     provider::{StopReason, Usage},
+    status::{CliCall, ProviderStatus},
     usage::{AccountUsage, UsageSource},
 };
 use serde_json::{Value, json};
 
 use crate::{
     bridge::ToolBridge,
-    health::{Failure, Health, RetryPolicy},
+    health::{Failure, Health, RetryPolicy, now_millis},
     meter::{Meter, Quota, TurnUsage},
     run::{self, Launch, RunEnd, StreamParser},
 };
@@ -158,6 +159,7 @@ impl<C: Cli> CliBackend<C> {
             key,
             session,
             work_dir: options.work_dir.clone(),
+            last_usage: TurnUsage::default(),
         }
     }
 }
@@ -212,6 +214,14 @@ impl<C: Cli> UsageSource for CliUsage<C> {
         }
         Some(self.0.meter.snapshot())
     }
+
+    async fn status(&self) -> Vec<ProviderStatus> {
+        vec![
+            self.0
+                .health
+                .status(self.0.cli.provider(), self.0.cli.model()),
+        ]
+    }
 }
 
 pub struct CliConversation<C> {
@@ -219,6 +229,8 @@ pub struct CliConversation<C> {
     key: String,
     session: Option<String>,
     work_dir: Option<PathBuf>,
+    /// 마지막 실행이 쓴 양. 상태 기록에 쓴다.
+    last_usage: TurnUsage,
 }
 
 impl<C: Cli> CliConversation<C> {
@@ -266,13 +278,29 @@ impl<C: Cli> CliConversation<C> {
                 cancel: context.cancel,
                 session_id: context.session_id,
             };
+            let started = now_millis();
+            let clock = std::time::Instant::now();
+            self.last_usage = TurnUsage::default();
             let outcome = self.once(prompt.to_owned(), &mut attempt).await;
             let visible = track.visible.load(Ordering::Relaxed);
+            let mut call = CliCall {
+                at_ms: started,
+                duration_ms: u64::try_from(clock.elapsed().as_millis()).unwrap_or(u64::MAX),
+                session: Some(context.session_id.to_string()),
+                input_tokens: self.last_usage.input_tokens,
+                output_tokens: self.last_usage.output_tokens,
+                ..CliCall::default()
+            };
             let failure = match outcome {
                 Ok(reason) => {
-                    if reason == TurnEndReason::Completed {
+                    call.outcome = if reason == TurnEndReason::Completed {
                         shared.health.record_success();
+                        "completed"
+                    } else {
+                        "cancelled"
                     }
+                    .into();
+                    shared.health.record_call(call);
                     return Ok(reason);
                 }
                 Err(failure) => failure,
@@ -281,6 +309,10 @@ impl<C: Cli> CliConversation<C> {
                 && !visible
                 && tries < shared.policy.retries
                 && !context.cancel.is_cancelled();
+            call.outcome = failure.kind().into();
+            call.retried = retry;
+            call.error = Some(first_line(failure.message()));
+            shared.health.record_call(call);
             tracing::warn!(
                 provider = shared.cli.provider(),
                 ?failure,
@@ -359,6 +391,7 @@ impl<C: Cli> CliConversation<C> {
             shared.meter.set_quota(quota);
         }
         shared.meter.record(&result.usage);
+        self.last_usage = result.usage.clone();
         context.sink.emit(AgentEvent::ResponseFinished {
             stop: StopReason::Other(shared.cli.provider().into()),
             usage: event_usage(&result.usage),

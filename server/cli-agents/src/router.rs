@@ -499,6 +499,14 @@ impl UsageSource for RouterUsage {
         }
         usages
     }
+
+    async fn status(&self) -> Vec<domain::status::ProviderStatus> {
+        let mut status = Vec::new();
+        for source in &self.0 {
+            status.extend(source.status().await);
+        }
+        status
+    }
 }
 
 #[cfg(test)]

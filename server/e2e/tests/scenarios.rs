@@ -20,6 +20,7 @@ use cli_agents::{
 use domain::{
     device::{Device, DeviceCatalog, DeviceError, EmulatorControl},
     event::{AgentEvent, EventSink, SessionEvent, TurnEndReason},
+    usage::UsageSource,
 };
 use futures_util::StreamExt;
 use serde_json::{Value, json};
@@ -94,13 +95,14 @@ impl EmulatorControl for NoDevices {
 /// 실제 포트에 서버를 띄운다. 세션 워크트리는 `scratch/worktrees`에 만든다.
 async fn serve(factory: impl ConversationFactory + 'static, scratch: &Path) -> String {
     let store = Arc::new(SqliteStore::open_in_memory().unwrap());
-    serve_with(factory, scratch, store).await.0
+    serve_with(factory, scratch, store, None).await.0
 }
 
 async fn serve_with(
     factory: impl ConversationFactory + 'static,
     scratch: &Path,
     store: Arc<SqliteStore>,
+    usage: Option<Arc<dyn UsageSource>>,
 ) -> (String, Arc<SessionManager>) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
@@ -124,7 +126,7 @@ async fn serve_with(
         devices: Arc::new(NoDevices),
         emulators: Arc::new(NoDevices),
         browser: None,
-        usage: None,
+        usage,
         mcp_tools: ToolRegistry::new(),
         guide: Arc::default(),
         push: None,
@@ -389,7 +391,10 @@ async fn edit_code_see_the_diff_and_revert_to_checkpoints() {
 #[tokio::test]
 async fn a_cli_that_dies_without_output_is_retried() {
     let scratch = Scratch::new();
-    let base = serve(fake_cli(&scratch.0, "fake", fast_policy()), &scratch.0).await;
+    let backend = fake_cli(&scratch.0, "fake", fast_policy());
+    let usage = backend.usage_source();
+    let store = Arc::new(SqliteStore::open_in_memory().unwrap());
+    let (base, _) = serve_with(backend, &scratch.0, store, Some(usage)).await;
     let (mut client, _) = Client::create(&base, json!({})).await;
     let state = scratch.0.join("failed-once");
     let events = client
@@ -402,6 +407,29 @@ async fn a_cli_that_dies_without_output_is_retried() {
             .iter()
             .any(|event| matches!(event, AgentEvent::Error { .. }))
     );
+
+    // 상태 화면: 실행 두 번(실패 후 재시도, 성공), 최신이 먼저.
+    let status: Value = client
+        .http
+        .get(format!("{base}/api/status"))
+        .bearer_auth(TOKEN)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let claude = &status[0];
+    assert_eq!(claude["provider"], "claude");
+    assert_eq!(
+        (claude["calls"].as_u64(), claude["failures"].as_u64()),
+        (Some(2), Some(1))
+    );
+    assert_eq!(claude["recent"][0]["outcome"], "completed");
+    assert_eq!(claude["recent"][0]["session"], client.id.as_str());
+    assert_eq!(claude["recent"][1]["outcome"], "transient");
+    assert_eq!(claude["recent"][1]["retried"], true);
+    assert!(claude["last_error"].as_str().unwrap().contains("결과 없이"));
 }
 
 #[tokio::test]
@@ -468,6 +496,7 @@ async fn a_turn_cut_by_a_restart_resumes_in_the_same_cli_session() {
         fake_cli(&scratch.0, "fake", fast_policy()),
         &scratch.0,
         Arc::clone(&store),
+        None,
     )
     .await;
     let (_client, info) = Client::create(&base, json!({})).await;
