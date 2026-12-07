@@ -1,3 +1,5 @@
+import { RouterRolesView } from '../../features/models/RouterRoles'
+import { useRouterRoles } from '../../features/models/useRouterRoles'
 import type { RefObject } from 'react'
 import { NotificationSettings } from '../../features/calendar/Sidebar'
 import type { MoreSection } from '../../features/games/route'
@@ -30,6 +32,7 @@ const TITLE: Record<MoreSection, string> = { schedules: '예약 실행', panel: 
 export function MoreScreen({ section, schedules, usage, scrollRef, onOpenSession }: Props) {
   const openTab = usePanelStore((state) => state.openTab)
   const cliStatus = useCliStatus(OPEN_POLL_MS)
+  const roles = useRouterRoles()
   const tabs = usePanelStore((state) => state.tabs)
 
   if (section) {
@@ -89,6 +92,14 @@ export function MoreScreen({ section, schedules, usage, scrollRef, onOpenSession
             <h2 className="m-section-title">계정 사용량</h2>
             <div className="more-card">
               <UsageBadge usages={usage} />
+            </div>
+          </>
+        )}
+        {roles.roles !== null && (
+          <>
+            <h2 className="m-section-title">모델 선택</h2>
+            <div className="more-card">
+              <RouterRolesView state={roles} />
             </div>
           </>
         )}

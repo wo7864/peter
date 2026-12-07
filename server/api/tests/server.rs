@@ -154,6 +154,7 @@ async fn spawn_server_extras(
         emulators: devices as _,
         browser: None,
         usage: None,
+        router: None,
         mcp_tools: ToolRegistry::new()
             .with_toolset(agent::tools::debug_toolset())
             .unwrap(),
@@ -406,6 +407,27 @@ async fn unknown_session_is_not_found() {
         .unwrap()
         .status();
     assert_eq!(status, 404);
+}
+
+#[tokio::test]
+async fn router_roles_are_absent_without_a_router_backend() {
+    let address = spawn_server().await;
+    let client = reqwest::Client::new();
+    let get = client
+        .get(format!("http://{address}/api/router"))
+        .bearer_auth(TOKEN)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(get.status(), 404);
+    let put = client
+        .put(format!("http://{address}/api/router"))
+        .bearer_auth(TOKEN)
+        .json(&serde_json::json!({ "role": "think", "model": "x" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(put.status(), 404);
 }
 
 #[tokio::test]

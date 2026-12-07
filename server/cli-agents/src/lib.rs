@@ -22,4 +22,4 @@ pub use cli::{Cli, CliBackend};
 pub use codex::{CodexCli, CodexConfig, resolve_default_model};
 pub use gemini::{GeminiCli, GeminiConfig};
 pub use health::{Failure, Health, RetryPolicy};
-pub use router::{Route, RouteSide, RouterBackend, classify};
+pub use router::{Route, RouteOption, RouteSide, RouterBackend, classify};

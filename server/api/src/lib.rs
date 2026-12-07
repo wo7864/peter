@@ -26,14 +26,16 @@ use agent::{
 use axum::{
     Json, Router,
     extract::State,
+    http::StatusCode,
     middleware,
+    response::{IntoResponse, Response},
     routing::{any, get, patch, post},
 };
 use domain::{
     device::{BrowserControl, DeviceCatalog, EmulatorControl},
     usage::{AccountUsage, UsageSource},
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tokio::net::TcpListener;
 
 pub use calendar::{EventUpdateRequest, SnoozeRequest};
@@ -63,6 +65,8 @@ pub struct Services {
     pub browser: Option<Arc<dyn BrowserControl>>,
     /// 계정 사용량(예: Codex 플랜 한도). 없는 백엔드면 `None`.
     pub usage: Option<Arc<dyn UsageSource>>,
+    /// 라우터 백엔드의 역할별 모델 선택. 라우터가 아니면 `None`.
+    pub router: Option<Arc<dyn agent::RouterControl>>,
     /// `/mcp`로 노출할 도구. 세션에 묶인 `agent` 툴셋은 빼고 넘긴다.
     pub mcp_tools: ToolRegistry,
     /// 게임존이 읽는 게임·툴셋·플레이북 안내.
@@ -180,6 +184,7 @@ pub fn router(guard: GuardConfig, services: Services) -> Router {
         .route("/api/usage", get(usage))
         .route("/api/usages", get(usages))
         .route("/api/status", get(status))
+        .route("/api/router", get(router_roles).put(set_router_role))
         .route("/api/games", get(guide::games))
         .route("/api/games/{id}/status", get(guide::game_status))
         .route("/api/games/{id}/journal", get(guide::game_journal))
@@ -255,6 +260,34 @@ async fn status(State(state): State<AppState>) -> Json<Vec<domain::status::Provi
 }
 
 /// 계정 사용량. 알 수 없으면 `null`.
+async fn router_roles(State(state): State<AppState>) -> Response {
+    match &state.router {
+        Some(router) => Json(router.roles()).into_response(),
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+struct RouterRoleChange {
+    /// `think` 또는 `code`.
+    role: String,
+    /// 고를 모델의 `id`.
+    model: String,
+}
+
+async fn set_router_role(
+    State(state): State<AppState>,
+    Json(change): Json<RouterRoleChange>,
+) -> Response {
+    let Some(router) = &state.router else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    match router.select(&change.role, &change.model) {
+        Ok(roles) => Json(roles).into_response(),
+        Err(message) => (StatusCode::BAD_REQUEST, message).into_response(),
+    }
+}
+
 async fn usage(State(state): State<AppState>) -> Json<Option<AccountUsage>> {
     Json(match &state.usage {
         Some(source) => source.usage().await,

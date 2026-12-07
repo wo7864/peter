@@ -5,13 +5,17 @@
 //! - 아니면 [`classify`]의 규칙(키워드·길이)으로 고른다. 규칙은 추정이라 바꾸기 쉽게 한곳에 모았다.
 //! - 두 모델은 대화 기록을 따로 가진다. 한쪽이 놓친 직전 대화는 다음에 그쪽으로 갈 때 요약 대신 원문(잘라서)으로 붙인다.
 
-use std::sync::{
-    Arc, Mutex,
-    atomic::{AtomicBool, Ordering},
+use std::{
+    path::PathBuf,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 use agent::{
-    BackendInfo, Conversation, ConversationFactory, ConversationOptions, StateSaver, TurnContext,
+    BackendInfo, Conversation, ConversationFactory, ConversationOptions, RoleOption, RouterControl,
+    RouterRoles, StateSaver, TurnContext,
 };
 use async_trait::async_trait;
 use domain::{
@@ -157,52 +161,219 @@ pub struct RouteSide {
     pub health: Arc<Health>,
 }
 
+/// 역할에 고를 수 있는 모델 하나.
+pub struct RouteOption {
+    /// `claude:claude-opus-5-5`처럼 저장·API에서 쓰는 값.
+    pub id: String,
+    /// 화면에 보일 이름.
+    pub label: String,
+    /// 같은 계정을 쓰는 모델끼리 같은 값(`claude`, `gemini`). 사용량을 한 번만 세는 데 쓴다.
+    pub kind: &'static str,
+    pub side: RouteSide,
+}
+
+struct Slot {
+    id: String,
+    label: String,
+    kind: &'static str,
+    model: String,
+    side: RouteSide,
+}
+
+/// 고를 수 있는 모델들과 역할별 지금 선택. 모든 대화가 함께 본다.
+struct Shared {
+    slots: Vec<Slot>,
+    /// `Route::index` 순서(Think, Code)로 `slots`의 위치.
+    selected: Mutex<[usize; 2]>,
+    /// 선택을 저장하는 파일.
+    persist: Option<PathBuf>,
+}
+
+impl Shared {
+    fn find(&self, id: &str) -> Option<usize> {
+        self.slots.iter().position(|slot| slot.id == id)
+    }
+
+    fn selected(&self) -> [usize; 2] {
+        *lock(&self.selected)
+    }
+
+    fn save(&self, selected: [usize; 2]) {
+        let Some(path) = &self.persist else { return };
+        let body = json!({
+            Route::Think.name(): self.slots[selected[0]].id,
+            Route::Code.name(): self.slots[selected[1]].id,
+        });
+        if let Err(error) = std::fs::write(path, body.to_string()) {
+            tracing::warn!(path = %path.display(), %error, "failed to save the router roles");
+        }
+    }
+
+    fn load(&self) -> Option<[Option<usize>; 2]> {
+        let text = std::fs::read_to_string(self.persist.as_ref()?).ok()?;
+        let value: Value = serde_json::from_str(&text).ok()?;
+        let pick = |route: Route| self.find(value[route.name()].as_str()?);
+        Some([pick(Route::Think), pick(Route::Code)])
+    }
+}
+
+impl RouterControl for Shared {
+    fn roles(&self) -> RouterRoles {
+        let selected = self.selected();
+        RouterRoles {
+            think: self.slots[selected[0]].id.clone(),
+            code: self.slots[selected[1]].id.clone(),
+            options: self
+                .slots
+                .iter()
+                .map(|slot| RoleOption {
+                    id: slot.id.clone(),
+                    label: slot.label.clone(),
+                })
+                .collect(),
+        }
+    }
+
+    fn select(&self, role: &str, id: &str) -> Result<RouterRoles, String> {
+        let route = Route::parse(role).ok_or_else(|| format!("알 수 없는 역할: {role}"))?;
+        let index = self
+            .find(id)
+            .ok_or_else(|| format!("고를 수 없는 모델: {id}"))?;
+        let selected = {
+            let mut selected = lock(&self.selected);
+            selected[route.index()] = index;
+            *selected
+        };
+        tracing::info!(role = route.name(), model = id, "router role changed");
+        self.save(selected);
+        Ok(self.roles())
+    }
+}
+
 pub struct RouterBackend {
-    think: Arc<dyn ConversationFactory>,
-    code: Arc<dyn ConversationFactory>,
-    think_usage: Arc<dyn UsageSource>,
-    code_usage: Arc<dyn UsageSource>,
-    health: [Arc<Health>; 2],
+    shared: Arc<Shared>,
     default: Route,
 }
 
 impl RouterBackend {
+    /// 모델이 둘뿐인 라우터(고를 수 없음).
     pub fn new(think: RouteSide, code: RouteSide, default: Route) -> Self {
-        Self {
-            think: think.factory,
-            think_usage: think.usage,
-            code: code.factory,
-            code_usage: code.usage,
-            health: [think.health, code.health],
+        let options = vec![
+            RouteOption {
+                id: Route::Think.name().into(),
+                label: Route::Think.name().into(),
+                kind: "think",
+                side: think,
+            },
+            RouteOption {
+                id: Route::Code.name().into(),
+                label: Route::Code.name().into(),
+                kind: "code",
+                side: code,
+            },
+        ];
+        Self::with_options(
+            options,
+            Route::Think.name(),
+            Route::Code.name(),
             default,
+            None,
+        )
+        .expect("both ids are in the options")
+    }
+
+    /// 고를 수 있는 모델 `options`로 만든다. `think`·`code`는 처음 고를 모델의 `id`.
+    /// `persist` 파일에 저장된 선택이 있으면 그것이 우선한다.
+    pub fn with_options(
+        options: Vec<RouteOption>,
+        think: &str,
+        code: &str,
+        default: Route,
+        persist: Option<PathBuf>,
+    ) -> Result<Self, String> {
+        let slots: Vec<Slot> = options
+            .into_iter()
+            .map(|option| Slot {
+                model: option.side.factory.info().model,
+                id: option.id,
+                label: option.label,
+                kind: option.kind,
+                side: option.side,
+            })
+            .collect();
+        let find = |id: &str| {
+            slots
+                .iter()
+                .position(|slot| slot.id == id)
+                .ok_or_else(|| format!("라우터에 없는 모델: {id}"))
+        };
+        let selected = [find(think)?, find(code)?];
+        let shared = Shared {
+            slots,
+            selected: Mutex::new(selected),
+            persist,
+        };
+        if let Some(saved) = shared.load() {
+            let mut selected = lock(&shared.selected);
+            for (target, saved) in selected.iter_mut().zip(saved) {
+                if let Some(index) = saved {
+                    *target = index;
+                }
+            }
         }
+        Ok(Self {
+            shared: Arc::new(shared),
+            default,
+        })
     }
 
+    /// 실행 중에 역할의 모델을 바꾸는 손잡이.
+    pub fn control(&self) -> Arc<dyn RouterControl> {
+        Arc::clone(&self.shared) as Arc<dyn RouterControl>
+    }
+
+    /// 모든 모델의 사용량. 같은 계정(`kind`)은 한 번만 센다.
     pub fn usage_source(&self) -> Arc<dyn UsageSource> {
-        Arc::new(RouterUsage(vec![
-            Arc::clone(&self.think_usage),
-            Arc::clone(&self.code_usage),
-        ]))
+        let mut kinds = Vec::new();
+        let mut sources = Vec::new();
+        for slot in &self.shared.slots {
+            if !kinds.contains(&slot.kind) {
+                kinds.push(slot.kind);
+                sources.push(Arc::clone(&slot.side.usage));
+            }
+        }
+        Arc::new(RouterUsage(sources))
     }
 
-    fn factory(&self, route: Route) -> &Arc<dyn ConversationFactory> {
-        match route {
-            Route::Think => &self.think,
-            Route::Code => &self.code,
+    fn slot(&self, route: Route) -> &Slot {
+        &self.shared.slots[self.shared.selected()[route.index()]]
+    }
+
+    fn conversation(
+        &self,
+        options: &ConversationOptions,
+        inner: [Box<dyn Conversation>; 2],
+        chosen: [usize; 2],
+    ) -> RoutedConversation {
+        RoutedConversation {
+            inner,
+            models: chosen.map(|i| self.shared.slots[i].model.clone()),
+            health: chosen.map(|i| Arc::clone(&self.shared.slots[i].side.health)),
+            chosen,
+            shared: Some(Arc::clone(&self.shared)),
+            options: options.clone(),
+            exchanges: Vec::new(),
+            seen: [0, 0],
+            default: self.default,
         }
     }
 }
 
 impl ConversationFactory for RouterBackend {
     fn create(&self, options: &ConversationOptions) -> Box<dyn Conversation> {
-        Box::new(RoutedConversation {
-            inner: [self.think.create(options), self.code.create(options)],
-            models: [self.think.info().model, self.code.info().model],
-            exchanges: Vec::new(),
-            seen: [0, 0],
-            default: self.default,
-            health: self.health.clone(),
-        })
+        let chosen = self.shared.selected();
+        let inner = chosen.map(|i| self.shared.slots[i].side.factory.create(options));
+        Box::new(self.conversation(options, inner, chosen))
     }
 
     fn restore(
@@ -221,35 +392,62 @@ impl ConversationFactory for RouterBackend {
                 .unwrap_or(exchanges.len())
                 .min(exchanges.len())
         };
-        Ok(Box::new(RoutedConversation {
-            inner: [
-                self.think
-                    .restore(state[Route::Think.name()].clone(), options)?,
-                self.code
-                    .restore(state[Route::Code.name()].clone(), options)?,
-            ],
-            models: [self.think.info().model, self.code.info().model],
-            seen: [seen(Route::Think.name()), seen(Route::Code.name())],
-            exchanges,
-            default: self.default,
-            health: self.health.clone(),
-        }))
+        let chosen = self.shared.selected();
+        let mut seen = [seen(Route::Think.name()), seen(Route::Code.name())];
+        let mut inner = Vec::new();
+        for route in [Route::Think, Route::Code] {
+            let factory = &self.shared.slots[chosen[route.index()]];
+            let saved = &state[route.name()];
+            // 저장될 때와 다른 모델이 이제 이 역할을 맡았으면 CLI 쪽 맥락을 이을 수 없다.
+            // 새로 시작하고 놓친 대화는 원문으로 붙인다.
+            let picked = state["picked"][route.name()].as_str();
+            let same = picked.map_or(true, |id| id == factory.id);
+            let restored = if same {
+                factory.side.factory.restore(saved.clone(), options)
+            } else {
+                Err(String::new())
+            };
+            inner.push(match restored {
+                Ok(conversation) => conversation,
+                Err(_) => {
+                    seen[route.index()] = 0;
+                    factory.side.factory.create(options)
+                }
+            });
+        }
+        let [think, code]: [Box<dyn Conversation>; 2] =
+            inner.try_into().map_err(|_| "two roles".to_owned())?;
+        let mut conversation = self.conversation(options, [think, code], chosen);
+        conversation.exchanges = exchanges;
+        conversation.seen = seen;
+        Ok(Box::new(conversation))
     }
 
     fn supports_work_dir(&self) -> bool {
-        self.think.supports_work_dir() && self.code.supports_work_dir()
+        self.shared
+            .slots
+            .iter()
+            .all(|slot| slot.side.factory.supports_work_dir())
     }
 
     fn info(&self) -> BackendInfo {
         BackendInfo {
             backend: "router".into(),
-            model: format!("{} + {}", self.think.info().model, self.code.info().model),
+            model: format!(
+                "{} + {}",
+                self.slot(Route::Think).model,
+                self.slot(Route::Code).model
+            ),
         }
     }
 
     fn discard(&self, state: &Value) {
         for route in [Route::Think, Route::Code] {
-            self.factory(route).discard(&state[route.name()]);
+            let slot = state["picked"][route.name()]
+                .as_str()
+                .and_then(|id| self.shared.find(id))
+                .map_or_else(|| self.slot(route), |index| &self.shared.slots[index]);
+            slot.side.factory.discard(&state[route.name()]);
         }
     }
 }
@@ -278,6 +476,11 @@ impl Exchange {
 struct RoutedConversation {
     /// `Route::index` 순서(Think, Code).
     inner: [Box<dyn Conversation>; 2],
+    /// 각 역할이 지금 쓰는 `Shared::slots`의 위치.
+    chosen: [usize; 2],
+    shared: Option<Arc<Shared>>,
+    /// 모델을 바꿀 때 새 대화를 만드는 데 쓴다.
+    options: ConversationOptions,
     models: [String; 2],
     exchanges: Vec<Exchange>,
     /// 각 모델이 이미 아는 대화 수(`exchanges` 기준).
@@ -308,6 +511,28 @@ impl RoutedConversation {
             outer,
             base: self.state(),
             key: route.name(),
+        }
+    }
+
+    /// 설정에서 역할의 모델을 바꿨으면 그 역할의 대화를 새 모델로 다시 만든다.
+    /// 새 모델은 CLI 쪽 기록이 없으므로 지금까지의 대화를 원문으로 붙여 준다.
+    fn sync_roles(&mut self) {
+        let Some(shared) = self.shared.clone() else {
+            return;
+        };
+        let selected = shared.selected();
+        for route in [Route::Think, Route::Code] {
+            let i = route.index();
+            if self.chosen[i] == selected[i] {
+                continue;
+            }
+            let slot = &shared.slots[selected[i]];
+            tracing::info!(role = route.name(), model = %slot.id, "router role switched");
+            self.inner[i] = slot.side.factory.create(&self.options);
+            self.models[i] = slot.model.clone();
+            self.health[i] = Arc::clone(&slot.side.health);
+            self.chosen[i] = selected[i];
+            self.seen[i] = 0;
         }
     }
 
@@ -352,6 +577,7 @@ impl RoutedConversation {
 #[async_trait]
 impl Conversation for RoutedConversation {
     async fn run_turn(&mut self, texts: Vec<String>, context: TurnContext<'_>) -> TurnEndReason {
+        self.sync_roles();
         let (mut route, text, mut reason) = classify_texts(&texts, self.default);
         // 고른 모델이 한도에 걸려 있으면 처음부터 다른 모델로 보낸다.
         if self.health[route.index()].is_limited()
@@ -434,8 +660,15 @@ impl Conversation for RoutedConversation {
     }
 
     fn state(&self) -> Value {
+        let picked = self.shared.as_ref().map_or(Value::Null, |shared| {
+            json!({
+                Route::Think.name(): shared.slots[self.chosen[0]].id,
+                Route::Code.name(): shared.slots[self.chosen[1]].id,
+            })
+        });
         json!({
             "router": 1,
+            "picked": picked,
             Route::Think.name(): self.inner[0].state(),
             Route::Code.name(): self.inner[1].state(),
             "exchanges": self.exchanges.iter().map(Exchange::to_json).collect::<Vec<_>>(),
@@ -595,6 +828,9 @@ mod tests {
     fn routed() -> RoutedConversation {
         RoutedConversation {
             inner: [Box::new(Stub), Box::new(Stub)],
+            chosen: [0, 1],
+            shared: None,
+            options: ConversationOptions::default(),
             models: ["c".into(), "g".into()],
             exchanges: Vec::new(),
             seen: [0, 0],
@@ -780,6 +1016,134 @@ mod tests {
         let (end, _) = turn(&mut conversation, "/think 계획").await;
         assert_eq!(end, TurnEndReason::Completed);
         assert_eq!(count(&calls), [0, 1]);
+    }
+
+    /// 만들 때마다 호출 수를 세는 공장.
+    struct Counting {
+        model: &'static str,
+        created: Arc<std::sync::atomic::AtomicUsize>,
+    }
+
+    impl ConversationFactory for Counting {
+        fn create(&self, _: &ConversationOptions) -> Box<dyn Conversation> {
+            self.created.fetch_add(1, Ordering::Relaxed);
+            Box::new(Stub)
+        }
+        fn restore(
+            &self,
+            _: Value,
+            o: &ConversationOptions,
+        ) -> Result<Box<dyn Conversation>, String> {
+            Ok(self.create(o))
+        }
+        fn info(&self) -> BackendInfo {
+            BackendInfo {
+                backend: "fake".into(),
+                model: self.model.into(),
+            }
+        }
+    }
+
+    struct NoUsage;
+
+    #[async_trait]
+    impl UsageSource for NoUsage {
+        async fn usage(&self) -> Option<AccountUsage> {
+            None
+        }
+    }
+
+    fn option(id: &str, model: &'static str) -> (RouteOption, Arc<std::sync::atomic::AtomicUsize>) {
+        let created = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let option = RouteOption {
+            id: id.into(),
+            label: model.into(),
+            kind: "fake",
+            side: RouteSide {
+                factory: Arc::new(Counting {
+                    model,
+                    created: Arc::clone(&created),
+                }),
+                usage: Arc::new(NoUsage),
+                health: Arc::default(),
+            },
+        };
+        (option, created)
+    }
+
+    #[tokio::test]
+    async fn switching_a_role_rebuilds_that_conversation_and_persists() {
+        let dir = std::env::temp_dir().join(format!("peter-router-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("roles.json");
+        let _ = std::fs::remove_file(&file);
+        let (opus, opus_made) = option("claude:opus", "opus");
+        let (neon, neon_made) = option("gemini:neon", "neon");
+        let (hydrogen, _) = option("gemini:hydrogen", "hydrogen");
+        let router = RouterBackend::with_options(
+            vec![opus, neon, hydrogen],
+            "claude:opus",
+            "gemini:hydrogen",
+            Route::Code,
+            Some(file.clone()),
+        )
+        .unwrap();
+        let control = router.control();
+        assert_eq!(control.roles().think, "claude:opus");
+        assert_eq!(router.info().model, "opus + hydrogen");
+
+        let mut conversation = router.create(&ConversationOptions::default());
+        let state = conversation.state();
+        assert_eq!(state["picked"]["think"], "claude:opus");
+        let roles = control.select("think", "gemini:neon").unwrap();
+        assert_eq!(roles.think, "gemini:neon");
+        assert!(control.select("think", "nope").is_err());
+        assert!(control.select("plan", "gemini:neon").is_err());
+        assert_eq!(opus_made.load(Ordering::Relaxed), 1);
+
+        // 다음 턴에 생각 역할만 Neon으로 다시 만든다.
+        turn_on(&mut *conversation, "/think 계획").await;
+        assert_eq!(neon_made.load(Ordering::Relaxed), 1);
+        assert_eq!(conversation.state()["picked"]["think"], "gemini:neon");
+        assert_eq!(router.info().model, "neon + hydrogen");
+
+        // 다시 만들면 저장된 선택이 이어진다. 저장 당시 모델과 다르면 새로 시작한다.
+        let again = RouterBackend::with_options(
+            vec![
+                option("claude:opus", "opus").0,
+                option("gemini:neon", "neon").0,
+                option("gemini:hydrogen", "hydrogen").0,
+            ],
+            "claude:opus",
+            "gemini:hydrogen",
+            Route::Code,
+            Some(file),
+        )
+        .unwrap();
+        assert_eq!(again.control().roles().think, "gemini:neon");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    async fn turn_on(
+        conversation: &mut dyn Conversation,
+        text: &str,
+    ) -> (TurnEndReason, Vec<AgentEvent>) {
+        let events = Events::default();
+        let cancel = tokio_util::sync::CancellationToken::new();
+        let session = domain::ids::SessionId::new("s");
+        let end = conversation
+            .run_turn(
+                vec![text.to_owned()],
+                TurnContext {
+                    inbox: &mut NoInbox,
+                    sink: &events,
+                    cancel: &cancel,
+                    session_id: &session,
+                    state: &agent::testing::DiscardState,
+                },
+            )
+            .await;
+        (end, events.0.into_inner().unwrap_or_default())
     }
 
     #[test]

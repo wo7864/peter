@@ -14,6 +14,7 @@ import { SchedulePanel } from '../features/schedules/SchedulePanel'
 import { useSchedules } from '../features/schedules/useSchedules'
 import { SessionList } from '../features/sessions/SessionList'
 import { useSessions } from '../features/sessions/useSessions'
+import { RouterRolesButton } from '../features/models/RouterRoles'
 import { CliStatusButton } from '../features/status/CliStatus'
 import { UsageBadge } from '../features/usage/UsageBadge'
 import { useAccountUsage } from '../features/usage/useAccountUsage'
@@ -203,6 +204,7 @@ function Workspace() {
             </div>
           )}
           <UsageBadge usages={usage} />
+          <RouterRolesButton />
           <CliStatusButton />
         </div>
       </header>

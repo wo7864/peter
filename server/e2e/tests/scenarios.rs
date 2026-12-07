@@ -131,6 +131,7 @@ async fn serve_with(
         emulators: Arc::new(NoDevices),
         browser: None,
         usage,
+        router: None,
         mcp_tools: ToolRegistry::new(),
         guide: Arc::default(),
         push: None,

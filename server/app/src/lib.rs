@@ -13,14 +13,14 @@ use std::{
 };
 
 use agent::{
-    Clock, ProjectService, PushService, SchedulePreflight, Scheduler, SessionManager, ThreadLimits,
-    ToolRegistry,
+    Clock, ProjectService, PushService, RouterControl, SchedulePreflight, Scheduler,
+    SessionManager, ThreadLimits, ToolRegistry,
     calendar::{CalendarService, current_time_line},
     system_prompt, tools,
 };
 use anyhow::Context;
 use cli_agents::{
-    ClaudeCli, CliBackend, CodexCli, GeminiCli, RouteSide, RouterBackend, ToolBridge,
+    ClaudeCli, CliBackend, CodexCli, GeminiCli, RouteOption, RouteSide, RouterBackend, ToolBridge,
 };
 use device_android::{AndroidCatalog, AndroidSdk};
 use device_browser::Browser;
@@ -213,7 +213,7 @@ pub async fn start(config: Config) -> anyhow::Result<RunningServer> {
         _ => (None, config.db.with_file_name("codex-home")),
     };
 
-    let (sessions, usage) = build_sessions(config, tools, Arc::clone(&store)).await?;
+    let (sessions, usage, router) = build_sessions(config, tools, Arc::clone(&store)).await?;
     let sessions = Arc::new(sessions);
     projects.attach(Arc::clone(&sessions));
     let relay_loop = tokio::spawn(Arc::clone(&projects).run_relay());
@@ -296,6 +296,7 @@ pub async fn start(config: Config) -> anyhow::Result<RunningServer> {
         emulators: android as _,
         browser: browser.map(|browser| browser as _),
         usage,
+        router,
         mcp_tools,
         guide,
         push,
@@ -375,11 +376,17 @@ async fn build_sessions(
     config: Config,
     tools: ToolRegistry,
     store: Arc<dyn SessionStore>,
-) -> anyhow::Result<(SessionManager, Option<Arc<dyn UsageSource>>)> {
+) -> anyhow::Result<(
+    SessionManager,
+    Option<Arc<dyn UsageSource>>,
+    Option<Arc<dyn RouterControl>>,
+)> {
     let instructions = system_prompt(&tools);
     let zone = config.time_zone;
     let clock: Clock = Arc::new(move || current_time_line(zone, chrono::Utc::now()));
     let worktrees_dir = config.db.parent().map(|dir| dir.join("worktrees"));
+    let roles_file = config.db.with_file_name("router-roles.json");
+    let mut router_control = None;
     let (sessions, usage) = match config.backend {
         Backend::Codex(codex) => {
             let bridge = Arc::new(ToolBridge::new(tools));
@@ -406,16 +413,38 @@ async fn build_sessions(
             think,
             code,
             default,
+            options,
         } => {
             let bridge = Arc::new(ToolBridge::new(tools));
-            let think = route_side(think, &bridge, &instructions)?;
-            let code = route_side(code, &bridge, &instructions)?;
+            let (think_id, code_id) = (think.id(), code.id());
+            let mut seen = Vec::new();
+            let mut route_options = Vec::new();
+            for role in options {
+                if seen.contains(&role.id()) {
+                    continue;
+                }
+                seen.push(role.id());
+                route_options.push(RouteOption {
+                    id: role.id(),
+                    label: role.label(),
+                    kind: role.kind(),
+                    side: route_side(role, &bridge, &instructions)?,
+                });
+            }
             tracing::info!(
                 ?default,
                 "router backend: thinking/planning -> think role, coding/easy -> code role"
             );
-            let router = RouterBackend::new(think, code, default);
+            let router = RouterBackend::with_options(
+                route_options,
+                &think_id,
+                &code_id,
+                default,
+                Some(roles_file),
+            )
+            .map_err(anyhow::Error::msg)?;
             let usage = router.usage_source();
+            router_control = Some(router.control());
             (SessionManager::new(router, store), Some(usage))
         }
     };
@@ -424,7 +453,7 @@ async fn build_sessions(
         Some(dir) => sessions.with_worktrees(dir),
         None => sessions,
     };
-    Ok((sessions.with_clock(clock), usage))
+    Ok((sessions.with_clock(clock), usage, router_control))
 }
 
 /// 서버가 꺼지며 끊긴 최근 턴을 이어서 한다. `AGENT_RESUME_INTERRUPTED=0`이면 끊긴 표시만 남긴다.
@@ -466,10 +495,7 @@ fn side<C: cli_agents::Cli>(backend: CliBackend<C>) -> RouteSide {
 }
 
 fn role_label(role: &Role) -> String {
-    match role {
-        Role::Claude(config) => format!("claude:{}", config.model),
-        Role::Gemini(config) => format!("gemini:{}", config.model),
-    }
+    role.id()
 }
 
 fn agy_runner(gemini: &cli_agents::GeminiConfig) -> Tier3Runner {

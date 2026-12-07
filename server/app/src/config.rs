@@ -102,6 +102,8 @@ pub enum Backend {
         code: Role,
         /// 규칙에 걸리지 않은 메시지를 보낼 곳.
         default: Route,
+        /// 앱에서 역할마다 고를 수 있는 모델. `think`·`code`도 들어 있다.
+        options: Vec<Role>,
     },
 }
 
@@ -109,6 +111,45 @@ pub enum Backend {
 pub enum Role {
     Claude(ClaudeConfig),
     Gemini(GeminiConfig),
+}
+
+impl Role {
+    /// `claude:claude-opus-5-5`처럼 CLI와 모델을 합친 값. 저장·API에서 역할의 모델을 가리킨다.
+    pub fn id(&self) -> String {
+        match self {
+            Self::Claude(config) => format!("claude:{}", config.model),
+            Self::Gemini(config) => format!("gemini:{}", config.model),
+        }
+    }
+
+    /// 선택 화면에 보일 이름.
+    pub fn label(&self) -> String {
+        let model = match self {
+            Self::Claude(config) => &config.model,
+            Self::Gemini(config) => &config.model,
+        };
+        match model.as_str() {
+            "claude-opus-5-5" => "Claude Opus 5.5".into(),
+            "claude-sonnet-5-5" => "Claude Sonnet 5.5".into(),
+            "gemini-4-neon-medium" => "Gemini Neon".into(),
+            "gemini-4-hydrogen-medium" => "Gemini Hydrogen".into(),
+            other => other.to_owned(),
+        }
+    }
+
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Self::Claude(_) => "claude",
+            Self::Gemini(_) => "gemini",
+        }
+    }
+
+    fn copy(&self) -> Self {
+        match self {
+            Self::Claude(config) => Self::Claude(config.clone()),
+            Self::Gemini(config) => Self::Gemini(config.clone()),
+        }
+    }
 }
 
 impl Config {
@@ -372,9 +413,24 @@ fn backend_from_env() -> anyhow::Result<Backend> {
         "gemini" | "agy" => Ok(Backend::Gemini(gemini_from_env(model)?)),
         "router" => {
             let default = env("AGENT_ROUTER_DEFAULT").unwrap_or_else(|| "code".to_owned());
+            let think = role_from_env("AGENT_ROUTER_THINK", "claude")?;
+            let code = role_from_env("AGENT_ROUTER_CODE", "gemini")?;
+            let mut options = vec![
+                Role::Claude(claude_from_env(Some("claude-opus-5-5".into()), None)?),
+                Role::Claude(claude_from_env(Some("claude-sonnet-5-5".into()), None)?),
+                Role::Gemini(gemini_from_env(Some("gemini-4-neon-medium".into()))?),
+                Role::Gemini(gemini_from_env(Some("gemini-4-hydrogen-medium".into()))?),
+            ];
+            // 환경 변수로 정한 역할이 위 목록에 없으면 목록에 더한다.
+            for role in [&think, &code] {
+                if !options.iter().any(|option| option.id() == role.id()) {
+                    options.push(role.copy());
+                }
+            }
             Ok(Backend::Router {
-                think: role_from_env("AGENT_ROUTER_THINK", "claude")?,
-                code: role_from_env("AGENT_ROUTER_CODE", "gemini")?,
+                options,
+                think,
+                code,
                 default: Route::parse(&default).with_context(|| {
                     format!("AGENT_ROUTER_DEFAULT must be `think` or `code`, got `{default}`")
                 })?,

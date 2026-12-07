@@ -8,6 +8,7 @@ mod projects;
 mod prompt;
 mod push;
 mod registry;
+mod router_control;
 mod scheduler;
 mod session;
 
@@ -28,6 +29,7 @@ pub use projects::{
 pub use prompt::{SYSTEM_PROMPT, system_prompt};
 pub use push::PushService;
 pub use registry::{RegistryError, ToolRegistry};
+pub use router_control::{RoleOption, RouterControl, RouterRoles};
 pub use scheduler::{ScheduleError, SchedulePreflight, ScheduleStatus, Scheduler};
 pub use session::{
     Clock, DeleteOutcome, Session, SessionManager, SessionSummary, TurnNotice, Viewing,

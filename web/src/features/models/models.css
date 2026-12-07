@@ -1,0 +1,46 @@
+.router-roles {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  font-size: 13px;
+}
+
+.router-role {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.router-role-title {
+  font-weight: 600;
+}
+
+.router-role select {
+  min-height: 36px;
+  padding: 4px 8px;
+  font: inherit;
+  color: inherit;
+  background: var(--surface, transparent);
+  border: 1px solid var(--border, #8884);
+  border-radius: 8px;
+}
+
+.router-role-hint,
+.router-roles-note {
+  margin: 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.router-roles-error {
+  margin: 0;
+  font-size: 12px;
+  color: var(--error);
+}
+
+@media (max-width: 768px) {
+  .router-role select {
+    min-height: 44px;
+    font-size: 16px;
+  }
+}
