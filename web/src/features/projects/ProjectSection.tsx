@@ -5,6 +5,7 @@ import type { CreateProjectRequest } from '../../shared/types/CreateProjectReque
 import type { Project } from '../../shared/types/Project'
 import type { ProjectDetailInfo } from '../../shared/types/ProjectDetailInfo'
 import type { UpdateProjectRequest } from '../../shared/types/UpdateProjectRequest'
+import { FolderPicker } from './FolderPicker'
 import './projects.css'
 
 /** 펼친 프로젝트의 스레드·아티팩트를 다시 읽는 간격. */
@@ -48,21 +49,19 @@ export function ProjectSection({ token, current, currentProject, onOpenSession, 
   // 따로 펼친 것이 없으면 지금 열린 대화의 프로젝트를 펼친다.
   const shown = expanded ?? currentProject ?? null
 
-  const create = async () => {
-    const name = window.prompt('프로젝트 이름')?.trim()
-    if (!name) return
-    let last = ''
-    try {
-      last = localStorage.getItem(WORK_DIR_KEY) ?? ''
-    } catch {
-      // 빈칸으로 묻는다.
-    }
-    const workDir = window.prompt('작업 폴더(git 저장소, 절대 경로). 비우면 폴더 없이 만듭니다.\n스레드마다 이 저장소의 전용 워크트리·브랜치에서 일합니다.', last)
-    if (workDir === null) return
+  const [creating, setCreating] = useState(false)
+
+  const create = async (name: string, workDir: string) => {
     const body: CreateProjectRequest = { name, work_dir: workDir.trim() || undefined }
     try {
       const project = await postJson<Project>('/api/projects', token, body)
       if (!project) return
+      try {
+        if (workDir.trim()) localStorage.setItem(WORK_DIR_KEY, workDir.trim())
+      } catch {
+        // 기억하지 못해도 만들기는 끝났다.
+      }
+      setCreating(false)
       setProjects((previous) => [project, ...previous])
       setExpanded(project.id)
       if (project.coordinator) onOpenSession(project.coordinator)
@@ -76,7 +75,7 @@ export function ProjectSection({ token, current, currentProject, onOpenSession, 
     <section className="project-section" aria-label="프로젝트">
       <div className="project-head">
         <span>프로젝트</span>
-        <button type="button" className="project-add" onClick={() => void create()} title="새 프로젝트">
+        <button type="button" className="project-add" onClick={() => setCreating(true)} title="새 프로젝트">
           +
         </button>
       </div>
@@ -122,7 +121,95 @@ export function ProjectSection({ token, current, currentProject, onOpenSession, 
           </li>
         ))}
       </ul>
+      {creating && <NewProject token={token} onCancel={() => setCreating(false)} onCreate={create} />}
     </section>
+  )
+}
+
+function lastWorkDir(): string {
+  try {
+    return localStorage.getItem(WORK_DIR_KEY) ?? ''
+  } catch {
+    return ''
+  }
+}
+
+/** 작업 폴더 입력칸과 폴더 고르기 버튼. */
+function WorkDirField({ token, value, onChange }: { token: string; value: string; onChange: (value: string) => void }) {
+  const [picking, setPicking] = useState(false)
+  return (
+    <label>
+      작업 폴더 (비우면 폴더 없이, git 저장소면 스레드마다 전용 브랜치)
+      <span className="folder-field">
+        <input
+          value={value}
+          onChange={(event) => onChange(event.target.value)}
+          placeholder="C:\projects\app"
+          autoCapitalize="off"
+          autoCorrect="off"
+          spellCheck={false}
+        />
+        <button type="button" onClick={() => setPicking(true)}>
+          고르기
+        </button>
+      </span>
+      {picking && (
+        <FolderPicker
+          token={token}
+          initial={value.trim() || undefined}
+          onClose={() => setPicking(false)}
+          onPick={(path) => {
+            onChange(path)
+            setPicking(false)
+          }}
+        />
+      )}
+    </label>
+  )
+}
+
+/** 새 프로젝트: 이름과 작업 폴더. */
+function NewProject({
+  token,
+  onCancel,
+  onCreate,
+}: {
+  token: string
+  onCancel: () => void
+  onCreate: (name: string, workDir: string) => Promise<void>
+}) {
+  const [name, setName] = useState('')
+  const [workDir, setWorkDir] = useState(lastWorkDir)
+  const [busy, setBusy] = useState(false)
+
+  const submit = async () => {
+    setBusy(true)
+    try {
+      await onCreate(name.trim(), workDir)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="project-dialog-backdrop" role="presentation" onClick={onCancel}>
+      <div className="project-dialog" role="dialog" aria-label="새 프로젝트" onClick={(event) => event.stopPropagation()}>
+        <h2>새 프로젝트</h2>
+        <label>
+          이름
+          <input value={name} onChange={(event) => setName(event.target.value)} autoFocus />
+        </label>
+        <WorkDirField token={token} value={workDir} onChange={setWorkDir} />
+        <div className="project-dialog-actions">
+          <button type="button" onClick={onCancel} disabled={busy}>
+            취소
+          </button>
+          <button type="button" className="primary" onClick={() => void submit()} disabled={busy || !name.trim()}>
+            만들기
+          </button>
+        </div>
+      </div>
+    </div>
   )
 }
 
@@ -286,10 +373,7 @@ function ProjectSettings({
           이름
           <input value={name} onChange={(event) => setName(event.target.value)} />
         </label>
-        <label>
-          작업 폴더 (git 저장소)
-          <input value={workDir} onChange={(event) => setWorkDir(event.target.value)} placeholder="C:\projects\app" />
-        </label>
+        <WorkDirField token={token} value={workDir} onChange={setWorkDir} />
         <label>
           지침 (코디네이터와 모든 스레드가 받음)
           <textarea rows={6} value={instructions} onChange={(event) => setInstructions(event.target.value)} />
