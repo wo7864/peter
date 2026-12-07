@@ -10,6 +10,7 @@ mod claude;
 mod cli;
 mod gemini;
 mod health;
+mod job;
 mod meter;
 mod router;
 mod run;

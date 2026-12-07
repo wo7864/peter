@@ -82,6 +82,8 @@ pub async fn run(
             launch.program.display()
         )
     })?;
+    // 서버가 강제로 꺼져도 CLI(와 CLI가 띄운 명령)가 남지 않게 한다.
+    crate::job::adopt(&child);
 
     if let Some(mut stdin) = child.stdin.take() {
         let input = launch.stdin;
