@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use agent::Session;
+use agent::{Session, Viewing};
 use axum::{
     extract::{
         Query, State,
@@ -36,6 +36,8 @@ pub enum ServerMessage {
 #[ts(export)]
 pub enum ClientMessage {
     Ping { nonce: u32 },
+    /// 화면이 이 세션을 앞에 띄워 보고 있는지. 보고 있으면 턴이 끝나도 푸시를 보내지 않는다.
+    Visible { visible: bool },
 }
 
 #[derive(Debug, Deserialize)]
@@ -86,10 +88,12 @@ async fn serve(mut socket: WebSocket, session: Option<Arc<Session>>, last_seq: u
         None => None,
     };
 
+    // 연결이 끊기면 함께 놓여 보는 화면 수가 준다.
+    let mut viewing = None;
     loop {
         let outgoing = tokio::select! {
             incoming = socket.recv() => match incoming {
-                Some(Ok(Message::Text(text))) => reply_to(&text),
+                Some(Ok(Message::Text(text))) => reply_to(&text, session.as_deref(), &mut viewing),
                 Some(Ok(_)) => None,
                 Some(Err(_)) | None => return,
             },
@@ -116,9 +120,21 @@ async fn recv_live(
     }
 }
 
-fn reply_to(text: &str) -> Option<ServerMessage> {
+fn reply_to(
+    text: &str,
+    session: Option<&Session>,
+    viewing: &mut Option<Viewing>,
+) -> Option<ServerMessage> {
     match serde_json::from_str::<ClientMessage>(text) {
         Ok(ClientMessage::Ping { nonce }) => Some(ServerMessage::Pong { nonce }),
+        Ok(ClientMessage::Visible { visible }) => {
+            if !visible {
+                *viewing = None;
+            } else if viewing.is_none() {
+                *viewing = session.map(Session::view);
+            }
+            None
+        }
         Err(error) => {
             tracing::debug!(%error, "ignoring malformed client message");
             None

@@ -54,6 +54,25 @@ impl EventLog {
         (events[start..].to_vec(), receiver)
     }
 
+    /// 마지막 턴(마지막 `TurnStarted` 이후)에 모델이 쓴 글. 오류가 있었으면 오류 글.
+    pub(crate) fn last_turn_text(&self) -> String {
+        let events = self.lock();
+        let start = events
+            .iter()
+            .rposition(|entry| matches!(entry.event, AgentEvent::TurnStarted))
+            .map_or(0, |at| at + 1);
+        let mut text = String::new();
+        let mut error = None;
+        for entry in &events[start..] {
+            match &entry.event {
+                AgentEvent::TextDelta { text: delta } => text.push_str(delta),
+                AgentEvent::Error { message } => error = Some(message.clone()),
+                _ => {}
+            }
+        }
+        error.unwrap_or(text)
+    }
+
     fn lock(&self) -> MutexGuard<'_, Vec<SessionEvent>> {
         self.events.lock().unwrap_or_else(PoisonError::into_inner)
     }

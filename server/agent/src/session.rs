@@ -6,7 +6,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex, MutexGuard, PoisonError,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -16,7 +16,7 @@ use domain::{
     ids::SessionId,
     session::{SessionMeta, SessionStore, StoreError},
 };
-use tokio::sync::mpsc;
+use tokio::sync::{broadcast, mpsc};
 use tokio_util::sync::CancellationToken;
 
 use crate::{
@@ -34,14 +34,42 @@ const INTERRUPTED_MESSAGE: &str = "서버가 재시작되어 진행 중이던 �
 /// 시스템 프롬프트에 넣지 않는 것은 프롬프트 캐시를 깨지 않기 위해서다.
 pub type Clock = Arc<dyn Fn() -> String + Send + Sync>;
 
+/// 턴 하나가 끝났다는 알림(푸시 알림용).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TurnNotice {
+    pub session: SessionId,
+    pub title: Option<String>,
+    /// 작업 폴더가 있는 세션(코딩 세션)인지.
+    pub coding: bool,
+    pub reason: TurnEndReason,
+    /// 이번 턴에 모델이 쓴 글(오류면 오류 글).
+    pub text: String,
+    /// 턴이 끝날 때 이 세션을 앞에 띄워 보고 있던 화면이 있었는지.
+    pub watched: bool,
+}
+
+/// 턴 알림 채널 크기. 받는 쪽이 늦으면 오래된 알림부터 버린다.
+const NOTICE_BUFFER: usize = 64;
+
 pub struct Session {
     id: SessionId,
     log: Arc<EventLog>,
     inbox: mpsc::UnboundedSender<String>,
     cancel: Arc<Mutex<CancellationToken>>,
     running: Arc<AtomicBool>,
-    meta: Mutex<SessionMeta>,
+    meta: Arc<Mutex<SessionMeta>>,
     store: Arc<dyn SessionStore>,
+    /// 이 세션을 앞에 띄워 보고 있는 화면 수.
+    viewers: Arc<AtomicUsize>,
+}
+
+/// 화면이 세션을 보고 있는 동안 쥐고 있는 표시. 놓으면(drop) 보는 화면 수가 준다.
+pub struct Viewing(Arc<AtomicUsize>);
+
+impl Drop for Viewing {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
 }
 
 impl Session {
@@ -51,6 +79,7 @@ impl Session {
         log: Arc<EventLog>,
         store: Arc<dyn SessionStore>,
         clock: Option<Clock>,
+        notices: broadcast::Sender<TurnNotice>,
     ) -> Self {
         let (inbox, receiver) = mpsc::unbounded_channel();
         let session = Self {
@@ -59,8 +88,9 @@ impl Session {
             inbox,
             cancel: Arc::new(Mutex::new(CancellationToken::new())),
             running: Arc::new(AtomicBool::new(false)),
-            meta: Mutex::new(meta),
+            meta: Arc::new(Mutex::new(meta)),
             store,
+            viewers: Arc::new(AtomicUsize::new(0)),
         };
         tokio::spawn(run_actor(
             Actor {
@@ -71,6 +101,9 @@ impl Session {
                 cancel_slot: Arc::clone(&session.cancel),
                 running: Arc::clone(&session.running),
                 clock,
+                meta: Arc::clone(&session.meta),
+                viewers: Arc::clone(&session.viewers),
+                notices,
             },
             receiver,
         ));
@@ -91,6 +124,13 @@ impl Session {
 
     pub fn meta(&self) -> SessionMeta {
         lock(&self.meta).clone()
+    }
+
+    /// 화면이 이 세션을 앞에 띄워 보기 시작한다. 돌려받은 표시를 놓으면 끝난다.
+    /// 보고 있는 화면이 있으면 턴이 끝나도 푸시 알림을 보내지 않는다.
+    pub fn view(&self) -> Viewing {
+        self.viewers.fetch_add(1, Ordering::SeqCst);
+        Viewing(Arc::clone(&self.viewers))
     }
 
     /// 사용자 메시지를 보낸다. 턴이 진행 중이면 다음 모델 요청에 함께 들어간다.
@@ -142,6 +182,9 @@ struct Actor {
     cancel_slot: Arc<Mutex<CancellationToken>>,
     running: Arc<AtomicBool>,
     clock: Option<Clock>,
+    meta: Arc<Mutex<SessionMeta>>,
+    viewers: Arc<AtomicUsize>,
+    notices: broadcast::Sender<TurnNotice>,
 }
 
 async fn run_actor(mut actor: Actor, mut inbox: mpsc::UnboundedReceiver<String>) {
@@ -175,6 +218,20 @@ async fn run_actor(mut actor: Actor, mut inbox: mpsc::UnboundedReceiver<String>)
             tracing::error!(%error, session = %actor.id, "failed to save the conversation state");
         }
         actor.running.store(false, Ordering::SeqCst);
+
+        let (title, coding) = {
+            let meta = lock(&actor.meta);
+            (meta.title.clone(), meta.work_dir.is_some())
+        };
+        // 받는 쪽이 없으면 실패하지만 알림일 뿐이라 무시한다.
+        let _ = actor.notices.send(TurnNotice {
+            session: actor.id.clone(),
+            title,
+            coding,
+            reason,
+            text: actor.log.last_turn_text(),
+            watched: actor.viewers.load(Ordering::SeqCst) > 0,
+        });
     }
 }
 
@@ -198,6 +255,7 @@ pub struct SessionManager {
     clock: Option<Clock>,
     /// 세션 전용 워크트리를 만들 폴더. 없으면 워크트리를 만들지 않는다.
     worktrees: Option<PathBuf>,
+    notices: broadcast::Sender<TurnNotice>,
 }
 
 /// [`SessionManager::delete`]의 결과.
@@ -217,7 +275,13 @@ impl SessionManager {
             live: Mutex::new(HashMap::new()),
             clock: None,
             worktrees: None,
+            notices: broadcast::channel(NOTICE_BUFFER).0,
         }
+    }
+
+    /// 모든 세션의 턴 끝 알림.
+    pub fn subscribe_turns(&self) -> broadcast::Receiver<TurnNotice> {
+        self.notices.subscribe()
     }
 
     /// 저장소 폴더로 만든 세션은 `dir` 아래에 전용 워크트리·브랜치를 만들어 그곳에서 일한다.
@@ -313,6 +377,7 @@ impl SessionManager {
             log,
             Arc::clone(&self.store),
             self.clock.clone(),
+            self.notices.clone(),
         ));
         lock(&self.live).insert(id, Arc::clone(&session));
         Ok(session)
@@ -373,6 +438,7 @@ impl SessionManager {
             log,
             Arc::clone(&self.store),
             self.clock.clone(),
+            self.notices.clone(),
         )))
     }
 

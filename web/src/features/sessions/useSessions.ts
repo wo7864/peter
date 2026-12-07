@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { deleteRequest, getJson, HttpError, postJson } from '../../shared/api/http'
+import { onPushOpen } from '../../shared/platform/push'
 import type { CreateSessionRequest } from '../../shared/types/CreateSessionRequest'
 import type { SessionInfo } from '../../shared/types/SessionInfo'
 import { afterDelete, pickSession } from './model'
@@ -14,6 +15,23 @@ function stored(): string | null {
   } catch {
     return null
   }
+}
+
+/** 알림이 연 주소(`/?session=<id>`)의 세션. */
+export function sessionFromUrl(url: string): string | null {
+  try {
+    return new URL(url, 'https://peter.invalid').searchParams.get('session')
+  } catch {
+    return null
+  }
+}
+
+/** 주소의 `session` 값을 지운다(새로 고침 때 다시 그 세션으로 가지 않게). */
+function clearSessionParam(): void {
+  const url = new URL(window.location.href)
+  if (!url.searchParams.has('session')) return
+  url.searchParams.delete('session')
+  window.history.replaceState(window.history.state, '', url.pathname + url.search + url.hash)
 }
 
 function store(id: string): void {
@@ -107,9 +125,11 @@ export function useSessions(token: string) {
 
   useEffect(() => {
     let cancelled = false
+    const fromUrl = sessionFromUrl(window.location.href)
+    clearSessionParam()
     void refresh().then((next) => {
       if (cancelled || !next) return
-      const id = pickSession(next, stored())
+      const id = pickSession(next, fromUrl ?? stored())
       if (id) select(id)
       else void create()
     })
@@ -117,6 +137,20 @@ export function useSessions(token: string) {
       cancelled = true
     }
   }, [refresh, select, create])
+
+  // 턴 끝 푸시 알림을 눌러 이미 열린 앱으로 돌아오면 그 대화를 연다.
+  useEffect(
+    () =>
+      onPushOpen((url) => {
+        const id = sessionFromUrl(url)
+        if (!id) return
+        void refresh().then(() => {
+          select(id)
+          if (window.location.hash) window.location.hash = ''
+        })
+      }),
+    [refresh, select],
+  )
 
   const remove = useCallback(
     async (id: string) => {

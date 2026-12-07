@@ -210,6 +210,9 @@ pub async fn start(config: Config) -> anyhow::Result<RunningServer> {
     let push_loop = push
         .clone()
         .map(|push| tokio::spawn(push.run_reminders(Arc::clone(&calendar))));
+    let turn_push_loop = push
+        .clone()
+        .map(|push| tokio::spawn(push.run_turn_alerts(Arc::clone(&sessions))));
     let reminder_loop = tokio::spawn(Arc::clone(&calendar).run_reminders(REMINDER_CHECK_PERIOD));
     let tailnet_loop = tokio::spawn(tailscale::watch(
         remote.clone(),
@@ -246,6 +249,9 @@ pub async fn start(config: Config) -> anyhow::Result<RunningServer> {
         sync_loop.abort();
         reminder_loop.abort();
         tailnet_loop.abort();
+        if let Some(turn_push_loop) = turn_push_loop {
+            turn_push_loop.abort();
+        }
         if let Some(push_loop) = push_loop {
             push_loop.abort();
         }

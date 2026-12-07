@@ -26,5 +26,7 @@ pub use prompt::{SYSTEM_PROMPT, system_prompt};
 pub use push::PushService;
 pub use registry::{RegistryError, ToolRegistry};
 pub use scheduler::{ScheduleError, ScheduleStatus, Scheduler};
-pub use session::{Clock, DeleteOutcome, Session, SessionManager, SessionSummary};
+pub use session::{
+    Clock, DeleteOutcome, Session, SessionManager, SessionSummary, TurnNotice, Viewing,
+};
 pub use turn::{AgentConfig, Inbox};
