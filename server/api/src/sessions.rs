@@ -219,31 +219,34 @@ pub struct DiscardRequest {
 }
 
 /// 세션의 작업 폴더와 턴 진행 여부. 작업 폴더가 없으면 오류 응답.
-fn session_folder(state: &AppState, id: &str) -> Result<(PathBuf, bool), Response> {
+fn session_folder(state: &AppState, id: &str) -> Result<(PathBuf, bool), (StatusCode, String)> {
     let Some(session) = state.sessions.get(&SessionId::new(id)) else {
-        return Err(not_found());
+        return Err((StatusCode::NOT_FOUND, "session not found".into()));
     };
     match session.meta().work_dir {
         Some(dir) => Ok((PathBuf::from(dir), session.is_running())),
-        None => Err((StatusCode::BAD_REQUEST, "this session has no work folder").into_response()),
+        None => Err((
+            StatusCode::BAD_REQUEST,
+            "this session has no work folder".into(),
+        )),
     }
 }
 
 /// git 명령을 막힘 없는 스레드에서 실행한다. git 오류는 409로 돌려준다.
 async fn run_git<T: Send + 'static>(
     work: impl FnOnce() -> Result<T, String> + Send + 'static,
-) -> Result<T, Response> {
+) -> Result<T, (StatusCode, String)> {
     match tokio::task::spawn_blocking(work).await {
         Ok(Ok(value)) => Ok(value),
-        Ok(Err(message)) => Err((StatusCode::CONFLICT, message).into_response()),
-        Err(error) => Err((StatusCode::INTERNAL_SERVER_ERROR, error.to_string()).into_response()),
+        Ok(Err(message)) => Err((StatusCode::CONFLICT, message)),
+        Err(error) => Err((StatusCode::INTERNAL_SERVER_ERROR, error.to_string())),
     }
 }
 
 pub async fn changes(State(state): State<AppState>, Path(id): Path<String>) -> Response {
     let (dir, _) = match session_folder(&state, &id) {
         Ok(found) => found,
-        Err(response) => return response,
+        Err(error) => return error.into_response(),
     };
     let result = run_git(move || {
         let found = git::changes(&dir)?;
@@ -271,7 +274,7 @@ pub async fn changes(State(state): State<AppState>, Path(id): Path<String>) -> R
     .await;
     match result {
         Ok(changes) => Json(changes).into_response(),
-        Err(response) => response,
+        Err(error) => error.into_response(),
     }
 }
 
@@ -286,11 +289,11 @@ pub async fn commit_changes(
     }
     let (dir, _) = match session_folder(&state, &id) {
         Ok(found) => found,
-        Err(response) => return response,
+        Err(error) => return error.into_response(),
     };
     match run_git(move || git::commit_all(&dir, &message)).await {
         Ok(commit) => Json(serde_json::json!({ "commit": commit })).into_response(),
-        Err(response) => response,
+        Err(error) => error.into_response(),
     }
 }
 
@@ -302,7 +305,7 @@ pub async fn discard_changes(
     let request = request.map(|Json(request)| request).unwrap_or_default();
     let (dir, running) = match session_folder(&state, &id) {
         Ok(found) => found,
-        Err(response) => return response,
+        Err(error) => return error.into_response(),
     };
     if running {
         return (
@@ -313,7 +316,7 @@ pub async fn discard_changes(
     }
     match run_git(move || git::discard(&dir, request.path.as_deref())).await {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
-        Err(response) => response,
+        Err(error) => error.into_response(),
     }
 }
 
@@ -324,7 +327,7 @@ pub async fn restore_checkpoint(
 ) -> Response {
     let (dir, running) = match session_folder(&state, &id) {
         Ok(found) => found,
-        Err(response) => return response,
+        Err(error) => return error.into_response(),
     };
     if running {
         return (
@@ -344,7 +347,7 @@ pub async fn restore_checkpoint(
             }
             StatusCode::NO_CONTENT.into_response()
         }
-        Err(response) => response,
+        Err(error) => error.into_response(),
     }
 }
 

@@ -264,9 +264,7 @@ mod tests {
             title: Some("로그인 고치기".into()),
             coding,
             reason,
-            text: format!("{}
-
-테스트도 통과했습니다.", "가".repeat(200)),
+            text: format!("{}\n\n테스트도 통과했습니다.", "가".repeat(200)),
             watched,
         }
     }

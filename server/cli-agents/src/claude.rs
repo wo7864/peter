@@ -299,8 +299,7 @@ fn result_text(content: &Value) -> String {
         })
         .filter(|text| !text.is_empty())
         .collect::<Vec<_>>()
-        .join("
-")
+        .join("\n")
 }
 
 fn clip(text: &str, max: usize) -> String {
@@ -309,8 +308,7 @@ fn clip(text: &str, max: usize) -> String {
         return text.to_owned();
     }
     let head: String = text.chars().take(max).collect();
-    format!("{head}
-… ({}자 생략)", count - max)
+    format!("{head}\n… ({}자 생략)", count - max)
 }
 
 impl CliParser for ClaudeParser {
@@ -546,8 +544,7 @@ mod tests {
                 },
             ]
         );
-        assert_eq!(clip("abcd", 2), "ab
-… (2자 생략)");
+        assert_eq!(clip("abcd", 2), "ab\n… (2자 생략)");
     }
 
     #[test]

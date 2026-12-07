@@ -360,12 +360,13 @@ impl SessionManager {
         let options = ConversationOptions {
             work_dir: Some(work_dir),
         };
-        self.create_with(id, options, made.clone()).map_err(|error| {
-            if let Some(made) = &made {
-                let _ = git::remove_worktree(made, true);
-            }
-            error.to_string()
-        })
+        self.create_with(id, options, made.clone())
+            .map_err(|error| {
+                if let Some(made) = &made {
+                    let _ = git::remove_worktree(made, true);
+                }
+                error.to_string()
+            })
     }
 
     fn create_with(

@@ -35,9 +35,13 @@ pub enum ServerMessage {
 #[serde(tag = "type", rename_all = "snake_case")]
 #[ts(export)]
 pub enum ClientMessage {
-    Ping { nonce: u32 },
+    Ping {
+        nonce: u32,
+    },
     /// 화면이 이 세션을 앞에 띄워 보고 있는지. 보고 있으면 턴이 끝나도 푸시를 보내지 않는다.
-    Visible { visible: bool },
+    Visible {
+        visible: bool,
+    },
 }
 
 #[derive(Debug, Deserialize)]

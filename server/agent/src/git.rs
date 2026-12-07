@@ -108,15 +108,18 @@ pub enum RemoveError {
 /// 작업 트리 전체(추적하지 않는 새 파일 포함, 무시 파일 제외)를 트리 객체로 만든다.
 /// 진짜 인덱스는 건드리지 않으려고 인덱스 사본으로 `git add -A`를 한다.
 pub fn snapshot_tree(dir: &Path) -> Result<String, String> {
-    let index = git(dir, &["rev-parse", "--path-format=absolute", "--git-path", "index"])?;
+    let index = git(
+        dir,
+        &["rev-parse", "--path-format=absolute", "--git-path", "index"],
+    )?;
     let temp = std::env::temp_dir().join(format!("peter-index-{}", uuid::Uuid::new_v4()));
     if std::fs::copy(index.trim(), &temp).is_err() {
         // 인덱스가 아직 없는 저장소면 빈 인덱스에서 시작한다.
         let _ = std::fs::remove_file(&temp);
     }
     let envs = [("GIT_INDEX_FILE", temp.as_os_str())];
-    let tree = git_with(dir, &["add", "-A"], &envs)
-        .and_then(|_| git_with(dir, &["write-tree"], &envs));
+    let tree =
+        git_with(dir, &["add", "-A"], &envs).and_then(|_| git_with(dir, &["write-tree"], &envs));
     let _ = std::fs::remove_file(&temp);
     Ok(tree?.trim().to_owned())
 }
@@ -145,7 +148,14 @@ const PATCH_MAX_BYTES: usize = 400_000;
 
 pub fn changes(dir: &Path) -> Result<Changes, String> {
     let tree = snapshot_tree(dir)?;
-    let base = ["-c", "core.quotePath=false", "diff", "--no-color", "--no-ext-diff", "-M"];
+    let base = [
+        "-c",
+        "core.quotePath=false",
+        "diff",
+        "--no-color",
+        "--no-ext-diff",
+        "-M",
+    ];
     let run = |extra: &[&str]| {
         let mut args: Vec<&str> = base.to_vec();
         args.extend_from_slice(extra);
@@ -159,7 +169,7 @@ pub fn changes(dir: &Path) -> Result<Changes, String> {
             let mut parts = line.split('\t');
             let status = parts.next()?.chars().next()?.to_string();
             // 이름 바꿈은 `R100\t옛 이름\t새 이름`이다.
-            let path = parts.last()?.to_owned();
+            let path = parts.next_back()?.to_owned();
             Some(ChangedFile {
                 path,
                 status,
@@ -287,13 +297,25 @@ pub fn restore_checkpoint(dir: &Path, session: &str, commit: &str) -> Result<Str
     // 체크포인트 뒤에 생긴 파일을 지운다.
     let added = git(
         dir,
-        &["-c", "core.quotePath=false", "diff", "--name-only", "--no-renames", "--diff-filter=A", commit, &backup],
+        &[
+            "-c",
+            "core.quotePath=false",
+            "diff",
+            "--name-only",
+            "--no-renames",
+            "--diff-filter=A",
+            commit,
+            &backup,
+        ],
     )?;
     for path in added.lines().filter(|line| !line.is_empty()) {
         let _ = std::fs::remove_file(dir.join(path));
     }
     // 체크포인트의 파일을 꺼낸 뒤 인덱스는 HEAD로 돌려 둔다. 빈 트리면 꺼낼 파일이 없다.
-    if !git(dir, &["ls-tree", "--name-only", commit])?.trim().is_empty() {
+    if !git(dir, &["ls-tree", "--name-only", commit])?
+        .trim()
+        .is_empty()
+    {
         git(dir, &["checkout", commit, "--", "."])?;
     }
     let _ = git(dir, &["reset", "-q"]);
@@ -370,11 +392,21 @@ pub(crate) mod tests {
         let summary: Vec<_> = found
             .files
             .iter()
-            .map(|file| (file.path.as_str(), file.status.as_str(), file.additions, file.deletions))
+            .map(|file| {
+                (
+                    file.path.as_str(),
+                    file.status.as_str(),
+                    file.additions,
+                    file.deletions,
+                )
+            })
             .collect();
         assert_eq!(
             summary,
-            vec![("a.txt", "M", Some(1), Some(0)), ("src/new file.txt", "A", Some(1), Some(0))]
+            vec![
+                ("a.txt", "M", Some(1), Some(0)),
+                ("src/new file.txt", "A", Some(1), Some(0))
+            ]
         );
         assert!(found.patch.contains("+two"));
         // 진짜 인덱스는 그대로다.
@@ -400,36 +432,38 @@ pub(crate) mod tests {
     fn restores_a_checkpoint() {
         let repo = TempRepo::new();
         let dir = &repo.0;
-        std::fs::write(dir.join("a.txt"), "before turn
-").unwrap();
+        std::fs::write(dir.join("a.txt"), "before turn\n").unwrap();
         let before = checkpoint(dir, "s1").unwrap();
         // 체크포인트는 인덱스·작업 트리를 바꾸지 않는다.
-        assert_eq!(std::fs::read_to_string(dir.join("a.txt")).unwrap(), "before turn
-");
+        assert_eq!(
+            std::fs::read_to_string(dir.join("a.txt")).unwrap(),
+            "before turn\n"
+        );
         assert_eq!(git(dir, &["diff", "--cached", "--name-only"]).unwrap(), "");
 
         // 턴이 파일을 고치고 새 파일을 만들고 커밋까지 했다.
-        std::fs::write(dir.join("a.txt"), "after turn
-").unwrap();
-        std::fs::write(dir.join("new.txt"), "new
-").unwrap();
+        std::fs::write(dir.join("a.txt"), "after turn\n").unwrap();
+        std::fs::write(dir.join("new.txt"), "new\n").unwrap();
         commit_all(dir, "turn work").unwrap();
-        std::fs::write(dir.join("loose.txt"), "loose
-").unwrap();
+        std::fs::write(dir.join("loose.txt"), "loose\n").unwrap();
 
         assert!(restore_checkpoint(dir, "other", &before).is_err());
         assert!(restore_checkpoint(dir, "s1", "../x").is_err());
         let backup = restore_checkpoint(dir, "s1", &before).unwrap();
-        assert_eq!(std::fs::read_to_string(dir.join("a.txt")).unwrap(), "before turn
-");
+        assert_eq!(
+            std::fs::read_to_string(dir.join("a.txt")).unwrap(),
+            "before turn\n"
+        );
         assert!(!dir.join("new.txt").exists());
         assert!(!dir.join("loose.txt").exists());
         assert_eq!(git(dir, &["diff", "--cached", "--name-only"]).unwrap(), "");
 
         // 되돌리기도 되돌릴 수 있다.
         restore_checkpoint(dir, "s1", &backup).unwrap();
-        assert_eq!(std::fs::read_to_string(dir.join("a.txt")).unwrap(), "after turn
-");
+        assert_eq!(
+            std::fs::read_to_string(dir.join("a.txt")).unwrap(),
+            "after turn\n"
+        );
         assert!(dir.join("loose.txt").is_file());
 
         drop_checkpoints(dir, "s1");

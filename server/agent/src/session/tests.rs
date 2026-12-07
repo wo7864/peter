@@ -282,9 +282,15 @@ async fn a_repo_folder_gets_its_own_worktree() {
 
     // 변경이 있으면 묻지 않고는 지우지 않는다.
     std::fs::write(work_dir.join("a.txt"), "changed").unwrap();
-    assert_eq!(manager.delete(&meta.id, false).unwrap(), DeleteOutcome::Dirty);
+    assert_eq!(
+        manager.delete(&meta.id, false).unwrap(),
+        DeleteOutcome::Dirty
+    );
     assert!(work_dir.is_dir());
-    assert_eq!(manager.delete(&meta.id, true).unwrap(), DeleteOutcome::Deleted);
+    assert_eq!(
+        manager.delete(&meta.id, true).unwrap(),
+        DeleteOutcome::Deleted
+    );
     assert!(!work_dir.exists());
 
     // 워크트리를 끄면 폴더를 그대로 쓴다.
