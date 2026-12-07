@@ -23,7 +23,7 @@ use crate::{
 
 const PAUSE_WAIT_TIMEOUT: Duration = Duration::from_secs(120);
 const MAINTAINER_SESSION_TIMEOUT: Duration = Duration::from_secs(300);
-const TIER3_CODEX_TIMEOUT: Duration = Duration::from_secs(300);
+const TIER3_CODEX_TIMEOUT: Duration = Duration::from_secs(600);
 const CARGO_CHECK_TIMEOUT: Duration = Duration::from_secs(240);
 
 #[derive(Debug, Clone)]
@@ -311,7 +311,8 @@ async fn execute_in_worktree(
          2. Make the minimal, clean Rust fix under `server/` (and optional docs under `playbooks/`). Never use `unsafe`, `.unwrap()`, or `.expect()` in non-test code.\n\
          3. Add a unit test reproducing the observed failure or bottleneck.\n\
          4. NEVER modify `.env`, `scripts/`, `server/self-heal/src/guard.rs`, `agent.db`, or run destructive commands (no adb uninstall/install, pm clear, rm -rf).\n\
-         5. Do not leave temporary `#[ignore]` device tests behind.",
+         5. Do not leave temporary `#[ignore]` device tests behind.\n\
+         6. To finish quickly, only run targeted `cargo test -p <crate> --lib` if needed; do NOT run full `cargo test --workspace` (the orchestrator runs fmt/clippy/test automatically).",
         bundle.incident_id,
         bundle.incident.category,
         bundle.incident.incident_key,
@@ -333,7 +334,7 @@ async fn execute_in_worktree(
                     "--output-format",
                     "json",
                     "--print-timeout",
-                    "5m",
+                    "10m",
                 ])
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped())
@@ -360,7 +361,7 @@ async fn execute_in_worktree(
 
     let output = tokio::time::timeout(TIER3_CODEX_TIMEOUT, cmd.output())
         .await
-        .map_err(|_| format!("Tier 3 {runner_label} 시간 초과(5분)"))?
+        .map_err(|_| format!("Tier 3 {runner_label} 시간 초과(10분)"))?
         .map_err(|error| format!("Tier 3 {runner_label} 실행 실패: {error}"))?;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
@@ -410,10 +411,15 @@ async fn execute_in_worktree(
     clippy_args.extend(["--all-targets", "--", "-D", "warnings"].map(str::to_owned));
     run_cargo(&server_dir, &clippy_args).await?;
 
-    let test_args: Vec<String> = ["test", "--workspace"]
-        .into_iter()
-        .map(str::to_owned)
-        .collect();
+    let mut test_args: Vec<String> = vec!["test".to_owned()];
+    if crates.is_empty() {
+        test_args.push("--workspace".to_owned());
+    } else {
+        for c in &crates {
+            test_args.push("-p".to_owned());
+            test_args.push(c.clone());
+        }
+    }
     run_cargo(&server_dir, &test_args).await?;
 
     let _ = git_run(wt_dir, &["checkout", "--", "web/src/shared/types"]).await;
