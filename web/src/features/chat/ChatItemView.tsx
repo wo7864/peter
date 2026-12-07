@@ -1,6 +1,8 @@
 import { useState } from 'react'
 import { postJson } from '../../shared/api/http'
 import { CalendarToolCard } from './CalendarToolCard'
+import { DecisionCard } from './DecisionCard'
+import { decisionOf } from './decision'
 import { Markdown } from './MarkdownView'
 import { toolLabel, type ChatItem, type ToolStatus } from './model'
 import { useChatStore } from './store'
@@ -38,6 +40,11 @@ export function ChatItemView({ item, token, sessionId }: { item: ChatItem; token
       // 캘린더 도구는 성공하면 일반 도구 카드 대신 일정 카드로 보여 준다.
       if (item.name.startsWith('calendar_') && item.status === 'done') {
         return <CalendarToolCard name={item.name} summary={item.summary} token={token} />
+      }
+      // 코디네이터의 결정 카드(`ask_user`)는 고를 수 있는 버튼으로 보여 준다.
+      if (item.name === 'ask_user' && sessionId) {
+        const decision = decisionOf(item.input)
+        if (decision) return <DecisionCard decision={decision} token={token} sessionId={sessionId} cardKey={item.key} />
       }
       return (
         <details className="item tool" data-status={item.status}>
