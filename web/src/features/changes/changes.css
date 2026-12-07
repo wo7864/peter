@@ -1,0 +1,159 @@
+.diff-view {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+  height: 100%;
+  overflow: auto;
+  padding: 10px;
+  font-size: 13px;
+}
+
+.diff-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.diff-where {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  color: var(--muted);
+}
+
+.diff-where code {
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font-family: var(--mono);
+  font-size: 12px;
+}
+
+.diff-commit {
+  display: flex;
+  gap: 6px;
+}
+
+.diff-commit input {
+  flex: 1;
+  min-width: 0;
+}
+
+.diff-view button.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--panel);
+}
+
+.diff-view button.danger {
+  background: var(--error);
+  border-color: var(--error);
+  color: #fff;
+}
+
+.diff-view button:disabled {
+  opacity: 0.5;
+}
+
+.diff-files {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.diff-file {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--panel);
+  overflow: hidden;
+}
+
+.diff-file summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  background: var(--surface);
+  cursor: pointer;
+}
+
+.diff-status {
+  flex-shrink: 0;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.diff-status[data-status='A'] {
+  color: var(--ok);
+}
+
+.diff-status[data-status='D'] {
+  color: var(--error);
+}
+
+.diff-path {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--mono);
+  font-size: 12px;
+}
+
+.diff-add {
+  color: var(--ok);
+  font-family: var(--mono);
+  font-size: 12px;
+}
+
+.diff-del {
+  color: var(--error);
+  font-family: var(--mono);
+  font-size: 12px;
+}
+
+.diff-revert {
+  flex-shrink: 0;
+  font-size: 12px;
+}
+
+.diff-lines {
+  margin: 0;
+  padding: 4px 0;
+  overflow-x: auto;
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.diff-line {
+  padding: 0 10px;
+  white-space: pre;
+}
+
+.diff-line.add {
+  background: color-mix(in srgb, var(--ok) 14%, transparent);
+}
+
+.diff-line.del {
+  background: color-mix(in srgb, var(--error) 14%, transparent);
+}
+
+.diff-line.hunk {
+  color: var(--accent-text);
+  background: var(--accent-soft);
+}
+
+.diff-line.meta {
+  color: var(--muted);
+  font-style: italic;
+}

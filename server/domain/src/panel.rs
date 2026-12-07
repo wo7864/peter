@@ -22,4 +22,8 @@ pub enum WorkspaceTabKind {
     Browser {
         url: String,
     },
+    /// 세션 작업 폴더의 커밋하지 않은 변경(diff 리뷰).
+    Diff {
+        session: String,
+    },
 }

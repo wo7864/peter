@@ -8,7 +8,7 @@ import { GameZone } from '../features/games/GameZone'
 import { useRoute } from '../features/games/route'
 import { RightPanel } from '../features/panels/RightPanel'
 import { usePanelStore } from '../features/panels/store'
-import { createBrowserTab, createEmulatorTab } from '../features/panels/tabs'
+import { createBrowserTab, createDiffTab, createEmulatorTab } from '../features/panels/tabs'
 import { SchedulePanel } from '../features/schedules/SchedulePanel'
 import { useSchedules } from '../features/schedules/useSchedules'
 import { SessionList } from '../features/sessions/SessionList'
@@ -130,6 +130,8 @@ function Workspace({ token }: { token: string }) {
     sessions.open(id)
   }
 
+  const currentSession = sessions.list.find((session) => session.id === sessions.current) ?? null
+
   if (narrow) {
     return (
       <MobileShell
@@ -184,6 +186,15 @@ function Workspace({ token }: { token: string }) {
               <button type="button" onClick={() => openTab(createBrowserTab())}>
                 + 브라우저
               </button>
+              {currentSession?.work_dir && (
+                <button
+                  type="button"
+                  title="이 대화의 작업 폴더에서 커밋하지 않은 변경을 봅니다"
+                  onClick={() => openTab(createDiffTab(currentSession.id))}
+                >
+                  + 변경 사항
+                </button>
+              )}
             </div>
           )}
           <UsageBadge usages={usage} />

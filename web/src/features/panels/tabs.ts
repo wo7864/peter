@@ -23,3 +23,12 @@ export function createBrowserTab(url = ''): WorkspaceTab {
     kind: { type: 'browser', url },
   }
 }
+
+/** 세션 작업 폴더의 변경 사항(diff 리뷰) 탭. 세션마다 하나. */
+export function createDiffTab(session: string, title = '변경 사항'): WorkspaceTab {
+  return {
+    id: `diff-${session}`,
+    title,
+    kind: { type: 'diff', session },
+  }
+}

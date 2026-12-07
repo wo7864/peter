@@ -1,3 +1,4 @@
+import { DiffView } from '../changes/DiffView'
 import { BrowserView } from '../devices/BrowserView'
 import { DevicePanel } from '../devices/DevicePanel'
 import { useDevices } from '../devices/useDevices'
@@ -37,7 +38,7 @@ export function RightPanel({ token }: { token: string }) {
                 onClick={() => selectTab(tab.id)}
               >
                 <span className="panel-tab-kind" aria-hidden="true">
-                  {tab.kind.type === 'emulator' ? '폰' : '웹'}
+                  {tab.kind.type === 'emulator' ? '폰' : tab.kind.type === 'diff' ? '변경' : '웹'}
                 </span>
                 <span className="panel-tab-title">{tab.title}</span>
               </button>
@@ -89,11 +90,13 @@ export function RightPanel({ token }: { token: string }) {
             initialDevice={active.kind.device ?? null}
             embedded
           />
+        ) : active.kind.type === 'diff' ? (
+          <DiffView key={active.id} token={token} sessionId={active.kind.session} />
         ) : (
           <CdpBrowserPane
             key={active.id}
             token={token}
-            initialUrl={active.kind.url || undefined}
+            initialUrl={active.kind.type === 'browser' ? active.kind.url || undefined : undefined}
           />
         )}
       </div>

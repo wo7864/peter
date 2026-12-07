@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use agent::{ConversationOptions, DeleteOutcome, SessionSummary};
+use agent::{ConversationOptions, DeleteOutcome, SessionSummary, git};
 use axum::{
     Json,
     extract::{Path, Query, State},
@@ -171,6 +171,146 @@ pub async fn cancel(State(state): State<AppState>, Path(id): Path<String>) -> Re
             StatusCode::ACCEPTED.into_response()
         }
         None => not_found(),
+    }
+}
+
+/// 작업 폴더의 커밋하지 않은 변경(HEAD 대비, 새 파일 포함).
+#[derive(Debug, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct SessionChanges {
+    /// 작업 폴더(워크트리).
+    pub work_dir: String,
+    /// 현재 브랜치. HEAD가 브랜치에 붙어 있지 않으면 없다.
+    pub branch: Option<String>,
+    pub files: Vec<ChangedFileInfo>,
+    /// 통합 diff 글.
+    pub patch: String,
+    /// diff가 너무 길어 잘렸는지.
+    pub truncated: bool,
+}
+
+#[derive(Debug, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ChangedFileInfo {
+    pub path: String,
+    /// `A` | `M` | `D` | `R` 등.
+    pub status: String,
+    /// 바이너리 파일이면 없다.
+    pub additions: Option<u32>,
+    pub deletions: Option<u32>,
+}
+
+#[derive(Debug, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct CommitRequest {
+    pub message: String,
+}
+
+/// 변경 버리기. `path`가 없으면 모든 변경을 버린다.
+#[derive(Debug, Default, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct DiscardRequest {
+    #[serde(default)]
+    #[ts(optional)]
+    pub path: Option<String>,
+}
+
+/// 세션의 작업 폴더와 턴 진행 여부. 작업 폴더가 없으면 오류 응답.
+fn session_folder(state: &AppState, id: &str) -> Result<(PathBuf, bool), Response> {
+    let Some(session) = state.sessions.get(&SessionId::new(id)) else {
+        return Err(not_found());
+    };
+    match session.meta().work_dir {
+        Some(dir) => Ok((PathBuf::from(dir), session.is_running())),
+        None => Err((StatusCode::BAD_REQUEST, "this session has no work folder").into_response()),
+    }
+}
+
+/// git 명령을 막힘 없는 스레드에서 실행한다. git 오류는 409로 돌려준다.
+async fn run_git<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T, String> + Send + 'static,
+) -> Result<T, Response> {
+    match tokio::task::spawn_blocking(work).await {
+        Ok(Ok(value)) => Ok(value),
+        Ok(Err(message)) => Err((StatusCode::CONFLICT, message).into_response()),
+        Err(error) => Err((StatusCode::INTERNAL_SERVER_ERROR, error.to_string()).into_response()),
+    }
+}
+
+pub async fn changes(State(state): State<AppState>, Path(id): Path<String>) -> Response {
+    let (dir, _) = match session_folder(&state, &id) {
+        Ok(found) => found,
+        Err(response) => return response,
+    };
+    let result = run_git(move || {
+        let found = git::changes(&dir)?;
+        let branch = git::git(&dir, &["branch", "--show-current"])
+            .ok()
+            .map(|name| name.trim().to_owned())
+            .filter(|name| !name.is_empty());
+        Ok(SessionChanges {
+            work_dir: dir.to_string_lossy().into_owned(),
+            branch,
+            files: found
+                .files
+                .into_iter()
+                .map(|file| ChangedFileInfo {
+                    path: file.path,
+                    status: file.status,
+                    additions: file.additions,
+                    deletions: file.deletions,
+                })
+                .collect(),
+            patch: found.patch,
+            truncated: found.truncated,
+        })
+    })
+    .await;
+    match result {
+        Ok(changes) => Json(changes).into_response(),
+        Err(response) => response,
+    }
+}
+
+pub async fn commit_changes(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(request): Json<CommitRequest>,
+) -> Response {
+    let message = request.message.trim().to_owned();
+    if message.is_empty() {
+        return (StatusCode::BAD_REQUEST, "message must not be empty").into_response();
+    }
+    let (dir, _) = match session_folder(&state, &id) {
+        Ok(found) => found,
+        Err(response) => return response,
+    };
+    match run_git(move || git::commit_all(&dir, &message)).await {
+        Ok(commit) => Json(serde_json::json!({ "commit": commit })).into_response(),
+        Err(response) => response,
+    }
+}
+
+pub async fn discard_changes(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    request: Option<Json<DiscardRequest>>,
+) -> Response {
+    let request = request.map(|Json(request)| request).unwrap_or_default();
+    let (dir, running) = match session_folder(&state, &id) {
+        Ok(found) => found,
+        Err(response) => return response,
+    };
+    if running {
+        return (
+            StatusCode::CONFLICT,
+            "the session is running; cancel the turn first",
+        )
+            .into_response();
+    }
+    match run_git(move || git::discard(&dir, request.path.as_deref())).await {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(response) => response,
     }
 }
 

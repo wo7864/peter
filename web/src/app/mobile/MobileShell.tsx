@@ -6,7 +6,7 @@ import { ChatView } from '../../features/chat/ChatView'
 import { GameZone } from '../../features/games/GameZone'
 import { routeHash, type Route } from '../../features/games/route'
 import { usePanelStore } from '../../features/panels/store'
-import { createBrowserTab, createEmulatorTab } from '../../features/panels/tabs'
+import { createBrowserTab, createDiffTab, createEmulatorTab } from '../../features/panels/tabs'
 import type { useSchedules } from '../../features/schedules/useSchedules'
 import { sessionTitle } from '../../features/sessions/model'
 import { SessionScreen } from '../../features/sessions/SessionScreen'
@@ -145,6 +145,12 @@ export function MobileShell({ token, route, sessions, schedules, usage, onOpenSc
                 onBack: () => goBack('#sessions'),
                 onNewChat: () => void sessions.create(),
                 onOpenPanel: openPanel,
+                onOpenChanges: current?.work_dir
+                  ? () => {
+                      openTab(createDiffTab(current.id))
+                      pushHash('#more/panel')
+                    }
+                  : undefined,
               }}
             />
           ) : (
