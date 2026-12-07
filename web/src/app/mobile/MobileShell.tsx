@@ -119,6 +119,7 @@ export function MobileShell({ token, route, sessions, schedules, usage, onOpenSc
                 <ProjectSection
                   token={token}
                   current={sessions.current}
+                  currentProject={current?.project}
                   onOpenSession={openSession}
                   onOpenArtifact={(artifact) => {
                     openTab(createArtifactTab(artifact.id, artifact.title))

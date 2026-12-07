@@ -228,6 +228,7 @@ function Workspace({ token }: { token: string }) {
               <ProjectSection
                 token={token}
                 current={sessions.current}
+                currentProject={currentSession?.project}
                 onOpenSession={sessions.open}
                 onOpenArtifact={(artifact) => openTab(createArtifactTab(artifact.id, artifact.title))}
                 onChanged={() => void refresh()}

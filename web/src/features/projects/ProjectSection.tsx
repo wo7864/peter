@@ -15,6 +15,8 @@ interface Props {
   token: string
   /** 지금 열린 대화(코디네이터·스레드 표시용). */
   current: string | null
+  /** 지금 열린 대화가 속한 프로젝트. */
+  currentProject?: string | null
   onOpenSession: (id: string) => void
   onOpenArtifact: (artifact: Artifact) => void
   /** 프로젝트·스레드가 바뀌었을 때(대화 목록 다시 읽기). */
@@ -22,7 +24,7 @@ interface Props {
 }
 
 /** 프로젝트 목록. 프로젝트를 누르면 코디네이터 대화를 열고 스레드·아티팩트를 펼친다. */
-export function ProjectSection({ token, current, onOpenSession, onOpenArtifact, onChanged }: Props) {
+export function ProjectSection({ token, current, currentProject, onOpenSession, onOpenArtifact, onChanged }: Props) {
   const [projects, setProjects] = useState<Project[]>([])
   const [expanded, setExpanded] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -43,8 +45,8 @@ export function ProjectSection({ token, current, onOpenSession, onOpenArtifact, 
     void refresh()
   }, [refresh])
 
-  // 따로 펼친 것이 없으면 지금 열린 대화가 코디네이터인 프로젝트를 펼친다.
-  const shown = expanded ?? projects.find((project) => project.coordinator === current)?.id ?? null
+  // 따로 펼친 것이 없으면 지금 열린 대화의 프로젝트를 펼친다.
+  const shown = expanded ?? currentProject ?? null
 
   const create = async () => {
     const name = window.prompt('프로젝트 이름')?.trim()
