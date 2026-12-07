@@ -475,43 +475,50 @@ impl SelfHealService {
         }
 
         // 3) 우선순위 전략/규칙/동적 도구 → Tier 3 Rust 코드 Maintainer 실행
-        let tier12 = maintainer::run_tier12_maintainer_session(
-            &self.sessions,
-            &self.dynamic_tools,
-            &self.config.rules_path,
-            &self.config.strategy_path,
-            &bundle,
-        )
-        .await;
+        // 동일 인시던트 키에서 Tier 1/2 시도가 이미 1회 이상 실패·롤백된 경우,
+        // 전략/동적 도구 반복 수정을 건너뛰고 즉시 Tier 3 Rust 코드 패치로 에스컬레이션한다.
+        let prior_attempts = self
+            .state
+            .lock()
+            .ok()
+            .and_then(|g| {
+                g.circuit_breakers
+                    .get(&incident.incident_key)
+                    .map(|c| c.attempts)
+            })
+            .unwrap_or(0);
 
-        let outcome = match tier12 {
-            Ok(Some(outcome)) => Ok(outcome),
-            Ok(None) => {
-                if let Some(tier3) = &self.config.tier3 {
-                    maintainer::run_tier3_rust_patch(tier3, &bundle).await
-                } else {
-                    Err("Tier 3 Rust 수정 설정이 없어 에스컬레이션할 수 없습니다.".into())
+        let outcome = if prior_attempts >= 1
+            && let Some(tier3) = &self.config.tier3
+            && tier3.enabled
+        {
+            tracing::info!(
+                incident = %incident_id,
+                key = %incident.incident_key,
+                prior_attempts,
+                "prior self-heal attempt failed; escalating directly to tier 3 rust patch"
+            );
+            maintainer::run_tier3_rust_patch(tier3, &bundle).await
+        } else {
+            let tier12 = maintainer::run_tier12_maintainer_session(
+                &self.sessions,
+                &self.dynamic_tools,
+                &self.config.rules_path,
+                &self.config.strategy_path,
+                &bundle,
+            )
+            .await;
+
+            match tier12 {
+                Ok(Some(outcome)) => Ok(outcome),
+                Ok(None) => {
+                    if let Some(tier3) = &self.config.tier3 {
+                        maintainer::run_tier3_rust_patch(tier3, &bundle).await
+                    } else {
+                        Err("Tier 3 Rust 수정 설정이 없어 에스컬레이션할 수 없습니다.".into())
+                    }
                 }
-            }
-            Err(err12) => {
-                let prior_attempts = self
-                    .state
-                    .lock()
-                    .ok()
-                    .and_then(|g| {
-                        g.circuit_breakers
-                            .get(&incident.incident_key)
-                            .map(|c| c.attempts)
-                    })
-                    .unwrap_or(0);
-                if prior_attempts >= 1
-                    && let Some(tier3) = &self.config.tier3
-                    && tier3.enabled
-                {
-                    maintainer::run_tier3_rust_patch(tier3, &bundle).await
-                } else {
-                    Err(err12)
-                }
+                Err(err12) => Err(err12),
             }
         };
 

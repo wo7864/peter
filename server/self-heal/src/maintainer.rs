@@ -398,17 +398,16 @@ async fn execute_in_worktree(
         run_cargo(&server_dir, &fmt_args).await?;
     }
 
-    let clippy_args: Vec<String> = [
-        "clippy",
-        "--workspace",
-        "--all-targets",
-        "--",
-        "-D",
-        "warnings",
-    ]
-    .into_iter()
-    .map(str::to_owned)
-    .collect();
+    let mut clippy_args: Vec<String> = vec!["clippy".to_owned()];
+    if crates.is_empty() {
+        clippy_args.push("--workspace".to_owned());
+    } else {
+        for c in &crates {
+            clippy_args.push("-p".to_owned());
+            clippy_args.push(c.clone());
+        }
+    }
+    clippy_args.extend(["--all-targets", "--", "-D", "warnings"].map(str::to_owned));
     run_cargo(&server_dir, &clippy_args).await?;
 
     let test_args: Vec<String> = ["test", "--workspace"]

@@ -35,12 +35,22 @@ New-Item -ItemType Directory -Force -Path $BinDir, $LogDir | Out-Null
 function Write-SupLog([string]$Message) {
     $line = "[{0}] [supervisor] {1}" -f (Get-Date -Format "yyyy-MM-dd HH:mm:ss"), $Message
     Write-Host $line
-    for ($attempt = 0; $attempt -lt 3; $attempt++) {
+    for ($attempt = 0; $attempt -lt 5; $attempt++) {
         try {
-            Add-Content -Path $SupervisorLog -Value $line -Encoding UTF8 -ErrorAction Stop
+            $fs = New-Object System.IO.FileStream($SupervisorLog, [System.IO.FileMode]::Append, [System.IO.FileAccess]::Write, [System.IO.FileShare]::ReadWrite)
+            try {
+                $sw = New-Object System.IO.StreamWriter($fs, [System.Text.UTF8Encoding]::new($false))
+                try {
+                    $sw.WriteLine($line)
+                } finally {
+                    $sw.Dispose()
+                }
+            } finally {
+                $fs.Dispose()
+            }
             break
         } catch {
-            Start-Sleep -Milliseconds 50
+            Start-Sleep -Milliseconds 80
         }
     }
 }
@@ -110,7 +120,20 @@ function Build-And-Stage([string]$TargetSlot) {
         return $false
     }
     $destExe = Get-SlotExe $TargetSlot
-    Copy-Item -Path $builtExe -Destination $destExe -Force
+    $copied = $false
+    for ($copyTry = 0; $copyTry -lt 5; $copyTry++) {
+        try {
+            Copy-Item -Path $builtExe -Destination $destExe -Force -ErrorAction Stop
+            $copied = $true
+            break
+        } catch {
+            Start-Sleep -Milliseconds 500
+        }
+    }
+    if (-not $copied) {
+        Write-SupLog "ERROR: failed to stage $builtExe -> $destExe (file locked)"
+        return $false
+    }
     Write-SupLog "Staged $builtExe -> $destExe"
     return $true
 }
@@ -126,7 +149,10 @@ function Wait-Health([System.Diagnostics.Process]$Proc, [int]$TimeoutSec) {
         try {
             $resp = Invoke-WebRequest -Uri $uri -UseBasicParsing -TimeoutSec 2 -ErrorAction Stop
             if ($resp.StatusCode -eq 200) {
-                return $true
+                Start-Sleep -Milliseconds 300
+                if (-not $Proc.HasExited) {
+                    return $true
+                }
             }
         } catch {
             # Not ready yet or auth-protected 401 still means listener is alive!
@@ -135,7 +161,10 @@ function Wait-Health([System.Diagnostics.Process]$Proc, [int]$TimeoutSec) {
                 $statusCode = [int]$_.Exception.Response.StatusCode
             }
             if ($statusCode -eq 200 -or $statusCode -eq 401) {
-                return $true
+                Start-Sleep -Milliseconds 300
+                if (-not $Proc.HasExited) {
+                    return $true
+                }
             }
         }
         Start-Sleep -Milliseconds 500
