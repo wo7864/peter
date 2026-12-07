@@ -96,13 +96,19 @@ pub enum Backend {
     Claude(ClaudeConfig),
     /// Antigravity CLI(Gemini 모델)가 루프를 돌리고, 도구는 MCP 다리로 우리가 실행한다.
     Gemini(GeminiConfig),
-    /// 메시지마다 생각·계획은 Claude CLI로, 코딩·가벼운 일은 Gemini CLI로 보낸다.
+    /// 메시지마다 생각·계획은 `think` 역할로, 코딩·가벼운 일은 `code` 역할로 보낸다.
     Router {
-        claude: ClaudeConfig,
-        gemini: GeminiConfig,
+        think: Role,
+        code: Role,
         /// 규칙에 걸리지 않은 메시지를 보낼 곳.
         default: Route,
     },
+}
+
+/// 라우터의 역할 하나를 맡는 CLI와 모델.
+pub enum Role {
+    Claude(ClaudeConfig),
+    Gemini(GeminiConfig),
 }
 
 impl Config {
@@ -124,13 +130,15 @@ impl Config {
     /// - `AGENT_BROWSER_PROFILE`: 내장 브라우저 프로필 폴더 (기본 `~/.agent/browser-profile`). 서버를 둘 띄울 때 나눈다.
     /// - `AGENT_BROWSER_HEADLESS`: `true`면 창 없이(헤드리스) 띄운다 (기본 `false`: 실제 Chrome 창)
     /// - `AGENT_BACKEND`: `router` | `claude` | `gemini` | `codex` (기본 `router`)
-    ///   `claude`·`gemini`는 각 CLI가 루프를 돈다. `router`는 메시지마다 둘 중 하나를 고른다
-    ///   (생각·계획은 Claude, 코딩·가벼운 일은 Gemini. 메시지 앞에 `/think`·`/code`로 직접 고를 수 있다).
+    ///   `claude`·`gemini`는 각 CLI가 루프를 돈다. `router`는 메시지마다 생각 역할과 코딩 역할 중 하나를 고른다
+    ///   (생각·계획은 `think`, 코딩·가벼운 일은 `code`. 메시지 앞에 `/think`·`/code`로 직접 고를 수 있다).
+    /// - `AGENT_ROUTER_THINK`, `AGENT_ROUTER_CODE`: 라우터 역할을 맡을 CLI와 모델 `claude[:모델]` | `gemini[:모델]`
+    ///   (기본 `claude`, `gemini`. 예: `gemini:gemini-4-neon-medium`)
     /// - `CLAUDE_BIN`: claude 실행 파일 (기본: PATH, npm 설치 폴더 순서로 찾음)
     /// - `AGENT_CLAUDE_MODEL`, `AGENT_CLAUDE_EFFORT`: Claude CLI 모델·추론 강도 (기본 `claude-opus-5-5`, `high`)
     /// - `AGENT_GEMINI_BIN`: Antigravity CLI(`agy`) 실행 파일 (기본: PATH, `%LOCALAPPDATA%\agy\bin` 순서로 찾음)
     /// - `AGENT_GEMINI_MODEL`: Gemini 모델 (기본 `gemini-4-hydrogen-medium`, 목록은 `agy models`)
-    /// - `AGENT_ROUTER_DEFAULT`: 라우터가 규칙에 걸리지 않은 메시지를 보낼 곳 `gemini` | `claude` (기본 `gemini`)
+    /// - `AGENT_ROUTER_DEFAULT`: 라우터가 규칙에 걸리지 않은 메시지를 보낼 역할 `code` | `think` (기본 `code`)
     /// - `AGENT_RESUME_INTERRUPTED`: 서버가 꺼지며 끊긴 30분 안의 턴을 시작할 때 이어서 할지 (기본 켜짐, `0`이면 끔)
     /// - `AGENT_CLI_IDLE_TIMEOUT_SECS`, `AGENT_CLI_RETRIES`: CLI가 출력 없이 멈춘 것으로 볼 초(기본 900), 일시적 실패 뒤 재시도 횟수(기본 2)
     /// - `AGENT_MODEL`: 모델 ID (codex 기본 `gpt-6-luna`, claude 기본 `claude-opus-5-5`)
@@ -363,18 +371,36 @@ fn backend_from_env() -> anyhow::Result<Backend> {
         "claude" => Ok(Backend::Claude(claude_from_env(model, effort)?)),
         "gemini" | "agy" => Ok(Backend::Gemini(gemini_from_env(model)?)),
         "router" => {
-            let default = env("AGENT_ROUTER_DEFAULT").unwrap_or_else(|| "gemini".to_owned());
+            let default = env("AGENT_ROUTER_DEFAULT").unwrap_or_else(|| "code".to_owned());
             Ok(Backend::Router {
-                claude: claude_from_env(None, None)?,
-                gemini: gemini_from_env(None)?,
+                think: role_from_env("AGENT_ROUTER_THINK", "claude")?,
+                code: role_from_env("AGENT_ROUTER_CODE", "gemini")?,
                 default: Route::parse(&default).with_context(|| {
-                    format!("AGENT_ROUTER_DEFAULT must be `gemini` or `claude`, got `{default}`")
+                    format!("AGENT_ROUTER_DEFAULT must be `think` or `code`, got `{default}`")
                 })?,
             })
         }
         other => {
             bail!("AGENT_BACKEND must be `codex`, `claude`, `gemini` or `router`, got `{other}`")
         }
+    }
+}
+
+/// 라우터 역할 하나. `<CLI>[:<모델>]` 형식으로 `claude:claude-opus-5-5`, `gemini:gemini-4-neon-medium`처럼 쓴다.
+/// 모델을 생략하면 그 CLI의 기본 모델(`AGENT_CLAUDE_MODEL`, `AGENT_GEMINI_MODEL`)을 쓴다.
+fn role_from_env(var: &str, default: &str) -> anyhow::Result<Role> {
+    let value = env(var).unwrap_or_else(|| default.to_owned());
+    let (cli, model) = match value.split_once(':') {
+        Some((cli, model)) => (
+            cli.trim(),
+            Some(model.trim().to_owned()).filter(|m| !m.is_empty()),
+        ),
+        None => (value.trim(), None),
+    };
+    match cli {
+        "claude" => Ok(Role::Claude(claude_from_env(model, None)?)),
+        "gemini" | "agy" => Ok(Role::Gemini(gemini_from_env(model)?)),
+        other => bail!("{var} must be `claude[:모델]` or `gemini[:모델]`, got `{other}`"),
     }
 }
 

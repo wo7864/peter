@@ -470,7 +470,7 @@ async fn the_router_moves_a_limited_model_to_the_other_one() {
             health: gemini.health(),
             factory: Arc::new(gemini),
         },
-        Route::Gemini,
+        Route::Code,
     );
     let base = serve(router, &scratch.0).await;
     let (mut client, _) = Client::create(&base, json!({})).await;
@@ -479,7 +479,7 @@ async fn the_router_moves_a_limited_model_to_the_other_one() {
     let first = client.turn("/think FAKE:limit opus-fake").await;
     assert_eq!(end(&first), TurnEndReason::Completed, "{first:?}");
     assert!(text(&first).contains("model=hydrogen-fake"));
-    assert!(thinking(&first).contains("claude 실패로 대신"));
+    assert!(thinking(&first).contains("opus-fake 실패로 대신"));
     assert!(
         !first
             .iter()

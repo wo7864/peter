@@ -45,7 +45,7 @@ use tokio::sync::oneshot;
 use web_push::WebPushClient;
 
 use crate::{
-    config::{Backend, Config},
+    config::{Backend, Config, Role},
     devices::Devices,
 };
 
@@ -109,7 +109,11 @@ pub async fn start(config: Config) -> anyhow::Result<RunningServer> {
         Backend::Codex(_) => tracing::info!("Peter backend: codex cli"),
         Backend::Claude(_) => tracing::info!("Peter backend: claude cli"),
         Backend::Gemini(_) => tracing::info!("Peter backend: gemini cli (agy)"),
-        Backend::Router { .. } => tracing::info!("Peter backend: router (claude cli + gemini cli)"),
+        Backend::Router { think, code, .. } => tracing::info!(
+            think = %role_label(think),
+            code = %role_label(code),
+            "Peter backend: router"
+        ),
     }
     tracing::info!("Peter listening on http://{bound_address}");
     tracing::info!("web UI: {}/#token={}", config.web_origin, config.token);
@@ -187,10 +191,15 @@ pub async fn start(config: Config) -> anyhow::Result<RunningServer> {
     let journal_path = config.db.with_file_name("inflation-rpg-journal.md");
     let rules_path = config.db.with_file_name("inflation-rpg-rules.json");
     let (tier3_runner, codex_home) = match &config.backend {
-        Backend::Gemini(gemini) | Backend::Router { gemini, .. } => (
-            Some(Tier3Runner::Agy {
-                bin: gemini.program.clone(),
-                model: gemini.model.clone(),
+        Backend::Gemini(gemini) => (
+            Some(agy_runner(gemini)),
+            config.db.with_file_name("codex-home"),
+        ),
+        // 라우터는 Gemini 역할(코딩 먼저)의 agy로 자가 수정을 한다.
+        Backend::Router { think, code, .. } => (
+            [code, think].into_iter().find_map(|role| match role {
+                Role::Gemini(gemini) => Some(agy_runner(gemini)),
+                Role::Claude(_) => None,
             }),
             config.db.with_file_name("codex-home"),
         ),
@@ -394,32 +403,18 @@ async fn build_sessions(
             (SessionManager::new(backend, store), Some(usage))
         }
         Backend::Router {
-            claude,
-            gemini,
+            think,
+            code,
             default,
         } => {
             let bridge = Arc::new(ToolBridge::new(tools));
-            let claude = CliBackend::new(claude_cli(claude, &instructions)?, Arc::clone(&bridge));
-            let gemini = CliBackend::new(gemini_cli(gemini, &instructions)?, bridge);
-            claude.spawn_check();
-            gemini.spawn_check();
-            let router = RouterBackend::new(
-                RouteSide {
-                    usage: claude.usage_source(),
-                    health: claude.health(),
-                    factory: Arc::new(claude),
-                },
-                RouteSide {
-                    usage: gemini.usage_source(),
-                    health: gemini.health(),
-                    factory: Arc::new(gemini),
-                },
-                default,
-            );
+            let think = route_side(think, &bridge, &instructions)?;
+            let code = route_side(code, &bridge, &instructions)?;
             tracing::info!(
                 ?default,
-                "router backend: thinking/planning -> claude, coding/easy -> gemini"
+                "router backend: thinking/planning -> think role, coding/easy -> code role"
             );
+            let router = RouterBackend::new(think, code, default);
             let usage = router.usage_source();
             (SessionManager::new(router, store), Some(usage))
         }
@@ -447,6 +442,42 @@ fn resume_interrupted(sessions: &SessionManager) {
 
 /// 이보다 오래전에 시작해 끊긴 턴은 이어 하지 않는다.
 const RESUME_WITHIN: std::time::Duration = std::time::Duration::from_secs(30 * 60);
+
+/// 라우터 역할 하나를 CLI 백엔드로 만든다.
+fn route_side(
+    role: Role,
+    bridge: &Arc<ToolBridge>,
+    instructions: &str,
+) -> anyhow::Result<RouteSide> {
+    let bridge = Arc::clone(bridge);
+    Ok(match role {
+        Role::Claude(config) => side(CliBackend::new(claude_cli(config, instructions)?, bridge)),
+        Role::Gemini(config) => side(CliBackend::new(gemini_cli(config, instructions)?, bridge)),
+    })
+}
+
+fn side<C: cli_agents::Cli>(backend: CliBackend<C>) -> RouteSide {
+    backend.spawn_check();
+    RouteSide {
+        usage: backend.usage_source(),
+        health: backend.health(),
+        factory: Arc::new(backend),
+    }
+}
+
+fn role_label(role: &Role) -> String {
+    match role {
+        Role::Claude(config) => format!("claude:{}", config.model),
+        Role::Gemini(config) => format!("gemini:{}", config.model),
+    }
+}
+
+fn agy_runner(gemini: &cli_agents::GeminiConfig) -> Tier3Runner {
+    Tier3Runner::Agy {
+        bin: gemini.program.clone(),
+        model: gemini.model.clone(),
+    }
+}
 
 fn claude_cli(config: cli_agents::ClaudeConfig, instructions: &str) -> anyhow::Result<ClaudeCli> {
     let dir = config.work_dir.clone();

@@ -1,4 +1,5 @@
-//! 작업 라우터. 메시지마다 무거운 생각·계획은 Claude로, 코딩·가벼운 일은 Gemini로 보낸다.
+//! 작업 라우터. 메시지마다 무거운 생각·계획은 생각 역할(오케스트레이터)로, 코딩·가벼운 일은 코딩 역할로 보낸다.
+//! 두 역할은 각각 어떤 CLI·모델이든 맡을 수 있다(예: 생각은 Gemini Neon, 코딩은 Gemini Hydrogen).
 //!
 //! - 사용자가 맨 앞에 `/claude`·`/think`·`/plan` 또는 `/gemini`·`/code`·`/quick`을 쓰면 그대로 따른다.
 //! - 아니면 [`classify`]의 규칙(키워드·길이)으로 고른다. 규칙은 추정이라 바꾸기 쉽게 한곳에 모았다.
@@ -26,41 +27,43 @@ use domain::sys::lock;
 const RECAP_CHARS: usize = 8000;
 /// 기록해 두는 최근 대화 수.
 const KEEP_EXCHANGES: usize = 20;
-/// 이보다 긴 요청은 생각할 거리가 많다고 보고 Claude로 보낸다.
+/// 이보다 긴 요청은 생각할 거리가 많다고 보고 생각 역할로 보낸다.
 const LONG_REQUEST_CHARS: usize = 600;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Route {
-    Claude,
-    Gemini,
+    /// 생각·계획(오케스트레이터) 역할.
+    Think,
+    /// 코딩·가벼운 일 역할.
+    Code,
 }
 
 impl Route {
     fn index(self) -> usize {
         match self {
-            Self::Claude => 0,
-            Self::Gemini => 1,
+            Self::Think => 0,
+            Self::Code => 1,
         }
     }
 
     fn name(self) -> &'static str {
         match self {
-            Self::Claude => "claude",
-            Self::Gemini => "gemini",
+            Self::Think => "think",
+            Self::Code => "code",
         }
     }
 
     fn other(self) -> Self {
         match self {
-            Self::Claude => Self::Gemini,
-            Self::Gemini => Self::Claude,
+            Self::Think => Self::Code,
+            Self::Code => Self::Think,
         }
     }
 
     pub fn parse(text: &str) -> Option<Self> {
         match text {
-            "claude" => Some(Self::Claude),
-            "gemini" => Some(Self::Gemini),
+            "think" | "claude" => Some(Self::Think),
+            "code" | "gemini" => Some(Self::Code),
             _ => None,
         }
     }
@@ -109,12 +112,12 @@ const DIRECT: &str = "직접 지정";
 pub fn classify(text: &str, default: Route) -> (Route, String, &'static str) {
     let trimmed = text.trim_start();
     for (prefix, route) in [
-        ("/claude", Route::Claude),
-        ("/think", Route::Claude),
-        ("/plan", Route::Claude),
-        ("/gemini", Route::Gemini),
-        ("/code", Route::Gemini),
-        ("/quick", Route::Gemini),
+        ("/claude", Route::Think),
+        ("/think", Route::Think),
+        ("/plan", Route::Think),
+        ("/gemini", Route::Code),
+        ("/code", Route::Code),
+        ("/quick", Route::Code),
     ] {
         if let Some(rest) = trimmed.strip_prefix(prefix)
             && (rest.is_empty() || rest.starts_with(char::is_whitespace))
@@ -124,10 +127,10 @@ pub fn classify(text: &str, default: Route) -> (Route, String, &'static str) {
     }
     let lower = text.to_lowercase();
     if HEAVY_WORDS.iter().any(|word| lower.contains(word)) {
-        return (Route::Claude, text.to_owned(), "생각·계획 요청");
+        return (Route::Think, text.to_owned(), "생각·계획 요청");
     }
     if text.chars().count() > LONG_REQUEST_CHARS {
-        return (Route::Claude, text.to_owned(), "긴 요청");
+        return (Route::Think, text.to_owned(), "긴 요청");
     }
     (default, text.to_owned(), "기본")
 }
@@ -155,37 +158,37 @@ pub struct RouteSide {
 }
 
 pub struct RouterBackend {
-    claude: Arc<dyn ConversationFactory>,
-    gemini: Arc<dyn ConversationFactory>,
-    claude_usage: Arc<dyn UsageSource>,
-    gemini_usage: Arc<dyn UsageSource>,
+    think: Arc<dyn ConversationFactory>,
+    code: Arc<dyn ConversationFactory>,
+    think_usage: Arc<dyn UsageSource>,
+    code_usage: Arc<dyn UsageSource>,
     health: [Arc<Health>; 2],
     default: Route,
 }
 
 impl RouterBackend {
-    pub fn new(claude: RouteSide, gemini: RouteSide, default: Route) -> Self {
+    pub fn new(think: RouteSide, code: RouteSide, default: Route) -> Self {
         Self {
-            claude: claude.factory,
-            claude_usage: claude.usage,
-            gemini: gemini.factory,
-            gemini_usage: gemini.usage,
-            health: [claude.health, gemini.health],
+            think: think.factory,
+            think_usage: think.usage,
+            code: code.factory,
+            code_usage: code.usage,
+            health: [think.health, code.health],
             default,
         }
     }
 
     pub fn usage_source(&self) -> Arc<dyn UsageSource> {
         Arc::new(RouterUsage(vec![
-            Arc::clone(&self.claude_usage),
-            Arc::clone(&self.gemini_usage),
+            Arc::clone(&self.think_usage),
+            Arc::clone(&self.code_usage),
         ]))
     }
 
     fn factory(&self, route: Route) -> &Arc<dyn ConversationFactory> {
         match route {
-            Route::Claude => &self.claude,
-            Route::Gemini => &self.gemini,
+            Route::Think => &self.think,
+            Route::Code => &self.code,
         }
     }
 }
@@ -193,8 +196,8 @@ impl RouterBackend {
 impl ConversationFactory for RouterBackend {
     fn create(&self, options: &ConversationOptions) -> Box<dyn Conversation> {
         Box::new(RoutedConversation {
-            inner: [self.claude.create(options), self.gemini.create(options)],
-            models: [self.claude.info().model, self.gemini.info().model],
+            inner: [self.think.create(options), self.code.create(options)],
+            models: [self.think.info().model, self.code.info().model],
             exchanges: Vec::new(),
             seen: [0, 0],
             default: self.default,
@@ -220,11 +223,13 @@ impl ConversationFactory for RouterBackend {
         };
         Ok(Box::new(RoutedConversation {
             inner: [
-                self.claude.restore(state["claude"].clone(), options)?,
-                self.gemini.restore(state["gemini"].clone(), options)?,
+                self.think
+                    .restore(state[Route::Think.name()].clone(), options)?,
+                self.code
+                    .restore(state[Route::Code.name()].clone(), options)?,
             ],
-            models: [self.claude.info().model, self.gemini.info().model],
-            seen: [seen("claude"), seen("gemini")],
+            models: [self.think.info().model, self.code.info().model],
+            seen: [seen(Route::Think.name()), seen(Route::Code.name())],
             exchanges,
             default: self.default,
             health: self.health.clone(),
@@ -232,22 +237,18 @@ impl ConversationFactory for RouterBackend {
     }
 
     fn supports_work_dir(&self) -> bool {
-        self.claude.supports_work_dir() && self.gemini.supports_work_dir()
+        self.think.supports_work_dir() && self.code.supports_work_dir()
     }
 
     fn info(&self) -> BackendInfo {
         BackendInfo {
             backend: "router".into(),
-            model: format!(
-                "{} + {}",
-                self.claude.info().model,
-                self.gemini.info().model
-            ),
+            model: format!("{} + {}", self.think.info().model, self.code.info().model),
         }
     }
 
     fn discard(&self, state: &Value) {
-        for route in [Route::Claude, Route::Gemini] {
+        for route in [Route::Think, Route::Code] {
             self.factory(route).discard(&state[route.name()]);
         }
     }
@@ -275,7 +276,7 @@ impl Exchange {
 }
 
 struct RoutedConversation {
-    /// `Route::index` 순서(Claude, Gemini).
+    /// `Route::index` 순서(Think, Code).
     inner: [Box<dyn Conversation>; 2],
     models: [String; 2],
     exchanges: Vec<Exchange>,
@@ -403,7 +404,7 @@ impl Conversation for RoutedConversation {
                 context.sink,
                 Some(format!(
                     "→ {model} ({} 실패로 대신: {why})\n",
-                    failed.name()
+                    self.models[failed.index()]
                 )),
                 false,
             );
@@ -435,10 +436,10 @@ impl Conversation for RoutedConversation {
     fn state(&self) -> Value {
         json!({
             "router": 1,
-            "claude": self.inner[0].state(),
-            "gemini": self.inner[1].state(),
+            Route::Think.name(): self.inner[0].state(),
+            Route::Code.name(): self.inner[1].state(),
             "exchanges": self.exchanges.iter().map(Exchange::to_json).collect::<Vec<_>>(),
-            "seen": { "claude": self.seen[0], "gemini": self.seen[1] },
+            "seen": { Route::Think.name(): self.seen[0], Route::Code.name(): self.seen[1] },
         })
     }
 }
@@ -550,36 +551,33 @@ mod tests {
             "[현재 시각: 2026-12-07 04:00]".to_owned(),
             "/think 이 코드 고쳐 줘".to_owned(),
         ];
-        let (route, text, _) = classify_texts(&texts, Route::Gemini);
-        assert_eq!(route, Route::Claude);
+        let (route, text, _) = classify_texts(&texts, Route::Code);
+        assert_eq!(route, Route::Think);
         assert_eq!(text, "[현재 시각: 2026-12-07 04:00]\n\n이 코드 고쳐 줘");
     }
 
     #[test]
     fn explicit_prefix_wins() {
-        let (route, text, _) = classify("/think 이 코드 고쳐 줘", Route::Gemini);
-        assert_eq!(route, Route::Claude);
+        let (route, text, _) = classify("/think 이 코드 고쳐 줘", Route::Code);
+        assert_eq!(route, Route::Think);
         assert_eq!(text, "이 코드 고쳐 줘");
-        let (route, text, _) = classify("/code 다음 분기 계획 세워 줘", Route::Claude);
-        assert_eq!(route, Route::Gemini);
+        let (route, text, _) = classify("/code 다음 분기 계획 세워 줘", Route::Think);
+        assert_eq!(route, Route::Code);
         assert_eq!(text, "다음 분기 계획 세워 줘");
         // 접두어 뒤에 글자가 붙으면 명령어가 아니다.
-        let (route, _, _) = classify("/coder 이름", Route::Claude);
-        assert_eq!(route, Route::Claude);
+        let (route, _, _) = classify("/coder 이름", Route::Think);
+        assert_eq!(route, Route::Think);
     }
 
     #[test]
     fn heavy_and_long_requests_go_to_claude() {
+        assert_eq!(classify("이사 계획을 세워 줘", Route::Code).0, Route::Think);
         assert_eq!(
-            classify("이사 계획을 세워 줘", Route::Gemini).0,
-            Route::Claude
+            classify("Compare these two designs", Route::Code).0,
+            Route::Think
         );
-        assert_eq!(
-            classify("Compare these two designs", Route::Gemini).0,
-            Route::Claude
-        );
-        assert_eq!(classify(&"가".repeat(700), Route::Gemini).0, Route::Claude);
-        assert_eq!(classify("카톡 열어 줘", Route::Gemini).0, Route::Gemini);
+        assert_eq!(classify(&"가".repeat(700), Route::Code).0, Route::Think);
+        assert_eq!(classify("카톡 열어 줘", Route::Code).0, Route::Code);
     }
 
     struct Stub;
@@ -600,7 +598,7 @@ mod tests {
             models: ["c".into(), "g".into()],
             exchanges: Vec::new(),
             seen: [0, 0],
-            default: Route::Gemini,
+            default: Route::Code,
             health: [Arc::default(), Arc::default()],
         }
     }
@@ -608,17 +606,14 @@ mod tests {
     #[test]
     fn recaps_only_missed_turns() {
         let mut conversation = routed();
-        conversation.remember(Route::Gemini, "q1".into(), "a1".into());
-        assert_eq!(
-            conversation.with_recap(Route::Gemini, "next".into()),
-            "next"
-        );
-        let recap = conversation.with_recap(Route::Claude, "next".into());
+        conversation.remember(Route::Code, "q1".into(), "a1".into());
+        assert_eq!(conversation.with_recap(Route::Code, "next".into()), "next");
+        let recap = conversation.with_recap(Route::Think, "next".into());
         assert!(recap.contains("User: q1\nAssistant: a1"));
         assert!(recap.ends_with("next"));
-        conversation.remember(Route::Claude, "q2".into(), "a2".into());
+        conversation.remember(Route::Think, "q2".into(), "a2".into());
         assert_eq!(conversation.seen, [2, 1]);
-        let recap = conversation.with_recap(Route::Gemini, "x".into());
+        let recap = conversation.with_recap(Route::Code, "x".into());
         assert!(recap.contains("q2") && !recap.contains("q1"));
     }
 
@@ -749,10 +744,10 @@ mod tests {
             }]
         );
         assert!(!events.iter().any(|e| matches!(e, AgentEvent::Error { .. })));
-        assert!(events.iter().any(|e| matches!(e, AgentEvent::ThinkingDelta { text } if text.contains("claude 실패로 대신: boom"))));
+        assert!(events.iter().any(|e| matches!(e, AgentEvent::ThinkingDelta { text } if text.contains("c 실패로 대신: boom"))));
         assert_eq!(
             conversation.exchanges.last().map(|e| e.route),
-            Some(Route::Gemini)
+            Some(Route::Code)
         );
     }
 
@@ -791,7 +786,7 @@ mod tests {
     fn keeps_a_bounded_history() {
         let mut conversation = routed();
         for n in 0..30 {
-            conversation.remember(Route::Gemini, format!("q{n}"), String::new());
+            conversation.remember(Route::Code, format!("q{n}"), String::new());
         }
         assert_eq!(conversation.exchanges.len(), KEEP_EXCHANGES);
         assert_eq!(conversation.seen, [0, KEEP_EXCHANGES]);
