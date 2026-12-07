@@ -187,3 +187,117 @@
   padding: 12px 12px 8px;
   border-bottom: 1px solid var(--border);
 }
+
+/* 작업 폴더 입력칸 + 고르기 버튼 */
+.folder-field {
+  display: flex;
+  gap: 6px;
+}
+
+.folder-field input {
+  flex: 1;
+  min-width: 0;
+}
+
+/* 작업 폴더 고르기 */
+.project-dialog.folder-picker {
+  height: min(640px, 100%);
+}
+
+.folder-path-form {
+  display: flex;
+  gap: 6px;
+}
+
+.folder-path-form input {
+  flex: 1;
+  min-width: 0;
+}
+
+.folder-list {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+
+.folder-list h3 {
+  margin: 10px 12px 4px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.folder-list ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.folder-row {
+  width: 100%;
+  height: auto;
+  min-height: 44px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 8px;
+  padding: 10px 12px;
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  border-radius: 0;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+}
+
+.folder-name {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.folder-path {
+  flex-basis: 100%;
+  color: var(--muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.folder-git {
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: var(--border);
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.folder-home {
+  margin: 8px 12px;
+}
+
+.folder-empty,
+.folder-hint,
+.folder-error {
+  margin: 0;
+  padding: 8px 12px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.folder-error {
+  color: var(--danger, #c0392b);
+}
+
+.folder-new {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.project-dialog .folder-check {
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+}

@@ -3,6 +3,7 @@
 mod browser;
 mod calendar;
 mod devices;
+mod fs;
 mod guard;
 mod guide;
 mod h264;
@@ -35,6 +36,7 @@ use tokio::net::TcpListener;
 
 pub use calendar::{EventUpdateRequest, SnoozeRequest};
 pub use devices::DeviceInput;
+pub use fs::{CreateDirRequest, DirEntry, DirListing};
 pub use guard::{GuardConfig, Tailnet, TailnetSlot};
 pub use guide::{GameJournal, Guide, PlaySession, Playbook, PlaybookSummary};
 pub use projects::{ProjectDetailInfo, ThreadInfo};
@@ -112,6 +114,7 @@ pub fn router(guard: GuardConfig, services: Services) -> Router {
         )
         .route("/api/sessions/{id}/resolved", post(projects::resolve))
         .route("/api/projects", get(projects::list).post(projects::create))
+        .route("/api/fs/dirs", get(fs::list).post(fs::create))
         .route(
             "/api/projects/{id}",
             get(projects::get)
