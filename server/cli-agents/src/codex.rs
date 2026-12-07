@@ -6,10 +6,13 @@
 //! - 출력은 글을 조각으로 주지 않고 `agent_message` 항목을 통째로 준다. 그래서 글자 단위 스트리밍은 없다.
 
 use std::{
+    collections::HashMap,
     ffi::OsString,
     path::{Path, PathBuf},
+    sync::{Arc, Mutex},
 };
 
+use domain::sys::lock;
 use domain::{
     event::{AgentEvent, EventSink},
     ids::ToolCallId,
@@ -35,7 +38,7 @@ pub struct CodexConfig {
 }
 
 impl CodexConfig {
-    pub const DEFAULT_MODEL: &str = "gpt-6.1-terra";
+    pub const DEFAULT_MODEL: &str = "gpt-6-luna";
 }
 
 /// 서버를 시작할 때마다 덮어쓰는 Codex 설정. 우리 도구만 쓰도록 Codex 내장 기능을 끈다.
@@ -77,7 +80,11 @@ The read-only sandbox and approval policy reported by the runtime apply only to 
 pub struct CodexCli {
     config: CodexConfig,
     instructions: String,
+    /// 대화별로 지금까지 받은 누적 사용량. `exec resume`의 사용량은 스레드 누적값이라 턴 몫을 구하려고 쓴다.
+    totals: Arc<Mutex<HashMap<String, Totals>>>,
 }
+
+type Totals = (u64, u64, u64);
 
 impl CodexCli {
     /// 전용 `CODEX_HOME`과 설정을 만들어 둔다. 서버를 띄운 뒤 바로 `codex login`을 할 수 있게 하기 위해서다.
@@ -87,6 +94,7 @@ impl CodexCli {
         Ok(Self {
             config,
             instructions: format!("{instructions}{SANDBOX_NOTE}"),
+            totals: Arc::default(),
         })
     }
 }
@@ -170,8 +178,11 @@ impl Cli for CodexCli {
         })
     }
 
-    fn parser(&self) -> Box<dyn CliParser> {
-        Box::new(CodexParser::default())
+    fn parser(&self, key: &str) -> Box<dyn CliParser> {
+        Box::new(CodexParser {
+            totals: Some((Arc::clone(&self.totals), key.to_owned())),
+            ..CodexParser::default()
+        })
     }
 
     fn check_spec(&self) -> CheckSpec<'_> {
@@ -179,6 +190,8 @@ impl Cli for CodexCli {
             name: "Codex",
             program: &self.config.program,
             flags: &["exec"],
+            // `exec`의 옵션은 최상위 도움말에 없고, 출력 형식 이름도 없다.
+            output_format: None,
             tested: "0.167",
         }
     }
@@ -189,6 +202,8 @@ pub(crate) struct CodexParser {
     result: TurnResult,
     /// 이번 실행에서 낸 글 항목 수. 항목 사이에 빈 줄을 넣는 데 쓴다.
     messages: u32,
+    /// 대화별 누적 사용량과 이 대화의 키.
+    totals: Option<(Arc<Mutex<HashMap<String, Totals>>>, String)>,
 }
 
 impl StreamParser for CodexParser {
@@ -200,7 +215,7 @@ impl StreamParser for CodexParser {
             Some("item.started") => self.item_started(&line["item"], sink),
             Some("item.completed") => self.item_completed(&line["item"], sink),
             Some("turn.completed") => {
-                self.result.usage = usage(&line["usage"]);
+                self.result.usage = self.turn_usage(&line["usage"]);
                 self.result.completed = true;
             }
             Some("turn.failed") => {
@@ -219,6 +234,35 @@ impl StreamParser for CodexParser {
 }
 
 impl CodexParser {
+    /// 이 턴이 쓴 양. 출력의 사용량은 스레드 누적값이라 지난 값을 뺀다.
+    fn turn_usage(&self, raw: &Value) -> TurnUsage {
+        let n = |value: &Value| value.as_u64().unwrap_or(0);
+        let now = (
+            n(&raw["input_tokens"]),
+            n(&raw["cached_input_tokens"]),
+            n(&raw["output_tokens"]),
+        );
+        let before = match &self.totals {
+            Some((totals, key)) => lock(totals).insert(key.clone(), now).unwrap_or_default(),
+            None => Totals::default(),
+        };
+        // 서버를 다시 띄운 뒤처럼 지난 값을 모르면 그대로 쓴다. 줄어들었으면 새 스레드로 본다.
+        let base = if now.0 >= before.0 && now.2 >= before.2 {
+            before
+        } else {
+            Totals::default()
+        };
+        let input = now.0 - base.0;
+        let cached = now.1.saturating_sub(base.1);
+        TurnUsage {
+            // 입력 토큰에는 캐시에서 읽은 몫이 들어 있다.
+            input_tokens: input.saturating_sub(cached),
+            output_tokens: now.2 - base.2,
+            cache_read_tokens: cached,
+            cost_usd: None,
+        }
+    }
+
     fn item_started(&mut self, item: &Value, sink: &dyn EventSink) {
         let Some((id, name)) = tool_item(item) else {
             return;
@@ -295,18 +339,6 @@ fn tool_item(item: &Value) -> Option<(&str, String)> {
     }
 }
 
-fn usage(usage: &Value) -> TurnUsage {
-    let n = |value: &Value| value.as_u64().unwrap_or(0);
-    let cached = n(&usage["cached_input_tokens"]);
-    TurnUsage {
-        // 입력 토큰에는 캐시에서 읽은 몫이 들어 있다.
-        input_tokens: n(&usage["input_tokens"]).saturating_sub(cached),
-        output_tokens: n(&usage["output_tokens"]),
-        cache_read_tokens: cached,
-        cost_usd: None,
-    }
-}
-
 impl CliParser for CodexParser {
     fn finish(&mut self) -> TurnResult {
         std::mem::take(&mut self.result)
@@ -359,6 +391,32 @@ mod tests {
         assert_eq!(result.error, None);
         assert_eq!(result.usage.input_tokens, 60);
         assert_eq!(result.usage.cache_read_tokens, 40);
+    }
+
+    #[test]
+    fn resumed_usage_is_the_difference_from_the_last_total() {
+        let totals = Arc::default();
+        let turn = |input: u64, cached: u64, output: u64| {
+            let mut parser = CodexParser {
+                totals: Some((Arc::clone(&totals), "k".into())),
+                ..CodexParser::default()
+            };
+            parser.line(
+                &json!({"type":"turn.completed","usage":{"input_tokens":input,"cached_input_tokens":cached,"output_tokens":output}}),
+                &Collect::default(),
+            );
+            parser.finish().usage
+        };
+        assert_eq!(turn(100, 40, 5).output_tokens, 5);
+        let second = turn(300, 140, 12);
+        assert_eq!(
+            (
+                second.input_tokens,
+                second.cache_read_tokens,
+                second.output_tokens
+            ),
+            (100, 100, 7)
+        );
     }
 
     #[test]

@@ -68,7 +68,8 @@ pub trait Cli: Send + Sync + 'static {
     fn provider(&self) -> &'static str;
     fn model(&self) -> &str;
     fn launch(&self, input: LaunchInput<'_>) -> Result<Launch, String>;
-    fn parser(&self) -> Box<dyn CliParser>;
+    /// 이 대화(`key`)의 한 번의 실행 출력을 읽는 파서.
+    fn parser(&self, key: &str) -> Box<dyn CliParser>;
     /// 계정 한도를 직접 물어본다(가능할 때). 기본은 모름.
     async fn read_quota(&self) -> Option<Quota> {
         None
@@ -358,7 +359,7 @@ impl<C: Cli> CliConversation<C> {
                 prompt,
             })
             .map_err(Failure::Fatal)?;
-        let mut parser = shared.cli.parser();
+        let mut parser = shared.cli.parser(&self.key);
         let tools: &ToolRegistry = shared.bridge.tools();
         let mut watch = Watch {
             parser: parser.as_mut(),

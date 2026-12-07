@@ -165,7 +165,7 @@ impl Cli for GeminiCli {
         })
     }
 
-    fn parser(&self) -> Box<dyn CliParser> {
+    fn parser(&self, _key: &str) -> Box<dyn CliParser> {
         Box::new(GeminiParser::default())
     }
 
@@ -202,6 +202,7 @@ impl Cli for GeminiCli {
                 "--settings",
                 "--conversation",
             ],
+            output_format: Some("stream-json"),
             tested: "1.5",
         }
     }

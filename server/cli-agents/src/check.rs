@@ -12,6 +12,8 @@ pub struct CheckSpec<'a> {
     pub flags: &'a [&'a str],
     /// 동작을 확인한 버전(`주.부`). 주 버전이 다르거나 이보다 낮으면 알린다.
     pub tested: &'a str,
+    /// 도움말에 있어야 하는 출력 형식 이름(예: `stream-json`). 최상위 도움말에 없으면 `None`.
+    pub output_format: Option<&'a str>,
 }
 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -61,8 +63,10 @@ pub fn judge(spec: &CheckSpec<'_>, version_out: &str, help: &str) -> CheckResult
         if !missing.is_empty() {
             problems.push(format!("쓰는 옵션이 없어졌습니다: {}", missing.join(", ")));
         }
-        if !help.contains("stream-json") {
-            problems.push("stream-json 출력 형식이 도움말에 없습니다".to_owned());
+        if let Some(format) = spec.output_format
+            && !help.contains(format)
+        {
+            problems.push(format!("{format} 출력 형식이 도움말에 없습니다"));
         }
     }
     CheckResult {
@@ -89,7 +93,9 @@ fn has_flag(help: &str, flag: &str) -> bool {
 
 /// `2.1.332 (Claude Code)`, `1.5.25` 같은 출력에서 첫 번째 버전 모양 글자.
 fn parse_version(text: &str) -> Option<String> {
+    // `0.174.0-alpha.17`처럼 `-` 뒤에 붙는 시험판 표시는 버린다.
     text.split(|c: char| c.is_whitespace() || c == 'v' || c == '(' || c == ')')
+        .filter_map(|word| word.split('-').next())
         .find(|word| {
             word.contains('.')
                 && word
@@ -142,6 +148,7 @@ mod tests {
             program: Path::new("claude"),
             flags: &["--model", "--resume"],
             tested: "2.1",
+            output_format: Some("stream-json"),
         }
     }
 
@@ -155,6 +162,23 @@ mod tests {
         assert_eq!(result.warning, None);
         // 더 새 부 버전은 괜찮다.
         assert_eq!(judge(&spec(), "2.4.0", HELP).warning, None);
+    }
+
+    #[test]
+    fn prerelease_versions_and_missing_output_format_check() {
+        let spec = CheckSpec {
+            output_format: None,
+            ..spec()
+        };
+        let result = judge(
+            &spec,
+            "codex-cli 2.4.0-alpha.17",
+            "  --model
+  --resume
+",
+        );
+        assert_eq!(result.version.as_deref(), Some("2.4.0"));
+        assert_eq!(result.warning, None);
     }
 
     #[test]
