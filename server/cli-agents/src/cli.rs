@@ -2,7 +2,10 @@
 
 use std::{
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 use agent::{
@@ -10,7 +13,7 @@ use agent::{
 };
 use async_trait::async_trait;
 use domain::{
-    event::{AgentEvent, TurnEndReason},
+    event::{AgentEvent, EventSink, TurnEndReason},
     provider::{StopReason, Usage},
     usage::{AccountUsage, UsageSource},
 };
@@ -18,6 +21,7 @@ use serde_json::{Value, json};
 
 use crate::{
     bridge::ToolBridge,
+    health::{Failure, Health, RetryPolicy},
     meter::{Meter, Quota, TurnUsage},
     run::{self, Launch, RunEnd, StreamParser},
 };
@@ -71,6 +75,8 @@ pub(crate) struct Shared<C> {
     pub cli: C,
     pub bridge: Arc<ToolBridge>,
     pub meter: Arc<Meter>,
+    pub health: Arc<Health>,
+    pub policy: RetryPolicy,
 }
 
 /// CLI 하나를 백엔드로 쓰는 대화 팩토리.
@@ -80,10 +86,25 @@ pub struct CliBackend<C: Cli> {
 
 impl<C: Cli> CliBackend<C> {
     pub fn new(cli: C, bridge: Arc<ToolBridge>) -> Self {
+        Self::with_policy(cli, bridge, RetryPolicy::from_env())
+    }
+
+    pub fn with_policy(cli: C, bridge: Arc<ToolBridge>, policy: RetryPolicy) -> Self {
         let meter = Arc::new(Meter::new(cli.provider(), cli.model().to_owned()));
         Self {
-            shared: Arc::new(Shared { cli, bridge, meter }),
+            shared: Arc::new(Shared {
+                cli,
+                bridge,
+                meter,
+                health: Arc::default(),
+                policy,
+            }),
         }
+    }
+
+    /// 이 CLI의 최근 상태(한도에 걸렸는지). 라우터가 모델을 고를 때 본다.
+    pub fn health(&self) -> Arc<Health> {
+        Arc::clone(&self.shared.health)
     }
 
     pub fn usage_source(&self) -> Arc<dyn UsageSource> {
@@ -165,10 +186,12 @@ impl<C: Cli> CliConversation<C> {
     async fn drive(&mut self, texts: Vec<String>, context: &mut TurnContext<'_>) -> TurnEndReason {
         let mut input = texts;
         loop {
-            let reason = match self.once(input.join("\n\n"), context).await {
+            let reason = match self.attempts(&input.join("\n\n"), context).await {
                 Ok(reason) => reason,
-                Err(message) => {
-                    context.sink.emit(AgentEvent::Error { message });
+                Err(failure) => {
+                    context.sink.emit(AgentEvent::Error {
+                        message: failure.message().to_owned(),
+                    });
                     TurnEndReason::Error
                 }
             };
@@ -183,23 +206,105 @@ impl<C: Cli> CliConversation<C> {
         }
     }
 
+    /// 일시적 실패면 몇 번 다시 해 본다. 사용자에게 보인 출력(글, 도구 호출)이 있으면
+    /// 같은 일을 두 번 하게 될 수 있으니 다시 하지 않는다.
+    async fn attempts(
+        &mut self,
+        prompt: &str,
+        context: &mut TurnContext<'_>,
+    ) -> Result<TurnEndReason, Failure> {
+        let shared = Arc::clone(&self.shared);
+        let mut tries = 0;
+        loop {
+            let session = self.session.clone();
+            let track = Track {
+                inner: context.sink,
+                visible: AtomicBool::new(false),
+            };
+            let mut attempt = TurnContext {
+                inbox: &mut *context.inbox,
+                sink: &track,
+                cancel: context.cancel,
+                session_id: context.session_id,
+            };
+            let outcome = self.once(prompt.to_owned(), &mut attempt).await;
+            let visible = track.visible.load(Ordering::Relaxed);
+            let failure = match outcome {
+                Ok(reason) => {
+                    if reason == TurnEndReason::Completed {
+                        shared.health.record_success();
+                    }
+                    return Ok(reason);
+                }
+                Err(failure) => failure,
+            };
+            let retry = matches!(failure, Failure::Transient(_))
+                && !visible
+                && tries < shared.policy.retries
+                && !context.cancel.is_cancelled();
+            tracing::warn!(
+                provider = shared.cli.provider(),
+                ?failure,
+                visible,
+                tries,
+                retry,
+                "cli turn failed"
+            );
+            if !retry {
+                shared.health.record_failure(&failure);
+                return Err(failure);
+            }
+            tries += 1;
+            // 실패한 시도의 세션은 이번 요청이 반쯤 들어 있을 수 있어 버리고 원래 세션에서 다시 한다.
+            self.session = session;
+            context.sink.emit(AgentEvent::ThinkingDelta {
+                text: format!(
+                    "{} CLI 실패({}), 다시 시도합니다({tries}/{}).\n",
+                    shared.cli.provider(),
+                    first_line(failure.message()),
+                    shared.policy.retries
+                ),
+            });
+            tokio::select! {
+                () = context.cancel.cancelled() => return Ok(TurnEndReason::Cancelled),
+                () = tokio::time::sleep(shared.policy.backoff * tries) => {}
+            }
+        }
+    }
+
     async fn once(
         &mut self,
         prompt: String,
         context: &mut TurnContext<'_>,
-    ) -> Result<TurnEndReason, String> {
+    ) -> Result<TurnEndReason, Failure> {
         let shared = Arc::clone(&self.shared);
-        let mut bridge = shared.bridge.open(&self.key).await?;
-        let launch = shared.cli.launch(LaunchInput {
-            key: &self.key,
-            url: &bridge.url,
-            session: self.session.as_deref(),
-            work_dir: self.work_dir.as_deref(),
-            prompt,
-        })?;
+        let mut bridge = shared
+            .bridge
+            .open(&self.key)
+            .await
+            .map_err(Failure::Fatal)?;
+        let launch = shared
+            .cli
+            .launch(LaunchInput {
+                key: &self.key,
+                url: &bridge.url,
+                session: self.session.as_deref(),
+                work_dir: self.work_dir.as_deref(),
+                prompt,
+            })
+            .map_err(Failure::Fatal)?;
         let mut parser = shared.cli.parser();
         let tools: &ToolRegistry = shared.bridge.tools();
-        let end = run::run(launch, &mut bridge, tools, parser.as_mut(), context).await?;
+        let end = run::run(
+            launch,
+            &mut bridge,
+            tools,
+            parser.as_mut(),
+            context,
+            shared.policy.idle_timeout,
+        )
+        .await
+        .map_err(Failure::Fatal)?;
         let result = parser.finish();
         if let Some(session) = result.session_id.clone() {
             self.session = Some(session);
@@ -213,26 +318,68 @@ impl<C: Cli> CliConversation<C> {
             usage: event_usage(&result.usage),
         });
 
+        let provider = shared.cli.provider();
         match end {
             RunEnd::Cancelled => Ok(TurnEndReason::Cancelled),
+            RunEnd::TimedOut { stderr } => {
+                let mut message = format!(
+                    "{provider} CLI가 {}초 동안 응답이 없어 중단했습니다.",
+                    shared.policy.idle_timeout.as_secs()
+                );
+                if !stderr.is_empty() {
+                    message = format!("{message}\n{stderr}");
+                }
+                Err(Failure::Transient(message))
+            }
             RunEnd::Exited { success, stderr } => {
                 if result.completed {
                     return Ok(TurnEndReason::Completed);
                 }
-                let message = result
-                    .error
-                    .filter(|error| !error.is_empty())
-                    .or_else(|| (!stderr.is_empty()).then(|| stderr.clone()))
-                    .unwrap_or_else(|| {
-                        format!(
-                            "{} CLI가 결과 없이 끝났습니다(성공 종료: {success}).",
-                            shared.cli.provider()
-                        )
-                    });
-                Err(message)
+                let quota = result.quota.as_ref();
+                if let Some(error) = result.error.filter(|error| !error.is_empty()) {
+                    return Err(Failure::from_text(error, quota));
+                }
+                if !stderr.is_empty() {
+                    // 결과 줄 없이 오류만 남겼다. 한도·일시적 오류가 아니면 다시 해도 같다고 본다.
+                    return Err(Failure::from_text(stderr, quota));
+                }
+                // 출력 없이 죽었다. 대개 일시적이다.
+                Err(Failure::Transient(format!(
+                    "{provider} CLI가 결과 없이 끝났습니다(성공 종료: {success})."
+                )))
             }
         }
     }
+}
+
+fn first_line(text: &str) -> String {
+    crate::run::tail(text.lines().next().unwrap_or_default(), 200)
+}
+
+/// 이벤트를 그대로 넘기면서 사용자에게 보이는 출력(글, 도구 호출)이 있었는지 적어 둔다.
+pub(crate) struct Track<'a> {
+    pub inner: &'a dyn EventSink,
+    pub visible: AtomicBool,
+}
+
+impl EventSink for Track<'_> {
+    fn emit(&self, event: AgentEvent) {
+        if is_visible(&event) {
+            self.visible.store(true, Ordering::Relaxed);
+        }
+        self.inner.emit(event);
+    }
+}
+
+/// 다시 하면 사용자에게 중복으로 보일 이벤트.
+pub(crate) fn is_visible(event: &AgentEvent) -> bool {
+    matches!(
+        event,
+        AgentEvent::TextDelta { .. }
+            | AgentEvent::ToolCallStarted { .. }
+            | AgentEvent::ToolCallRunning { .. }
+            | AgentEvent::ToolCallFinished { .. }
+    )
 }
 
 #[async_trait]

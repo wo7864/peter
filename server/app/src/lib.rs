@@ -19,7 +19,7 @@ use agent::{
     system_prompt, tools,
 };
 use anyhow::Context;
-use cli_agents::{ClaudeCli, CliBackend, GeminiCli, RouterBackend, ToolBridge};
+use cli_agents::{ClaudeCli, CliBackend, GeminiCli, RouteSide, RouterBackend, ToolBridge};
 use codex::CodexBackend;
 use device_android::{AndroidCatalog, AndroidSdk};
 use device_browser::Browser;
@@ -370,11 +370,17 @@ async fn build_sessions(
             let bridge = Arc::new(ToolBridge::new(tools));
             let claude = CliBackend::new(claude_cli(claude, &instructions)?, Arc::clone(&bridge));
             let gemini = CliBackend::new(gemini_cli(gemini, &instructions)?, bridge);
-            let claude_usage = claude.usage_source();
-            let gemini_usage = gemini.usage_source();
             let router = RouterBackend::new(
-                (Arc::new(claude), claude_usage),
-                (Arc::new(gemini), gemini_usage),
+                RouteSide {
+                    usage: claude.usage_source(),
+                    health: claude.health(),
+                    factory: Arc::new(claude),
+                },
+                RouteSide {
+                    usage: gemini.usage_source(),
+                    health: gemini.health(),
+                    factory: Arc::new(gemini),
+                },
                 default,
             );
             tracing::info!(
