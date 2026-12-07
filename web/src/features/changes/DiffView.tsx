@@ -13,8 +13,9 @@ export function DiffView({ token, sessionId }: { token: string; sessionId: strin
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
-  // 보고 있는 대화의 턴이 시작·끝날 때마다 다시 읽는다(다른 대화의 탭이면 한 번 더 읽을 뿐이다).
-  const running = useChatStore((state) => state.running)
+  // 보고 있는 대화에 턴이 진행 중이 아닐 때 이벤트(턴 끝, 되돌리기 등)가 오면 다시 읽는다.
+  // 진행 중에는 -1로 고정해 스트리밍 중에 계속 읽지 않는다. 다른 대화의 탭이면 몇 번 더 읽을 뿐이다.
+  const idleSeq = useChatStore((state) => (state.running ? -1 : state.lastSeq))
 
   const base = `/api/sessions/${sessionId}/changes`
 
@@ -30,7 +31,7 @@ export function DiffView({ token, sessionId }: { token: string; sessionId: strin
 
   useEffect(() => {
     load()
-  }, [load, running])
+  }, [load, idleSeq])
 
   const act = async (work: () => Promise<unknown>) => {
     setBusy(true)
