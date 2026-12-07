@@ -14,7 +14,7 @@ use domain::{
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::AppState;
+use crate::{AppState, error::failed};
 
 #[derive(Debug, Serialize, Deserialize, TS)]
 #[ts(export)]
@@ -107,18 +107,6 @@ pub struct ArtifactQuery {
     pub project: Option<String>,
 }
 
-fn failed(error: ProjectError) -> Response {
-    let status = match &error {
-        ProjectError::NotFound => StatusCode::NOT_FOUND,
-        ProjectError::Invalid(_) => StatusCode::BAD_REQUEST,
-        ProjectError::Store(_) | ProjectError::NotReady => {
-            tracing::error!(%error, "project request failed");
-            StatusCode::INTERNAL_SERVER_ERROR
-        }
-    };
-    (status, error.to_string()).into_response()
-}
-
 fn detail_info(state: &AppState, detail: ProjectDetail) -> ProjectDetailInfo {
     let coordinator_running = detail
         .project
@@ -136,7 +124,7 @@ fn detail_info(state: &AppState, detail: ProjectDetail) -> ProjectDetailInfo {
 pub async fn list(State(state): State<AppState>) -> Response {
     match state.projects.list() {
         Ok(list) => Json(list).into_response(),
-        Err(error) => failed(error),
+        Err(error) => failed(&error),
     }
 }
 
@@ -153,7 +141,7 @@ pub async fn create(
     let created = tokio::task::spawn_blocking(move || projects.create(input)).await;
     match created {
         Ok(Ok(project)) => (StatusCode::CREATED, Json(project)).into_response(),
-        Ok(Err(error)) => failed(error),
+        Ok(Err(error)) => failed(&error),
         Err(error) => (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()).into_response(),
     }
 }
@@ -161,7 +149,7 @@ pub async fn create(
 pub async fn get(State(state): State<AppState>, Path(id): Path<String>) -> Response {
     match state.projects.detail(&ProjectId::new(id)) {
         Ok(detail) => Json(detail_info(&state, detail)).into_response(),
-        Err(error) => failed(error),
+        Err(error) => failed(&error),
     }
 }
 
@@ -178,14 +166,14 @@ pub async fn update(
     };
     match state.projects.update(&ProjectId::new(id), patch) {
         Ok(project) => Json(project).into_response(),
-        Err(error) => failed(error),
+        Err(error) => failed(&error),
     }
 }
 
 pub async fn delete(State(state): State<AppState>, Path(id): Path<String>) -> Response {
     match state.projects.delete(&ProjectId::new(id)) {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
-        Err(error) => failed(error),
+        Err(error) => failed(&error),
     }
 }
 
@@ -212,7 +200,7 @@ pub async fn start_thread(
             Json(serde_json::json!({ "id": session })),
         )
             .into_response(),
-        Ok(Err(error)) => failed(error),
+        Ok(Err(error)) => failed(&error),
         Err(error) => (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()).into_response(),
     }
 }
@@ -228,7 +216,7 @@ pub async fn resolve(
         .set_resolved(&SessionId::new(id), request.resolved)
     {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
-        Err(error) => failed(error.into()),
+        Err(error) => failed(&ProjectError::from(error)),
     }
 }
 
@@ -239,15 +227,15 @@ pub async fn artifacts(
     let project = query.project.map(ProjectId::new);
     match state.projects.store().list_artifacts(project.as_ref()) {
         Ok(list) => Json(list).into_response(),
-        Err(error) => failed(error.into()),
+        Err(error) => failed(&ProjectError::from(error)),
     }
 }
 
 pub async fn artifact(State(state): State<AppState>, Path(id): Path<String>) -> Response {
     match state.projects.store().get_artifact(&ArtifactId::new(id)) {
         Ok(Some(artifact)) => Json(artifact).into_response(),
-        Ok(None) => failed(ProjectError::NotFound),
-        Err(error) => failed(error.into()),
+        Ok(None) => failed(&ProjectError::NotFound),
+        Err(error) => failed(&ProjectError::from(error)),
     }
 }
 
@@ -269,14 +257,14 @@ pub async fn artifact_version(
         .artifact_version(&ArtifactId::new(id), version)
     {
         Ok(Some(found)) => Json(found).into_response(),
-        Ok(None) => failed(ProjectError::NotFound),
-        Err(error) => failed(error.into()),
+        Ok(None) => failed(&ProjectError::NotFound),
+        Err(error) => failed(&ProjectError::from(error)),
     }
 }
 
 pub async fn delete_artifact(State(state): State<AppState>, Path(id): Path<String>) -> Response {
     match state.projects.store().delete_artifact(&ArtifactId::new(id)) {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
-        Err(error) => failed(error.into()),
+        Err(error) => failed(&ProjectError::from(error)),
     }
 }

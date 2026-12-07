@@ -17,7 +17,8 @@ use domain::{
 };
 use serde_json::{Value, json};
 
-use crate::{cli::is_visible, health::Health, meter::lock};
+use crate::{cli::is_visible, health::Health};
+use domain::sys::lock;
 
 /// 놓친 대화를 붙일 때 최대 글자 수.
 const RECAP_CHARS: usize = 8000;

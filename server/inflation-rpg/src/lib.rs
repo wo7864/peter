@@ -10,6 +10,8 @@ mod parse;
 mod seg;
 mod shop;
 
+use domain::sys::now_millis;
+use domain::tool::parse_input;
 use std::{
     path::PathBuf,
     sync::{Arc, Mutex},
@@ -140,11 +142,6 @@ async fn device(
         .map_err(|error| ToolOutput::error(error.to_string()))
 }
 
-fn parse_input<T: for<'de> Deserialize<'de>>(input: Value) -> Result<T, ToolOutput> {
-    serde_json::from_value(input)
-        .map_err(|error| ToolOutput::error(format!("입력이 잘못됐습니다: {error}")))
-}
-
 /// 화면 종류에 맞춰 필요한 것만 글로 만든다.
 pub(crate) fn describe(view: &View) -> String {
     let mut text = format!("화면: {}", view.screen.name());
@@ -222,12 +219,6 @@ impl Tool for StatusTool {
 /// 마지막으로 정보칸(레벨·BP·돈)을 읽은 값. 에이전트 도구와 게임존이 화면을 읽을 때마다 바뀐다.
 /// 상점·게임 오버처럼 정보칸이 없는 화면에서도 게임존이 이 값을 보여 준다.
 static LAST_HUD: Mutex<Option<GameStatus>> = Mutex::new(None);
-
-fn now_millis() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |elapsed| elapsed.as_millis() as u64)
-}
 
 fn shows_hud(screen: Screen) -> bool {
     matches!(

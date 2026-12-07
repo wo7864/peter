@@ -12,9 +12,8 @@ pub use project::{peter_toolset, project_toolset};
 pub use sleep::SleepTool;
 pub use todo::TodoWriteTool;
 
-use domain::tool::{ToolOutput, Toolset};
-use serde::de::DeserializeOwned;
-use serde_json::Value;
+use domain::tool::Toolset;
+use domain::tool::parse_input;
 
 const PLANNING_INSTRUCTIONS: &str = "- 세 단계 이상인 일은 첫 행동 전에 `todo_write`로 계획을 세운다.
 - `in_progress` 항목은 꼭 하나만 둔다. 끝난 항목은 바로 `completed`로 바꾸고, 계획이 바뀌면 목록을 고친다.
@@ -39,10 +38,4 @@ pub fn debug_toolset() -> Toolset {
     Toolset::new("debug", "디버그", "에이전트 루프 시험용 개발 도구.")
         .with(EchoTool)
         .with(SleepTool)
-}
-
-/// 도구 입력을 타입으로 해석한다. 실패하면 모델에 돌려줄 오류 결과를 만든다.
-fn parse_input<T: DeserializeOwned>(input: Value) -> Result<T, ToolOutput> {
-    serde_json::from_value(input)
-        .map_err(|error| ToolOutput::error(format!("입력이 잘못됐습니다: {error}")))
 }

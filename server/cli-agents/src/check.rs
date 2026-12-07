@@ -122,8 +122,7 @@ async fn output(program: &Path, arg: &str) -> Result<String, String> {
         .arg(arg)
         .stdin(std::process::Stdio::null())
         .kill_on_drop(true);
-    #[cfg(windows)]
-    command.creation_flags(0x0800_0000);
+    domain::sys::hide_window(command.as_std_mut());
     let out = tokio::time::timeout(CHECK_TIMEOUT, command.output())
         .await
         .map_err(|_| "응답이 없습니다".to_owned())?

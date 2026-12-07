@@ -483,12 +483,9 @@ fn find_agy() -> PathBuf {
 /// 못 찾으면 `codex`를 그대로 돌려줘 실행 단계에서 안내 오류가 나게 한다.
 fn find_codex() -> PathBuf {
     let name = if cfg!(windows) { "codex.exe" } else { "codex" };
-    let on_path = std::env::var_os("PATH")
-        .into_iter()
-        .flat_map(|paths| std::env::split_paths(&paths).collect::<Vec<_>>())
-        .map(|dir| dir.join(name))
-        .find(|path| path.is_file());
-    let found = on_path.or_else(codex_app_binary).or_else(codex_app_cli);
+    let found = on_path(name)
+        .or_else(codex_app_binary)
+        .or_else(codex_app_cli);
     match found {
         Some(path) => {
             tracing::info!(path = %path.display(), "found codex");
@@ -503,7 +500,7 @@ fn codex_app_binary() -> Option<PathBuf> {
     if !cfg!(windows) {
         return None;
     }
-    let output = std::process::Command::new("powershell.exe")
+    let output = domain::sys::hide_window(&mut std::process::Command::new("powershell.exe"))
         .args([
             "-NoProfile",
             "-NonInteractive",

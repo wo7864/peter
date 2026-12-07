@@ -1,5 +1,6 @@
 //! 도구 실행. 실패는 모두 `ToolOutput::error`로 바꿔 모델이 보고 복구하게 한다.
 
+use domain::tool::parse_input;
 use std::time::Duration;
 
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -8,7 +9,7 @@ use domain::{
     message::ToolResultContent,
     tool::ToolOutput,
 };
-use serde::{Deserialize, de::DeserializeOwned};
+use serde::Deserialize;
 use serde_json::Value;
 use tokio::time::Instant;
 
@@ -52,12 +53,12 @@ async fn dispatch(instance: &Instance, action: Action, input: Value) -> Outcome 
     match action {
         Action::ListTabs => list_tabs(instance).await,
         Action::Screenshot => {
-            let input: TabInput = parse(input)?;
+            let input: TabInput = parse_input(input)?;
             let tab = instance.select(input.tab).await.map_err(failed)?;
             screenshot(instance, &tab, None).await
         }
         Action::GetPageTree => {
-            let input: TreeInput = parse(input)?;
+            let input: TreeInput = parse_input(input)?;
             let tab = instance.select(input.tab).await.map_err(failed)?;
             let session = instance.session(&tab.target).await.map_err(failed)?;
             let snapshot = instance.snapshot(&tab, &session).await.map_err(failed)?;
@@ -71,15 +72,15 @@ async fn dispatch(instance: &Instance, action: Action, input: Value) -> Outcome 
             ))
         }
         Action::WaitFor => {
-            let input: WaitInput = parse(input)?;
+            let input: WaitInput = parse_input(input)?;
             wait_for(instance, &input).await
         }
         Action::Navigate => {
-            let input: NavigateInput = parse(input)?;
+            let input: NavigateInput = parse_input(input)?;
             navigate(instance, input).await
         }
         Action::NewTab => {
-            let input: NewTabInput = parse(input)?;
+            let input: NewTabInput = parse_input(input)?;
             let tab = instance
                 .new_tab(input.url.as_deref())
                 .await
@@ -88,13 +89,13 @@ async fn dispatch(instance: &Instance, action: Action, input: Value) -> Outcome 
             after(instance, input.screenshot, message).await
         }
         Action::SwitchTab => {
-            let input: TabRequired = parse(input)?;
+            let input: TabRequired = parse_input(input)?;
             let tab = instance.switch(input.tab).await.map_err(failed)?;
             let message = format!("Switched to tab {} ({}).", tab.number, tab.url);
             after(instance, input.screenshot, message).await
         }
         Action::CloseTab => {
-            let input: TabRequired = parse(input)?;
+            let input: TabRequired = parse_input(input)?;
             let closed = instance.close_tab(input.tab).await.map_err(failed)?;
             let current = instance.current_tab().await.map_err(failed)?;
             let message = format!(
@@ -104,7 +105,7 @@ async fn dispatch(instance: &Instance, action: Action, input: Value) -> Outcome 
             after(instance, input.screenshot, message).await
         }
         Action::Click => {
-            let input: ClickInput = parse(input)?;
+            let input: ClickInput = parse_input(input)?;
             let (tab, session) = selected(instance, input.tab).await?;
             let (at, label) =
                 target(instance, &tab, &session, input.element_id, input.x, input.y).await?;
@@ -125,7 +126,7 @@ async fn dispatch(instance: &Instance, action: Action, input: Value) -> Outcome 
             after(instance, input.screenshot, format!("{verb} {label}.")).await
         }
         Action::TypeText => {
-            let input: TypeInput = parse(input)?;
+            let input: TypeInput = parse_input(input)?;
             let (tab, session) = selected(instance, input.tab).await?;
             let mut message = String::new();
             if let Some(id) = input.element_id {
@@ -150,7 +151,7 @@ async fn dispatch(instance: &Instance, action: Action, input: Value) -> Outcome 
             after(instance, input.screenshot, message).await
         }
         Action::PressKey => {
-            let input: KeyInput = parse(input)?;
+            let input: KeyInput = parse_input(input)?;
             let (_, session) = selected(instance, input.tab).await?;
             let mut combo = input.modifiers.unwrap_or_default();
             combo.push(input.key);
@@ -160,7 +161,7 @@ async fn dispatch(instance: &Instance, action: Action, input: Value) -> Outcome 
             after(instance, input.screenshot, format!("Pressed {combo}.")).await
         }
         Action::Scroll => {
-            let input: ScrollInput = parse(input)?;
+            let input: ScrollInput = parse_input(input)?;
             let (tab, session) = selected(instance, input.tab).await?;
             let (at, label) = match (input.element_id, input.x, input.y) {
                 (None, None, None) => (
@@ -178,7 +179,7 @@ async fn dispatch(instance: &Instance, action: Action, input: Value) -> Outcome 
             after(instance, input.screenshot, message).await
         }
         Action::HandleDialog => {
-            let input: DialogInput = parse(input)?;
+            let input: DialogInput = parse_input(input)?;
             let dialog = instance
                 .handle_dialog(input.accept, input.text.as_deref())
                 .await
@@ -279,11 +280,6 @@ struct DialogInput {
     accept: bool,
     text: Option<String>,
     screenshot: Option<bool>,
-}
-
-fn parse<T: DeserializeOwned>(input: Value) -> Result<T, ToolOutput> {
-    serde_json::from_value(input)
-        .map_err(|error| ToolOutput::error(format!("Invalid input: {error}")))
 }
 
 fn failed(error: DeviceError) -> ToolOutput {

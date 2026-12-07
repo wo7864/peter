@@ -1,14 +1,15 @@
 //! 세션: 대화 이력을 가진 액터. 사용자 메시지를 받아 턴을 실행하고, 이벤트를 로그에 남긴다.
 //! 세션 메타데이터, 이벤트, 대화 상태는 `SessionStore`에 저장해 서버를 재시작해도 이어 간다.
 
+use domain::sys::lock;
+use domain::sys::now_millis;
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
     sync::{
-        Arc, Mutex, MutexGuard, PoisonError,
+        Arc, Mutex,
         atomic::{AtomicBool, AtomicUsize, Ordering},
     },
-    time::{SystemTime, UNIX_EPOCH},
 };
 
 use domain::{
@@ -658,18 +659,6 @@ pub(crate) fn has_unfinished_turn(events: &[SessionEvent]) -> bool {
             _ => None,
         })
         .unwrap_or(false)
-}
-
-pub(crate) fn now_millis() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |elapsed| {
-            u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX)
-        })
-}
-
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 #[cfg(test)]

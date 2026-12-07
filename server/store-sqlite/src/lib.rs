@@ -3,6 +3,7 @@
 //! 연결 하나를 전용 스레드가 들고, 모든 작업을 채널로 받아 순서대로 처리한다.
 //! 이벤트 덧붙이기는 기다리지 않고, 한꺼번에 쌓인 것을 트랜잭션 하나로 묶어 쓴다.
 
+use domain::sys::now_millis;
 use std::{
     path::Path,
     sync::mpsc::{self, Receiver, Sender},
@@ -448,13 +449,6 @@ fn read_schedule(row: &rusqlite::Row<'_>) -> rusqlite::Result<Schedule> {
         last_run_at: row.get::<_, Option<i64>>(7)?.map(to_u64),
         last_session_id: row.get::<_, Option<String>>(8)?.map(SessionId::new),
     })
-}
-
-fn now_millis() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|elapsed| u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX))
-        .unwrap_or_default()
 }
 
 fn to_u64(value: i64) -> u64 {

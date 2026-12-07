@@ -7,10 +7,12 @@
 //!   쌓였다가 다음 모델 요청에 한꺼번에 들어가므로 따로 묶지 않아도 된다.
 //! - 도구가 세션 관리자를 써야 하는데 도구는 세션 관리자보다 먼저 만든다. 그래서 세션 관리자는 나중에 붙인다.
 
+use domain::sys::lock;
+use domain::sys::now_millis;
 use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError},
+    sync::{Arc, Mutex, OnceLock},
     time::Duration,
 };
 
@@ -24,8 +26,7 @@ use domain::{
 use tokio::{sync::broadcast::error::RecvError, time::MissedTickBehavior};
 
 use crate::{
-    ConversationOptions, Session, SessionManager, TurnNotice,
-    session::{has_unfinished_turn, now_millis},
+    ConversationOptions, Session, SessionManager, TurnNotice, session::has_unfinished_turn,
 };
 
 /// 코디네이터에게 넘길 스레드 결과의 최대 글자 수.
@@ -1093,8 +1094,4 @@ mod tests {
         assert_eq!(tail_chars("abcdef", 3), "…(앞부분 생략)\ndef");
         assert_eq!(tail_chars("abc", 3), "abc");
     }
-}
-
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }

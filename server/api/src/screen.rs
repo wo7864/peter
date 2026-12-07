@@ -29,7 +29,7 @@ use ts_rs::TS;
 
 use crate::{
     AppState,
-    devices::error_response,
+    error::failed,
     h264::{AccessUnit, AnnexBSplitter, Truncated},
     ws::WS_PROTOCOL,
 };
@@ -82,7 +82,7 @@ pub async fn screen(
         Ok(device) => upgrade
             .protocols([WS_PROTOCOL])
             .on_upgrade(move |socket| stream(socket, device, video)),
-        Err(error) => error_response(&error),
+        Err(error) => failed(&error),
     }
 }
 

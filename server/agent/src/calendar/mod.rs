@@ -17,9 +17,11 @@ mod testing;
 #[cfg(test)]
 mod tests;
 
+use domain::sys::lock;
+use domain::sys::now_millis;
 use std::{
     collections::HashMap,
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    sync::{Arc, Mutex},
 };
 
 use chrono_tz::Tz;
@@ -355,12 +357,4 @@ fn is_color(text: &str) -> bool {
 
 fn new_id() -> String {
     uuid::Uuid::new_v4().simple().to_string()
-}
-
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
-fn now_millis() -> u64 {
-    u64::try_from(time::now_ms()).unwrap_or_default()
 }

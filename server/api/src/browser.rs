@@ -11,11 +11,11 @@ use axum::{
 use domain::device::{BrowserControl, BrowserNavigation, DeviceError};
 use serde::Deserialize;
 
-use crate::{AppState, devices::error_response};
+use crate::{AppState, error::failed};
 
 fn browser(state: &AppState) -> Result<&Arc<dyn BrowserControl>, Box<Response>> {
     state.browser.as_ref().ok_or_else(|| {
-        Box::new(error_response(&DeviceError::NotFound(
+        Box::new(failed(&DeviceError::NotFound(
             "the browser toolset is not enabled (AGENT_TOOLSETS)".into(),
         )))
     })
@@ -35,7 +35,7 @@ pub async fn start(State(state): State<AppState>) -> Response {
     };
     match browser.start().await {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
-        Err(error) => error_response(&error),
+        Err(error) => failed(&error),
     }
 }
 
@@ -49,7 +49,7 @@ pub async fn navigate(
     };
     match browser.navigate(navigation).await {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
-        Err(error) => error_response(&error),
+        Err(error) => failed(&error),
     }
 }
 
@@ -66,7 +66,7 @@ pub async fn focus(State(state): State<AppState>) -> Response {
     };
     match browser.focus().await {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
-        Err(error) => error_response(&error),
+        Err(error) => failed(&error),
     }
 }
 
@@ -77,6 +77,6 @@ pub async fn resize(State(state): State<AppState>, Json(size): Json<ResizeReques
     };
     match browser.resize(size.width, size.height).await {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
-        Err(error) => error_response(&error),
+        Err(error) => failed(&error),
     }
 }

@@ -3,7 +3,7 @@
 use std::{path::PathBuf, sync::Arc};
 
 use async_trait::async_trait;
-use serde::Serialize;
+use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
 use ts_rs::TS;
 
@@ -27,6 +27,12 @@ pub enum ToolKind {
 pub struct ToolOutput {
     pub content: Vec<ToolResultContent>,
     pub is_error: bool,
+}
+
+/// 모델이 넘긴 도구 입력을 `T`로 해석한다. 실패하면 모델이 고쳐 다시 부를 수 있게 오류 출력으로 돌려준다.
+pub fn parse_input<T: DeserializeOwned>(input: Value) -> Result<T, ToolOutput> {
+    serde_json::from_value(input)
+        .map_err(|error| ToolOutput::error(format!("Invalid input: {error}")))
 }
 
 impl ToolOutput {

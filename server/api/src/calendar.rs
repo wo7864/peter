@@ -23,7 +23,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast::error::RecvError;
 use ts_rs::TS;
 
-use crate::{AppState, ws::WS_PROTOCOL};
+use crate::{AppState, error::failed, ws::WS_PROTOCOL};
 
 /// 다시 알림 기본값(분).
 const DEFAULT_SNOOZE_MINUTES: u32 = 10;
@@ -61,19 +61,6 @@ pub struct SnoozeRequest {
     #[serde(default)]
     #[ts(optional)]
     pub minutes: Option<u32>,
-}
-
-fn failed(error: &CalendarError) -> Response {
-    let status = match error {
-        CalendarError::Store(_) => {
-            tracing::error!(%error, "calendar store failed");
-            StatusCode::INTERNAL_SERVER_ERROR
-        }
-        CalendarError::Invalid(_) => StatusCode::BAD_REQUEST,
-        CalendarError::NotFound(_) => StatusCode::NOT_FOUND,
-        CalendarError::Forbidden(_) => StatusCode::FORBIDDEN,
-    };
-    (status, error.to_string()).into_response()
 }
 
 fn respond<T: Serialize>(result: Result<T, CalendarError>) -> Response {

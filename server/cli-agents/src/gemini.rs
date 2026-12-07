@@ -9,6 +9,7 @@
 //! - 우리 도구(MCP) 호출은 `--settings`의 허용 규칙으로 승인한다. 내장 도구(파일 편집, 명령 실행)는
 //!   기본 모드에서 작업 폴더 안이면 승인 없이 돈다. 승인이 필요한 것은 헤드리스 모드에서 자동으로 거부된다.
 
+use domain::sys::lock;
 use std::{
     collections::HashSet,
     ffi::OsString,
@@ -29,7 +30,7 @@ use crate::{
     bridge::SERVER_NAME,
     check::CheckSpec,
     cli::{Cli, CliParser, LaunchInput, TurnResult},
-    meter::{Quota, TurnUsage, lock},
+    meter::{Quota, TurnUsage},
     run::{Launch, StreamParser},
 };
 
@@ -176,8 +177,7 @@ impl Cli for GeminiCli {
         }
         let mut command = tokio::process::Command::new(&self.config.program);
         command.arg("usage").kill_on_drop(true);
-        #[cfg(windows)]
-        command.creation_flags(0x0800_0000);
+        domain::sys::hide_window(command.as_std_mut());
         let output = tokio::time::timeout(Duration::from_secs(20), command.output()).await;
         let quota = match output {
             Ok(Ok(output)) => parse_usage(&String::from_utf8_lossy(&output.stdout)),

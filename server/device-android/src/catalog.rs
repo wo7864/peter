@@ -134,8 +134,7 @@ impl EmulatorControl for AndroidCatalog {
         {
             // 서버 콘솔의 Ctrl+C가 에뮬레이터까지 끄지 않게 새 프로세스 그룹으로, 콘솔 창 없이 띄운다.
             const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
-            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-            command.creation_flags(CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW);
+            command.creation_flags(CREATE_NEW_PROCESS_GROUP | domain::sys::CREATE_NO_WINDOW);
         }
         command.spawn().map_err(|error| {
             DeviceError::Failed(format!("failed to start emulator `{name}`: {error}"))

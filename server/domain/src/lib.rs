@@ -13,6 +13,7 @@ pub mod push;
 pub mod schedule;
 pub mod session;
 pub mod status;
+pub mod sys;
 pub mod todo;
 pub mod tool;
 pub mod usage;

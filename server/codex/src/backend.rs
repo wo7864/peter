@@ -1,8 +1,9 @@
 //! Codex 대화 팩토리. app-server 프로세스 하나를 모든 세션이 공유하고, 죽으면 다음 턴에 다시 띄운다.
 
+use domain::sys::lock;
 use std::{
     path::PathBuf,
-    sync::{Arc, Mutex as StdMutex, MutexGuard, PoisonError},
+    sync::{Arc, Mutex as StdMutex},
     time::{Duration, Instant},
 };
 
@@ -155,10 +156,6 @@ fn listen_usage(client: &RpcClient, cache: Arc<StdMutex<UsageCache>>) {
             }
         }
     });
-}
-
-fn lock<T>(mutex: &StdMutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 pub(crate) struct Shared {

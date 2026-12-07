@@ -91,7 +91,7 @@ impl PushService {
                 }
                 Err(RecvError::Closed) => return,
             };
-            let message = calendar.push_message(&reminder, now_ms());
+            let message = calendar.push_message(&reminder, crate::calendar::time::now_ms());
             if self.notify(&message, None).await > 0
                 && let Err(error) = calendar.mark_reminder_delivered(&reminder.id)
             {
@@ -162,14 +162,6 @@ pub(crate) fn turn_message(notice: &TurnNotice) -> Option<PushMessage> {
         tag: format!("turn-{}", notice.session),
         url: format!("/?session={}", notice.session),
     })
-}
-
-fn now_ms() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |elapsed| {
-            i64::try_from(elapsed.as_millis()).unwrap_or(i64::MAX)
-        })
 }
 
 #[cfg(test)]

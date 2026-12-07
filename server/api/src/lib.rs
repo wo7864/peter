@@ -3,6 +3,7 @@
 mod browser;
 mod calendar;
 mod devices;
+mod error;
 mod fs;
 mod guard;
 mod guide;

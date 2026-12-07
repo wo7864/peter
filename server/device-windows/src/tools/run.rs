@@ -1,10 +1,11 @@
 //! 도구 실행. 실패는 모두 `ToolOutput::error`로 바꿔 모델이 보고 복구하게 한다.
 
+use domain::tool::parse_input;
 use std::time::Duration;
 
 use base64::{Engine, engine::general_purpose::STANDARD};
 use domain::{message::ToolResultContent, tool::ToolOutput};
-use serde::{Deserialize, de::DeserializeOwned};
+use serde::Deserialize;
 use serde_json::Value;
 
 use super::Action;
@@ -33,16 +34,16 @@ pub async fn run(desktop: &WindowsDesktop, action: Action, input: Value) -> Outc
     match action {
         Action::ListWindows => list_windows(desktop).await,
         Action::Screenshot => {
-            let input: WindowInput = parse(input)?;
+            let input: WindowInput = parse_input(input)?;
             let target = target(desktop, input.window.as_deref(), true).await?;
             screenshot(desktop, &target, None).await
         }
         Action::GetUiTree => {
-            let input: TreeInput = parse(input)?;
+            let input: TreeInput = parse_input(input)?;
             ui_tree(desktop, &input).await
         }
         Action::Click => {
-            let input: ClickInput = parse(input)?;
+            let input: ClickInput = parse_input(input)?;
             let target = target(desktop, input.window.as_deref(), true).await?;
             let before = desktop.foreground().await.ok().flatten();
             let (message, via) = click(desktop, &target, &input).await?;
@@ -50,7 +51,7 @@ pub async fn run(desktop: &WindowsDesktop, action: Action, input: Value) -> Outc
             after(desktop, &target, input.screenshot, message).await
         }
         Action::TypeText => {
-            let input: TextInput = parse(input)?;
+            let input: TextInput = parse_input(input)?;
             let target = target(desktop, input.window.as_deref(), true).await?;
             let before = desktop.foreground().await.ok().flatten();
             let (message, via) = type_text(desktop, &target, &input).await?;
@@ -58,7 +59,7 @@ pub async fn run(desktop: &WindowsDesktop, action: Action, input: Value) -> Outc
             after(desktop, &target, input.screenshot, message).await
         }
         Action::PressKey => {
-            let input: KeyInput = parse(input)?;
+            let input: KeyInput = parse_input(input)?;
             let key = parse_key(&input.key).map_err(failed)?;
             let modifiers = input
                 .modifiers
@@ -100,12 +101,12 @@ pub async fn run(desktop: &WindowsDesktop, action: Action, input: Value) -> Outc
             after(desktop, &target, input.screenshot, message).await
         }
         Action::ReadClipboard => {
-            let input: ClipboardInput = parse(input)?;
+            let input: ClipboardInput = parse_input(input)?;
             let text = desktop.read_clipboard().await.map_err(failed)?;
             Ok(ToolOutput::text(clipboard_text(text, input.tail)))
         }
         Action::Scroll => {
-            let input: ScrollInput = parse(input)?;
+            let input: ScrollInput = parse_input(input)?;
             let (dx, dy) = (input.dx.unwrap_or(0), input.dy.unwrap_or(0));
             if dx == 0 && dy == 0 {
                 return Err(ToolOutput::error("Pass a non-zero `dx` or `dy`."));
@@ -191,11 +192,6 @@ struct ScrollInput {
 struct ClipboardInput {
     #[serde(default)]
     tail: bool,
-}
-
-fn parse<T: DeserializeOwned>(input: Value) -> Result<T, ToolOutput> {
-    serde_json::from_value(input)
-        .map_err(|error| ToolOutput::error(format!("Invalid input: {error}")))
 }
 
 fn failed(error: String) -> ToolOutput {
@@ -960,7 +956,8 @@ mod tests {
 
     #[test]
     fn rejects_unknown_fields() {
-        let result: Result<ClickInput, _> = parse(serde_json::json!({ "x": 1, "y": 2, "z": 3 }));
+        let result: Result<ClickInput, _> =
+            parse_input(serde_json::json!({ "x": 1, "y": 2, "z": 3 }));
         assert!(result.is_err());
     }
 }

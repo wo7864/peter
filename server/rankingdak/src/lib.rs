@@ -9,6 +9,7 @@ mod screen;
 #[cfg(test)]
 mod test_support;
 
+use domain::tool::parse_input;
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -79,9 +80,9 @@ impl Tool for RankingTool {
     }
 
     async fn call(&self, input: Value, _ctx: &ToolContext<'_>) -> ToolOutput {
-        let input: RankingInput = match serde_json::from_value(input) {
+        let input: RankingInput = match parse_input(input) {
             Ok(input) => input,
-            Err(error) => return ToolOutput::error(format!("Invalid input: {error}")),
+            Err(output) => return output,
         };
         let count = input.count.unwrap_or(3);
         if !(1..=ranking::MAX_COUNT).contains(&count) {
@@ -189,9 +190,9 @@ impl Tool for BuyTool {
     }
 
     async fn call(&self, input: Value, _ctx: &ToolContext<'_>) -> ToolOutput {
-        let input: Input = match serde_json::from_value(input) {
+        let input: Input = match parse_input(input) {
             Ok(input) => input,
-            Err(error) => return ToolOutput::error(format!("Invalid input: {error}")),
+            Err(output) => return output,
         };
         let quantity = input.quantity.unwrap_or(1);
         if !(1..=MAX_QUANTITY).contains(&quantity) || input.product.trim().is_empty() {

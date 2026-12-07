@@ -1,6 +1,7 @@
 //! 공급자 하나의 사용량: 서버 실행 중 누적한 토큰·비용과, 계정 한도(알 수 있을 때).
 
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use domain::sys::lock;
+use std::sync::Mutex;
 
 use domain::usage::{AccountUsage, TokenTally, UsageWindow};
 
@@ -66,8 +67,4 @@ impl Meter {
             tokens: Some(lock(&self.tally).clone()),
         }
     }
-}
-
-pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }

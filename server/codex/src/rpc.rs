@@ -3,13 +3,14 @@
 //! 서버가 보내는 알림과 요청은 `params.threadId`로 해당 스레드 구독자에게 보낸다.
 //! 스레드에 속하지 않는 알림(예: 계정 사용량)은 `subscribe_unrouted` 구독자에게 보낸다.
 
+use domain::sys::lock;
 use std::{
     collections::HashMap,
     ffi::OsStr,
     path::Path,
     process::Stdio,
     sync::{
-        Arc, Mutex, MutexGuard, PoisonError,
+        Arc, Mutex,
         atomic::{AtomicBool, AtomicU64, Ordering},
     },
 };
@@ -244,8 +245,4 @@ fn dispatch(inner: &Inner, mut message: Value) {
             }
         }
     }
-}
-
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }

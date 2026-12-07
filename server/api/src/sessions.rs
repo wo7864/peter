@@ -17,7 +17,7 @@ use domain::{
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::AppState;
+use crate::{AppState, error::failed};
 
 #[derive(Debug, Serialize, Deserialize, TS)]
 #[ts(export)]
@@ -107,7 +107,7 @@ pub async fn list(State(state): State<AppState>) -> Response {
                 .collect();
             Json(infos).into_response()
         }
-        Err(error) => store_failed(&error),
+        Err(error) => failed(&error),
     }
 }
 
@@ -120,7 +120,7 @@ pub async fn create(
         None | Some("") => state
             .sessions
             .create(ConversationOptions::default())
-            .map_err(|error| store_failed(&error)),
+            .map_err(|error| failed(&error)),
         Some(dir) => {
             if !state.sessions.supports_work_dir() {
                 return (
@@ -167,7 +167,7 @@ pub async fn delete(
             "the session worktree has uncommitted changes",
         )
             .into_response(),
-        Err(error) => store_failed(&error),
+        Err(error) => failed(&error),
     }
 }
 
@@ -388,11 +388,6 @@ fn work_dir(dir: &str) -> Result<PathBuf, String> {
         return Err(format!("work_dir is not an existing folder: {dir}"));
     }
     Ok(path)
-}
-
-fn store_failed(error: &domain::session::StoreError) -> Response {
-    tracing::error!(%error, "session store failed");
-    (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()).into_response()
 }
 
 fn not_found() -> Response {

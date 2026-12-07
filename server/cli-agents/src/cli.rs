@@ -1,5 +1,6 @@
 //! CLI 에이전트 공통부: 대화 팩토리와 턴 실행. CLI마다 다른 것(실행 인자, 출력 해석)은 `Cli`가 맡는다.
 
+use domain::sys::now_millis;
 use std::{
     path::{Path, PathBuf},
     sync::{
@@ -23,7 +24,7 @@ use serde_json::{Value, json};
 use crate::{
     bridge::ToolBridge,
     check::{CheckSpec, check},
-    health::{Failure, Health, RetryPolicy, now_millis},
+    health::{Failure, Health, RetryPolicy},
     meter::{Meter, Quota, TurnUsage},
     run::{self, Launch, RunEnd, StreamParser},
 };

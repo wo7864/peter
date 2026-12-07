@@ -1,5 +1,6 @@
 //! 도구 실행. 실패는 모두 `ToolOutput::error`로 바꿔 모델이 보고 복구하게 한다.
 
+use domain::tool::parse_input;
 use std::time::Duration;
 
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -8,7 +9,7 @@ use domain::{
     message::ToolResultContent,
     tool::ToolOutput,
 };
-use serde::{Deserialize, de::DeserializeOwned};
+use serde::Deserialize;
 use serde_json::Value;
 use tokio::time::Instant;
 
@@ -38,41 +39,41 @@ pub async fn run(catalog: &AndroidCatalog, action: Action, input: Value) -> Outc
     match action {
         Action::ListDevices => list_devices(catalog).await,
         Action::Screenshot => {
-            let input: Target = parse(input)?;
+            let input: Target = parse_input(input)?;
             let device = resolve(catalog, input.device.as_deref()).await?;
             screenshot(&device, None).await
         }
         Action::GetUiTree => {
-            let input: Target = parse(input)?;
+            let input: Target = parse_input(input)?;
             let device = resolve(catalog, input.device.as_deref()).await?;
             let snapshot = device.ui_snapshot().await.map_err(failed)?;
             Ok(ToolOutput::text(describe_tree(&device, &snapshot)))
         }
         Action::WaitFor => {
-            let input: WaitInput = parse(input)?;
+            let input: WaitInput = parse_input(input)?;
             let device = resolve(catalog, input.device.as_deref()).await?;
             wait_for(&device, &input).await
         }
         Action::CurrentApp => {
-            let input: Target = parse(input)?;
+            let input: Target = parse_input(input)?;
             let device = resolve(catalog, input.device.as_deref()).await?;
             let app = device.current_app().await.map_err(failed)?;
             Ok(ToolOutput::text(format!("앞에 뜬 앱: {app}")))
         }
         Action::ListApps => {
-            let input: ListApps = parse(input)?;
+            let input: ListApps = parse_input(input)?;
             let device = resolve(catalog, input.device.as_deref()).await?;
             list_apps(&device, input.filter, input.include_system.unwrap_or(false)).await
         }
         Action::Tap => {
-            let input: PointInput = parse(input)?;
+            let input: PointInput = parse_input(input)?;
             let device = resolve(catalog, input.device.as_deref()).await?;
             let (at, label) = target(&device, &input).await?;
             device.tap(at).await.map_err(failed)?;
             after(&device, input.screenshot, format!("{label}을 눌렀습니다.")).await
         }
         Action::LongPress => {
-            let input: PointInput = parse(input)?;
+            let input: PointInput = parse_input(input)?;
             let device = resolve(catalog, input.device.as_deref()).await?;
             let (at, label) = target(&device, &input).await?;
             let duration = input.duration_ms.unwrap_or(DEFAULT_LONG_PRESS_MS);
@@ -81,7 +82,7 @@ pub async fn run(catalog: &AndroidCatalog, action: Action, input: Value) -> Outc
             after(&device, input.screenshot, message).await
         }
         Action::Swipe => {
-            let input: SwipeInput = parse(input)?;
+            let input: SwipeInput = parse_input(input)?;
             let device = resolve(catalog, input.device.as_deref()).await?;
             let from = device_point(&device, input.x1, input.y1).await?;
             let to = device_point(&device, input.x2, input.y2).await?;
@@ -94,14 +95,14 @@ pub async fn run(catalog: &AndroidCatalog, action: Action, input: Value) -> Outc
             after(&device, input.screenshot, message).await
         }
         Action::TypeText => {
-            let input: TextInput = parse(input)?;
+            let input: TextInput = parse_input(input)?;
             let device = resolve(catalog, input.device.as_deref()).await?;
             device.type_text(&input.text).await.map_err(failed)?;
             let message = format!("{}글자를 쳤습니다.", input.text.chars().count());
             after(&device, input.screenshot, message).await
         }
         Action::PressKey => {
-            let input: KeyInput = parse(input)?;
+            let input: KeyInput = parse_input(input)?;
             let device = resolve(catalog, input.device.as_deref()).await?;
             device.press_key(&input.key).await.map_err(failed)?;
             after(
@@ -112,7 +113,7 @@ pub async fn run(catalog: &AndroidCatalog, action: Action, input: Value) -> Outc
             .await
         }
         Action::LaunchApp => {
-            let input: AppInput = parse(input)?;
+            let input: AppInput = parse_input(input)?;
             let device = resolve(catalog, input.device.as_deref()).await?;
             device.launch_app(&input.package).await.map_err(failed)?;
             after(
@@ -186,11 +187,6 @@ struct WaitInput {
     #[serde(default)]
     gone: bool,
     timeout_ms: Option<u64>,
-}
-
-fn parse<T: DeserializeOwned>(input: Value) -> Result<T, ToolOutput> {
-    serde_json::from_value(input)
-        .map_err(|error| ToolOutput::error(format!("입력이 잘못됐습니다: {error}")))
 }
 
 fn failed(error: DeviceError) -> ToolOutput {
