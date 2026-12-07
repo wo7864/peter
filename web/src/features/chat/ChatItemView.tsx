@@ -1,9 +1,9 @@
 import { useState } from 'react'
 import { postJson } from '../../shared/api/http'
+import { AssistantContent, UserContent } from '../a2ui/ChatA2ui'
 import { CalendarToolCard } from './CalendarToolCard'
 import { DecisionCard } from './DecisionCard'
 import { decisionOf } from './decision'
-import { Markdown } from './MarkdownView'
 import { toolLabel, type ChatItem, type ToolStatus } from './model'
 import { useChatStore } from './store'
 
@@ -19,14 +19,14 @@ export function ChatItemView({ item, token, sessionId }: { item: ChatItem; token
     case 'user':
       return (
         <div className="item user">
-          <p>{item.text}</p>
+          <UserContent text={item.text} />
           {item.queued && <span className="tag">진행 중에 보냄</span>}
         </div>
       )
     case 'assistant':
       return (
         <div className="item assistant">
-          <Markdown text={item.text} />
+          <AssistantContent text={item.text} itemKey={item.key} token={token} sessionId={sessionId} />
         </div>
       )
     case 'thinking':
