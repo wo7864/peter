@@ -141,10 +141,10 @@ export function ChatView({ token, sessionId, onSessionLost, header }: Props) {
               entry.kind === 'tools' ? (
                 <ToolGroup key={entry.key} tools={entry.tools} token={token} />
               ) : (
-                <ChatItemView key={entry.item.key} item={entry.item} token={token} />
+                <ChatItemView key={entry.item.key} item={entry.item} token={token} sessionId={sessionId} />
               ),
             )
-          : visible.map((item) => <ChatItemView key={item.key} item={item} token={token} />)}
+          : visible.map((item) => <ChatItemView key={item.key} item={item} token={token} sessionId={sessionId} />)}
         <div ref={endRef} />
       </div>
 

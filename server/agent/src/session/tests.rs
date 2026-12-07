@@ -255,7 +255,8 @@ async fn a_repo_folder_gets_its_own_worktree() {
     let repo = crate::git::tests::TempRepo::new();
     let root = repo.0.with_extension("worktrees");
     let store = store();
-    let manager = manager(MockProvider::default(), &store).with_worktrees(root.clone());
+    let manager = manager(MockProvider::new(vec![text_response("done")]), &store)
+        .with_worktrees(root.clone());
 
     let meta = manager.create_in(&repo.0, true).unwrap().meta();
     let work_dir = PathBuf::from(meta.work_dir.clone().unwrap());
@@ -263,6 +264,21 @@ async fn a_repo_folder_gets_its_own_worktree() {
     assert!(work_dir.join("a.txt").is_file());
     assert!(meta.branch.as_deref().unwrap().starts_with("peter/"));
     assert!(meta.repo.is_some());
+
+    // 턴마다 체크포인트를 남기고, 턴이 끝나면 알림을 보낸다.
+    let mut turns = manager.subscribe_turns();
+    let session = manager.get(&meta.id).unwrap();
+    session.send("hi".into());
+    let events = wait_for_turns(&session, 1).await;
+    assert!(
+        events
+            .iter()
+            .any(|entry| matches!(entry.event, AgentEvent::Checkpoint { .. }))
+    );
+    let notice = turns.recv().await.unwrap();
+    assert!(notice.coding);
+    assert_eq!(notice.reason, TurnEndReason::Completed);
+    assert!(!notice.watched);
 
     // 변경이 있으면 묻지 않고는 지우지 않는다.
     std::fs::write(work_dir.join("a.txt"), "changed").unwrap();

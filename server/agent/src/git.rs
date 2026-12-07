@@ -1,6 +1,7 @@
 //! 코딩 세션이 쓰는 git 명령. 모두 `git` 실행 파일을 직접 부르고 짧게 끝난다.
 
 use std::{
+    ffi::OsStr,
     path::{Path, PathBuf},
     process::Command,
 };
@@ -21,7 +22,7 @@ pub fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
 }
 
 /// 환경 변수를 더해 `git`을 실행한다.
-pub fn git_with(dir: &Path, args: &[&str], envs: &[(&str, &Path)]) -> Result<String, String> {
+pub fn git_with(dir: &Path, args: &[&str], envs: &[(&str, &OsStr)]) -> Result<String, String> {
     let mut command = Command::new("git");
     command.arg("-C").arg(dir).args(args);
     for (key, value) in envs {
@@ -113,7 +114,7 @@ pub fn snapshot_tree(dir: &Path) -> Result<String, String> {
         // 인덱스가 아직 없는 저장소면 빈 인덱스에서 시작한다.
         let _ = std::fs::remove_file(&temp);
     }
-    let envs = [("GIT_INDEX_FILE", temp.as_path())];
+    let envs = [("GIT_INDEX_FILE", temp.as_os_str())];
     let tree = git_with(dir, &["add", "-A"], &envs)
         .and_then(|_| git_with(dir, &["write-tree"], &envs));
     let _ = std::fs::remove_file(&temp);
@@ -246,6 +247,70 @@ pub fn discard(dir: &Path, path: Option<&str>) -> Result<(), String> {
     Ok(())
 }
 
+/// 세션 체크포인트 ref의 접두어. 체크포인트 커밋이 가비지 컬렉션으로 지워지지 않게 붙잡는다.
+fn checkpoint_prefix(session: &str) -> String {
+    format!("refs/peter/checkpoints/{session}/")
+}
+
+/// 지금 작업 트리(새 파일 포함)를 체크포인트 커밋으로 남기고 커밋 id를 돌려준다.
+/// 브랜치·인덱스·작업 트리는 바꾸지 않는다.
+pub fn checkpoint(dir: &Path, session: &str) -> Result<String, String> {
+    let tree = snapshot_tree(dir)?;
+    let parent = git(dir, &["rev-parse", "--verify", "-q", "HEAD"]).ok();
+    let mut args = vec!["commit-tree", tree.as_str(), "-m", "peter checkpoint"];
+    if let Some(parent) = parent.as_deref().map(str::trim) {
+        args.extend(["-p", parent]);
+    }
+    // 사용자 git 설정에 이름·메일이 없어도 만들 수 있게 정해 준다.
+    let ident = [
+        ("GIT_AUTHOR_NAME", OsStr::new("Peter")),
+        ("GIT_AUTHOR_EMAIL", OsStr::new("peter@localhost")),
+        ("GIT_COMMITTER_NAME", OsStr::new("Peter")),
+        ("GIT_COMMITTER_EMAIL", OsStr::new("peter@localhost")),
+    ];
+    let commit = git_with(dir, &args, &ident)?.trim().to_owned();
+    let name = format!("{}{commit}", checkpoint_prefix(session));
+    git(dir, &["update-ref", &name, &commit])?;
+    Ok(commit)
+}
+
+/// 작업 트리를 체크포인트 때 상태로 되돌린다(HEAD·브랜치는 그대로, 차이는 커밋하지 않은 변경으로 남는다).
+/// 되돌리기 전 상태를 새 체크포인트로 남기고 그 커밋 id를 돌려준다. 무시된 파일은 건드리지 않는다.
+pub fn restore_checkpoint(dir: &Path, session: &str, commit: &str) -> Result<String, String> {
+    if commit.is_empty() || !commit.chars().all(|c| c.is_ascii_hexdigit()) {
+        return Err(format!("잘못된 체크포인트입니다: {commit}"));
+    }
+    let name = format!("{}{commit}", checkpoint_prefix(session));
+    git(dir, &["rev-parse", "--verify", "-q", &name])
+        .map_err(|_| format!("이 대화의 체크포인트가 아닙니다: {commit}"))?;
+    let backup = checkpoint(dir, session)?;
+    // 체크포인트 뒤에 생긴 파일을 지운다.
+    let added = git(
+        dir,
+        &["-c", "core.quotePath=false", "diff", "--name-only", "--no-renames", "--diff-filter=A", commit, &backup],
+    )?;
+    for path in added.lines().filter(|line| !line.is_empty()) {
+        let _ = std::fs::remove_file(dir.join(path));
+    }
+    // 체크포인트의 파일을 꺼낸 뒤 인덱스는 HEAD로 돌려 둔다. 빈 트리면 꺼낼 파일이 없다.
+    if !git(dir, &["ls-tree", "--name-only", commit])?.trim().is_empty() {
+        git(dir, &["checkout", commit, "--", "."])?;
+    }
+    let _ = git(dir, &["reset", "-q"]);
+    Ok(backup)
+}
+
+/// 세션의 체크포인트 ref를 모두 지운다.
+pub fn drop_checkpoints(dir: &Path, session: &str) {
+    let prefix = checkpoint_prefix(session);
+    let Ok(refs) = git(dir, &["for-each-ref", "--format=%(refname)", &prefix]) else {
+        return;
+    };
+    for name in refs.lines().filter(|line| !line.is_empty()) {
+        let _ = git(dir, &["update-ref", "-d", name]);
+    }
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -329,6 +394,46 @@ pub(crate) mod tests {
         discard(dir, None).unwrap();
         assert!(!dir.join("c.txt").exists());
         assert_eq!(std::fs::read_to_string(dir.join("b.txt")).unwrap(), "b");
+    }
+
+    #[test]
+    fn restores_a_checkpoint() {
+        let repo = TempRepo::new();
+        let dir = &repo.0;
+        std::fs::write(dir.join("a.txt"), "before turn
+").unwrap();
+        let before = checkpoint(dir, "s1").unwrap();
+        // 체크포인트는 인덱스·작업 트리를 바꾸지 않는다.
+        assert_eq!(std::fs::read_to_string(dir.join("a.txt")).unwrap(), "before turn
+");
+        assert_eq!(git(dir, &["diff", "--cached", "--name-only"]).unwrap(), "");
+
+        // 턴이 파일을 고치고 새 파일을 만들고 커밋까지 했다.
+        std::fs::write(dir.join("a.txt"), "after turn
+").unwrap();
+        std::fs::write(dir.join("new.txt"), "new
+").unwrap();
+        commit_all(dir, "turn work").unwrap();
+        std::fs::write(dir.join("loose.txt"), "loose
+").unwrap();
+
+        assert!(restore_checkpoint(dir, "other", &before).is_err());
+        assert!(restore_checkpoint(dir, "s1", "../x").is_err());
+        let backup = restore_checkpoint(dir, "s1", &before).unwrap();
+        assert_eq!(std::fs::read_to_string(dir.join("a.txt")).unwrap(), "before turn
+");
+        assert!(!dir.join("new.txt").exists());
+        assert!(!dir.join("loose.txt").exists());
+        assert_eq!(git(dir, &["diff", "--cached", "--name-only"]).unwrap(), "");
+
+        // 되돌리기도 되돌릴 수 있다.
+        restore_checkpoint(dir, "s1", &backup).unwrap();
+        assert_eq!(std::fs::read_to_string(dir.join("a.txt")).unwrap(), "after turn
+");
+        assert!(dir.join("loose.txt").is_file());
+
+        drop_checkpoints(dir, "s1");
+        assert!(restore_checkpoint(dir, "s1", &before).is_err());
     }
 
     #[test]

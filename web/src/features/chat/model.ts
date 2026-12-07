@@ -18,6 +18,8 @@ export type ChatItem =
       summary: string | null
     }
   | { kind: 'notice'; key: string; level: 'info' | 'error'; text: string }
+  /** 작업 폴더를 되돌릴 수 있는 지점. `before`가 `turn`이면 턴 시작 전, `restore`면 되돌리기 직전 상태. */
+  | { kind: 'checkpoint'; key: string; commit: string; before: 'turn' | 'restore' }
 
 export interface ChatState {
   items: ChatItem[]
@@ -142,6 +144,17 @@ export function reduceChat(state: ChatState, { seq, event }: SessionEvent): Chat
       }
     case 'error':
       return { ...next, items: [...state.items, { kind: 'notice', key, level: 'error', text: event.message }] }
+    case 'checkpoint':
+      return { ...next, items: [...state.items, { kind: 'checkpoint', key, commit: event.commit, before: 'turn' }] }
+    case 'checkpoint_restored':
+      return {
+        ...next,
+        items: [
+          ...state.items,
+          { kind: 'notice', key, level: 'info', text: `작업 폴더를 체크포인트 ${event.commit.slice(0, 7)} 상태로 되돌렸습니다.` },
+          { kind: 'checkpoint', key: `${key}-backup`, commit: event.backup, before: 'restore' },
+        ],
+      }
   }
 }
 

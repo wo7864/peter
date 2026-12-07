@@ -1,6 +1,9 @@
+import { useState } from 'react'
+import { postJson } from '../../shared/api/http'
 import { CalendarToolCard } from './CalendarToolCard'
 import { Markdown } from './MarkdownView'
 import { toolLabel, type ChatItem, type ToolStatus } from './model'
+import { useChatStore } from './store'
 
 const TOOL_STATUS_LABEL = {
   pending: '준비 중',
@@ -9,7 +12,7 @@ const TOOL_STATUS_LABEL = {
   error: '오류',
 } as const
 
-export function ChatItemView({ item, token }: { item: ChatItem; token: string }) {
+export function ChatItemView({ item, token, sessionId }: { item: ChatItem; token: string; sessionId?: string }) {
   switch (item.kind) {
     case 'user':
       return (
@@ -50,7 +53,48 @@ export function ChatItemView({ item, token }: { item: ChatItem; token: string })
       )
     case 'notice':
       return <p className={`item notice ${item.level}`}>{item.text}</p>
+    case 'checkpoint':
+      return sessionId ? <CheckpointView commit={item.commit} before={item.before} token={token} sessionId={sessionId} /> : null
   }
+}
+
+/** 작업 폴더를 이 지점으로 되돌리는 버튼. 되돌리기 전 상태도 서버가 체크포인트로 남긴다. */
+function CheckpointView({
+  commit,
+  before,
+  token,
+  sessionId,
+}: {
+  commit: string
+  before: 'turn' | 'restore'
+  token: string
+  sessionId: string
+}) {
+  const running = useChatStore((state) => state.running)
+  const [busy, setBusy] = useState(false)
+  const label = before === 'turn' ? '이 턴 전으로 되돌리기' : '되돌리기 취소'
+  const restore = async () => {
+    const question =
+      before === 'turn'
+        ? '작업 폴더의 파일을 이 턴을 시작하기 전 상태로 되돌릴까요? 커밋은 그대로 두고, 차이는 커밋하지 않은 변경으로 남습니다.'
+        : '되돌리기 전 상태로 파일을 다시 바꿀까요?'
+    if (!window.confirm(question)) return
+    setBusy(true)
+    try {
+      await postJson(`/api/sessions/${sessionId}/checkpoints/${commit}/restore`, token)
+    } catch (cause) {
+      window.alert(`되돌리지 못했습니다: ${String(cause)}`)
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <div className="item checkpoint">
+      <button type="button" disabled={running || busy} onClick={() => void restore()} title={`체크포인트 ${commit.slice(0, 7)}`}>
+        ↺ {label}
+      </button>
+    </div>
+  )
 }
 
 export function ToolStatusIcon({ status }: { status: ToolStatus }) {

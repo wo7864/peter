@@ -202,6 +202,10 @@ async fn run_actor(mut actor: Actor, mut inbox: mpsc::UnboundedReceiver<String>)
         *lock(&actor.cancel_slot) = cancel.clone();
         actor.running.store(true, Ordering::SeqCst);
 
+        if let Some(commit) = take_checkpoint(&actor.id, &actor.meta).await {
+            actor.log.emit(AgentEvent::Checkpoint { commit });
+        }
+
         let context = TurnContext {
             inbox: &mut inbox,
             sink: actor.log.as_ref(),
@@ -232,6 +236,28 @@ async fn run_actor(mut actor: Actor, mut inbox: mpsc::UnboundedReceiver<String>)
             text: actor.log.last_turn_text(),
             watched: actor.viewers.load(Ordering::SeqCst) > 0,
         });
+    }
+}
+
+/// 작업 폴더가 git 저장소면 턴 전 상태를 체크포인트로 남긴다. 저장소가 아니거나 실패하면 `None`.
+async fn take_checkpoint(id: &SessionId, meta: &Mutex<SessionMeta>) -> Option<String> {
+    let dir = PathBuf::from(lock(meta).work_dir.clone()?);
+    let session = id.as_str().to_owned();
+    let result = tokio::task::spawn_blocking(move || {
+        git::toplevel(&dir).ok_or_else(|| "not a git repository".to_owned())?;
+        git::checkpoint(&dir, &session)
+    })
+    .await;
+    match result {
+        Ok(Ok(commit)) => Some(commit),
+        Ok(Err(error)) => {
+            tracing::debug!(%error, session = %id, "no checkpoint for this turn");
+            None
+        }
+        Err(error) => {
+            tracing::warn!(%error, session = %id, "checkpoint task failed");
+            None
+        }
     }
 }
 
@@ -483,6 +509,7 @@ impl SessionManager {
             if !force && git::is_dirty(&worktree.path).unwrap_or(false) {
                 return Ok(DeleteOutcome::Dirty);
             }
+            git::drop_checkpoints(&worktree.repo, id.as_str());
             if let Some(session) = lock(&self.live).remove(id) {
                 session.cancel();
             }
@@ -492,8 +519,15 @@ impl SessionManager {
                     tracing::warn!(%error, session = %id, "failed to remove the session worktree");
                 }
             }
-        } else if let Some(session) = lock(&self.live).remove(id) {
-            session.cancel();
+        } else {
+            if let Some(session) = lock(&self.live).remove(id) {
+                session.cancel();
+            }
+            if let Some(dir) = meta.work_dir.as_deref().map(Path::new)
+                && dir.is_dir()
+            {
+                git::drop_checkpoints(dir, id.as_str());
+            }
         }
         if let Some(state) = self.store.load_state(id)? {
             self.factory.discard(&state);

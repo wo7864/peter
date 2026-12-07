@@ -10,6 +10,19 @@ function run(events: AgentEvent[], state: ChatState = initialChatState): ChatSta
 }
 
 describe('reduceChat', () => {
+  it('adds checkpoints and a backup after a restore', () => {
+    const state = run([
+      { type: 'user_message', text: 'fix it', queued: false },
+      { type: 'checkpoint', commit: 'abc1234def' },
+      { type: 'turn_started' },
+      { type: 'turn_finished', reason: 'completed' },
+      { type: 'checkpoint_restored', commit: 'abc1234def', backup: 'fff0000' },
+    ])
+    expect(state.items.map((item) => item.kind)).toEqual(['user', 'checkpoint', 'notice', 'checkpoint'])
+    expect(state.items[1]).toMatchObject({ commit: 'abc1234def', before: 'turn' })
+    expect(state.items[3]).toMatchObject({ commit: 'fff0000', before: 'restore' })
+  })
+
   it('merges streaming deltas and tracks a tool call through its lifecycle', () => {
     const state = run([
       { type: 'user_message', text: 'hi', queued: false },

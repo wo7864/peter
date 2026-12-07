@@ -785,3 +785,26 @@ button.send {
     animation: none;
   }
 }
+
+.item.checkpoint {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.item.checkpoint button {
+  padding: 2px 8px;
+  border: 1px dashed var(--border-strong);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.item.checkpoint button:hover:not(:disabled) {
+  color: var(--text);
+  border-color: var(--muted);
+}
+
+.item.checkpoint button:disabled {
+  opacity: 0.5;
+}

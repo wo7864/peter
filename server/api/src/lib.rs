@@ -93,6 +93,10 @@ pub fn router(guard: GuardConfig, services: Services) -> Router {
         .route("/api/sessions/{id}/cancel", post(sessions::cancel))
         .route("/api/sessions/{id}/changes", get(sessions::changes))
         .route(
+            "/api/sessions/{id}/checkpoints/{commit}/restore",
+            post(sessions::restore_checkpoint),
+        )
+        .route(
             "/api/sessions/{id}/changes/commit",
             post(sessions::commit_changes),
         )

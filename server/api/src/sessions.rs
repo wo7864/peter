@@ -9,7 +9,10 @@ use axum::{
     http::StatusCode,
     response::{IntoResponse, Response},
 };
-use domain::ids::SessionId;
+use domain::{
+    event::{AgentEvent, EventSink},
+    ids::SessionId,
+};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -310,6 +313,37 @@ pub async fn discard_changes(
     }
     match run_git(move || git::discard(&dir, request.path.as_deref())).await {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(response) => response,
+    }
+}
+
+/// 작업 폴더를 체크포인트 상태로 되돌린다. 되돌리기 전 상태도 체크포인트로 남겨 이벤트로 알린다.
+pub async fn restore_checkpoint(
+    State(state): State<AppState>,
+    Path((id, commit)): Path<(String, String)>,
+) -> Response {
+    let (dir, running) = match session_folder(&state, &id) {
+        Ok(found) => found,
+        Err(response) => return response,
+    };
+    if running {
+        return (
+            StatusCode::CONFLICT,
+            "the session is running; cancel the turn first",
+        )
+            .into_response();
+    }
+    let session_id = id.clone();
+    let target = commit.clone();
+    match run_git(move || git::restore_checkpoint(&dir, &session_id, &target)).await {
+        Ok(backup) => {
+            if let Some(session) = state.sessions.get(&SessionId::new(id)) {
+                session
+                    .log()
+                    .emit(AgentEvent::CheckpointRestored { commit, backup });
+            }
+            StatusCode::NO_CONTENT.into_response()
+        }
         Err(response) => response,
     }
 }
