@@ -27,6 +27,7 @@ inflation-rpg.workspace = true
 gmail.workspace = true
 calendar.workspace = true
 google-calendar.workspace = true
+google-oauth.workspace = true
 web-push.workspace = true
 api.workspace = true
 

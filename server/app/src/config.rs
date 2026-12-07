@@ -9,6 +9,7 @@ use device_browser::BrowserConfig;
 use device_windows::InputMode;
 use gmail::GmailConfig;
 use google_calendar::GoogleCalendarConfig;
+use google_oauth::Credentials;
 
 const DEFAULT_PORT: u16 = 7878;
 const DEFAULT_WEB_ORIGIN: &str = "http://localhost:5173";
@@ -143,11 +144,8 @@ impl Config {
         let google = google_from_env()?;
         let gmail = match &google {
             Some(google) => Some(GmailConfig {
-                client_id: google.client_id.clone(),
-                client_secret: google.client_secret.clone(),
-                refresh_token: google.refresh_token.clone(),
+                credentials: google.credentials.clone(),
                 api_base: GmailConfig::DEFAULT_API_BASE.to_owned(),
-                token_url: GmailConfig::DEFAULT_TOKEN_URL.to_owned(),
             }),
             None => gmail_from_env()?,
         };
@@ -275,11 +273,8 @@ fn gmail_from_env() -> anyhow::Result<Option<GmailConfig>> {
         env("GMAIL_REFRESH_TOKEN"),
     ) {
         (Some(client_id), Some(client_secret), Some(refresh_token)) => Ok(Some(GmailConfig {
-            client_id,
-            client_secret,
-            refresh_token,
+            credentials: Credentials::new(client_id, client_secret, refresh_token),
             api_base: GmailConfig::DEFAULT_API_BASE.to_owned(),
-            token_url: GmailConfig::DEFAULT_TOKEN_URL.to_owned(),
         })),
         (None, None, None) => Ok(None),
         _ => bail!("set all of GMAIL_CLIENT_ID, GMAIL_CLIENT_SECRET and GMAIL_REFRESH_TOKEN"),
@@ -295,11 +290,8 @@ fn google_from_env() -> anyhow::Result<Option<GoogleCalendarConfig>> {
     ) {
         (Some(client_id), Some(client_secret), Some(refresh_token)) => {
             Ok(Some(GoogleCalendarConfig {
-                client_id,
-                client_secret,
-                refresh_token,
+                credentials: Credentials::new(client_id, client_secret, refresh_token),
                 api_base: GoogleCalendarConfig::DEFAULT_API_BASE.to_owned(),
-                token_url: GoogleCalendarConfig::DEFAULT_TOKEN_URL.to_owned(),
             }))
         }
         (None, None, None) => Ok(None),

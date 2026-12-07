@@ -4,6 +4,7 @@ members = [
     "domain",
     "agent",
     "device-kit",
+    "google-oauth",
     "device-android",
     "device-windows",
     "device-browser",
@@ -43,6 +44,7 @@ inflation-rpg = { path = "inflation-rpg" }
 gmail = { path = "gmail" }
 calendar = { path = "calendar" }
 google-calendar = { path = "google-calendar" }
+google-oauth = { path = "google-oauth" }
 web-push = { path = "web-push" }
 api = { path = "api" }
 

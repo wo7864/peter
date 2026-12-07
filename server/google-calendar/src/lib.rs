@@ -11,17 +11,16 @@
 mod tests;
 mod wire;
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use async_trait::async_trait;
 use domain::calendar::{CalendarRemote, RemoteCalendar, RemoteChanges, RemoteError, RemoteEvent};
+use google_oauth::{Credentials, RefreshError, TokenSource};
 use reqwest::{Method, StatusCode, Url};
 use serde::Deserialize;
 use serde_json::Value;
-use tokio::sync::Mutex;
 
 /// 만료 이만큼 전이면 토큰을 새로 받는다.
-const TOKEN_MARGIN: Duration = Duration::from_secs(60);
 /// 오류 응답 본문을 이 길이까지만 보여 준다.
 const MAX_ERROR_CHARS: usize = 300;
 /// 한 쪽에 받는 일정 수(API 최대값).
@@ -30,23 +29,19 @@ const TIMEOUT: Duration = Duration::from_secs(30);
 
 #[derive(Debug, Clone)]
 pub struct GoogleCalendarConfig {
-    pub client_id: String,
-    pub client_secret: String,
-    /// `https://www.googleapis.com/auth/calendar` 범위가 들어간 새로고침 토큰.
-    pub refresh_token: String,
+    /// 새로고침 토큰에는 `https://www.googleapis.com/auth/calendar` 범위가 들어 있어야 한다.
+    pub credentials: Credentials,
     pub api_base: String,
-    pub token_url: String,
 }
 
 impl GoogleCalendarConfig {
     pub const DEFAULT_API_BASE: &str = "https://www.googleapis.com";
-    pub const DEFAULT_TOKEN_URL: &str = "https://oauth2.googleapis.com/token";
 }
 
 pub struct GoogleCalendarClient {
     http: reqwest::Client,
     config: GoogleCalendarConfig,
-    token: Mutex<Option<(String, Instant)>>,
+    token: TokenSource,
 }
 
 type Result<T> = std::result::Result<T, RemoteError>;
@@ -66,8 +61,8 @@ impl GoogleCalendarClient {
                 .timeout(TIMEOUT)
                 .build()
                 .unwrap_or_default(),
+            token: TokenSource::new(config.credentials.clone()),
             config,
-            token: Mutex::new(None),
         }
     }
 
@@ -124,7 +119,7 @@ impl GoogleCalendarClient {
             }
             let text = response.text().await.unwrap_or_default();
             if status == StatusCode::UNAUTHORIZED {
-                *self.token.lock().await = None;
+                self.token.forget().await;
                 if attempt == 0 {
                     continue;
                 }
@@ -142,55 +137,19 @@ impl GoogleCalendarClient {
     }
 
     async fn access_token(&self) -> Result<String> {
-        #[derive(Deserialize)]
-        struct Token {
-            access_token: String,
-            #[serde(default = "default_expiry")]
-            expires_in: u64,
-        }
-        fn default_expiry() -> u64 {
-            3600
-        }
-
-        let mut cached = self.token.lock().await;
-        if let Some((token, expires)) = cached.as_ref()
-            && Instant::now() + TOKEN_MARGIN < *expires
-        {
-            return Ok(token.clone());
-        }
-        let response = self
-            .http
-            .post(&self.config.token_url)
-            .form(&[
-                ("client_id", self.config.client_id.as_str()),
-                ("client_secret", self.config.client_secret.as_str()),
-                ("refresh_token", self.config.refresh_token.as_str()),
-                ("grant_type", "refresh_token"),
-            ])
-            .send()
+        self.token
+            .access_token(&self.http)
             .await
-            .map_err(network)?;
-        let status = response.status();
-        if !status.is_success() {
-            let text = response.text().await.unwrap_or_default();
-            // invalid_grant: 새로고침 토큰이 만료(테스트 모드 7일)되었거나 취소되었다.
-            if status.is_client_error() {
-                return Err(RemoteError::Unauthorized(format!(
-                    "token refresh failed ({status}): {}. Get a new GOOGLE_REFRESH_TOKEN with the gmail.modify and calendar scopes.",
-                    truncate(text.trim())
-                )));
-            }
-            return Err(RemoteError::Network(format!(
-                "token refresh failed ({status})"
-            )));
-        }
-        let token: Token = response
-            .json()
-            .await
-            .map_err(|error| RemoteError::Api(format!("bad OAuth token response: {error}")))?;
-        let expires = Instant::now() + Duration::from_secs(token.expires_in);
-        *cached = Some((token.access_token.clone(), expires));
-        Ok(token.access_token)
+            .map_err(|error| match error {
+                RefreshError::Network(_) | RefreshError::Failed { .. } => {
+                    RemoteError::Network(error.to_string())
+                }
+                // invalid_grant: 새로고침 토큰이 만료(테스트 모드 7일)되었거나 취소되었다.
+                RefreshError::Rejected { .. } => RemoteError::Unauthorized(format!(
+                    "{error}. Get a new GOOGLE_REFRESH_TOKEN with the gmail.modify and calendar scopes."
+                )),
+                RefreshError::Malformed(_) => RemoteError::Api(error.to_string()),
+            })
     }
 }
 

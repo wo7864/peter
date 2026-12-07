@@ -176,6 +176,7 @@ dependencies = [
  "getrandom 0.3.4",
  "gmail",
  "google-calendar",
+ "google-oauth",
  "iana-time-zone",
  "inflation-rpg",
  "playbooks",
@@ -1187,6 +1188,7 @@ dependencies = [
  "base64 0.22.1",
  "domain",
  "futures-util",
+ "google-oauth",
  "reqwest",
  "serde",
  "serde_json",
@@ -1201,9 +1203,19 @@ dependencies = [
  "axum",
  "chrono",
  "domain",
+ "google-oauth",
  "reqwest",
  "serde",
  "serde_json",
+ "tokio",
+]
+
+[[package]]
+name = "google-oauth"
+version = "0.1.0"
+dependencies = [
+ "reqwest",
+ "serde",
  "tokio",
 ]
 

@@ -5,15 +5,17 @@
 
 use domain::calendar::{CalendarRemote, RemoteEvent};
 use google_calendar::{GoogleCalendarClient, GoogleCalendarConfig};
+use google_oauth::Credentials;
 
 fn client() -> GoogleCalendarClient {
     let var = |name: &str| std::env::var(name).unwrap_or_else(|_| panic!("set {name}"));
     GoogleCalendarClient::new(GoogleCalendarConfig {
-        client_id: var("GOOGLE_CLIENT_ID"),
-        client_secret: var("GOOGLE_CLIENT_SECRET"),
-        refresh_token: var("GOOGLE_REFRESH_TOKEN"),
+        credentials: Credentials::new(
+            var("GOOGLE_CLIENT_ID"),
+            var("GOOGLE_CLIENT_SECRET"),
+            var("GOOGLE_REFRESH_TOKEN"),
+        ),
         api_base: GoogleCalendarConfig::DEFAULT_API_BASE.into(),
-        token_url: GoogleCalendarConfig::DEFAULT_TOKEN_URL.into(),
     })
 }
 
