@@ -1,0 +1,30 @@
+[package]
+name = "e2e"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+description = "가짜 CLI로 서버 전체를 돌리는 시나리오 테스트. 병합 전에 `cargo test -p e2e`로 돌린다."
+
+[[bin]]
+name = "fake-claude"
+path = "src/bin/fake_claude.rs"
+
+[dependencies]
+serde_json.workspace = true
+
+[dev-dependencies]
+agent.workspace = true
+api.workspace = true
+async-trait.workspace = true
+chrono-tz.workspace = true
+cli-agents.workspace = true
+domain.workspace = true
+futures-util.workspace = true
+reqwest.workspace = true
+store-sqlite.workspace = true
+tokio.workspace = true
+tokio-tungstenite.workspace = true
+uuid.workspace = true
+
+[lints]
+workspace = true

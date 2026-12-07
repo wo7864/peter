@@ -23,6 +23,7 @@ use serde_json::{Value, json};
 
 use crate::{
     bridge::SERVER_NAME,
+    check::CheckSpec,
     cli::{Cli, CliParser, LaunchInput, TurnResult},
     meter::{Quota, TurnUsage},
     run::{Launch, StreamParser},
@@ -139,6 +140,34 @@ impl Cli for ClaudeCli {
 
     fn parser(&self) -> Box<dyn CliParser> {
         Box::new(ClaudeParser::default())
+    }
+
+    fn check_spec(&self) -> CheckSpec<'_> {
+        CheckSpec {
+            name: "Claude",
+            program: &self.config.program,
+            // `--system-prompt-file`·`--append-system-prompt-file`은 도움말에 없는 옵션이라 빼 둔다.
+            flags: &[
+                "--output-format",
+                "--verbose",
+                "--include-partial-messages",
+                "--model",
+                "--effort",
+                "--strict-mcp-config",
+                "--allowedTools",
+                "--tools",
+                "--setting-sources",
+                "--permission-mode",
+                "--permission-prompts",
+                "--mcp-config",
+                "--resume",
+            ],
+            tested: "2.1",
+        }
+    }
+
+    fn sessions_dir(&self) -> Option<PathBuf> {
+        Some(self.config.work_dir.join("sessions"))
     }
 
     fn discard(&self, key: &str, _session: Option<&str>) {
@@ -314,6 +343,10 @@ fn clip(text: &str, max: usize) -> String {
 impl CliParser for ClaudeParser {
     fn finish(&mut self) -> TurnResult {
         std::mem::take(&mut self.result)
+    }
+
+    fn session_id(&self) -> Option<&str> {
+        self.result.session_id.as_deref()
     }
 }
 

@@ -4,7 +4,10 @@
 //! - 아니면 [`classify`]의 규칙(키워드·길이)으로 고른다. 규칙은 추정이라 바꾸기 쉽게 한곳에 모았다.
 //! - 두 모델은 대화 기록을 따로 가진다. 한쪽이 놓친 직전 대화는 다음에 그쪽으로 갈 때 요약 대신 원문(잘라서)으로 붙인다.
 
-use std::sync::{Arc, Mutex};
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicBool, Ordering},
+};
 
 use agent::{BackendInfo, Conversation, ConversationFactory, ConversationOptions, TurnContext};
 use async_trait::async_trait;
@@ -14,7 +17,7 @@ use domain::{
 };
 use serde_json::{Value, json};
 
-use crate::meter::lock;
+use crate::{cli::is_visible, health::Health, meter::lock};
 
 /// 놓친 대화를 붙일 때 최대 글자 수.
 const RECAP_CHARS: usize = 8000;
@@ -41,6 +44,13 @@ impl Route {
         match self {
             Self::Claude => "claude",
             Self::Gemini => "gemini",
+        }
+    }
+
+    fn other(self) -> Self {
+        match self {
+            Self::Claude => Self::Gemini,
+            Self::Gemini => Self::Claude,
         }
     }
 
@@ -133,25 +143,31 @@ fn classify_texts(texts: &[String], default: Route) -> (Route, String, &'static 
     classify(&texts.join("\n\n"), default)
 }
 
+/// 라우터가 쓰는 모델 하나.
+pub struct RouteSide {
+    pub factory: Arc<dyn ConversationFactory>,
+    pub usage: Arc<dyn UsageSource>,
+    /// 한도에 걸렸는지. 걸려 있으면 다른 모델로 보낸다.
+    pub health: Arc<Health>,
+}
+
 pub struct RouterBackend {
     claude: Arc<dyn ConversationFactory>,
     gemini: Arc<dyn ConversationFactory>,
     claude_usage: Arc<dyn UsageSource>,
     gemini_usage: Arc<dyn UsageSource>,
+    health: [Arc<Health>; 2],
     default: Route,
 }
 
 impl RouterBackend {
-    pub fn new(
-        claude: (Arc<dyn ConversationFactory>, Arc<dyn UsageSource>),
-        gemini: (Arc<dyn ConversationFactory>, Arc<dyn UsageSource>),
-        default: Route,
-    ) -> Self {
+    pub fn new(claude: RouteSide, gemini: RouteSide, default: Route) -> Self {
         Self {
-            claude: claude.0,
-            claude_usage: claude.1,
-            gemini: gemini.0,
-            gemini_usage: gemini.1,
+            claude: claude.factory,
+            claude_usage: claude.usage,
+            gemini: gemini.factory,
+            gemini_usage: gemini.usage,
+            health: [claude.health, gemini.health],
             default,
         }
     }
@@ -179,6 +195,7 @@ impl ConversationFactory for RouterBackend {
             exchanges: Vec::new(),
             seen: [0, 0],
             default: self.default,
+            health: self.health.clone(),
         })
     }
 
@@ -207,6 +224,7 @@ impl ConversationFactory for RouterBackend {
             seen: [seen("claude"), seen("gemini")],
             exchanges,
             default: self.default,
+            health: self.health.clone(),
         }))
     }
 
@@ -261,6 +279,7 @@ struct RoutedConversation {
     /// 각 모델이 이미 아는 대화 수(`exchanges` 기준).
     seen: [usize; 2],
     default: Route,
+    health: [Arc<Health>; 2],
 }
 
 impl RoutedConversation {
@@ -305,30 +324,81 @@ impl RoutedConversation {
 #[async_trait]
 impl Conversation for RoutedConversation {
     async fn run_turn(&mut self, texts: Vec<String>, context: TurnContext<'_>) -> TurnEndReason {
-        let (route, text, reason) = classify_texts(&texts, self.default);
+        let (mut route, text, mut reason) = classify_texts(&texts, self.default);
+        // 고른 모델이 한도에 걸려 있으면 처음부터 다른 모델로 보낸다.
+        if self.health[route.index()].is_limited()
+            && !self.health[route.other().index()].is_limited()
+        {
+            route = route.other();
+            reason = "다른 모델 한도 초과";
+        }
         let model = &self.models[route.index()];
         tracing::info!(route = route.name(), %model, reason, "routed turn");
-        let input = self.with_recap(route, text.clone());
-
-        let collect = Collect {
-            inner: context.sink,
-            text: Mutex::default(),
-            note: Mutex::new(Some(format!("→ {model} ({reason})\n"))),
-        };
-        let reason = self.inner[route.index()]
+        let collect = Collect::new(context.sink, Some(format!("→ {model} ({reason})\n")), true);
+        let mut end = self.inner[route.index()]
             .run_turn(
-                vec![input],
+                vec![self.with_recap(route, text.clone())],
                 TurnContext {
-                    inbox: context.inbox,
+                    inbox: &mut *context.inbox,
                     sink: &collect,
                     cancel: context.cancel,
                     session_id: context.session_id,
                 },
             )
             .await;
-        let assistant = std::mem::take(&mut *lock(&collect.text));
+        let held = collect.take_held();
+        let fallback = end == TurnEndReason::Error
+            && !collect.visible.load(Ordering::Relaxed)
+            && !context.cancel.is_cancelled()
+            && !self.health[route.other().index()].is_limited();
+        let mut assistant = std::mem::take(&mut *lock(&collect.text));
+        if fallback {
+            // 보인 출력 없이 실패했다(재시도까지 끝남). 같은 요청을 다른 모델로 넘긴다.
+            let failed = route;
+            route = route.other();
+            let why = held
+                .iter()
+                .find_map(|event| match event {
+                    AgentEvent::Error { message } => Some(message.lines().next().unwrap_or("")),
+                    _ => None,
+                })
+                .unwrap_or("오류");
+            let model = &self.models[route.index()];
+            tracing::warn!(
+                from = failed.name(),
+                to = route.name(),
+                why,
+                "router fallback"
+            );
+            let collect = Collect::new(
+                context.sink,
+                Some(format!(
+                    "→ {model} ({} 실패로 대신: {why})\n",
+                    failed.name()
+                )),
+                false,
+            );
+            // 턴 시작은 이미 알렸다. 생각 글로 넘긴 사실만 알린다.
+            collect.started();
+            end = self.inner[route.index()]
+                .run_turn(
+                    vec![self.with_recap(route, text.clone())],
+                    TurnContext {
+                        inbox: context.inbox,
+                        sink: &collect,
+                        cancel: context.cancel,
+                        session_id: context.session_id,
+                    },
+                )
+                .await;
+            assistant = std::mem::take(&mut *lock(&collect.text));
+        } else {
+            for event in held {
+                context.sink.emit(event);
+            }
+        }
         self.remember(route, text, assistant);
-        reason
+        end
     }
 
     fn state(&self) -> Value {
@@ -343,10 +413,43 @@ impl Conversation for RoutedConversation {
 }
 
 /// 이벤트를 그대로 넘기면서 답 글만 모아 둔다. 턴이 시작되면 고른 모델을 생각 글로 한 번 알린다.
+/// `hold`면 오류와 턴 끝 이벤트를 붙잡아 둔다(다른 모델로 넘길지 정한 뒤 내보내거나 버린다).
+/// 넘겨받은 쪽은 턴 시작 이벤트를 다시 내지 않는다.
 struct Collect<'a> {
     inner: &'a dyn EventSink,
     text: Mutex<String>,
     note: Mutex<Option<String>>,
+    visible: AtomicBool,
+    hold: bool,
+    held: Mutex<Vec<AgentEvent>>,
+    /// 턴 시작을 이미 알렸으면 참. 그 뒤의 턴 시작 이벤트는 넘기지 않는다.
+    started: AtomicBool,
+}
+
+impl<'a> Collect<'a> {
+    fn new(inner: &'a dyn EventSink, note: Option<String>, hold: bool) -> Self {
+        Self {
+            inner,
+            text: Mutex::default(),
+            note: Mutex::new(note),
+            visible: AtomicBool::new(false),
+            hold,
+            held: Mutex::default(),
+            started: AtomicBool::new(false),
+        }
+    }
+
+    /// 턴 시작을 이미 알린 것으로 치고 알림 글을 바로 낸다.
+    fn started(&self) {
+        self.started.store(true, Ordering::Relaxed);
+        if let Some(text) = lock(&self.note).take() {
+            self.inner.emit(AgentEvent::ThinkingDelta { text });
+        }
+    }
+
+    fn take_held(&self) -> Vec<AgentEvent> {
+        std::mem::take(&mut *lock(&self.held))
+    }
 }
 
 impl EventSink for Collect<'_> {
@@ -354,11 +457,29 @@ impl EventSink for Collect<'_> {
         if let AgentEvent::TextDelta { text } = &event {
             lock(&self.text).push_str(text);
         }
-        let started = matches!(event, AgentEvent::TurnStarted);
-        self.inner.emit(event);
-        if started && let Some(text) = lock(&self.note).take() {
-            self.inner.emit(AgentEvent::ThinkingDelta { text });
+        if is_visible(&event) {
+            self.visible.store(true, Ordering::Relaxed);
         }
+        if self.hold
+            && matches!(
+                event,
+                AgentEvent::Error { .. } | AgentEvent::TurnFinished { .. }
+            )
+        {
+            lock(&self.held).push(event);
+            return;
+        }
+        if matches!(event, AgentEvent::TurnStarted) {
+            if self.started.swap(true, Ordering::Relaxed) {
+                return;
+            }
+            self.inner.emit(event);
+            if let Some(text) = lock(&self.note).take() {
+                self.inner.emit(AgentEvent::ThinkingDelta { text });
+            }
+            return;
+        }
+        self.inner.emit(event);
     }
 }
 
@@ -377,6 +498,14 @@ impl UsageSource for RouterUsage {
             usages.extend(source.usages().await);
         }
         usages
+    }
+
+    async fn status(&self) -> Vec<domain::status::ProviderStatus> {
+        let mut status = Vec::new();
+        for source in &self.0 {
+            status.extend(source.status().await);
+        }
+        status
     }
 }
 
@@ -441,6 +570,7 @@ mod tests {
             exchanges: Vec::new(),
             seen: [0, 0],
             default: Route::Gemini,
+            health: [Arc::default(), Arc::default()],
         }
     }
 
@@ -459,6 +589,170 @@ mod tests {
         assert_eq!(conversation.seen, [2, 1]);
         let recap = conversation.with_recap(Route::Gemini, "x".into());
         assert!(recap.contains("q2") && !recap.contains("q1"));
+    }
+
+    /// 정해 둔 결과를 내는 대화. `say`가 있으면 글을 낸 뒤 끝낸다.
+    struct Scripted {
+        end: TurnEndReason,
+        say: Option<&'static str>,
+        calls: Arc<std::sync::atomic::AtomicUsize>,
+    }
+
+    #[async_trait]
+    impl Conversation for Scripted {
+        async fn run_turn(&mut self, _: Vec<String>, context: TurnContext<'_>) -> TurnEndReason {
+            self.calls.fetch_add(1, Ordering::Relaxed);
+            context.sink.emit(AgentEvent::TurnStarted);
+            if let Some(text) = self.say {
+                context
+                    .sink
+                    .emit(AgentEvent::TextDelta { text: text.into() });
+            }
+            if self.end == TurnEndReason::Error {
+                context.sink.emit(AgentEvent::Error {
+                    message: "boom".into(),
+                });
+            }
+            context.sink.emit(AgentEvent::TurnFinished {
+                reason: self.end.clone(),
+            });
+            self.end.clone()
+        }
+        fn state(&self) -> Value {
+            Value::Null
+        }
+    }
+
+    #[derive(Default)]
+    struct Events(Mutex<Vec<AgentEvent>>);
+
+    impl EventSink for Events {
+        fn emit(&self, event: AgentEvent) {
+            lock(&self.0).push(event);
+        }
+    }
+
+    struct NoInbox;
+
+    impl agent::Inbox for NoInbox {
+        fn drain(&mut self) -> Vec<String> {
+            Vec::new()
+        }
+    }
+
+    type Calls = [Arc<std::sync::atomic::AtomicUsize>; 2];
+
+    fn scripted(
+        claude: (TurnEndReason, Option<&'static str>),
+        gemini: (TurnEndReason, Option<&'static str>),
+    ) -> (RoutedConversation, Calls) {
+        let calls: Calls = [Arc::default(), Arc::default()];
+        let mut conversation = routed();
+        conversation.inner = [
+            Box::new(Scripted {
+                end: claude.0,
+                say: claude.1,
+                calls: Arc::clone(&calls[0]),
+            }),
+            Box::new(Scripted {
+                end: gemini.0,
+                say: gemini.1,
+                calls: Arc::clone(&calls[1]),
+            }),
+        ];
+        (conversation, calls)
+    }
+
+    async fn turn(
+        conversation: &mut RoutedConversation,
+        text: &str,
+    ) -> (TurnEndReason, Vec<AgentEvent>) {
+        let events = Events::default();
+        let cancel = tokio_util::sync::CancellationToken::new();
+        let session = domain::ids::SessionId::new("s");
+        let end = conversation
+            .run_turn(
+                vec![text.to_owned()],
+                TurnContext {
+                    inbox: &mut NoInbox,
+                    sink: &events,
+                    cancel: &cancel,
+                    session_id: &session,
+                },
+            )
+            .await;
+        (end, events.0.into_inner().unwrap_or_default())
+    }
+
+    fn count(calls: &Calls) -> [usize; 2] {
+        [
+            calls[0].load(Ordering::Relaxed),
+            calls[1].load(Ordering::Relaxed),
+        ]
+    }
+
+    #[tokio::test]
+    async fn a_silent_failure_falls_back_to_the_other_model() {
+        let (mut conversation, calls) = scripted(
+            (TurnEndReason::Error, None),
+            (TurnEndReason::Completed, Some("ok")),
+        );
+        let (end, events) = turn(&mut conversation, "/think 계획").await;
+        assert_eq!(end, TurnEndReason::Completed);
+        assert_eq!(count(&calls), [1, 1]);
+        // 턴 시작·끝은 한 번씩, 첫 모델의 오류는 생각 글로만 알린다.
+        let starts = events
+            .iter()
+            .filter(|e| matches!(e, AgentEvent::TurnStarted))
+            .count();
+        let ends: Vec<_> = events
+            .iter()
+            .filter(|e| matches!(e, AgentEvent::TurnFinished { .. }))
+            .collect();
+        assert_eq!(starts, 1);
+        assert_eq!(
+            ends,
+            vec![&AgentEvent::TurnFinished {
+                reason: TurnEndReason::Completed
+            }]
+        );
+        assert!(!events.iter().any(|e| matches!(e, AgentEvent::Error { .. })));
+        assert!(events.iter().any(|e| matches!(e, AgentEvent::ThinkingDelta { text } if text.contains("claude 실패로 대신: boom"))));
+        assert_eq!(
+            conversation.exchanges.last().map(|e| e.route),
+            Some(Route::Gemini)
+        );
+    }
+
+    #[tokio::test]
+    async fn a_failure_after_visible_output_is_reported_as_is() {
+        let (mut conversation, calls) = scripted(
+            (TurnEndReason::Error, Some("half")),
+            (TurnEndReason::Completed, Some("ok")),
+        );
+        let (end, events) = turn(&mut conversation, "/think 계획").await;
+        assert_eq!(end, TurnEndReason::Error);
+        assert_eq!(count(&calls), [1, 0]);
+        assert!(events.iter().any(|e| matches!(e, AgentEvent::Error { .. })));
+        assert!(matches!(
+            events.last(),
+            Some(AgentEvent::TurnFinished { .. })
+        ));
+    }
+
+    #[tokio::test]
+    async fn a_limited_model_is_skipped() {
+        let (mut conversation, calls) = scripted(
+            (TurnEndReason::Completed, Some("c")),
+            (TurnEndReason::Completed, Some("g")),
+        );
+        conversation.health[0].record_failure(&crate::health::Failure::Limit {
+            message: "limit".into(),
+            resets_at: None,
+        });
+        let (end, _) = turn(&mut conversation, "/think 계획").await;
+        assert_eq!(end, TurnEndReason::Completed);
+        assert_eq!(count(&calls), [0, 1]);
     }
 
     #[test]

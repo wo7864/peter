@@ -148,6 +148,7 @@ pub fn router(guard: GuardConfig, services: Services) -> Router {
         .route("/api/push/test", post(push::test))
         .route("/api/usage", get(usage))
         .route("/api/usages", get(usages))
+        .route("/api/status", get(status))
         .route("/api/games", get(guide::games))
         .route("/api/games/{id}/status", get(guide::game_status))
         .route("/api/games/{id}/journal", get(guide::game_journal))
@@ -205,6 +206,14 @@ async fn health() -> Json<Health> {
 async fn usages(State(state): State<AppState>) -> Json<Vec<AccountUsage>> {
     Json(match &state.usage {
         Some(source) => source.usages().await,
+        None => Vec::new(),
+    })
+}
+
+/// 모델 백엔드(CLI)의 실행 상태: 공급자별 최근 호출·오류·응답 시간·한도·버전. 모르면 빈 목록.
+async fn status(State(state): State<AppState>) -> Json<Vec<domain::status::ProviderStatus>> {
+    Json(match &state.usage {
+        Some(source) => source.status().await,
         None => Vec::new(),
     })
 }
