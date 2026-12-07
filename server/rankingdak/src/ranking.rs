@@ -8,8 +8,7 @@ use std::collections::BTreeMap;
 use device_android::{AndroidDevice, UiElement, UiSnapshot};
 
 use crate::{
-    flow,
-    parse,
+    flow, parse,
     screen::{Screen, StepError, label},
 };
 

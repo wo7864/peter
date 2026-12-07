@@ -76,6 +76,15 @@ pub enum AgentEvent {
     TurnFinished {
         reason: TurnEndReason,
     },
+    /// 턴을 시작하기 전 작업 폴더 상태를 남긴 체크포인트(git 커밋 id). 이 상태로 되돌릴 수 있다.
+    Checkpoint {
+        commit: String,
+    },
+    /// 작업 폴더를 체크포인트 `commit` 상태로 되돌림. 되돌리기 전 상태는 `backup` 체크포인트로 남았다.
+    CheckpointRestored {
+        commit: String,
+        backup: String,
+    },
     Error {
         message: String,
     },

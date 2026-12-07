@@ -13,13 +13,20 @@ use domain::push::{PushError, PushMessage, PushOutcome, PushSender, PushSubscrip
 use serde::{Deserialize, Serialize};
 use web_push_native::{
     Auth, WebPushBuilder,
-    jwt_simple::algorithms::{ECDSAP256PublicKeyLike, ES256KeyPair},
+    jwt_simple::{
+        algorithms::{ECDSAP256KeyPairLike, ECDSAP256PublicKeyLike, ES256KeyPair},
+        claims::Claims,
+        prelude::Clock,
+    },
     p256::PublicKey,
 };
 
 /// 휴대폰이 꺼져 있을 때 푸시 서비스가 메시지를 들고 있는 시간. 일정 알림은 늦으면 의미가 없다.
 const TTL: Duration = Duration::from_secs(60 * 60);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
+/// VAPID JWT의 발급·유효 시작 시각을 이만큼 앞당긴다. PC 시계가 푸시 서비스보다 조금만 빨라도
+/// `nbf`가 미래가 되어 FCM이 "invalid JWT"로 거절한다(실측: 4건 중 1건 꼴).
+const CLOCK_SKEW: Duration = Duration::from_secs(60);
 
 /// `vapid.json` 형식. 비밀키는 P-256 스칼라 32바이트(URL-safe base64).
 #[derive(Serialize, Deserialize)]
@@ -111,11 +118,36 @@ impl WebPushClient {
         }
         let subject = self.subject();
         let body = serde_json::to_vec(message).map_err(|error| PushError(error.to_string()))?;
-        WebPushBuilder::new(endpoint, ua_public, Auth::clone_from_slice(&auth))
+        let authorization = self.vapid_header(&endpoint, &subject)?;
+        let mut request = WebPushBuilder::new(endpoint, ua_public, Auth::clone_from_slice(&auth))
             .with_valid_duration(TTL)
-            .with_vapid(&self.key_pair, &subject)
             .build(body)
-            .map_err(|error| PushError(error.to_string()))
+            .map_err(|error| PushError(error.to_string()))?;
+        let value = http::HeaderValue::from_str(&authorization)
+            .map_err(|error| PushError(error.to_string()))?;
+        request
+            .headers_mut()
+            .insert(http::header::AUTHORIZATION, value);
+        Ok(request)
+    }
+
+    /// `vapid t=<JWT>, k=<공개키>` 헤더 값. `web-push-native`의 서명은 `iat`·`nbf`를 지금으로 두므로
+    /// 시계 차이를 견디도록 직접 서명한다.
+    fn vapid_header(&self, endpoint: &http::Uri, subject: &str) -> Result<String, PushError> {
+        let (Some(scheme), Some(host)) = (endpoint.scheme_str(), endpoint.host()) else {
+            return Err(PushError("bad endpoint: missing scheme or host".into()));
+        };
+        let earlier = Clock::now_since_epoch() - CLOCK_SKEW.into();
+        let mut claims = Claims::create(TTL.into())
+            .with_audience(format!("{scheme}://{host}"))
+            .with_subject(subject)
+            .invalid_before(earlier);
+        claims.issued_at = Some(earlier);
+        let token = self
+            .key_pair
+            .sign(claims)
+            .map_err(|error| PushError(format!("VAPID signing failed: {error}")))?;
+        Ok(format!("vapid t={token}, k={}", self.public_key))
     }
 }
 
@@ -228,6 +260,17 @@ mod tests {
         let authorization = request.headers()["authorization"].to_str().unwrap();
         assert!(authorization.starts_with("vapid t="), "{authorization}");
         assert!(authorization.contains(&format!("k={}", client.public_key())));
+        // 시계 차이를 견디도록 nbf를 앞당겨 서명한다.
+        let token = authorization["vapid t=".len()..].split(',').next().unwrap();
+        let claims: serde_json::Value = serde_json::from_slice(
+            &URL_SAFE_NO_PAD
+                .decode(token.split('.').nth(1).unwrap())
+                .unwrap(),
+        )
+        .unwrap();
+        let now = Clock::now_since_epoch().as_secs();
+        assert!(claims["nbf"].as_u64().unwrap() + 30 < now, "{claims}");
+        assert_eq!(claims["aud"], "https://web.push.apple.com");
         // 본문은 암호화되어 평문이 보이지 않는다.
         assert!(!String::from_utf8_lossy(request.body()).contains("치과"));
 

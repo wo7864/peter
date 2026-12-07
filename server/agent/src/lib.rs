@@ -4,6 +4,8 @@ pub mod calendar;
 mod compaction;
 mod conversation;
 mod event_log;
+pub mod git;
+mod projects;
 mod prompt;
 mod push;
 mod registry;
@@ -17,11 +19,19 @@ pub mod tools;
 mod testing;
 
 pub use compaction::CompactionConfig;
-pub use conversation::{AgentRuntime, BackendInfo, Conversation, ConversationFactory, TurnContext};
+pub use conversation::{
+    AgentRuntime, BackendInfo, Conversation, ConversationFactory, ConversationOptions, TurnContext,
+};
 pub use event_log::EventLog;
+pub use projects::{
+    NewProject, ProjectDetail, ProjectError, ProjectPatch, ProjectService, Publish, ThreadLimits,
+    ThreadSummary, artifact_tab,
+};
 pub use prompt::{SYSTEM_PROMPT, system_prompt};
 pub use push::PushService;
 pub use registry::{RegistryError, ToolRegistry};
 pub use scheduler::{ScheduleError, SchedulePreflight, ScheduleStatus, Scheduler};
-pub use session::{Clock, Session, SessionManager, SessionSummary};
+pub use session::{
+    Clock, DeleteOutcome, Session, SessionManager, SessionSummary, TurnNotice, Viewing,
+};
 pub use turn::{AgentConfig, Inbox};

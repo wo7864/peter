@@ -1,16 +1,18 @@
 //! Google Antigravity CLI(`agy`, Gemini 모델). 턴마다 프로세스를 하나 띄우고 `--conversation`으로 잇는다.
 //!
 //! - `agy`는 MCP 서버를 명령줄로 받지 않고 `~/.gemini/config/mcp_config.json`에서만 읽는다.
-//!   그래서 대화마다 전용 홈 폴더(`USERPROFILE`/`HOME`)를 두고 그 안에 도구 다리 주소를 쓴다.
-//!   대화 기록도 그 홈에 쌓이므로 대화를 지울 때 홈 폴더째 지운다.
-//! - 시스템 프롬프트 옵션이 없어 작업 폴더의 `AGENTS.md`로 지침을 준다(`agy`가 읽는 것을 확인함).
-//! - 우리 도구(MCP) 호출은 `--settings`의 허용 규칙으로 승인한다. 그 밖의 내장 도구 중 승인이 필요한 것은
-//!   헤드리스 모드에서 자동으로 거부된다.
+//!   그래서 대화마다 전용 홈 폴더를 두고 그 안에 도구 다리 주소를 쓴다. 대화 기록도 그 홈에 쌓이므로
+//!   대화를 지울 때 홈 폴더째 지운다. agy가 홈으로 보는 변수(Windows는 `USERPROFILE`)만 바꾸고,
+//!   agy가 실행하는 명령(git, cargo 등)이 원래 홈의 설정을 찾도록 `HOME`·`RUSTUP_HOME`·`CARGO_HOME`은 원래 값으로 준다.
+//! - 시스템 프롬프트 옵션이 없다. 작업 폴더가 없는 세션은 Peter 전용 폴더의 `AGENTS.md`로 지침을 주고
+//!   (`agy`가 읽는 것을 확인함), 작업 폴더가 있는 세션은 그 폴더의 `AGENTS.md`를 건드리지 않고 첫 메시지 앞에 붙인다.
+//! - 우리 도구(MCP) 호출은 `--settings`의 허용 규칙으로 승인한다. 내장 도구(파일 편집, 명령 실행)는
+//!   기본 모드에서 작업 폴더 안이면 승인 없이 돈다. 승인이 필요한 것은 헤드리스 모드에서 자동으로 거부된다.
 
 use std::{
     collections::HashSet,
     ffi::OsString,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::Mutex,
     time::{Duration, Instant},
 };
@@ -25,6 +27,7 @@ use serde_json::{Value, json};
 
 use crate::{
     bridge::SERVER_NAME,
+    check::CheckSpec,
     cli::{Cli, CliParser, LaunchInput, TurnResult},
     meter::{Quota, TurnUsage, lock},
     run::{Launch, StreamParser},
@@ -52,8 +55,17 @@ impl GeminiConfig {
 pub struct GeminiCli {
     config: GeminiConfig,
     workspace: PathBuf,
+    instructions: String,
+    /// agy에 전용 홈을 주기 전의 원래 홈. agy가 실행하는 명령에 넘긴다.
+    user_home: Option<PathBuf>,
     quota: Mutex<Option<(Instant, Option<Quota>)>>,
 }
+
+/// agy가 홈 폴더로 읽는 변수.
+#[cfg(windows)]
+const HOME_VAR: &str = "USERPROFILE";
+#[cfg(not(windows))]
+const HOME_VAR: &str = "HOME";
 
 impl GeminiCli {
     pub fn new(config: GeminiConfig, instructions: &str) -> std::io::Result<Self> {
@@ -64,8 +76,30 @@ impl GeminiCli {
         Ok(Self {
             config,
             workspace,
+            instructions: instructions.to_owned(),
+            user_home: std::env::var_os(HOME_VAR)
+                .filter(|home| !home.is_empty())
+                .map(PathBuf::from),
             quota: Mutex::new(None),
         })
+    }
+
+    /// agy 프로세스의 환경 변수. 홈만 대화 전용으로 바꾸고, 명령이 쓰는 홈은 원래 것을 가리키게 한다.
+    fn envs(&self, home: PathBuf) -> Vec<(OsString, OsString)> {
+        let mut envs = vec![(OsString::from(HOME_VAR), home.into_os_string())];
+        let Some(user_home) = &self.user_home else {
+            return envs;
+        };
+        if cfg!(windows) {
+            envs.push(("HOME".into(), user_home.clone().into_os_string()));
+        }
+        // rustup·cargo는 Windows에서도 `USERPROFILE`로 홈을 찾는다.
+        for (var, dir) in [("RUSTUP_HOME", ".rustup"), ("CARGO_HOME", ".cargo")] {
+            if std::env::var_os(var).is_none() {
+                envs.push((var.into(), user_home.join(dir).into_os_string()));
+            }
+        }
+        envs
     }
 
     fn home(&self, key: &str) -> PathBuf {
@@ -109,16 +143,23 @@ impl Cli for GeminiCli {
         }
         // `-p` 뒤에 값이 없으면 다음 인자를 프롬프트로 먹으므로 빈 값을 붙여 쓴다. 프롬프트는 표준 입력으로 준다.
         args.push("-p=".into());
-        let message =
-            json!({ "event": "user", "message": { "role": "user", "content": input.prompt } });
+        // 사용자 폴더의 AGENTS.md는 건드리지 않으므로 Peter 지침은 대화 첫 메시지에 붙인다.
+        let prompt = match input.work_dir {
+            Some(_) if input.session.is_none() => format!(
+                "<peter-instructions>\n{}\n</peter-instructions>\n\n{}",
+                self.instructions.trim(),
+                input.prompt
+            ),
+            _ => input.prompt,
+        };
+        let message = json!({ "event": "user", "message": { "role": "user", "content": prompt } });
         Ok(Launch {
             program: self.config.program.clone(),
             args,
-            envs: vec![
-                ("USERPROFILE".into(), home.clone().into_os_string()),
-                ("HOME".into(), home.into_os_string()),
-            ],
-            cwd: self.workspace.clone(),
+            envs: self.envs(home),
+            cwd: input
+                .work_dir
+                .map_or_else(|| self.workspace.clone(), Path::to_path_buf),
             stdin: format!("{message}\n"),
         })
     }
@@ -148,6 +189,25 @@ impl Cli for GeminiCli {
         };
         *lock(&self.quota) = Some((Instant::now(), quota.clone()));
         quota
+    }
+
+    fn check_spec(&self) -> CheckSpec<'_> {
+        CheckSpec {
+            name: "Gemini(agy)",
+            program: &self.config.program,
+            flags: &[
+                "--output-format",
+                "--input-format",
+                "--model",
+                "--settings",
+                "--conversation",
+            ],
+            tested: "1.5",
+        }
+    }
+
+    fn sessions_dir(&self) -> Option<PathBuf> {
+        Some(self.config.root.join("sessions"))
     }
 
     fn discard(&self, key: &str, _session: Option<&str>) {
@@ -299,6 +359,10 @@ impl CliParser for GeminiParser {
     fn finish(&mut self) -> TurnResult {
         std::mem::take(&mut self.result)
     }
+
+    fn session_id(&self) -> Option<&str> {
+        self.result.session_id.as_deref()
+    }
 }
 
 /// agy는 MCP 도구 스키마를 `<홈>/.gemini/antigravity-cli/mcp/<서버>/<도구>.json`으로 풀어 두고 읽는다.
@@ -411,6 +475,45 @@ mod tests {
         assert_eq!(result.session_id.as_deref(), Some("c1"));
         assert_eq!(result.usage.input_tokens, 10);
         assert_eq!(result.usage.cache_read_tokens, 5);
+    }
+
+    #[test]
+    fn a_work_folder_gets_the_instructions_in_the_first_message() {
+        let root = std::env::temp_dir().join(format!("peter-agy-test-{}", uuid::Uuid::new_v4()));
+        let cli = GeminiCli::new(
+            GeminiConfig {
+                program: "agy".into(),
+                model: "m".into(),
+                root: root.clone(),
+            },
+            "peter rules",
+        )
+        .unwrap();
+        let repo = std::env::temp_dir();
+        let run = |session: Option<&str>, work_dir: Option<&Path>| {
+            cli.launch(LaunchInput {
+                key: "k",
+                url: "http://127.0.0.1:1/mcp/k",
+                session,
+                work_dir,
+                prompt: "hi".into(),
+            })
+            .unwrap()
+        };
+        let first = run(None, Some(&repo));
+        assert_eq!(first.cwd, repo);
+        assert!(first.stdin.contains("peter rules"));
+        assert!(!run(Some("c1"), Some(&repo)).stdin.contains("peter rules"));
+        let plain = run(None, None);
+        assert_eq!(plain.cwd, root.join("workspace"));
+        assert!(!plain.stdin.contains("peter rules"));
+        // agy 홈만 대화 전용이다.
+        let home = plain.envs.iter().find(|(key, _)| key == HOME_VAR);
+        assert_eq!(
+            home.map(|(_, value)| PathBuf::from(value)),
+            Some(root.join("homes").join("k"))
+        );
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]

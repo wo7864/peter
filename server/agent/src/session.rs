@@ -3,9 +3,10 @@
 
 use std::{
     collections::HashMap,
+    path::{Path, PathBuf},
     sync::{
         Arc, Mutex, MutexGuard, PoisonError,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -15,12 +16,15 @@ use domain::{
     ids::SessionId,
     session::{SessionMeta, SessionStore, StoreError},
 };
-use tokio::sync::mpsc;
+use tokio::sync::{broadcast, mpsc};
 use tokio_util::sync::CancellationToken;
 
 use crate::{
-    conversation::{Conversation, ConversationFactory, TurnContext},
+    conversation::{
+        BackendInfo, Conversation, ConversationFactory, ConversationOptions, TurnContext,
+    },
     event_log::EventLog,
+    git::{self, RemoveError, Worktree},
     turn::Inbox,
 };
 
@@ -32,14 +36,42 @@ const INTERRUPTED_MESSAGE: &str = "서버가 재시작되어 진행 중이던 �
 /// 시스템 프롬프트에 넣지 않는 것은 프롬프트 캐시를 깨지 않기 위해서다.
 pub type Clock = Arc<dyn Fn() -> String + Send + Sync>;
 
+/// 턴 하나가 끝났다는 알림(푸시 알림용).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TurnNotice {
+    pub session: SessionId,
+    pub title: Option<String>,
+    /// 작업 폴더가 있는 세션(코딩 세션)인지.
+    pub coding: bool,
+    pub reason: TurnEndReason,
+    /// 이번 턴에 모델이 쓴 글(오류면 오류 글).
+    pub text: String,
+    /// 턴이 끝날 때 이 세션을 앞에 띄워 보고 있던 화면이 있었는지.
+    pub watched: bool,
+}
+
+/// 턴 알림 채널 크기. 받는 쪽이 늦으면 오래된 알림부터 버린다.
+const NOTICE_BUFFER: usize = 64;
+
 pub struct Session {
     id: SessionId,
     log: Arc<EventLog>,
     inbox: mpsc::UnboundedSender<String>,
     cancel: Arc<Mutex<CancellationToken>>,
     running: Arc<AtomicBool>,
-    meta: Mutex<SessionMeta>,
+    meta: Arc<Mutex<SessionMeta>>,
     store: Arc<dyn SessionStore>,
+    /// 이 세션을 앞에 띄워 보고 있는 화면 수.
+    viewers: Arc<AtomicUsize>,
+}
+
+/// 화면이 세션을 보고 있는 동안 쥐고 있는 표시. 놓으면(drop) 보는 화면 수가 준다.
+pub struct Viewing(Arc<AtomicUsize>);
+
+impl Drop for Viewing {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
 }
 
 impl Session {
@@ -49,6 +81,7 @@ impl Session {
         log: Arc<EventLog>,
         store: Arc<dyn SessionStore>,
         clock: Option<Clock>,
+        notices: broadcast::Sender<TurnNotice>,
     ) -> Self {
         let (inbox, receiver) = mpsc::unbounded_channel();
         let session = Self {
@@ -57,8 +90,9 @@ impl Session {
             inbox,
             cancel: Arc::new(Mutex::new(CancellationToken::new())),
             running: Arc::new(AtomicBool::new(false)),
-            meta: Mutex::new(meta),
+            meta: Arc::new(Mutex::new(meta)),
             store,
+            viewers: Arc::new(AtomicUsize::new(0)),
         };
         tokio::spawn(run_actor(
             Actor {
@@ -69,6 +103,9 @@ impl Session {
                 cancel_slot: Arc::clone(&session.cancel),
                 running: Arc::clone(&session.running),
                 clock,
+                meta: Arc::clone(&session.meta),
+                viewers: Arc::clone(&session.viewers),
+                notices,
             },
             receiver,
         ));
@@ -91,15 +128,35 @@ impl Session {
         lock(&self.meta).clone()
     }
 
+    /// 화면이 이 세션을 앞에 띄워 보기 시작한다. 돌려받은 표시를 놓으면 끝난다.
+    /// 보고 있는 화면이 있으면 턴이 끝나도 푸시 알림을 보내지 않는다.
+    pub fn view(&self) -> Viewing {
+        self.viewers.fetch_add(1, Ordering::SeqCst);
+        Viewing(Arc::clone(&self.viewers))
+    }
+
     /// 사용자 메시지를 보낸다. 턴이 진행 중이면 다음 모델 요청에 함께 들어간다.
     pub fn send(&self, text: String) {
-        self.ensure_title(&text);
+        self.send_as(text.clone(), text);
+    }
+
+    /// 화면에는 `shown`을 보여 주고 모델에는 `text`를 보낸다(프로젝트 맥락을 덧붙일 때 등).
+    pub fn send_as(&self, shown: String, text: String) {
+        self.ensure_title(&shown);
         self.log.emit(AgentEvent::UserMessage {
-            text: text.clone(),
+            text: shown,
             queued: self.is_running(),
         });
         // 수신 쪽 액터는 세션이 살아 있는 동안 종료되지 않는다.
         let _ = self.inbox.send(text);
+    }
+
+    /// 제목을 바꾼다(프로젝트 스레드처럼 첫 메시지보다 나은 이름이 있을 때).
+    pub fn set_title(&self, title: &str) {
+        if let Err(error) = self.store.set_title(&self.id, title) {
+            tracing::error!(%error, session = %self.id, "failed to save the session title");
+        }
+        lock(&self.meta).title = Some(title.to_owned());
     }
 
     /// 진행 중인 턴을 중단한다. 진행 중이 아니면 아무 일도 하지 않는다.
@@ -140,6 +197,9 @@ struct Actor {
     cancel_slot: Arc<Mutex<CancellationToken>>,
     running: Arc<AtomicBool>,
     clock: Option<Clock>,
+    meta: Arc<Mutex<SessionMeta>>,
+    viewers: Arc<AtomicUsize>,
+    notices: broadcast::Sender<TurnNotice>,
 }
 
 async fn run_actor(mut actor: Actor, mut inbox: mpsc::UnboundedReceiver<String>) {
@@ -157,6 +217,10 @@ async fn run_actor(mut actor: Actor, mut inbox: mpsc::UnboundedReceiver<String>)
         *lock(&actor.cancel_slot) = cancel.clone();
         actor.running.store(true, Ordering::SeqCst);
 
+        if let Some(commit) = take_checkpoint(&actor.id, &actor.meta).await {
+            actor.log.emit(AgentEvent::Checkpoint { commit });
+        }
+
         let context = TurnContext {
             inbox: &mut inbox,
             sink: actor.log.as_ref(),
@@ -173,6 +237,42 @@ async fn run_actor(mut actor: Actor, mut inbox: mpsc::UnboundedReceiver<String>)
             tracing::error!(%error, session = %actor.id, "failed to save the conversation state");
         }
         actor.running.store(false, Ordering::SeqCst);
+
+        let (title, coding) = {
+            let meta = lock(&actor.meta);
+            (meta.title.clone(), meta.work_dir.is_some())
+        };
+        // 받는 쪽이 없으면 실패하지만 알림일 뿐이라 무시한다.
+        let _ = actor.notices.send(TurnNotice {
+            session: actor.id.clone(),
+            title,
+            coding,
+            reason,
+            text: actor.log.last_turn_text(),
+            watched: actor.viewers.load(Ordering::SeqCst) > 0,
+        });
+    }
+}
+
+/// 작업 폴더가 git 저장소면 턴 전 상태를 체크포인트로 남긴다. 저장소가 아니거나 실패하면 `None`.
+async fn take_checkpoint(id: &SessionId, meta: &Mutex<SessionMeta>) -> Option<String> {
+    let dir = PathBuf::from(lock(meta).work_dir.clone()?);
+    let session = id.as_str().to_owned();
+    let result = tokio::task::spawn_blocking(move || {
+        git::toplevel(&dir).ok_or_else(|| "not a git repository".to_owned())?;
+        git::checkpoint(&dir, &session)
+    })
+    .await;
+    match result {
+        Ok(Ok(commit)) => Some(commit),
+        Ok(Err(error)) => {
+            tracing::debug!(%error, session = %id, "no checkpoint for this turn");
+            None
+        }
+        Err(error) => {
+            tracing::warn!(%error, session = %id, "checkpoint task failed");
+            None
+        }
     }
 }
 
@@ -194,6 +294,18 @@ pub struct SessionManager {
     store: Arc<dyn SessionStore>,
     live: Mutex<HashMap<SessionId, Arc<Session>>>,
     clock: Option<Clock>,
+    /// 세션 전용 워크트리를 만들 폴더. 없으면 워크트리를 만들지 않는다.
+    worktrees: Option<PathBuf>,
+    notices: broadcast::Sender<TurnNotice>,
+}
+
+/// [`SessionManager::delete`]의 결과.
+#[derive(Debug, PartialEq, Eq)]
+pub enum DeleteOutcome {
+    Deleted,
+    NotFound,
+    /// 세션 워크트리에 커밋하지 않은 변경이 있어 지우지 않았다.
+    Dirty,
 }
 
 impl SessionManager {
@@ -203,7 +315,20 @@ impl SessionManager {
             store,
             live: Mutex::new(HashMap::new()),
             clock: None,
+            worktrees: None,
+            notices: broadcast::channel(NOTICE_BUFFER).0,
         }
+    }
+
+    /// 모든 세션의 턴 끝 알림.
+    pub fn subscribe_turns(&self) -> broadcast::Receiver<TurnNotice> {
+        self.notices.subscribe()
+    }
+
+    /// 저장소 폴더로 만든 세션은 `dir` 아래에 전용 워크트리·브랜치를 만들어 그곳에서 일한다.
+    pub fn with_worktrees(mut self, dir: PathBuf) -> Self {
+        self.worktrees = Some(dir);
+        self
     }
 
     /// 턴마다 사용자 메시지 앞에 현재 시각 줄을 붙인다.
@@ -212,14 +337,79 @@ impl SessionManager {
         self
     }
 
-    pub fn create(&self) -> Result<Arc<Session>, StoreError> {
+    /// 세션을 돌리는 백엔드.
+    pub fn backend(&self) -> BackendInfo {
+        self.factory.info()
+    }
+
+    /// 세션마다 작업 폴더를 정할 수 있는지.
+    pub fn supports_work_dir(&self) -> bool {
+        self.factory.supports_work_dir()
+    }
+
+    pub fn create(&self, options: ConversationOptions) -> Result<Arc<Session>, StoreError> {
+        self.create_with(
+            SessionId::new(uuid::Uuid::new_v4().to_string()),
+            options,
+            None,
+        )
+    }
+
+    /// `dir`에서 일하는 세션을 만든다. `dir`이 git 저장소 안이고 `worktree`가 참이면(워크트리 폴더가
+    /// 설정된 경우) 저장소의 현재 HEAD에서 세션 전용 브랜치·워크트리를 만들어 그곳을 작업 폴더로 쓴다.
+    pub fn create_in(&self, dir: &Path, worktree: bool) -> Result<Arc<Session>, String> {
+        let id = SessionId::new(uuid::Uuid::new_v4().to_string());
+        let repo = if worktree { git::toplevel(dir) } else { None };
+        let made = match (repo, &self.worktrees) {
+            (Some(repo), Some(root)) => {
+                let short: String = id.as_str().chars().take(8).collect();
+                let name = repo
+                    .file_name()
+                    .map_or_else(|| "repo".into(), |name| name.to_string_lossy().into_owned());
+                Some(git::add_worktree(
+                    &repo,
+                    &root.join(format!("{name}-{short}")),
+                    &format!("peter/{short}"),
+                )?)
+            }
+            _ => None,
+        };
+        let work_dir = made
+            .as_ref()
+            .map_or_else(|| dir.to_path_buf(), |made| made.path.clone());
+        let options = ConversationOptions {
+            work_dir: Some(work_dir),
+        };
+        self.create_with(id, options, made.clone())
+            .map_err(|error| {
+                if let Some(made) = &made {
+                    let _ = git::remove_worktree(made, true);
+                }
+                error.to_string()
+            })
+    }
+
+    fn create_with(
+        &self,
+        id: SessionId,
+        options: ConversationOptions,
+        worktree: Option<Worktree>,
+    ) -> Result<Arc<Session>, StoreError> {
         let info = self.factory.info();
         let meta = SessionMeta {
-            id: SessionId::new(uuid::Uuid::new_v4().to_string()),
+            id,
             created_at: now_millis(),
             title: None,
             backend: info.backend,
             model: info.model,
+            work_dir: options
+                .work_dir
+                .as_ref()
+                .map(|dir| dir.to_string_lossy().into_owned()),
+            repo: worktree
+                .as_ref()
+                .map(|made| made.repo.to_string_lossy().into_owned()),
+            branch: worktree.map(|made| made.branch),
         };
         self.store.create(&meta)?;
         let log = Arc::new(EventLog::persistent(
@@ -228,12 +418,18 @@ impl SessionManager {
             Vec::new(),
         ));
         let id = meta.id.clone();
+        let conversation = self.factory.create(&options);
+        // 첫 턴이 끝나기 전에 서버가 꺼져도 대화(백엔드의 대화 키 등)를 이어 가도록 바로 저장한다.
+        if let Err(error) = self.store.save_state(&id, &conversation.state()) {
+            tracing::warn!(%error, session = %id, "failed to save the initial conversation state");
+        }
         let session = Arc::new(Session::spawn(
             meta,
-            self.factory.create(),
+            conversation,
             log,
             Arc::clone(&self.store),
             self.clock.clone(),
+            self.notices.clone(),
         ));
         lock(&self.live).insert(id, Arc::clone(&session));
         Ok(session)
@@ -265,12 +461,15 @@ impl SessionManager {
         };
         let saved = self.store.events(id)?;
         let interrupted = has_unfinished_turn(&saved);
+        let options = ConversationOptions {
+            work_dir: meta.work_dir.as_ref().map(PathBuf::from),
+        };
         let conversation = match self.store.load_state(id)? {
-            Some(state) => self.factory.restore(state).unwrap_or_else(|error| {
+            Some(state) => self.factory.restore(state, &options).unwrap_or_else(|error| {
                 tracing::warn!(%error, session = %id, "cannot restore the conversation; starting fresh");
-                self.factory.create()
+                self.factory.create(&options)
             }),
-            None => self.factory.create(),
+            None => self.factory.create(&options),
         };
         let log = Arc::new(EventLog::persistent(
             id.clone(),
@@ -291,7 +490,42 @@ impl SessionManager {
             log,
             Arc::clone(&self.store),
             self.clock.clone(),
+            self.notices.clone(),
         )))
+    }
+
+    /// 서버가 꺼지며 중단된 턴 가운데 `within` 안에 시작한 것을 이어서 한다. 세션을 되살려
+    /// (중단 표시가 남는다) 원래 요청을 담은 이어 하기 메시지를 보낸다. 이어 간 세션 id를 돌려준다.
+    /// 최근에 만든 세션부터 `RESUME_SCAN`개만 살핀다.
+    pub fn resume_interrupted(&self, within: std::time::Duration) -> Vec<SessionId> {
+        let metas = match self.store.list() {
+            Ok(metas) => metas,
+            Err(error) => {
+                tracing::warn!(%error, "cannot list sessions to resume");
+                return Vec::new();
+            }
+        };
+        let since =
+            now_millis().saturating_sub(u64::try_from(within.as_millis()).unwrap_or(u64::MAX));
+        let mut resumed = Vec::new();
+        for meta in metas.into_iter().take(RESUME_SCAN) {
+            if lock(&self.live).contains_key(&meta.id) {
+                continue;
+            }
+            let Ok(events) = self.store.events(&meta.id) else {
+                continue;
+            };
+            let Some(texts) = interrupted_request(&events, since) else {
+                continue;
+            };
+            let Some(session) = self.get(&meta.id) else {
+                continue;
+            };
+            tracing::info!(session = %meta.id, "resuming an interrupted turn");
+            session.send(resume_message(&texts));
+            resumed.push(meta.id);
+        }
+        resumed
     }
 
     /// 메모리에 올라온 세션이 턴을 진행 중인지. 저장소에서 되살리지는 않는다.
@@ -329,24 +563,99 @@ impl SessionManager {
             .collect())
     }
 
-    /// 세션을 지운다. 진행 중인 턴은 중단한다. 없는 세션이면 `false`.
-    pub fn delete(&self, id: &SessionId) -> Result<bool, StoreError> {
-        if let Some(session) = lock(&self.live).remove(id) {
-            session.cancel();
-        }
-        if self.store.get(id)?.is_none() {
-            return Ok(false);
+    /// 세션을 지운다. 진행 중인 턴은 중단한다. 세션 전용 워크트리도 지우는데, 커밋하지 않은 변경이
+    /// 있으면 `force`일 때만 지운다(아니면 아무것도 지우지 않고 [`DeleteOutcome::Dirty`]).
+    pub fn delete(&self, id: &SessionId, force: bool) -> Result<DeleteOutcome, StoreError> {
+        let Some(meta) = self.store.get(id)? else {
+            if let Some(session) = lock(&self.live).remove(id) {
+                session.cancel();
+            }
+            return Ok(DeleteOutcome::NotFound);
+        };
+        if let Some(worktree) = session_worktree(&meta) {
+            if !force && git::is_dirty(&worktree.path).unwrap_or(false) {
+                return Ok(DeleteOutcome::Dirty);
+            }
+            git::drop_checkpoints(&worktree.repo, id.as_str());
+            if let Some(session) = lock(&self.live).remove(id) {
+                session.cancel();
+            }
+            match git::remove_worktree(&worktree, true) {
+                Ok(()) | Err(RemoveError::Dirty) => {}
+                Err(RemoveError::Failed(error)) => {
+                    tracing::warn!(%error, session = %id, "failed to remove the session worktree");
+                }
+            }
+        } else {
+            if let Some(session) = lock(&self.live).remove(id) {
+                session.cancel();
+            }
+            if let Some(dir) = meta.work_dir.as_deref().map(Path::new)
+                && dir.is_dir()
+            {
+                git::drop_checkpoints(dir, id.as_str());
+            }
         }
         if let Some(state) = self.store.load_state(id)? {
             self.factory.discard(&state);
         }
         self.store.delete(id)?;
-        Ok(true)
+        Ok(DeleteOutcome::Deleted)
     }
 }
 
+/// 메타데이터에 적힌 세션 전용 워크트리.
+pub(crate) fn session_worktree(meta: &SessionMeta) -> Option<Worktree> {
+    Some(Worktree {
+        repo: PathBuf::from(meta.repo.as_ref()?),
+        path: PathBuf::from(meta.work_dir.as_ref()?),
+        branch: meta.branch.clone()?,
+    })
+}
+
+/// 서버 시작 때 중단된 턴을 찾아볼 최근 세션 수.
+const RESUME_SCAN: usize = 50;
+
+/// 마지막 턴이 `since`(Unix 밀리초) 뒤에 시작해 끝나지 않았으면 그 턴의 사용자 메시지들.
+fn interrupted_request(events: &[SessionEvent], since: u64) -> Option<Vec<String>> {
+    if !has_unfinished_turn(events) {
+        return None;
+    }
+    let tail_start = events
+        .iter()
+        .rposition(|entry| matches!(entry.event, AgentEvent::TurnFinished { .. }))
+        .map_or(0, |at| at + 1);
+    let tail = &events[tail_start..];
+    let started = tail
+        .iter()
+        .find(|entry| matches!(entry.event, AgentEvent::TurnStarted))?;
+    if started.at_ms.is_none_or(|at| at < since) {
+        return None;
+    }
+    let texts: Vec<String> = tail
+        .iter()
+        .filter_map(|entry| match &entry.event {
+            AgentEvent::UserMessage { text, .. } => Some(text.clone()),
+            _ => None,
+        })
+        .collect();
+    (!texts.is_empty()).then_some(texts)
+}
+
+fn resume_message(texts: &[String]) -> String {
+    format!(
+        "[서버 재시작 후 이어 하기] 아래 요청을 처리하던 중 서버가 재시작되어 턴이 끊겼습니다.          이미 한 일은 대화 기록과 작업 폴더 상태로 확인하고, 남은 일을 이어서 끝내 주세요.
+
+원래 요청:
+{}",
+        texts.join("
+
+")
+    )
+}
+
 /// 마지막 턴이 `TurnStarted` 뒤에 `TurnFinished` 없이 끝났는지.
-fn has_unfinished_turn(events: &[SessionEvent]) -> bool {
+pub(crate) fn has_unfinished_turn(events: &[SessionEvent]) -> bool {
     events
         .iter()
         .rev()

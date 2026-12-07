@@ -12,4 +12,4 @@ export type AgentEvent = { "type": "user_message", text: string, queued: boolean
 /**
  * 결과 크기(측정용). 이전 버전 이벤트에는 없다.
  */
-size?: OutputSize, } | { "type": "todo_updated", todos: Array<TodoItem>, } | { "type": "compacted", summary: string, replaced: Array<Message>, } | { "type": "tab_opened", tab: WorkspaceTab, } | { "type": "tab_closed", id?: string | null, } | { "type": "response_finished", stop: StopReason, usage: Usage, } | { "type": "turn_finished", reason: TurnEndReason, } | { "type": "error", message: string, };
+size?: OutputSize, } | { "type": "todo_updated", todos: Array<TodoItem>, } | { "type": "compacted", summary: string, replaced: Array<Message>, } | { "type": "tab_opened", tab: WorkspaceTab, } | { "type": "tab_closed", id?: string | null, } | { "type": "response_finished", stop: StopReason, usage: Usage, } | { "type": "turn_finished", reason: TurnEndReason, } | { "type": "checkpoint", commit: string, } | { "type": "checkpoint_restored", commit: string, backup: string, } | { "type": "error", message: string, };

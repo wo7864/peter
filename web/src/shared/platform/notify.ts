@@ -125,3 +125,12 @@ export async function sendTestNotification(date: string): Promise<void> {
     body: 'OS 데스크톱 알림이 정상적으로 동작하고 있습니다. 클릭하면 Peter 창이 열립니다.',
   })
 }
+
+/**
+ * 데스크톱 앱(Tauri)에서 OS 알림을 띄운다. 웹은 서버가 보내는 Web Push가 맡으므로 아무것도 하지 않는다.
+ */
+export async function sendDesktopNotification(title: string, body: string): Promise<void> {
+  if (!isTauri()) return
+  const granted = await isPermissionGranted().catch(() => false)
+  if (granted) sendNotification({ title, body })
+}

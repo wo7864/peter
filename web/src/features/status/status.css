@@ -1,0 +1,92 @@
+.cli-status {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  font-size: 12px;
+}
+
+.cli-status-provider header {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.cli-status-provider p {
+  margin: 4px 0 0;
+}
+
+.cli-status-muted,
+.cli-status-empty {
+  color: var(--muted);
+}
+
+.cli-status-alert {
+  color: var(--warn);
+}
+
+.cli-status-error {
+  color: var(--error);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cli-status-calls {
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+  font-variant-numeric: tabular-nums;
+}
+
+.cli-status-calls li {
+  display: grid;
+  grid-template-columns: auto 9.5em 4.5em 1fr;
+  gap: 8px;
+  padding: 2px 0;
+  border-top: 1px solid var(--border);
+}
+
+.cli-status-calls li > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cli-status-time,
+.cli-status-duration,
+.cli-status-detail {
+  color: var(--muted);
+}
+
+.cli-status-calls li[data-outcome='limit'] .cli-status-outcome,
+.cli-status-calls li[data-outcome='transient'] .cli-status-outcome {
+  color: var(--warn);
+}
+
+.cli-status-calls li[data-outcome='fatal'] .cli-status-outcome {
+  color: var(--error);
+}
+
+.cli-status-button[data-trouble='true'] {
+  color: var(--warn);
+}
+
+.cli-status-popover {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 20;
+  width: min(560px, 90vw);
+  max-height: 70vh;
+  overflow: auto;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--panel);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 18%);
+}
+
+.cli-status-anchor {
+  position: relative;
+}

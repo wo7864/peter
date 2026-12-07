@@ -8,11 +8,13 @@ import { GameZone } from '../features/games/GameZone'
 import { useRoute } from '../features/games/route'
 import { RightPanel } from '../features/panels/RightPanel'
 import { usePanelStore } from '../features/panels/store'
-import { createBrowserTab, createEmulatorTab } from '../features/panels/tabs'
+import { createArtifactTab, createBrowserTab, createDiffTab, createEmulatorTab } from '../features/panels/tabs'
+import { ProjectSection } from '../features/projects/ProjectSection'
 import { SchedulePanel } from '../features/schedules/SchedulePanel'
 import { useSchedules } from '../features/schedules/useSchedules'
 import { SessionList } from '../features/sessions/SessionList'
 import { useSessions } from '../features/sessions/useSessions'
+import { CliStatusButton } from '../features/status/CliStatus'
 import { UsageBadge } from '../features/usage/UsageBadge'
 import { useAccountUsage } from '../features/usage/useAccountUsage'
 import { clearToken, loadToken, requestToken, saveToken } from '../shared/api/token'
@@ -130,6 +132,8 @@ function Workspace({ token }: { token: string }) {
     sessions.open(id)
   }
 
+  const currentSession = sessions.list.find((session) => session.id === sessions.current) ?? null
+
   if (narrow) {
     return (
       <MobileShell
@@ -148,11 +152,7 @@ function Workspace({ token }: { token: string }) {
       <header className="app-header">
         <div className="brand">
           <span className="brand-mark" aria-hidden="true">
-            {/* 탭 링: 에이전트가 화면을 누를 때 뜨는 터치 표시와 같은 모양. */}
-            <svg width="26" height="26" viewBox="0 0 32 32">
-              <circle cx="16" cy="16" r="8" fill="none" stroke="var(--accent)" strokeWidth="2" />
-              <circle cx="16" cy="16" r="3.5" fill="#ffffff" />
-            </svg>
+            <img src="/favicon.svg" width="26" height="26" alt="" />
           </span>
           <h1>Peter</h1>
           <nav className="page-nav" aria-label="페이지">
@@ -188,9 +188,19 @@ function Workspace({ token }: { token: string }) {
               <button type="button" onClick={() => openTab(createBrowserTab())}>
                 + 브라우저
               </button>
+              {currentSession?.work_dir && (
+                <button
+                  type="button"
+                  title="이 대화의 작업 폴더에서 커밋하지 않은 변경을 봅니다"
+                  onClick={() => openTab(createDiffTab(currentSession.id))}
+                >
+                  + 변경 사항
+                </button>
+              )}
             </div>
           )}
           <UsageBadge usages={usage} />
+          <CliStatusButton token={token} />
         </div>
       </header>
       {route.page === 'calendar' ? (
@@ -217,11 +227,20 @@ function Workspace({ token }: { token: string }) {
           {sessions.error && <p className="hint error">{sessions.error}</p>}
           <div className={tabsCount > 0 ? 'workspace with-panel' : 'workspace'}>
             <div className="sidebar">
+              <ProjectSection
+                token={token}
+                current={sessions.current}
+                currentProject={currentSession?.project}
+                onOpenSession={sessions.open}
+                onOpenArtifact={(artifact) => openTab(createArtifactTab(artifact.id, artifact.title))}
+                onChanged={() => void refresh()}
+              />
               <SessionList
-                list={sessions.list}
+                list={sessions.list.filter((session) => !session.project)}
                 current={sessions.current}
                 onOpen={sessions.open}
                 onCreate={() => void sessions.create()}
+                onCreateInFolder={() => void sessions.createInFolder()}
                 onDelete={(id) => void sessions.remove(id)}
               />
               <SchedulePanel

@@ -100,6 +100,10 @@ impl Tool for PanelOpenTool {
             WorkspaceTabKind::Emulator { device: None } => {
                 format!("에뮬레이터 탭 `{}`을 열었습니다.", tab.title)
             }
+            WorkspaceTabKind::Diff { .. } => format!("변경 사항 탭 `{}`을 열었습니다.", tab.title),
+            WorkspaceTabKind::Artifact { .. } => {
+                format!("아티팩트 탭 `{}`을 열었습니다.", tab.title)
+            }
         };
         ctx.sink.emit(AgentEvent::TabOpened { tab });
         ToolOutput::text(label)

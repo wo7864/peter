@@ -17,7 +17,10 @@ use domain::{
     session::StoreError,
 };
 
-use crate::session::{SessionManager, now_millis};
+use crate::{
+    conversation::ConversationOptions,
+    session::{SessionManager, now_millis},
+};
 
 /// 예약 목록에 붙이는 실행 상태.
 #[derive(Debug, Clone)]
@@ -297,7 +300,7 @@ impl Scheduler {
     }
 
     fn start(&self, mut schedule: Schedule, now: u64) -> Result<Schedule, ScheduleError> {
-        let session = self.sessions.create()?;
+        let session = self.sessions.create(ConversationOptions::default())?;
         session.send(schedule.prompt.clone());
         schedule.last_run_at = Some(now);
         schedule.last_session_id = Some(session.id().clone());

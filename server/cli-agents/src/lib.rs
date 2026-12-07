@@ -5,9 +5,12 @@
 //! - [`RouterBackend`]는 메시지마다 두 CLI 중 하나를 고른다.
 
 mod bridge;
+mod check;
 mod claude;
 mod cli;
 mod gemini;
+mod health;
+mod job;
 mod meter;
 mod router;
 mod run;
@@ -16,4 +19,5 @@ pub use bridge::{SERVER_NAME, ToolBridge};
 pub use claude::{ClaudeCli, ClaudeConfig};
 pub use cli::{Cli, CliBackend};
 pub use gemini::{GeminiCli, GeminiConfig};
-pub use router::{Route, RouterBackend, classify};
+pub use health::{Failure, Health, RetryPolicy};
+pub use router::{Route, RouteSide, RouterBackend, classify};

@@ -6,6 +6,8 @@ import { usePanelStore } from '../../features/panels/store'
 import { createBrowserTab, createEmulatorTab } from '../../features/panels/tabs'
 import { SchedulePanel } from '../../features/schedules/SchedulePanel'
 import type { useSchedules } from '../../features/schedules/useSchedules'
+import { CliStatusView } from '../../features/status/CliStatus'
+import { OPEN_POLL_MS, useCliStatus } from '../../features/status/useCliStatus'
 import { UsageBadge } from '../../features/usage/UsageBadge'
 import { goBack, pushHash } from '../../shared/navigation/history'
 import { getServerUrl } from '../../shared/platform/server'
@@ -28,6 +30,7 @@ const TITLE: Record<MoreSection, string> = { schedules: '예약 실행', panel: 
 /** 휴대폰 더보기 탭: 예약 실행, 화면·브라우저, 알림, 사용량·연결 상태. */
 export function MoreScreen({ token, section, schedules, usage, scrollRef, onOpenSession }: Props) {
   const openTab = usePanelStore((state) => state.openTab)
+  const cliStatus = useCliStatus(token, OPEN_POLL_MS)
   const tabs = usePanelStore((state) => state.tabs)
 
   if (section) {
@@ -87,6 +90,14 @@ export function MoreScreen({ token, section, schedules, usage, scrollRef, onOpen
             <h2 className="m-section-title">계정 사용량</h2>
             <div className="more-card">
               <UsageBadge usages={usage} />
+            </div>
+          </>
+        )}
+        {cliStatus !== null && cliStatus.length > 0 && (
+          <>
+            <h2 className="m-section-title">모델 상태</h2>
+            <div className="more-card">
+              <CliStatusView status={cliStatus} />
             </div>
           </>
         )}

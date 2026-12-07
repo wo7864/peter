@@ -22,4 +22,12 @@ pub enum WorkspaceTabKind {
     Browser {
         url: String,
     },
+    /// 세션 작업 폴더의 커밋하지 않은 변경(diff 리뷰).
+    Diff {
+        session: String,
+    },
+    /// 에이전트가 발행한 아티팩트(문서·HTML 등). 마지막 버전을 보여 준다.
+    Artifact {
+        artifact: String,
+    },
 }

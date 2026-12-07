@@ -18,6 +18,8 @@ export type ChatItem =
       summary: string | null
     }
   | { kind: 'notice'; key: string; level: 'info' | 'error'; text: string }
+  /** 작업 폴더를 되돌릴 수 있는 지점. `before`가 `turn`이면 턴 시작 전, `restore`면 되돌리기 직전 상태. */
+  | { kind: 'checkpoint'; key: string; commit: string; before: 'turn' | 'restore' }
 
 export interface ChatState {
   items: ChatItem[]
@@ -142,6 +144,17 @@ export function reduceChat(state: ChatState, { seq, event }: SessionEvent): Chat
       }
     case 'error':
       return { ...next, items: [...state.items, { kind: 'notice', key, level: 'error', text: event.message }] }
+    case 'checkpoint':
+      return { ...next, items: [...state.items, { kind: 'checkpoint', key, commit: event.commit, before: 'turn' }] }
+    case 'checkpoint_restored':
+      return {
+        ...next,
+        items: [
+          ...state.items,
+          { kind: 'notice', key, level: 'info', text: `작업 폴더를 체크포인트 ${event.commit.slice(0, 7)} 상태로 되돌렸습니다.` },
+          { kind: 'checkpoint', key: `${key}-backup`, commit: event.backup, before: 'restore' },
+        ],
+      }
   }
 }
 
@@ -249,9 +262,39 @@ export function toolLabel(name: string, input: unknown): string | null {
         : `브라우저 패널 열기${text('url') ? ` · ${clip(text('url') ?? '')}` : ''}`
     case 'panel_close':
       return '패널 닫기'
+    // Claude CLI 내장 도구
+    case 'Read':
+      return `${fileName(text('file_path'))} 읽기`.trim()
+    case 'Write':
+      return `${fileName(text('file_path'))} 쓰기`.trim()
+    case 'Edit':
+    case 'MultiEdit':
+    case 'NotebookEdit':
+      return `${fileName(text('file_path') ?? text('notebook_path'))} 수정`.trim()
+    case 'Bash':
+    case 'PowerShell':
+      return `$ ${clip(text('description') ?? text('command') ?? '', 60)}`
+    case 'Grep':
+      return `${quoted(text('pattern'))}검색`
+    case 'Glob':
+      return `${quoted(text('pattern'))}파일 찾기`
+    case 'WebFetch':
+      return `웹 페이지 읽기${text('url') ? ` · ${clip(text('url') ?? '')}` : ''}`
+    case 'WebSearch':
+      return `${quoted(text('query'))}웹 검색`
+    case 'TodoWrite':
+      return '할 일 갱신'
+    case 'Task':
+    case 'Agent':
+      return `하위 작업${text('description') ? ` · ${clip(text('description') ?? '')}` : ''}`
     default:
       return null
   }
+}
+
+/** 경로의 마지막 부분. 경로가 없으면 빈 문자열. */
+function fileName(path: string | null): string {
+  return path?.split(/[\\/]/).filter(Boolean).at(-1) ?? ''
 }
 
 function clip(value: string, max = 30): string {

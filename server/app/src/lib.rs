@@ -13,13 +13,13 @@ use std::{
 };
 
 use agent::{
-    AgentConfig, AgentRuntime, BackendInfo, Clock, CompactionConfig, PushService,
-    SchedulePreflight, Scheduler, SessionManager, ToolRegistry,
+    AgentConfig, AgentRuntime, BackendInfo, Clock, CompactionConfig, ProjectService, PushService,
+    SchedulePreflight, Scheduler, SessionManager, ThreadLimits, ToolRegistry,
     calendar::{CalendarService, current_time_line},
     system_prompt, tools,
 };
 use anyhow::Context;
-use cli_agents::{ClaudeCli, CliBackend, GeminiCli, RouterBackend, ToolBridge};
+use cli_agents::{ClaudeCli, CliBackend, GeminiCli, RouteSide, RouterBackend, ToolBridge};
 use codex::CodexBackend;
 use device_android::{AndroidCatalog, AndroidSdk};
 use device_browser::Browser;
@@ -160,7 +160,14 @@ pub async fn start(config: Config) -> anyhow::Result<RunningServer> {
     tracing::info!(path = %config.db.display(), "session db");
     let browser = Arc::new(Browser::new(config.browser.clone()));
     let calendar = build_calendar(&config, &db, &store)?;
-    let (tools, dynamic_registry) = build_tools(&config, &android, &browser, &calendar)?;
+    let projects = Arc::new(
+        ProjectService::new(Arc::clone(&db) as _).with_limits(ThreadLimits {
+            max_running: config.max_threads,
+            idle_ms: config.thread_idle_minutes.saturating_mul(60_000),
+        }),
+    );
+    let (tools, dynamic_registry) =
+        build_tools(&config, &android, &browser, &calendar, &projects)?;
     let toolsets: Vec<_> = tools.toolsets().iter().map(Toolset::info).collect();
     let guide = Arc::new(api::Guide {
         playbooks: config.playbooks.clone(),
@@ -222,6 +229,9 @@ pub async fn start(config: Config) -> anyhow::Result<RunningServer> {
 
     let (sessions, usage) = build_sessions(config, tools, Arc::clone(&store)).await?;
     let sessions = Arc::new(sessions);
+    projects.attach(Arc::clone(&sessions));
+    let relay_loop = tokio::spawn(Arc::clone(&projects).run_relay());
+    resume_interrupted(&sessions);
     let schedules = Arc::new(
         Scheduler::new(Arc::clone(&sessions), Arc::clone(&db) as _).with_preflight(Arc::new(
             AndroidSchedulePreflight::new(
@@ -276,6 +286,9 @@ pub async fn start(config: Config) -> anyhow::Result<RunningServer> {
     let push_loop = push
         .clone()
         .map(|push| tokio::spawn(push.run_reminders(Arc::clone(&calendar))));
+    let turn_push_loop = push.clone().map(|push| {
+        tokio::spawn(push.run_turn_alerts(Arc::clone(&sessions), Some(Arc::clone(&projects))))
+    });
     let reminder_loop = tokio::spawn(Arc::clone(&calendar).run_reminders(REMINDER_CHECK_PERIOD));
     let tailnet_loop = tokio::spawn(tailscale::watch(
         remote.clone(),
@@ -288,6 +301,7 @@ pub async fn start(config: Config) -> anyhow::Result<RunningServer> {
     let services = api::Services {
         calendar,
         sessions,
+        projects,
         schedules,
         devices: Arc::new(Devices {
             android: Arc::clone(&android),
@@ -335,9 +349,13 @@ pub async fn start(config: Config) -> anyhow::Result<RunningServer> {
         }
         self_heal_loop.abort();
         schedule_loop.abort();
+        relay_loop.abort();
         sync_loop.abort();
         reminder_loop.abort();
         tailnet_loop.abort();
+        if let Some(turn_push_loop) = turn_push_loop {
+            turn_push_loop.abort();
+        }
         if let Some(push_loop) = push_loop {
             push_loop.abort();
         }
@@ -381,6 +399,7 @@ async fn build_sessions(
     let instructions = system_prompt(&tools);
     let zone = config.time_zone;
     let clock: Clock = Arc::new(move || current_time_line(zone, chrono::Utc::now()));
+    let worktrees_dir = config.db.parent().map(|dir| dir.join("worktrees"));
     let (sessions, usage) = match config.backend {
         Backend::Codex(codex) => {
             let home = codex.home.clone();
@@ -442,12 +461,14 @@ async fn build_sessions(
         Backend::Claude(claude) => {
             let bridge = Arc::new(ToolBridge::new(tools));
             let backend = CliBackend::new(claude_cli(claude, &instructions)?, bridge);
+            backend.spawn_check();
             let usage = backend.usage_source();
             (SessionManager::new(backend, store), Some(usage))
         }
         Backend::Gemini(gemini) => {
             let bridge = Arc::new(ToolBridge::new(tools));
             let backend = CliBackend::new(gemini_cli(gemini, &instructions)?, bridge);
+            backend.spawn_check();
             let usage = backend.usage_source();
             (SessionManager::new(backend, store), Some(usage))
         }
@@ -459,11 +480,19 @@ async fn build_sessions(
             let bridge = Arc::new(ToolBridge::new(tools));
             let claude = CliBackend::new(claude_cli(claude, &instructions)?, Arc::clone(&bridge));
             let gemini = CliBackend::new(gemini_cli(gemini, &instructions)?, bridge);
-            let claude_usage = claude.usage_source();
-            let gemini_usage = gemini.usage_source();
+            claude.spawn_check();
+            gemini.spawn_check();
             let router = RouterBackend::new(
-                (Arc::new(claude), claude_usage),
-                (Arc::new(gemini), gemini_usage),
+                RouteSide {
+                    usage: claude.usage_source(),
+                    health: claude.health(),
+                    factory: Arc::new(claude),
+                },
+                RouteSide {
+                    usage: gemini.usage_source(),
+                    health: gemini.health(),
+                    factory: Arc::new(gemini),
+                },
                 default,
             );
             tracing::info!(
@@ -474,8 +503,29 @@ async fn build_sessions(
             (SessionManager::new(router, store), Some(usage))
         }
     };
+    // 세션 전용 워크트리는 세션 DB 옆 `worktrees` 폴더에 둔다(기본 `~/.agent/worktrees`).
+    let sessions = match worktrees_dir {
+        Some(dir) => sessions.with_worktrees(dir),
+        None => sessions,
+    };
     Ok((sessions.with_clock(clock), usage))
 }
+
+/// 서버가 꺼지며 끊긴 최근 턴을 이어서 한다. `AGENT_RESUME_INTERRUPTED=0`이면 끊긴 표시만 남긴다.
+fn resume_interrupted(sessions: &SessionManager) {
+    let off = std::env::var("AGENT_RESUME_INTERRUPTED")
+        .is_ok_and(|value| matches!(value.trim(), "0" | "false" | "off"));
+    if off {
+        return;
+    }
+    let resumed = sessions.resume_interrupted(RESUME_WITHIN);
+    if !resumed.is_empty() {
+        tracing::info!(count = resumed.len(), "resumed interrupted turns");
+    }
+}
+
+/// 이보다 오래전에 시작해 끊긴 턴은 이어 하지 않는다.
+const RESUME_WITHIN: std::time::Duration = std::time::Duration::from_secs(30 * 60);
 
 fn claude_cli(config: cli_agents::ClaudeConfig, instructions: &str) -> anyhow::Result<ClaudeCli> {
     let dir = config.work_dir.clone();
@@ -547,11 +597,11 @@ fn with_vision_note(mut instructions: String, vision: bool) -> String {
     instructions
 }
 
-/// MCP로 노출할 도구. `agent` 툴셋(할 일, 서브에이전트)은 에이전트 세션 안에서만 의미가 있어 뺀다.
+/// MCP로 노출할 도구. `agent`·`project` 툴셋(할 일, 프로젝트 협업)은 에이전트 세션 안에서만 의미가 있어 뺀다.
 fn mcp_tools(tools: &ToolRegistry) -> anyhow::Result<ToolRegistry> {
     let mut registry = ToolRegistry::new();
     for toolset in tools.toolsets() {
-        if toolset.id != "agent" {
+        if toolset.id != "agent" && toolset.id != "project" {
             registry = registry.with_toolset(toolset.clone())?;
         }
     }
@@ -567,6 +617,7 @@ fn build_tools(
     android: &Arc<AndroidCatalog>,
     browser: &Arc<Browser>,
     calendar: &Arc<CalendarService>,
+    projects: &Arc<ProjectService>,
 ) -> anyhow::Result<(ToolRegistry, Arc<DynamicToolRegistry>)> {
     let playbooks = playbooks::load(&config.playbooks)
         .with_context(|| format!("failed to read playbooks in {}", config.playbooks.display()))?;
@@ -595,6 +646,8 @@ fn build_tools(
         dynamic_tools::toolset(Arc::clone(&dynamic_registry)),
         tools::debug_toolset(),
         calendar::toolset(Arc::clone(calendar)),
+        tools::project_toolset(projects),
+        tools::peter_toolset(projects),
     ];
     match &config.gmail {
         Some(gmail) => available.push(gmail::toolset(Arc::new(GmailClient::new(gmail.clone())))),
@@ -619,6 +672,15 @@ fn build_tools(
                 )
             })?;
         registry = registry.with_toolset(toolset.clone())?;
+    }
+    // 프로젝트 협업과 앱 조작은 설정과 상관없이 늘 켠다(코디네이터가 기대는 기능이다).
+    for toolset in [
+        tools::project_toolset(projects),
+        tools::peter_toolset(projects),
+    ] {
+        if !config.toolsets.iter().any(|id| id == &toolset.id) {
+            registry = registry.with_toolset(toolset)?;
+        }
     }
     if config.toolsets.iter().any(|id| id == "dynamic_tools") {
         let source: Arc<dyn DynamicToolSource> = Arc::clone(&dynamic_registry) as _;

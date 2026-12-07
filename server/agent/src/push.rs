@@ -9,7 +9,12 @@ use domain::{
 use futures_util::future::join_all;
 use tokio::sync::broadcast::error::RecvError;
 
-use crate::calendar::CalendarService;
+use domain::event::TurnEndReason;
+
+use crate::{ProjectService, SessionManager, TurnNotice, calendar::CalendarService};
+
+/// 턴 끝 알림 본문의 최대 글자 수.
+const TURN_BODY_CHARS: usize = 140;
 
 pub struct PushService {
     store: Arc<dyn PushStore>,
@@ -94,6 +99,69 @@ impl PushService {
             }
         }
     }
+}
+
+impl PushService {
+    /// 코딩 세션의 턴이 끝나거나 실패하면 푸시로 알린다. 끝나지 않는다.
+    /// 사용자가 멈춘 턴, 화면에 띄워 보고 있던 세션은 알리지 않는다.
+    /// 프로젝트 스레드 턴은 코디네이터가 정리해 알리므로 건너뛰고, 코디네이터 턴은 코딩 세션처럼 알린다.
+    pub async fn run_turn_alerts(
+        self: Arc<Self>,
+        sessions: Arc<SessionManager>,
+        projects: Option<Arc<ProjectService>>,
+    ) {
+        let mut notices = sessions.subscribe_turns();
+        loop {
+            let notice = match notices.recv().await {
+                Ok(notice) => notice,
+                Err(RecvError::Lagged(skipped)) => {
+                    tracing::warn!(skipped, "push loop fell behind turn notices");
+                    continue;
+                }
+                Err(RecvError::Closed) => return,
+            };
+            let mut notice = notice;
+            match projects
+                .as_ref()
+                .and_then(|projects| projects.push_policy(&notice.session))
+            {
+                Some(false) => continue,
+                Some(true) => notice.coding = true,
+                None => {}
+            }
+            if let Some(message) = turn_message(&notice) {
+                self.notify(&message, None).await;
+            }
+        }
+    }
+}
+
+/// 턴 알림을 푸시 메시지로. 알리지 않을 턴이면 `None`.
+pub(crate) fn turn_message(notice: &TurnNotice) -> Option<PushMessage> {
+    if !notice.coding || notice.watched || notice.reason == TurnEndReason::Cancelled {
+        return None;
+    }
+    let name = notice.title.as_deref().unwrap_or("대화");
+    let title = match notice.reason {
+        TurnEndReason::Completed => format!("작업 끝 · {name}"),
+        TurnEndReason::Error => format!("작업 실패 · {name}"),
+        _ => format!("작업 멈춤 · {name}"),
+    };
+    let words = notice.text.split_whitespace().collect::<Vec<_>>().join(" ");
+    // 결론은 보통 끝에 오므로 뒷부분을 보여 준다.
+    let count = words.chars().count();
+    let body = if count > TURN_BODY_CHARS {
+        let tail: String = words.chars().skip(count - TURN_BODY_CHARS).collect();
+        format!("…{tail}")
+    } else {
+        words
+    };
+    Some(PushMessage {
+        title,
+        body,
+        tag: format!("turn-{}", notice.session),
+        url: format!("/?session={}", notice.session),
+    })
 }
 
 fn now_ms() -> i64 {
@@ -202,5 +270,33 @@ mod tests {
             sender.sent.lock().unwrap().last().unwrap().0,
             "https://push/b"
         );
+    }
+
+    fn notice(reason: TurnEndReason, coding: bool, watched: bool) -> TurnNotice {
+        TurnNotice {
+            session: domain::ids::SessionId::new("s1"),
+            title: Some("로그인 고치기".into()),
+            coding,
+            reason,
+            text: format!("{}\n\n테스트도 통과했습니다.", "가".repeat(200)),
+            watched,
+        }
+    }
+
+    #[test]
+    fn alerts_only_finished_coding_turns_nobody_watches() {
+        let message = turn_message(&notice(TurnEndReason::Completed, true, false)).unwrap();
+        assert_eq!(message.title, "작업 끝 · 로그인 고치기");
+        assert!(message.body.starts_with('…'));
+        assert!(message.body.ends_with("테스트도 통과했습니다."));
+        assert_eq!(message.body.chars().count(), TURN_BODY_CHARS + 1);
+        assert_eq!(message.url, "/?session=s1");
+        assert_eq!(
+            turn_message(&notice(TurnEndReason::Error, true, false)).map(|m| m.title),
+            Some("작업 실패 · 로그인 고치기".into())
+        );
+        assert!(turn_message(&notice(TurnEndReason::Completed, false, false)).is_none());
+        assert!(turn_message(&notice(TurnEndReason::Completed, true, true)).is_none());
+        assert!(turn_message(&notice(TurnEndReason::Cancelled, true, false)).is_none());
     }
 }

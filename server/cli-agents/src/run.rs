@@ -50,6 +50,10 @@ pub enum RunEnd {
         success: bool,
         stderr: String,
     },
+    /// `idle_timeout` 동안 아무 출력도 없어 껐다.
+    TimedOut {
+        stderr: String,
+    },
     Cancelled,
 }
 
@@ -59,6 +63,7 @@ pub async fn run(
     tools: &ToolRegistry,
     parser: &mut dyn StreamParser,
     context: &mut TurnContext<'_>,
+    idle_timeout: Duration,
 ) -> Result<RunEnd, String> {
     let mut command = Command::new(&launch.program);
     command
@@ -77,6 +82,8 @@ pub async fn run(
             launch.program.display()
         )
     })?;
+    // 서버가 강제로 꺼져도 CLI(와 CLI가 띄운 명령)가 남지 않게 한다.
+    crate::job::adopt(&child);
 
     if let Some(mut stdin) = child.stdin.take() {
         let input = launch.stdin;
@@ -100,6 +107,7 @@ pub async fn run(
         return Err("CLI 표준 출력을 열지 못했습니다.".into());
     };
     let mut lines = BufReader::new(stdout).lines();
+    let mut deadline = tokio::time::Instant::now() + idle_timeout;
 
     loop {
         tokio::select! {
@@ -111,9 +119,17 @@ pub async fn run(
             Some(request) = bridge.requests.recv() => {
                 let output = call_tool(tools, &request, context.sink, context.cancel, context.session_id).await;
                 let _ = request.reply.send(output);
+                deadline = tokio::time::Instant::now() + idle_timeout;
+            }
+            () = tokio::time::sleep_until(deadline) => {
+                tracing::warn!(secs = idle_timeout.as_secs(), "cli produced no output, killing it");
+                let _ = child.kill().await;
+                let stderr = finish_stderr(stderr_task, &stderr).await;
+                return Ok(RunEnd::TimedOut { stderr });
             }
             line = lines.next_line() => match line {
                 Ok(Some(line)) => {
+                    deadline = tokio::time::Instant::now() + idle_timeout;
                     let line = line.trim();
                     if line.is_empty() {
                         continue;
@@ -133,14 +149,21 @@ pub async fn run(
     }
 
     let status = child.wait().await.map_err(|error| error.to_string())?;
-    if let Some(task) = stderr_task {
-        let _ = tokio::time::timeout(Duration::from_secs(2), task).await;
-    }
-    let stderr = tail(&lock(&stderr), STDERR_TAIL);
+    let stderr = finish_stderr(stderr_task, &stderr).await;
     Ok(RunEnd::Exited {
         success: status.success(),
         stderr,
     })
+}
+
+async fn finish_stderr(
+    task: Option<tokio::task::JoinHandle<()>>,
+    stderr: &Mutex<String>,
+) -> String {
+    if let Some(task) = task {
+        let _ = tokio::time::timeout(Duration::from_secs(2), task).await;
+    }
+    tail(&lock(stderr), STDERR_TAIL)
 }
 
 #[cfg(windows)]

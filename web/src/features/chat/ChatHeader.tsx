@@ -18,6 +18,8 @@ export interface ChatHeaderProps {
   onBack: () => void
   onNewChat: () => void
   onOpenPanel: (kind: 'emulator' | 'browser' | null) => void
+  /** 작업 폴더가 있는 대화면 변경 사항(diff) 화면을 연다. */
+  onOpenChanges?: () => void
 }
 
 /** `‹ 제목 / 모델 · 연결 상태 ▣ ⋯`. ⋯은 토큰·사용량·중단·새 대화를 모은 시트를 연다. */
@@ -29,6 +31,7 @@ export function ChatHeader({
   onBack,
   onNewChat,
   onOpenPanel,
+  onOpenChanges,
   onCancel,
 }: ChatHeaderProps & { onCancel: () => void }) {
   const socket = useChatStore((state) => state.socket)
@@ -112,6 +115,17 @@ export function ChatHeader({
             <button type="button" onClick={() => onOpenPanel('browser')}>
               <Icon name="globe" size={18} /> 브라우저 열기
             </button>
+            {onOpenChanges && (
+              <button
+                type="button"
+                onClick={() => {
+                  setInfo(false)
+                  onOpenChanges()
+                }}
+              >
+                <Icon name="folder" size={18} /> 변경 사항 보기
+              </button>
+            )}
           </div>
         </BottomSheet>
       )}

@@ -24,10 +24,7 @@ export function ConnectScreen() {
   return (
     <main className="m-connect">
       <span className="m-connect-mark" aria-hidden="true">
-        <svg width="56" height="56" viewBox="0 0 32 32">
-          <circle cx="16" cy="16" r="8" fill="none" stroke="var(--accent)" strokeWidth="2" />
-          <circle cx="16" cy="16" r="3.5" fill="#ffffff" />
-        </svg>
+        <img src="/favicon.svg" width="72" height="72" alt="" />
       </span>
       <h1>Peter</h1>
       {!online ? (

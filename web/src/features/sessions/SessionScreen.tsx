@@ -1,10 +1,10 @@
-import { useRef, useState, type RefObject, type TouchEvent } from 'react'
+import { useRef, useState, type ReactNode, type RefObject, type TouchEvent } from 'react'
 import type { SessionInfo } from '../../shared/types/SessionInfo'
 import { EmptyState, SkeletonList } from '../../shared/ui/EmptyState'
 import { Icon } from '../../shared/ui/icons'
 import { PullToRefresh } from '../../shared/ui/PullToRefresh'
 import { IconButton, TopBar } from '../../shared/ui/TopBar'
-import { sessionTime, sessionTitle } from './model'
+import { placeLabel, sessionTime, sessionTitle } from './model'
 import './sessions.css'
 
 /** 삭제 버튼 폭. 이만큼 밀면 버튼이 다 보인다(px). */
@@ -17,12 +17,27 @@ interface Props {
   scrollRef: RefObject<HTMLDivElement | null>
   onOpen: (id: string) => void
   onCreate: () => void
+  /** 작업 폴더를 정해 새 대화를 만든다. */
+  onCreateInFolder: () => void
   onDelete: (id: string) => void
   onRefresh: () => Promise<unknown>
+  /** 목록 위에 놓을 것(프로젝트 목록 등). */
+  header?: ReactNode
 }
 
 /** 휴대폰 채팅 탭의 첫 화면: 대화 목록. 왼쪽으로 밀어 지우고, 당겨서 새로고침한다. */
-export function SessionScreen({ list, current, loaded, scrollRef, onOpen, onCreate, onDelete, onRefresh }: Props) {
+export function SessionScreen({
+  list,
+  current,
+  loaded,
+  scrollRef,
+  onOpen,
+  onCreate,
+  onCreateInFolder,
+  onDelete,
+  onRefresh,
+  header,
+}: Props) {
   const [swiped, setSwiped] = useState<string | null>(null)
 
   return (
@@ -31,12 +46,18 @@ export function SessionScreen({ list, current, loaded, scrollRef, onOpen, onCrea
         title="채팅"
         large
         actions={
-          <IconButton label="새 대화" className="accent" onClick={onCreate}>
-            <Icon name="compose" />
-          </IconButton>
+          <>
+            <IconButton label="폴더에서 새 대화" onClick={onCreateInFolder}>
+              <Icon name="folder" />
+            </IconButton>
+            <IconButton label="새 대화" className="accent" onClick={onCreate}>
+              <Icon name="compose" />
+            </IconButton>
+          </>
         }
       />
       <PullToRefresh className="m-scroll" onRefresh={onRefresh} scrollRef={scrollRef}>
+        {header}
         {!loaded && <SkeletonList label="대화 목록을 불러오는 중" />}
         {loaded && list.length === 0 && (
           <EmptyState
@@ -141,7 +162,7 @@ function SessionRow({
           <span>{title}</span>
         </span>
         <span className="m-session-meta">
-          {sessionTime(session.created_at)} · {session.model}
+          {sessionTime(session.created_at)} · {placeLabel(session) ?? session.model}
         </span>
       </button>
     </li>

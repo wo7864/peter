@@ -56,16 +56,7 @@
   width: 26px;
   height: 26px;
   box-sizing: border-box;
-  border-radius: 7px;
-  background: #18181b;
   display: flex;
-}
-
-@media (prefers-color-scheme: dark) {
-  .brand-mark {
-    background: #232328;
-    border: 1px solid var(--border-strong);
-  }
 }
 
 .app.wide > .hint.error {

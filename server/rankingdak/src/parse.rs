@@ -147,7 +147,11 @@ mod tests {
         assert!(needs_user_authentication(&[
             "결제 비밀번호 6자리를 입력해주세요"
         ]));
-        assert!(is_payment_window(&["랭킹페이 카드결제", "비밀번호입력", "결제진행"]));
+        assert!(is_payment_window(&[
+            "랭킹페이 카드결제",
+            "비밀번호입력",
+            "결제진행"
+        ]));
         assert!(!is_payment_window(&[
             "주문/결제",
             "공동현관 비밀번호 1234",

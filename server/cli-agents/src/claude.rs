@@ -1,18 +1,29 @@
 //! Claude Code CLI(`claude -p --output-format stream-json`). 턴마다 프로세스를 하나 띄우고 `--resume`으로 잇는다.
 //!
-//! - 내장 도구는 모두 끄고(`--tools ""`), 우리 도구만 MCP 다리로 준다.
-//! - 사용자 설정·플러그인·MCP가 섞이지 않게 `--setting-sources ""`와 `--strict-mcp-config`를 쓴다.
+//! - 우리 도구는 늘 MCP 다리로 주고, 다른 MCP가 섞이지 않게 `--strict-mcp-config`를 쓴다.
+//! - 작업 폴더가 없는 세션: 내장 도구를 모두 끄고(`--tools ""`) 사용자 설정도 읽지 않는다(`--setting-sources ""`).
+//!   시스템 프롬프트는 Peter 지침으로 바꾼다.
+//! - 작업 폴더가 있는 세션: 그 폴더에서 내장 도구를 켜고, 기본 시스템 프롬프트 뒤에 Peter 지침을 붙인다.
+//!   승인 UI가 아직 없어 승인 요청은 묻지 않고 거부하고(`--permission-prompts none`),
+//!   그 밖의 판단은 권한 모드(기본 `auto`)에 맡긴다. 프로젝트 설정(`.claude/`)은 읽는다.
 
-use std::{ffi::OsString, path::PathBuf};
+use std::{
+    ffi::OsString,
+    path::{Path, PathBuf},
+};
+
+use std::collections::HashSet;
 
 use domain::{
     event::{AgentEvent, EventSink},
+    ids::ToolCallId,
     usage::UsageWindow,
 };
 use serde_json::{Value, json};
 
 use crate::{
     bridge::SERVER_NAME,
+    check::CheckSpec,
     cli::{Cli, CliParser, LaunchInput, TurnResult},
     meter::{Quota, TurnUsage},
     run::{Launch, StreamParser},
@@ -25,13 +36,16 @@ pub struct ClaudeConfig {
     pub model: String,
     /// `low` | `medium` | `high` | `xhigh` | `max`.
     pub effort: String,
-    /// 작업 폴더. 시스템 프롬프트·MCP 설정 파일도 여기에 둔다.
+    /// 작업 폴더가 없는 세션의 작업 폴더. 시스템 프롬프트·MCP 설정 파일도 여기에 둔다.
     pub work_dir: PathBuf,
+    /// 작업 폴더가 있는 세션의 권한 모드(`--permission-mode`). `auto`는 분류기가 위험한 동작을 막는다.
+    pub permission_mode: String,
 }
 
 impl ClaudeConfig {
     pub const DEFAULT_MODEL: &str = "claude-opus-5-5";
     pub const DEFAULT_EFFORT: &str = "high";
+    pub const DEFAULT_PERMISSION_MODE: &str = "auto";
 }
 
 pub struct ClaudeCli {
@@ -81,10 +95,6 @@ impl Cli for ClaudeCli {
             &self.config.model,
             "--effort",
             &self.config.effort,
-            "--tools",
-            "",
-            "--setting-sources",
-            "",
             "--strict-mcp-config",
             "--allowedTools",
             &format!("mcp__{SERVER_NAME}"),
@@ -92,9 +102,26 @@ impl Cli for ClaudeCli {
         .into_iter()
         .map(OsString::from)
         .collect();
+        let (tools, sources, prompt_flag) = if input.work_dir.is_some() {
+            ("default", "project,local", "--append-system-prompt-file")
+        } else {
+            ("", "", "--system-prompt-file")
+        };
+        args.extend(["--tools", tools, "--setting-sources", sources].map(OsString::from));
+        if input.work_dir.is_some() {
+            args.extend(
+                [
+                    "--permission-mode",
+                    &self.config.permission_mode,
+                    "--permission-prompts",
+                    "none",
+                ]
+                .map(OsString::from),
+            );
+        }
         args.push("--mcp-config".into());
         args.push(mcp_file.into_os_string());
-        args.push("--system-prompt-file".into());
+        args.push(prompt_flag.into());
         args.push(self.prompt_file.clone().into_os_string());
         if let Some(session) = input.session {
             args.push("--resume".into());
@@ -104,13 +131,43 @@ impl Cli for ClaudeCli {
             program: self.config.program.clone(),
             args,
             envs: Vec::new(),
-            cwd: self.config.work_dir.clone(),
+            cwd: input
+                .work_dir
+                .map_or_else(|| self.config.work_dir.clone(), Path::to_path_buf),
             stdin: input.prompt,
         })
     }
 
     fn parser(&self) -> Box<dyn CliParser> {
         Box::new(ClaudeParser::default())
+    }
+
+    fn check_spec(&self) -> CheckSpec<'_> {
+        CheckSpec {
+            name: "Claude",
+            program: &self.config.program,
+            // `--system-prompt-file`·`--append-system-prompt-file`은 도움말에 없는 옵션이라 빼 둔다.
+            flags: &[
+                "--output-format",
+                "--verbose",
+                "--include-partial-messages",
+                "--model",
+                "--effort",
+                "--strict-mcp-config",
+                "--allowedTools",
+                "--tools",
+                "--setting-sources",
+                "--permission-mode",
+                "--permission-prompts",
+                "--mcp-config",
+                "--resume",
+            ],
+            tested: "2.1",
+        }
+    }
+
+    fn sessions_dir(&self) -> Option<PathBuf> {
+        Some(self.config.work_dir.join("sessions"))
     }
 
     fn discard(&self, key: &str, _session: Option<&str>) {
@@ -123,6 +180,8 @@ pub(crate) struct ClaudeParser {
     result: TurnResult,
     /// 이번 실행에서 시작된 글 블록 수. 블록 사이에 빈 줄을 넣는 데 쓴다.
     text_blocks: u32,
+    /// 실행 이벤트를 이미 낸 내장 도구 호출 id.
+    running: HashSet<String>,
 }
 
 impl StreamParser for ClaudeParser {
@@ -132,6 +191,8 @@ impl StreamParser for ClaudeParser {
                 self.result.session_id = line["session_id"].as_str().map(str::to_owned);
             }
             Some("stream_event") => self.stream_event(&line["event"], sink),
+            Some("assistant") => self.tool_uses(&line["message"], sink),
+            Some("user") => self.tool_results(&line["message"], sink),
             Some("rate_limit_event") => {
                 if let Some(quota) = quota(&line["rate_limit_info"]) {
                     self.result.quota = Some(quota);
@@ -142,6 +203,13 @@ impl StreamParser for ClaudeParser {
                     self.result.session_id = Some(session.to_owned());
                 }
                 self.result.usage = usage(line);
+                if let Some(names) = denied_tools(line) {
+                    sink.emit(AgentEvent::Error {
+                        message: format!(
+                            "Claude CLI가 승인이 필요한 동작을 하려다 거부됐습니다: {names}"
+                        ),
+                    });
+                }
                 let failed = line["is_error"].as_bool() == Some(true)
                     || line["subtype"]
                         .as_str()
@@ -168,6 +236,17 @@ impl ClaudeParser {
                 }
                 self.text_blocks += 1;
             }
+            Some("content_block_start") if event["content_block"]["type"] == "tool_use" => {
+                let block = &event["content_block"];
+                if let (Some(id), Some(name)) = (block["id"].as_str(), block["name"].as_str())
+                    && !is_bridge_tool(name)
+                {
+                    sink.emit(AgentEvent::ToolCallStarted {
+                        id: ToolCallId::new(id),
+                        name: name.to_owned(),
+                    });
+                }
+            }
             Some("content_block_delta") => {
                 let delta = &event["delta"];
                 match delta["type"].as_str() {
@@ -183,11 +262,91 @@ impl ClaudeParser {
             _ => {}
         }
     }
+
+    /// 완성된 assistant 메시지의 내장 도구 호출을 실행 이벤트로 바꾼다.
+    /// 우리 MCP 도구 호출은 도구 다리가 따로 이벤트를 낸다.
+    fn tool_uses(&mut self, message: &Value, sink: &dyn EventSink) {
+        for block in message["content"].as_array().into_iter().flatten() {
+            if block["type"] != "tool_use" {
+                continue;
+            }
+            let (Some(id), Some(name)) = (block["id"].as_str(), block["name"].as_str()) else {
+                continue;
+            };
+            if is_bridge_tool(name) || !self.running.insert(id.to_owned()) {
+                continue;
+            }
+            sink.emit(AgentEvent::ToolCallRunning {
+                id: ToolCallId::new(id),
+                name: name.to_owned(),
+                input: block["input"].clone(),
+            });
+        }
+    }
+
+    /// user 메시지의 `tool_result` 블록을 끝남 이벤트로 바꾼다. 우리 MCP 도구의 결과는 건너뛴다.
+    fn tool_results(&mut self, message: &Value, sink: &dyn EventSink) {
+        for block in message["content"].as_array().into_iter().flatten() {
+            if block["type"] != "tool_result" {
+                continue;
+            }
+            let Some(id) = block["tool_use_id"].as_str() else {
+                continue;
+            };
+            if !self.running.remove(id) {
+                continue;
+            }
+            sink.emit(AgentEvent::ToolCallFinished {
+                id: ToolCallId::new(id),
+                summary: clip(&result_text(&block["content"]), SUMMARY_MAX_CHARS),
+                is_error: block["is_error"].as_bool() == Some(true),
+                size: None,
+            });
+        }
+    }
+}
+
+fn is_bridge_tool(name: &str) -> bool {
+    name.starts_with(&format!("mcp__{SERVER_NAME}__"))
+}
+
+/// 도구 결과 요약의 최대 글자 수. 파일 읽기처럼 긴 결과가 이벤트 로그를 채우지 않게 자른다.
+const SUMMARY_MAX_CHARS: usize = 2000;
+
+fn result_text(content: &Value) -> String {
+    if let Some(text) = content.as_str() {
+        return text.to_owned();
+    }
+    content
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|part| match part["type"].as_str() {
+            Some("text") => part["text"].as_str().unwrap_or_default(),
+            Some("image") => "[image]",
+            _ => "",
+        })
+        .filter(|text| !text.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn clip(text: &str, max: usize) -> String {
+    let count = text.chars().count();
+    if count <= max {
+        return text.to_owned();
+    }
+    let head: String = text.chars().take(max).collect();
+    format!("{head}\n… ({}자 생략)", count - max)
 }
 
 impl CliParser for ClaudeParser {
     fn finish(&mut self) -> TurnResult {
         std::mem::take(&mut self.result)
+    }
+
+    fn session_id(&self) -> Option<&str> {
+        self.result.session_id.as_deref()
     }
 }
 
@@ -200,6 +359,18 @@ fn usage(result: &Value) -> TurnUsage {
         cache_read_tokens: n(&usage["cache_read_input_tokens"]),
         cost_usd: result["total_cost_usd"].as_f64(),
     }
+}
+
+/// 결과 줄의 `permission_denials`에 있는 도구 이름(중복 없이). 없으면 `None`.
+fn denied_tools(result: &Value) -> Option<String> {
+    let mut names: Vec<&str> = Vec::new();
+    for denial in result["permission_denials"].as_array()? {
+        let name = denial["tool_name"].as_str().unwrap_or("unknown");
+        if !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    (!names.is_empty()).then(|| names.join(", "))
 }
 
 fn error_text(result: &Value) -> String {
@@ -319,6 +490,110 @@ mod tests {
         assert_eq!(quota.primary.map(|w| w.used_percent), Some(50.0));
         assert_eq!(quota.secondary.and_then(|w| w.window_minutes), Some(10080));
         assert_eq!(quota.limit_reached, None);
+    }
+
+    fn launch(work_dir: Option<&Path>) -> Launch {
+        let dir = std::env::temp_dir().join(format!("peter-claude-test-{}", uuid::Uuid::new_v4()));
+        let cli = ClaudeCli::new(
+            ClaudeConfig {
+                program: "claude".into(),
+                model: "m".into(),
+                effort: "high".into(),
+                work_dir: dir.clone(),
+                permission_mode: "auto".into(),
+            },
+            "peter",
+        )
+        .unwrap();
+        let launch = cli
+            .launch(LaunchInput {
+                key: "k",
+                url: "http://127.0.0.1:1/mcp/k",
+                session: None,
+                work_dir,
+                prompt: "hi".into(),
+            })
+            .unwrap();
+        let _ = std::fs::remove_dir_all(dir);
+        launch
+    }
+
+    fn after<'a>(launch: &'a Launch, flag: &str) -> Option<&'a str> {
+        let at = launch.args.iter().position(|arg| arg == flag)?;
+        launch.args.get(at + 1)?.to_str()
+    }
+
+    #[test]
+    fn tools_are_on_only_in_a_work_folder() {
+        let plain = launch(None);
+        assert_eq!(after(&plain, "--tools"), Some(""));
+        assert_eq!(after(&plain, "--setting-sources"), Some(""));
+        assert!(after(&plain, "--system-prompt-file").is_some());
+        assert_eq!(after(&plain, "--permission-mode"), None);
+
+        let repo = std::env::temp_dir();
+        let coding = launch(Some(&repo));
+        assert_eq!(coding.cwd, repo);
+        assert_eq!(after(&coding, "--tools"), Some("default"));
+        assert_eq!(after(&coding, "--setting-sources"), Some("project,local"));
+        assert!(after(&coding, "--append-system-prompt-file").is_some());
+        assert!(after(&coding, "--system-prompt-file").is_none());
+        assert_eq!(after(&coding, "--permission-mode"), Some("auto"));
+        assert_eq!(after(&coding, "--permission-prompts"), Some("none"));
+    }
+
+    #[test]
+    fn turns_builtin_tool_calls_into_events() {
+        let (events, _) = feed(&[
+            json!({"type":"stream_event","event":{"type":"content_block_start","content_block":{"type":"tool_use","id":"t1","name":"Edit"}}}),
+            json!({"type":"stream_event","event":{"type":"content_block_start","content_block":{"type":"tool_use","id":"t2","name":"mcp__peter__todo_write"}}}),
+            json!({"type":"assistant","message":{"content":[
+                {"type":"text","text":"고칠게요"},
+                {"type":"tool_use","id":"t1","name":"Edit","input":{"file_path":"a.rs"}},
+                {"type":"tool_use","id":"t2","name":"mcp__peter__todo_write","input":{}}]}}),
+            json!({"type":"assistant","message":{"content":[
+                {"type":"tool_use","id":"t1","name":"Edit","input":{"file_path":"a.rs"}}]}}),
+            json!({"type":"user","message":{"content":[
+                {"type":"tool_result","tool_use_id":"t1","content":[{"type":"text","text":"ok"}],"is_error":true},
+                {"type":"tool_result","tool_use_id":"t2","content":"bridge"}]}}),
+        ]);
+        assert_eq!(
+            events,
+            vec![
+                AgentEvent::ToolCallStarted {
+                    id: ToolCallId::new("t1"),
+                    name: "Edit".into()
+                },
+                AgentEvent::ToolCallRunning {
+                    id: ToolCallId::new("t1"),
+                    name: "Edit".into(),
+                    input: json!({"file_path":"a.rs"})
+                },
+                AgentEvent::ToolCallFinished {
+                    id: ToolCallId::new("t1"),
+                    summary: "ok".into(),
+                    is_error: true,
+                    size: None
+                },
+            ]
+        );
+        assert_eq!(clip("abcd", 2), "ab\n… (2자 생략)");
+    }
+
+    #[test]
+    fn reports_permission_denials() {
+        let (events, result) = feed(&[
+            json!({"type":"result","subtype":"success","is_error":false,
+            "permission_denials":[{"tool_name":"Bash","tool_use_id":"t1","tool_input":{}},{"tool_name":"Bash"},{"tool_name":"Write"}]}),
+        ]);
+        assert_eq!(
+            events,
+            vec![AgentEvent::Error {
+                message: "Claude CLI가 승인이 필요한 동작을 하려다 거부됐습니다: Bash, Write"
+                    .into()
+            }]
+        );
+        assert!(result.completed);
     }
 
     #[test]

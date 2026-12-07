@@ -21,6 +21,7 @@ members = [
     "web-push",
     "api",
     "app",
+    "e2e",
 ]
 
 [workspace.package]

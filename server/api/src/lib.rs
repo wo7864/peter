@@ -7,6 +7,7 @@ mod guard;
 mod guide;
 mod h264;
 mod mcp;
+mod projects;
 mod push;
 mod schedules;
 mod screen;
@@ -17,7 +18,9 @@ mod ws;
 
 use std::{future::Future, path::PathBuf, sync::Arc};
 
-use agent::{PushService, Scheduler, SessionManager, ToolRegistry, calendar::CalendarService};
+use agent::{
+    ProjectService, PushService, Scheduler, SessionManager, ToolRegistry, calendar::CalendarService,
+};
 use axum::{
     Json, Router,
     extract::State,
@@ -35,6 +38,7 @@ pub use calendar::{EventUpdateRequest, SnoozeRequest};
 pub use devices::DeviceInput;
 pub use guard::{GuardConfig, Tailnet, TailnetSlot};
 pub use guide::{GameJournal, Guide, PlaySession, Playbook, PlaybookSummary};
+pub use projects::{ProjectDetailInfo, ThreadInfo};
 pub use schedules::ScheduleInfo;
 pub use screen::ScreenMessage;
 pub use sessions::{SendMessageRequest, SessionInfo};
@@ -44,6 +48,8 @@ pub use ws::{ClientMessage, ServerMessage, WS_PROTOCOL};
 #[derive(Clone)]
 pub struct Services {
     pub sessions: Arc<SessionManager>,
+    /// 프로젝트·스레드·아티팩트.
+    pub projects: Arc<ProjectService>,
     /// 예약 실행(방치형 게임 보상 수령 등).
     pub schedules: Arc<Scheduler>,
     /// 캘린더(로컬 + Google 동기화)와 비서 알림.
@@ -94,6 +100,37 @@ pub fn router(guard: GuardConfig, services: Services) -> Router {
         )
         .route("/api/sessions/{id}/messages", post(sessions::send_message))
         .route("/api/sessions/{id}/cancel", post(sessions::cancel))
+        .route("/api/sessions/{id}/changes", get(sessions::changes))
+        .route(
+            "/api/sessions/{id}/checkpoints/{commit}/restore",
+            post(sessions::restore_checkpoint),
+        )
+        .route(
+            "/api/sessions/{id}/changes/commit",
+            post(sessions::commit_changes),
+        )
+        .route(
+            "/api/sessions/{id}/changes/discard",
+            post(sessions::discard_changes),
+        )
+        .route("/api/sessions/{id}/resolved", post(projects::resolve))
+        .route("/api/projects", get(projects::list).post(projects::create))
+        .route(
+            "/api/projects/{id}",
+            get(projects::get)
+                .patch(projects::update)
+                .delete(projects::delete),
+        )
+        .route("/api/projects/{id}/threads", post(projects::start_thread))
+        .route("/api/artifacts", get(projects::artifacts))
+        .route(
+            "/api/artifacts/{id}",
+            get(projects::artifact).delete(projects::delete_artifact),
+        )
+        .route(
+            "/api/artifacts/{id}/versions/{version}",
+            get(projects::artifact_version),
+        )
         .route(
             "/api/schedules",
             get(schedules::list).post(schedules::create),
@@ -138,6 +175,7 @@ pub fn router(guard: GuardConfig, services: Services) -> Router {
         .route("/api/push/test", post(push::test))
         .route("/api/usage", get(usage))
         .route("/api/usages", get(usages))
+        .route("/api/status", get(status))
         .route("/api/games", get(guide::games))
         .route("/api/games/{id}/status", get(guide::game_status))
         .route("/api/games/{id}/journal", get(guide::game_journal))
@@ -200,6 +238,14 @@ async fn health() -> Json<Health> {
 async fn usages(State(state): State<AppState>) -> Json<Vec<AccountUsage>> {
     Json(match &state.usage {
         Some(source) => source.usages().await,
+        None => Vec::new(),
+    })
+}
+
+/// 모델 백엔드(CLI)의 실행 상태: 공급자별 최근 호출·오류·응답 시간·한도·버전. 모르면 빈 목록.
+async fn status(State(state): State<AppState>) -> Json<Vec<domain::status::ProviderStatus>> {
+    Json(match &state.usage {
+        Some(source) => source.status().await,
         None => Vec::new(),
     })
 }

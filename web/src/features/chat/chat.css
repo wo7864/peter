@@ -785,3 +785,82 @@ button.send {
     animation: none;
   }
 }
+
+.item.checkpoint {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.item.checkpoint button {
+  padding: 2px 8px;
+  border: 1px dashed var(--border-strong);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.item.checkpoint button:hover:not(:disabled) {
+  color: var(--text);
+  border-color: var(--muted);
+}
+
+.item.checkpoint button:disabled {
+  opacity: 0.5;
+}
+
+.decision-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+}
+
+.decision-question {
+  margin: 0;
+  font-weight: 600;
+}
+
+.decision-options {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.decision-options button {
+  height: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 10px 12px;
+  text-align: left;
+}
+
+.decision-options button[data-chosen='true'] {
+  outline: 2px solid var(--accent, currentColor);
+}
+
+.decision-desc {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.decision-other {
+  display: flex;
+  gap: 6px;
+}
+
+.decision-other input {
+  flex: 1;
+  min-width: 0;
+}
+
+.decision-done {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+}

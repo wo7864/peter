@@ -71,7 +71,7 @@ async fn wait_for_turns(session: &Session, turns: usize) -> Vec<SessionEvent> {
 async fn send_runs_a_turn_and_logs_numbered_events() {
     let store = store();
     let manager = manager(MockProvider::new(vec![text_response("hello")]), &store);
-    let session = manager.create().unwrap();
+    let session = manager.create(ConversationOptions::default()).unwrap();
 
     session.send("hi".into());
     let events = wait_for_turns(&session, 1).await;
@@ -98,7 +98,7 @@ async fn send_runs_a_turn_and_logs_numbered_events() {
 async fn a_new_manager_restores_events_and_history() {
     let store = store();
     let first = manager(MockProvider::new(vec![text_response("hello")]), &store);
-    let session = first.create().unwrap();
+    let session = first.create(ConversationOptions::default()).unwrap();
     let id = session.id().clone();
     session.send("hi".into());
     let before = wait_for_turns(&session, 1).await;
@@ -136,7 +136,7 @@ async fn compacted_history_is_saved_and_restored() {
         text_response("a3"),
     ]);
     let first = manager_with(provider.clone(), &store, compaction.clone());
-    let session = first.create().unwrap();
+    let session = first.create(ConversationOptions::default()).unwrap();
     let id = session.id().clone();
     session.send("hi".into());
     wait_for_turns(&session, 1).await;
@@ -187,6 +187,9 @@ async fn restoring_closes_a_turn_cut_off_by_a_restart() {
             title: Some("hi".into()),
             backend: "test".into(),
             model: "mock".into(),
+            work_dir: None,
+            repo: None,
+            branch: None,
         })
         .unwrap();
     for (seq, event) in [
@@ -235,12 +238,66 @@ async fn restoring_closes_a_turn_cut_off_by_a_restart() {
 async fn delete_removes_the_session() {
     let store = store();
     let manager = manager(MockProvider::default(), &store);
-    let id = manager.create().unwrap().id().clone();
+    let id = manager
+        .create(ConversationOptions::default())
+        .unwrap()
+        .id()
+        .clone();
 
-    assert!(manager.delete(&id).unwrap());
+    assert_eq!(manager.delete(&id, false).unwrap(), DeleteOutcome::Deleted);
     assert!(manager.get(&id).is_none());
     assert!(manager.list().unwrap().is_empty());
-    assert!(!manager.delete(&id).unwrap());
+    assert_eq!(manager.delete(&id, false).unwrap(), DeleteOutcome::NotFound);
+}
+
+#[tokio::test]
+async fn a_repo_folder_gets_its_own_worktree() {
+    let repo = crate::git::tests::TempRepo::new();
+    let root = repo.0.with_extension("worktrees");
+    let store = store();
+    let manager = manager(MockProvider::new(vec![text_response("done")]), &store)
+        .with_worktrees(root.clone());
+
+    let meta = manager.create_in(&repo.0, true).unwrap().meta();
+    let work_dir = PathBuf::from(meta.work_dir.clone().unwrap());
+    assert!(work_dir.starts_with(&root));
+    assert!(work_dir.join("a.txt").is_file());
+    assert!(meta.branch.as_deref().unwrap().starts_with("peter/"));
+    assert!(meta.repo.is_some());
+
+    // 턴마다 체크포인트를 남기고, 턴이 끝나면 알림을 보낸다.
+    let mut turns = manager.subscribe_turns();
+    let session = manager.get(&meta.id).unwrap();
+    session.send("hi".into());
+    let events = wait_for_turns(&session, 1).await;
+    assert!(
+        events
+            .iter()
+            .any(|entry| matches!(entry.event, AgentEvent::Checkpoint { .. }))
+    );
+    let notice = turns.recv().await.unwrap();
+    assert!(notice.coding);
+    assert_eq!(notice.reason, TurnEndReason::Completed);
+    assert!(!notice.watched);
+
+    // 변경이 있으면 묻지 않고는 지우지 않는다.
+    std::fs::write(work_dir.join("a.txt"), "changed").unwrap();
+    assert_eq!(
+        manager.delete(&meta.id, false).unwrap(),
+        DeleteOutcome::Dirty
+    );
+    assert!(work_dir.is_dir());
+    assert_eq!(
+        manager.delete(&meta.id, true).unwrap(),
+        DeleteOutcome::Deleted
+    );
+    assert!(!work_dir.exists());
+
+    // 워크트리를 끄면 폴더를 그대로 쓴다.
+    let plain = manager.create_in(&repo.0, false).unwrap().meta();
+    assert_eq!(plain.work_dir, Some(repo.0.to_string_lossy().into_owned()));
+    assert_eq!(plain.branch, None);
+    let _ = std::fs::remove_dir_all(root);
 }
 
 #[test]
