@@ -50,6 +50,11 @@
   min-width: 0;
 }
 
+.a2ui-row > .a2ui-card {
+  flex: 1 1 200px;
+  align-self: stretch;
+}
+
 .a2ui-text {
   min-width: 0;
   overflow-wrap: anywhere;
