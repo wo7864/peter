@@ -6,7 +6,7 @@ import {
   type KeyboardEvent,
   type PointerEvent,
 } from 'react'
-import type { SocketStatus } from '../../shared/api/events'
+import type { SocketStatus } from '../../shared/api/socket'
 import { postJson } from '../../shared/api/http'
 import { ScreenSocket } from '../../shared/api/screen'
 import type { DeviceInfo } from '../../shared/types/DeviceInfo'

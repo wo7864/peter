@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { deleteRequest, getJson, patchJson, postJson } from '../../shared/api/http'
+import { usePolled } from '../../shared/api/usePolled'
 import type { Artifact } from '../../shared/types/Artifact'
 import type { CreateProjectRequest } from '../../shared/types/CreateProjectRequest'
 import type { Project } from '../../shared/types/Project'
@@ -230,23 +231,8 @@ function ProjectBody({
   onUpdated: (project: Project) => void
   onDeleted: () => void
 }) {
-  const [detail, setDetail] = useState<ProjectDetailInfo | null>(null)
   const [settings, setSettings] = useState(false)
-
-  useEffect(() => {
-    let cancelled = false
-    const load = () =>
-      getJson<ProjectDetailInfo>(`/api/projects/${project.id}`, token).then(
-        (next) => !cancelled && setDetail(next),
-        () => undefined,
-      )
-    void load()
-    const timer = window.setInterval(() => void load(), POLL_MS)
-    return () => {
-      cancelled = true
-      window.clearInterval(timer)
-    }
-  }, [token, project.id])
+  const { data: detail } = usePolled<ProjectDetailInfo>(token, `/api/projects/${project.id}`, { intervalMs: POLL_MS })
 
   const remove = async () => {
     if (!window.confirm(`"${project.name}" 프로젝트를 지울까요? 대화와 워크트리, 아티팩트는 남습니다.`)) return

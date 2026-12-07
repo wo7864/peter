@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { getJson } from '../../shared/api/http'
+import { type Polled, usePolled } from '../../shared/api/usePolled'
 import type { GameInfo } from '../../shared/types/GameInfo'
 import type { GameJournal } from '../../shared/types/GameJournal'
 import type { GameStatus } from '../../shared/types/GameStatus'
@@ -135,46 +136,12 @@ export function useGameStatus(token: string, game: string): GameStatusState {
   return { status: state.status, error: state.error, loading: state.loading, refresh }
 }
 
-export type Polled<T> = { data: T | null; error: string | null }
-
-/** `path`를 읽고 `ms`마다 다시 읽는다. 실패해도 마지막 값은 남긴다. */
-function usePolled<T>(token: string, path: string, ms: number): Polled<T> {
-  const [state, setState] = useState<{ path: string; data: T | null; error: string | null } | null>(null)
-
-  useEffect(() => {
-    let cancelled = false
-    const load = () =>
-      getJson<T>(path, token).then(
-        (data) => {
-          if (!cancelled) setState({ path, data, error: null })
-        },
-        (cause: unknown) => {
-          if (!cancelled) {
-            setState((previous) => ({
-              path,
-              data: previous?.path === path ? previous.data : null,
-              error: cause instanceof Error ? cause.message : String(cause),
-            }))
-          }
-        },
-      )
-    void load()
-    const timer = window.setInterval(() => void load(), ms)
-    return () => {
-      cancelled = true
-      window.clearInterval(timer)
-    }
-  }, [token, path, ms])
-
-  return state?.path === path ? { data: state.data, error: state.error } : { data: null, error: null }
-}
-
 /** 판과 세션을 넘는 진행 기록. 에이전트가 판마다 덧붙인다. */
 export function useGameJournal(token: string, game: string): Polled<GameJournal> {
-  return usePolled<GameJournal>(token, `/api/games/${encodeURIComponent(game)}/journal`, 30_000)
+  return usePolled<GameJournal>(token, `/api/games/${encodeURIComponent(game)}/journal`, { intervalMs: 30_000, errorLabel: '진행 기록을 읽을 수 없습니다' })
 }
 
 /** 이 게임 도구를 부른 최근 세션. */
 export function useGameSessions(token: string, game: string): Polled<PlaySession[]> {
-  return usePolled<PlaySession[]>(token, `/api/games/${encodeURIComponent(game)}/sessions`, 30_000)
+  return usePolled<PlaySession[]>(token, `/api/games/${encodeURIComponent(game)}/sessions`, { intervalMs: 30_000, errorLabel: '최근 세션을 읽을 수 없습니다' })
 }
