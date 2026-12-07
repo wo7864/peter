@@ -70,10 +70,7 @@ pub async fn focus(State(state): State<AppState>) -> Response {
     }
 }
 
-pub async fn resize(
-    State(state): State<AppState>,
-    Json(size): Json<ResizeRequest>,
-) -> Response {
+pub async fn resize(State(state): State<AppState>, Json(size): Json<ResizeRequest>) -> Response {
     let browser = match browser(&state) {
         Ok(browser) => browser,
         Err(response) => return *response,

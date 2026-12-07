@@ -105,7 +105,10 @@ pub fn control_type_name(id: i32) -> String {
 
 /// 한 줄 표현: `[id] 형식 "이름" value="값" id=자동화id (상태) @x,y`.
 /// `to_image`는 화면 좌표를 스크린샷 이미지 좌표로 바꾸고, 영역 밖이면 `None`을 돌려준다.
-pub fn format_element(element: &UiElement, to_image: impl Fn(i32, i32) -> Option<(u32, u32)>) -> String {
+pub fn format_element(
+    element: &UiElement,
+    to_image: impl Fn(i32, i32) -> Option<(u32, u32)>,
+) -> String {
     let mut line = format!(
         "{}[{}] {}",
         "  ".repeat(element.depth),
@@ -194,7 +197,10 @@ mod tests {
     #[test]
     fn formats_an_element_line() {
         let line = format_element(&button(), |x, y| {
-            Some((u32::try_from(x / 2).unwrap_or(0), u32::try_from(y / 2).unwrap_or(0)))
+            Some((
+                u32::try_from(x / 2).unwrap_or(0),
+                u32::try_from(y / 2).unwrap_or(0),
+            ))
         });
         assert_eq!(line, "    [3] Button \"저장\" id=SaveButton @60,105");
     }

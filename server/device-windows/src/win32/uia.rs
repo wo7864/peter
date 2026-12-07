@@ -8,7 +8,9 @@ use windows::{
         Foundation::HWND,
         System::{
             Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, CoTaskMemFree},
-            Variant::{VARIANT, VariantClear, VariantToBoolean, VariantToInt32, VariantToStringAlloc},
+            Variant::{
+                VARIANT, VariantClear, VariantToBoolean, VariantToInt32, VariantToStringAlloc,
+            },
         },
         UI::Accessibility::{
             CUIAutomation, ExpandCollapseState_Collapsed, ExpandCollapseState_PartiallyExpanded,
@@ -17,14 +19,13 @@ use windows::{
             IUIAutomationScrollPattern, IUIAutomationSelectionItemPattern,
             IUIAutomationTogglePattern, IUIAutomationValuePattern, ScrollAmount,
             ScrollAmount_NoAmount, ScrollAmount_SmallDecrement, ScrollAmount_SmallIncrement,
-            TreeScope_Subtree, UIA_ExpandCollapsePatternId, UIA_ScrollPatternId,
-            UIA_SelectionItemPatternId, UIA_TogglePatternId, UIA_ValuePatternId,
-            UIA_AutomationIdPropertyId, UIA_BoundingRectanglePropertyId,
-            UIA_ControlTypePropertyId, UIA_HasKeyboardFocusPropertyId, UIA_InvokePatternId,
-            UIA_IsEnabledPropertyId, UIA_IsInvokePatternAvailablePropertyId,
+            TreeScope_Subtree, UIA_AutomationIdPropertyId, UIA_BoundingRectanglePropertyId,
+            UIA_ControlTypePropertyId, UIA_ExpandCollapsePatternId, UIA_HasKeyboardFocusPropertyId,
+            UIA_InvokePatternId, UIA_IsEnabledPropertyId, UIA_IsInvokePatternAvailablePropertyId,
             UIA_IsOffscreenPropertyId, UIA_IsTogglePatternAvailablePropertyId,
             UIA_IsValuePatternAvailablePropertyId, UIA_NamePropertyId, UIA_PROPERTY_ID,
-            UIA_ToggleToggleStatePropertyId, UIA_ValueIsReadOnlyPropertyId,
+            UIA_ScrollPatternId, UIA_SelectionItemPatternId, UIA_TogglePatternId,
+            UIA_ToggleToggleStatePropertyId, UIA_ValueIsReadOnlyPropertyId, UIA_ValuePatternId,
             UIA_ValueValuePropertyId,
         },
     },
@@ -133,31 +134,47 @@ impl Element {
         let failed = |name: &str, error: windows::core::Error| format!("{name} failed: {error}");
         // SAFETY: 이 스레드에서 얻은 COM 객체의 메서드를 부른다.
         unsafe {
-            if let Ok(pattern) = self.0.GetCurrentPatternAs::<IUIAutomationInvokePattern>(UIA_InvokePatternId) {
+            if let Ok(pattern) = self
+                .0
+                .GetCurrentPatternAs::<IUIAutomationInvokePattern>(UIA_InvokePatternId)
+            {
                 pattern.Invoke().map_err(|error| failed("Invoke", error))?;
                 return Ok("Invoke");
             }
-            if let Ok(pattern) = self.0.GetCurrentPatternAs::<IUIAutomationTogglePattern>(UIA_TogglePatternId) {
+            if let Ok(pattern) = self
+                .0
+                .GetCurrentPatternAs::<IUIAutomationTogglePattern>(UIA_TogglePatternId)
+            {
                 pattern.Toggle().map_err(|error| failed("Toggle", error))?;
                 return Ok("Toggle");
             }
             if let Ok(pattern) = self
                 .0
-                .GetCurrentPatternAs::<IUIAutomationSelectionItemPattern>(UIA_SelectionItemPatternId)
+                .GetCurrentPatternAs::<IUIAutomationSelectionItemPattern>(
+                    UIA_SelectionItemPatternId,
+                )
             {
                 pattern.Select().map_err(|error| failed("Select", error))?;
                 return Ok("SelectionItem.Select");
             }
             if let Ok(pattern) = self
                 .0
-                .GetCurrentPatternAs::<IUIAutomationExpandCollapsePattern>(UIA_ExpandCollapsePatternId)
+                .GetCurrentPatternAs::<IUIAutomationExpandCollapsePattern>(
+                    UIA_ExpandCollapsePatternId,
+                )
             {
-                let state = pattern.CurrentExpandCollapseState().map_err(|error| failed("ExpandCollapse", error))?;
-                if state == ExpandCollapseState_Collapsed || state == ExpandCollapseState_PartiallyExpanded {
+                let state = pattern
+                    .CurrentExpandCollapseState()
+                    .map_err(|error| failed("ExpandCollapse", error))?;
+                if state == ExpandCollapseState_Collapsed
+                    || state == ExpandCollapseState_PartiallyExpanded
+                {
                     pattern.Expand().map_err(|error| failed("Expand", error))?;
                     return Ok("ExpandCollapse.Expand");
                 }
-                pattern.Collapse().map_err(|error| failed("Collapse", error))?;
+                pattern
+                    .Collapse()
+                    .map_err(|error| failed("Collapse", error))?;
                 return Ok("ExpandCollapse.Collapse");
             }
         }
@@ -188,10 +205,19 @@ impl Element {
             .ancestors(automation)
             .find_map(|element| {
                 // SAFETY: 이 스레드에서 얻은 COM 객체의 메서드를 부른다.
-                unsafe { element.GetCurrentPatternAs::<IUIAutomationScrollPattern>(UIA_ScrollPatternId) }.ok()
+                unsafe {
+                    element.GetCurrentPatternAs::<IUIAutomationScrollPattern>(UIA_ScrollPatternId)
+                }
+                .ok()
             })
             .ok_or("neither the element nor its ancestors support ScrollPattern")?;
-        let amount = |delta: i32| if delta > 0 { ScrollAmount_SmallIncrement } else { ScrollAmount_SmallDecrement };
+        let amount = |delta: i32| {
+            if delta > 0 {
+                ScrollAmount_SmallIncrement
+            } else {
+                ScrollAmount_SmallDecrement
+            }
+        };
         let step = |horizontal: ScrollAmount, vertical: ScrollAmount| {
             // SAFETY: 위와 같다.
             unsafe { pattern.Scroll(horizontal, vertical) }
@@ -216,12 +242,17 @@ impl Element {
     }
 
     /// 요소 자신부터 루트까지.
-    fn ancestors<'a>(&self, automation: &'a Automation) -> impl Iterator<Item = IUIAutomationElement> + 'a {
+    fn ancestors<'a>(
+        &self,
+        automation: &'a Automation,
+    ) -> impl Iterator<Item = IUIAutomationElement> + 'a {
         // SAFETY: COM 메서드다. 실패하면 자기 자신만 본다.
         let walker = unsafe { automation.automation.RawViewWalker() }.ok();
         std::iter::successors(Some(self.0.clone()), move |element| {
             // SAFETY: 이 스레드에서 얻은 요소와 워커다. 루트 위에서는 에러가 온다.
-            walker.as_ref().and_then(|walker| unsafe { walker.GetParentElement(element) }.ok())
+            walker
+                .as_ref()
+                .and_then(|walker| unsafe { walker.GetParentElement(element) }.ok())
         })
         .take(MAX_ANCESTORS)
     }
@@ -331,13 +362,17 @@ fn cached<T>(
 
 fn cached_bool(element: &IUIAutomationElement, property: UIA_PROPERTY_ID) -> bool {
     // SAFETY: 유효한 VARIANT를 읽기만 한다. 형식이 다르면(지원하지 않는 속성 등) 에러가 온다.
-    cached(element, property, |variant| unsafe { VariantToBoolean(variant) }.ok())
-        .is_some_and(|value| value.as_bool())
+    cached(element, property, |variant| {
+        unsafe { VariantToBoolean(variant) }.ok()
+    })
+    .is_some_and(|value| value.as_bool())
 }
 
 fn cached_i32(element: &IUIAutomationElement, property: UIA_PROPERTY_ID) -> Option<i32> {
     // SAFETY: 위와 같다.
-    cached(element, property, |variant| unsafe { VariantToInt32(variant) }.ok())
+    cached(element, property, |variant| {
+        unsafe { VariantToInt32(variant) }.ok()
+    })
 }
 
 fn cached_string(element: &IUIAutomationElement, property: UIA_PROPERTY_ID) -> String {

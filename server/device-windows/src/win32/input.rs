@@ -122,8 +122,14 @@ pub fn scroll(x: i32, y: i32, dx: i32, dy: i32) -> Result<(), String> {
 /// 글자를 유니코드 입력으로 보낸다(IME를 거치지 않아 한글도 그대로 들어간다).
 /// 줄바꿈은 Enter, 탭은 Tab 키로 보낸다.
 pub fn type_text(text: &str) -> Result<(), String> {
-    let enter = Key { vk: 0x0D, extended: false };
-    let tab = Key { vk: 0x09, extended: false };
+    let enter = Key {
+        vk: 0x0D,
+        extended: false,
+    };
+    let tab = Key {
+        vk: 0x09,
+        extended: false,
+    };
     let chars: Vec<char> = text.chars().filter(|&c| c != '\r').collect();
     for chunk in chars.chunks(TEXT_CHUNK) {
         let mut inputs = Vec::new();

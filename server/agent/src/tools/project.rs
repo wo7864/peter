@@ -1,0 +1,722 @@
+//! 프로젝트 도구(`project` 툴셋)와 Peter 앱 조작 도구(`peter` 툴셋).
+//!
+//! 도구 하나하나가 짧아서 입력 해석과 실행을 함수 하나로 묶은 [`FnTool`]로 만든다.
+
+use std::{path::Path, sync::Arc};
+
+use async_trait::async_trait;
+use domain::{
+    event::EventSink,
+    ids::{ArtifactId, ProjectId, SessionId},
+    provider::ToolSpec,
+    tool::{Tool, ToolContext, ToolKind, ToolOutput, Toolset},
+};
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use super::parse_input;
+use crate::{
+    ConversationOptions, DeleteOutcome, NewProject, ProjectPatch, ProjectService, Publish,
+};
+
+type Handler =
+    dyn Fn(&ProjectService, Value, Option<&SessionId>, &dyn EventSink) -> ToolOutput + Send + Sync;
+
+struct FnTool {
+    name: &'static str,
+    description: &'static str,
+    schema: Value,
+    kind: ToolKind,
+    projects: Arc<ProjectService>,
+    handler: Box<Handler>,
+}
+
+#[async_trait]
+impl Tool for FnTool {
+    fn spec(&self) -> ToolSpec {
+        ToolSpec {
+            name: self.name.into(),
+            description: self.description.into(),
+            input_schema: self.schema.clone(),
+        }
+    }
+
+    fn kind(&self) -> ToolKind {
+        self.kind
+    }
+
+    async fn call(&self, input: Value, ctx: &ToolContext<'_>) -> ToolOutput {
+        // 워크트리 만들기처럼 막히는 일이 있어 런타임 스레드를 비켜 실행한다.
+        tokio::task::block_in_place(|| {
+            (self.handler)(&self.projects, input, ctx.session_id, ctx.sink)
+        })
+    }
+}
+
+fn tool(
+    projects: &Arc<ProjectService>,
+    name: &'static str,
+    kind: ToolKind,
+    description: &'static str,
+    schema: Value,
+    handler: impl Fn(&ProjectService, Value, Option<&SessionId>, &dyn EventSink) -> ToolOutput
+    + Send
+    + Sync
+    + 'static,
+) -> FnTool {
+    FnTool {
+        name,
+        description,
+        schema,
+        kind,
+        projects: Arc::clone(projects),
+        handler: Box::new(handler),
+    }
+}
+
+fn failed(error: impl std::fmt::Display) -> ToolOutput {
+    ToolOutput::error(error.to_string())
+}
+
+fn caller(session: Option<&SessionId>) -> Result<&SessionId, ToolOutput> {
+    session.ok_or_else(|| ToolOutput::error("이 도구는 대화 안에서만 쓸 수 있습니다."))
+}
+
+macro_rules! try_out {
+    ($value:expr) => {
+        match $value {
+            Ok(value) => value,
+            Err(output) => return output,
+        }
+    };
+}
+
+fn object(properties: Value, required: &[&str]) -> Value {
+    json!({ "type": "object", "properties": properties, "required": required })
+}
+
+const PROJECT_INSTRUCTIONS: &str = "- 프로젝트에 속한 대화라면 `project_info`로 프로젝트 지침·메모리·스레드·아티팩트를 볼 수 있다.
+- 코디네이터는 일을 `thread_start`로 스레드에 맡기고, `thread_message`·`thread_read`·`thread_resolve`로 관리한다.
+- 사용자에게 고를 것을 물을 때는 `ask_user`로 결정 카드를 띄운다. 답은 다음 사용자 메시지로 온다.
+- 보여 줄 결과물(보고서, 설계 문서, HTML 화면, A2UI 화면)은 `artifact_publish`로 발행한다. 같은 결과물을 고칠 때는 `artifact_id`를 넘겨 새 버전으로 쌓는다.";
+
+#[derive(Deserialize)]
+struct ThreadStart {
+    title: String,
+    brief: String,
+    #[serde(default)]
+    project: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct ThreadRef {
+    thread: String,
+    #[serde(default)]
+    text: Option<String>,
+    #[serde(default)]
+    resolved: Option<bool>,
+}
+
+#[derive(Deserialize)]
+struct MemoryWrite {
+    text: String,
+    #[serde(default)]
+    replace: bool,
+}
+
+#[derive(Deserialize)]
+struct AskUser {
+    question: String,
+    options: Vec<Value>,
+}
+
+#[derive(Deserialize)]
+struct ArtifactPublish {
+    #[serde(default)]
+    title: String,
+    kind: String,
+    #[serde(default)]
+    content: Option<String>,
+    #[serde(default)]
+    path: Option<String>,
+    #[serde(default)]
+    artifact_id: Option<String>,
+    #[serde(default)]
+    note: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct ArtifactRead {
+    artifact_id: String,
+    #[serde(default)]
+    version: Option<u32>,
+}
+
+/// 프로젝트 협업 도구: 코디네이터·스레드·메모리·결정 카드·아티팩트.
+pub fn project_toolset(projects: &Arc<ProjectService>) -> Toolset {
+    Toolset::new(
+        "project",
+        "프로젝트",
+        "프로젝트 코디네이터가 스레드를 띄우고 관리하며, 결정 카드와 아티팩트로 사용자와 소통하는 도구.",
+    )
+    .instructions(PROJECT_INSTRUCTIONS)
+    .with(tool(
+        projects,
+        "project_info",
+        ToolKind::Observe,
+        "이 대화가 속한 프로젝트의 지침, 메모리, 스레드 목록(상태·브랜치), 아티팩트 목록을 본다.",
+        object(json!({}), &[]),
+        |projects, _, session, _| {
+            let session = try_out!(caller(session));
+            projects.describe(session).map_or_else(failed, ToolOutput::text)
+        },
+    ))
+    .with(tool(
+        projects,
+        "thread_start",
+        ToolKind::Act,
+        "프로젝트에 스레드(코딩 에이전트 세션)를 띄우고 브리프를 첫 메시지로 보낸다. 프로젝트 작업 폴더가 git 저장소면 스레드 전용 워크트리·브랜치에서 일한다. 스레드가 턴을 끝내면 결과가 `<thread-update>` 메시지로 돌아온다.",
+        object(
+            json!({
+                "title": {"type": "string", "description": "스레드 이름(3~6단어, 목표를 동사로)."},
+                "brief": {"type": "string", "description": "목표, 관련 파일·영역, 완료 기준, 하지 말 것."},
+                "project": {"type": "string", "description": "다른 프로젝트에 띄울 때 그 id. 생략하면 이 대화의 프로젝트."}
+            }),
+            &["title", "brief"],
+        ),
+        |projects, input, session, _| {
+            let input: ThreadStart = try_out!(parse_input(input));
+            let project = match input.project {
+                Some(id) => ProjectId::new(id),
+                None => match projects.project_of(try_out!(caller(session))) {
+                    Ok(project) => project.id,
+                    Err(error) => return failed(error),
+                },
+            };
+            match projects.start_thread(&project, &input.title, &input.brief) {
+                Ok(thread) => ToolOutput::text(format!(
+                    "스레드를 띄웠습니다: {} (브랜치 {}).",
+                    thread.id(),
+                    thread.meta().branch.as_deref().unwrap_or("없음")
+                )),
+                Err(error) => failed(error),
+            }
+        },
+    ))
+    .with(tool(
+        projects,
+        "thread_message",
+        ToolKind::Act,
+        "같은 프로젝트의 스레드에 지시·답을 보낸다. 스레드가 턴 중이면 다음 모델 요청에 함께 들어간다.",
+        object(
+            json!({
+                "thread": {"type": "string", "description": "스레드 id."},
+                "text": {"type": "string"}
+            }),
+            &["thread", "text"],
+        ),
+        |projects, input, session, _| {
+            let input: ThreadRef = try_out!(parse_input(input));
+            let text = input.text.unwrap_or_default();
+            if text.trim().is_empty() {
+                return ToolOutput::error("text가 비었습니다.");
+            }
+            match projects.message_thread(try_out!(caller(session)), &SessionId::new(input.thread), &text) {
+                Ok(()) => ToolOutput::text("보냈습니다."),
+                Err(error) => failed(error),
+            }
+        },
+    ))
+    .with(tool(
+        projects,
+        "thread_read",
+        ToolKind::Observe,
+        "같은 프로젝트 스레드의 상태와 최근 대화(사용자 메시지·모델 글)를 읽는다.",
+        object(json!({ "thread": {"type": "string"} }), &["thread"]),
+        |projects, input, session, _| {
+            let input: ThreadRef = try_out!(parse_input(input));
+            projects
+                .read_thread(try_out!(caller(session)), &SessionId::new(input.thread))
+                .map_or_else(failed, ToolOutput::text)
+        },
+    ))
+    .with(tool(
+        projects,
+        "thread_resolve",
+        ToolKind::Act,
+        "스레드를 끝났다고(해결) 표시하거나 다시 연다. 워크트리와 브랜치는 그대로 남는다.",
+        object(
+            json!({
+                "thread": {"type": "string"},
+                "resolved": {"type": "boolean", "description": "기본 true."}
+            }),
+            &["thread"],
+        ),
+        |projects, input, session, _| {
+            let input: ThreadRef = try_out!(parse_input(input));
+            let resolved = input.resolved.unwrap_or(true);
+            match projects.resolve_thread(try_out!(caller(session)), &SessionId::new(input.thread), resolved) {
+                Ok(()) => ToolOutput::text(if resolved { "해결로 표시했습니다." } else { "다시 열었습니다." }),
+                Err(error) => failed(error),
+            }
+        },
+    ))
+    .with(tool(
+        projects,
+        "project_memory_write",
+        ToolKind::Act,
+        "프로젝트 메모리(코디네이터와 모든 스레드가 공유하는 마크다운)에 덧붙이거나 통째로 바꾼다. 다음 스레드가 다시 물어야 할 사실만 남긴다.",
+        object(
+            json!({
+                "text": {"type": "string"},
+                "replace": {"type": "boolean", "description": "참이면 메모리 전체를 text로 바꾼다. 기본은 끝에 덧붙이기."}
+            }),
+            &["text"],
+        ),
+        |projects, input, session, _| {
+            let input: MemoryWrite = try_out!(parse_input(input));
+            match projects.write_memory(try_out!(caller(session)), &input.text, input.replace) {
+                Ok(memory) => ToolOutput::text(format!("메모리를 저장했습니다({}자).", memory.chars().count())),
+                Err(error) => failed(error),
+            }
+        },
+    ))
+    .with(tool(
+        projects,
+        "ask_user",
+        ToolKind::Act,
+        "사용자에게 결정 카드를 보여 준다. 사용자가 고른 답은 다음 사용자 메시지(`[결정] ...`)로 온다. 이 도구를 부른 뒤에는 턴을 마치고 답을 기다린다.",
+        object(
+            json!({
+                "question": {"type": "string", "description": "한 문장 질문. 카드만 봐도 알 수 있게."},
+                "options": {
+                    "type": "array",
+                    "minItems": 2,
+                    "maxItems": 4,
+                    "description": "고를 것. 추천안을 맨 앞에 두고 label 끝에 `(추천)`을 붙인다.",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "label": {"type": "string"},
+                            "description": {"type": "string"}
+                        },
+                        "required": ["label"]
+                    }
+                }
+            }),
+            &["question", "options"],
+        ),
+        |_, input, _, _| {
+            let input: AskUser = try_out!(parse_input(input));
+            if input.question.trim().is_empty() || input.options.len() < 2 {
+                return ToolOutput::error("question과 두 개 이상의 options가 필요합니다.");
+            }
+            ToolOutput::text("결정 카드를 보여 줬습니다. 턴을 마치고 사용자의 답을 기다리세요.")
+        },
+    ))
+    .with(tool(
+        projects,
+        "artifact_publish",
+        ToolKind::Act,
+        "결과물을 아티팩트로 발행해 사용자 화면의 아티팩트 패널에 띄운다(휴대폰에서도 보인다). `artifact_id`를 주면 같은 아티팩트의 새 버전이 된다. 내용은 `content`로 주거나, 작업 폴더의 파일 `path`로 준다.",
+        object(
+            json!({
+                "title": {"type": "string"},
+                "kind": {
+                    "type": "string",
+                    "description": "`html`(완결된 HTML 문서, 스크립트 허용·격리 실행), `markdown`, `svg`, `mermaid`, `a2ui`(A2UI JSON 메시지), `text` 중 하나."
+                },
+                "content": {"type": "string"},
+                "path": {"type": "string", "description": "작업 폴더 기준 상대 경로 또는 절대 경로."},
+                "artifact_id": {"type": "string"},
+                "note": {"type": "string", "description": "이 버전에서 바뀐 점."}
+            }),
+            &["kind"],
+        ),
+        |projects, input, session, sink| {
+            let input: ArtifactPublish = try_out!(parse_input(input));
+            let content = match (input.content, input.path) {
+                (Some(content), _) => content,
+                (None, Some(path)) => {
+                    let mut file = std::path::PathBuf::from(&path);
+                    if file.is_relative()
+                        && let Some(dir) = session.and_then(|session| projects.work_dir(session))
+                    {
+                        file = dir.join(file);
+                    }
+                    match read_text(&file) {
+                        Ok(content) => content,
+                        Err(error) => return ToolOutput::error(error),
+                    }
+                }
+                (None, None) => return ToolOutput::error("content나 path 중 하나가 필요합니다."),
+            };
+            let publish = Publish {
+                id: input.artifact_id.map(ArtifactId::new),
+                title: input.title,
+                kind: input.kind,
+                content,
+                note: input.note,
+            };
+            match projects.publish(session, Some(sink), publish) {
+                Ok(artifact) => ToolOutput::text(format!(
+                    "아티팩트 `{}`({}) 버전 {}을 발행해 패널에 열었습니다. id: {}",
+                    artifact.title, artifact.kind, artifact.version, artifact.id
+                )),
+                Err(error) => failed(error),
+            }
+        },
+    ))
+    .with(tool(
+        projects,
+        "artifact_read",
+        ToolKind::Observe,
+        "아티팩트의 내용(기본은 마지막 버전)을 읽는다. 고쳐서 새 버전을 낼 때 쓴다.",
+        object(
+            json!({
+                "artifact_id": {"type": "string"},
+                "version": {"type": "integer", "minimum": 1}
+            }),
+            &["artifact_id"],
+        ),
+        |projects, input, _, _| {
+            let input: ArtifactRead = try_out!(parse_input(input));
+            let id = ArtifactId::new(input.artifact_id);
+            let store = projects.store();
+            match (store.get_artifact(&id), store.artifact_version(&id, input.version)) {
+                (Ok(Some(artifact)), Ok(Some(version))) => ToolOutput::text(format!(
+                    "`{}` ({}, 버전 {}/{})\n\n{}",
+                    artifact.title, artifact.kind, version.version, artifact.version, version.content
+                )),
+                (Err(error), _) | (_, Err(error)) => failed(error),
+                _ => ToolOutput::error("아티팩트나 버전이 없습니다."),
+            }
+        },
+    ))
+}
+
+fn read_text(path: &Path) -> Result<String, String> {
+    let meta = std::fs::metadata(path).map_err(|error| format!("{}: {error}", path.display()))?;
+    if meta.len() > crate::projects::ARTIFACT_MAX_BYTES as u64 {
+        return Err(format!("파일이 너무 큽니다: {}", path.display()));
+    }
+    std::fs::read_to_string(path).map_err(|error| format!("{}: {error}", path.display()))
+}
+
+const PETER_INSTRUCTIONS: &str = "- 사용자가 Peter 앱 자체를 조작해 달라고 하면(프로젝트·대화·워크트리 만들기, 목록 보기, 지우기) `peter_*` 도구를 쓴다.
+- 대화를 지우면 그 대화의 전용 워크트리·브랜치도 지워진다. 지우기 전에 사용자에게 확인받는다.";
+
+#[derive(Deserialize)]
+struct ProjectCreate {
+    name: String,
+    #[serde(default)]
+    work_dir: Option<String>,
+    #[serde(default)]
+    instructions: Option<String>,
+    #[serde(default)]
+    first_message: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct ProjectUpdate {
+    project: String,
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    work_dir: Option<String>,
+    #[serde(default)]
+    instructions: Option<String>,
+    #[serde(default)]
+    memory: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct SessionCreate {
+    #[serde(default)]
+    work_dir: Option<String>,
+    #[serde(default)]
+    worktree: Option<bool>,
+    #[serde(default)]
+    title: Option<String>,
+    #[serde(default)]
+    message: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct SessionRef {
+    session: String,
+    #[serde(default)]
+    text: Option<String>,
+    #[serde(default)]
+    force: bool,
+}
+
+/// Peter 앱 조작 도구: 프로젝트·대화(세션)·워크트리를 대화로 만들고 관리한다.
+pub fn peter_toolset(projects: &Arc<ProjectService>) -> Toolset {
+    Toolset::new(
+        "peter",
+        "Peter 조작",
+        "에이전트가 Peter 앱의 프로젝트, 대화(세션), 세션 전용 워크트리를 만들고 보고 지우는 도구.",
+    )
+    .instructions(PETER_INSTRUCTIONS)
+    .with(tool(
+        projects,
+        "peter_projects",
+        ToolKind::Observe,
+        "모든 프로젝트(id, 이름, 작업 폴더, 코디네이터 대화 id)를 본다.",
+        object(json!({}), &[]),
+        |projects, _, _, _| match projects.list() {
+            Ok(list) if list.is_empty() => ToolOutput::text("프로젝트가 없습니다."),
+            Ok(list) => ToolOutput::text(
+                list.iter()
+                    .map(|project| {
+                        format!(
+                            "- {} `{}` 폴더 {} 코디네이터 {}",
+                            project.id,
+                            project.name,
+                            project.work_dir.as_deref().unwrap_or("(없음)"),
+                            project.coordinator.as_ref().map_or("(없음)", SessionId::as_str)
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+            ),
+            Err(error) => failed(error),
+        },
+    ))
+    .with(tool(
+        projects,
+        "peter_project_create",
+        ToolKind::Act,
+        "프로젝트를 만든다. 코디네이터 대화도 함께 생긴다. `first_message`를 주면 코디네이터에게 첫 요청으로 보낸다.",
+        object(
+            json!({
+                "name": {"type": "string"},
+                "work_dir": {"type": "string", "description": "스레드가 일할 기본 폴더(절대 경로, 보통 git 저장소)."},
+                "instructions": {"type": "string", "description": "코디네이터와 모든 스레드가 받을 프로젝트 지침."},
+                "first_message": {"type": "string"}
+            }),
+            &["name"],
+        ),
+        |projects, input, _, _| {
+            let input: ProjectCreate = try_out!(parse_input(input));
+            let project = match projects.create(NewProject {
+                name: input.name,
+                work_dir: input.work_dir,
+                instructions: input.instructions.unwrap_or_default(),
+            }) {
+                Ok(project) => project,
+                Err(error) => return failed(error),
+            };
+            if let Some(text) = input.first_message.filter(|text| !text.trim().is_empty())
+                && let Some(session) = project
+                    .coordinator
+                    .as_ref()
+                    .and_then(|id| projects.sessions().ok()?.get(id))
+            {
+                projects.send(&session, text);
+            }
+            ToolOutput::text(format!(
+                "프로젝트 `{}`를 만들었습니다. id {}, 코디네이터 {}",
+                project.name,
+                project.id,
+                project.coordinator.as_ref().map_or("", SessionId::as_str)
+            ))
+        },
+    ))
+    .with(tool(
+        projects,
+        "peter_project_update",
+        ToolKind::Act,
+        "프로젝트의 이름·작업 폴더·지침·메모리를 바꾼다(준 것만). 작업 폴더를 빈 글로 주면 없앤다.",
+        object(
+            json!({
+                "project": {"type": "string"},
+                "name": {"type": "string"},
+                "work_dir": {"type": "string"},
+                "instructions": {"type": "string"},
+                "memory": {"type": "string"}
+            }),
+            &["project"],
+        ),
+        |projects, input, _, _| {
+            let input: ProjectUpdate = try_out!(parse_input(input));
+            let patch = ProjectPatch {
+                name: input.name,
+                work_dir: input.work_dir.map(Some),
+                instructions: input.instructions,
+                memory: input.memory,
+            };
+            match projects.update(&ProjectId::new(input.project), patch) {
+                Ok(project) => ToolOutput::text(format!("프로젝트 `{}`를 고쳤습니다.", project.name)),
+                Err(error) => failed(error),
+            }
+        },
+    ))
+    .with(tool(
+        projects,
+        "peter_sessions",
+        ToolKind::Observe,
+        "모든 대화(세션)를 본다: id, 제목, 진행 여부, 작업 폴더, 전용 워크트리 브랜치, 속한 프로젝트·역할. 세션 전용 워크트리 목록이기도 하다.",
+        object(json!({}), &[]),
+        |projects, _, _, _| {
+            let sessions = match projects.sessions() {
+                Ok(sessions) => sessions,
+                Err(error) => return failed(error),
+            };
+            let links = projects.links();
+            match sessions.list() {
+                Ok(list) if list.is_empty() => ToolOutput::text("대화가 없습니다."),
+                Ok(list) => ToolOutput::text(
+                    list.iter()
+                        .take(100)
+                        .map(|summary| {
+                            let meta = &summary.meta;
+                            let link = links.iter().find(|link| link.session == meta.id);
+                            format!(
+                                "- {} `{}`{}{}{}{}",
+                                meta.id,
+                                meta.title.as_deref().unwrap_or("(제목 없음)"),
+                                if summary.running { " · 진행 중" } else { "" },
+                                meta.work_dir
+                                    .as_ref()
+                                    .map(|dir| format!(" · 폴더 {dir}"))
+                                    .unwrap_or_default(),
+                                meta.branch
+                                    .as_ref()
+                                    .map(|branch| format!(" · 워크트리 브랜치 {branch}"))
+                                    .unwrap_or_default(),
+                                link.map(|link| format!(" · 프로젝트 {} {}", link.project, link.role.as_str()))
+                                    .unwrap_or_default()
+                            )
+                        })
+                        .collect::<Vec<_>>()
+                        .join("\n"),
+                ),
+                Err(error) => failed(error),
+            }
+        },
+    ))
+    .with(tool(
+        projects,
+        "peter_session_create",
+        ToolKind::Act,
+        "새 대화(세션)를 만든다. `work_dir`가 git 저장소 안이고 `worktree`가 참(기본)이면 세션 전용 워크트리·브랜치를 만들어 그곳에서 일한다. `message`를 주면 첫 메시지로 보낸다.",
+        object(
+            json!({
+                "work_dir": {"type": "string", "description": "절대 경로. 생략하면 작업 폴더 없는 일반 대화."},
+                "worktree": {"type": "boolean"},
+                "title": {"type": "string"},
+                "message": {"type": "string"}
+            }),
+            &[],
+        ),
+        |projects, input, _, _| {
+            let input: SessionCreate = try_out!(parse_input(input));
+            let sessions = match projects.sessions() {
+                Ok(sessions) => sessions,
+                Err(error) => return failed(error),
+            };
+            let created = match input.work_dir.as_deref().map(str::trim).filter(|dir| !dir.is_empty()) {
+                Some(dir) => {
+                    let path = Path::new(dir);
+                    if !path.is_absolute() || !path.is_dir() {
+                        return ToolOutput::error(format!("있는 절대 경로 폴더가 아닙니다: {dir}"));
+                    }
+                    if !sessions.supports_work_dir() {
+                        return ToolOutput::error("이 백엔드는 작업 폴더를 지원하지 않습니다.");
+                    }
+                    sessions.create_in(path, input.worktree.unwrap_or(true))
+                }
+                None => sessions
+                    .create(ConversationOptions::default())
+                    .map_err(|error| error.to_string()),
+            };
+            let session = match created {
+                Ok(session) => session,
+                Err(error) => return ToolOutput::error(error),
+            };
+            if let Some(title) = input.title.filter(|title| !title.trim().is_empty()) {
+                session.set_title(title.trim());
+            }
+            if let Some(text) = input.message.filter(|text| !text.trim().is_empty()) {
+                session.send(text);
+            }
+            let meta = session.meta();
+            ToolOutput::text(format!(
+                "대화를 만들었습니다: {}{}{}",
+                meta.id,
+                meta.work_dir.map(|dir| format!(", 폴더 {dir}")).unwrap_or_default(),
+                meta.branch.map(|branch| format!(", 브랜치 {branch}")).unwrap_or_default()
+            ))
+        },
+    ))
+    .with(tool(
+        projects,
+        "peter_session_message",
+        ToolKind::Act,
+        "다른 대화(세션)에 메시지를 보낸다. 프로젝트 세션이면 프로젝트 맥락이 붙는다.",
+        object(
+            json!({ "session": {"type": "string"}, "text": {"type": "string"} }),
+            &["session", "text"],
+        ),
+        |projects, input, from, _| {
+            let input: SessionRef = try_out!(parse_input(input));
+            let text = input.text.unwrap_or_default();
+            if text.trim().is_empty() {
+                return ToolOutput::error("text가 비었습니다.");
+            }
+            let id = SessionId::new(input.session);
+            if from == Some(&id) {
+                return ToolOutput::error("자기 자신에게는 보낼 수 없습니다.");
+            }
+            match projects.sessions().map(|sessions| sessions.get(&id)) {
+                Ok(Some(session)) => {
+                    projects.send(&session, text);
+                    ToolOutput::text("보냈습니다.")
+                }
+                Ok(None) => ToolOutput::error(format!("대화가 없습니다: {id}")),
+                Err(error) => failed(error),
+            }
+        },
+    ))
+    .with(tool(
+        projects,
+        "peter_session_read",
+        ToolKind::Observe,
+        "대화(세션)의 상태와 최근 대화를 읽는다.",
+        object(json!({ "session": {"type": "string"} }), &["session"]),
+        |projects, input, _, _| {
+            let input: SessionRef = try_out!(parse_input(input));
+            projects
+                .read_session(&SessionId::new(input.session))
+                .map_or_else(failed, ToolOutput::text)
+        },
+    ))
+    .with(tool(
+        projects,
+        "peter_session_delete",
+        ToolKind::Act,
+        "대화(세션)를 지운다. 세션 전용 워크트리·브랜치도 지운다. 커밋하지 않은 변경이 있으면 `force` 없이는 지우지 않는다. 사용자 확인을 받은 뒤에만 쓴다.",
+        object(
+            json!({ "session": {"type": "string"}, "force": {"type": "boolean"} }),
+            &["session"],
+        ),
+        |projects, input, from, _| {
+            let input: SessionRef = try_out!(parse_input(input));
+            let id = SessionId::new(input.session);
+            if from == Some(&id) {
+                return ToolOutput::error("지금 대화는 지울 수 없습니다.");
+            }
+            match projects.sessions().map(|sessions| sessions.delete(&id, input.force)) {
+                Ok(Ok(DeleteOutcome::Deleted)) => ToolOutput::text("지웠습니다."),
+                Ok(Ok(DeleteOutcome::NotFound)) => ToolOutput::error("대화가 없습니다."),
+                Ok(Ok(DeleteOutcome::Dirty)) => ToolOutput::error(
+                    "워크트리에 커밋하지 않은 변경이 있어 지우지 않았습니다. 사용자 확인 뒤 force로 다시 부르세요.",
+                ),
+                Ok(Err(error)) => failed(error),
+                Err(error) => failed(error),
+            }
+        },
+    ))
+}

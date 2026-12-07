@@ -5,8 +5,8 @@ use windows::Win32::{
     Foundation::{HWND, RECT},
     Graphics::Gdi::{
         BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BitBlt, CAPTUREBLT, CreateCompatibleBitmap,
-        CreateCompatibleDC, DIB_RGB_COLORS, DeleteDC, DeleteObject, GetDC, GetDIBits, HBITMAP,
-        HDC, HGDIOBJ, ReleaseDC, SRCCOPY, SelectObject,
+        CreateCompatibleDC, DIB_RGB_COLORS, DeleteDC, DeleteObject, GetDC, GetDIBits, HBITMAP, HDC,
+        HGDIOBJ, ReleaseDC, SRCCOPY, SelectObject,
     },
     Storage::Xps::{PRINT_WINDOW_FLAGS, PrintWindow},
     UI::WindowsAndMessaging::{GetWindowRect, PW_RENDERFULLCONTENT},
@@ -55,8 +55,20 @@ impl Drop for Bitmap {
 pub fn capture(rect: Rect) -> Result<Bgra, String> {
     render(rect.width(), rect.height(), |memory, screen, w, h| {
         // SAFETY: 두 DC는 `render`가 살려 둔 유효한 DC다.
-        unsafe { BitBlt(memory, 0, 0, w, h, Some(screen), rect.left, rect.top, SRCCOPY | CAPTUREBLT) }
-            .map_err(|error| format!("BitBlt failed: {error}"))
+        unsafe {
+            BitBlt(
+                memory,
+                0,
+                0,
+                w,
+                h,
+                Some(screen),
+                rect.left,
+                rect.top,
+                SRCCOPY | CAPTUREBLT,
+            )
+        }
+        .map_err(|error| format!("BitBlt failed: {error}"))
     })
 }
 
@@ -76,20 +88,31 @@ pub fn capture_window(handle: isize, rect: Rect) -> Result<Bgra, String> {
     };
     let image = render(full.width(), full.height(), |memory, _, _, _| {
         // SAFETY: 창 핸들과 `render`가 살려 둔 메모리 DC를 넘긴다.
-        let printed = unsafe { PrintWindow(target, memory, PRINT_WINDOW_FLAGS(PW_RENDERFULLCONTENT)) };
+        let printed =
+            unsafe { PrintWindow(target, memory, PRINT_WINDOW_FLAGS(PW_RENDERFULLCONTENT)) };
         if printed.as_bool() {
             Ok(())
         } else {
             Err("PrintWindow failed".into())
         }
     })?;
-    if image.pixels.chunks_exact(4).all(|pixel| pixel[..3] == [0, 0, 0]) {
+    if image
+        .pixels
+        .chunks_exact(4)
+        .all(|pixel| pixel[..3] == [0, 0, 0])
+    {
         return Err("PrintWindow returned a blank image".into());
     }
     let area = rect
         .intersect(full)
         .ok_or_else(|| format!("window {handle:#x} does not cover the requested area"))?;
-    Ok(crop(&image, area.left.abs_diff(full.left), area.top.abs_diff(full.top), area.width(), area.height()))
+    Ok(crop(
+        &image,
+        area.left.abs_diff(full.left),
+        area.top.abs_diff(full.top),
+        area.width(),
+        area.height(),
+    ))
 }
 
 /// 이미지의 일부를 잘라 낸다. 호출하는 쪽이 범위를 이미지 안으로 맞춘다.

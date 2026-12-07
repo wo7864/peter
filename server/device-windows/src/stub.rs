@@ -110,11 +110,25 @@ impl State {
         window
     }
 
-    pub fn post_click(&self, _root: isize, _x: i32, _y: i32, _button: Button, _double: bool) -> Result<isize, String> {
+    pub fn post_click(
+        &self,
+        _root: isize,
+        _x: i32,
+        _y: i32,
+        _button: Button,
+        _double: bool,
+    ) -> Result<isize, String> {
         Err(UNSUPPORTED.into())
     }
 
-    pub fn post_scroll(&self, _root: isize, _x: i32, _y: i32, _dx: i32, _dy: i32) -> Result<isize, String> {
+    pub fn post_scroll(
+        &self,
+        _root: isize,
+        _x: i32,
+        _y: i32,
+        _dx: i32,
+        _dy: i32,
+    ) -> Result<isize, String> {
         Err(UNSUPPORTED.into())
     }
 

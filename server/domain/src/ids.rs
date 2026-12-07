@@ -63,3 +63,11 @@ string_id!(
     /// 보낸 일정 알림 ID.
     ReminderId
 );
+string_id!(
+    /// 프로젝트 ID.
+    ProjectId
+);
+string_id!(
+    /// 아티팩트 ID.
+    ArtifactId
+);

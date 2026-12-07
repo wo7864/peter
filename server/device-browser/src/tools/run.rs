@@ -427,7 +427,11 @@ fn page_range(total: usize, start: usize, limit: usize) -> std::ops::Range<usize
 fn omitted_note(total: usize, range: &std::ops::Range<usize>) -> Option<String> {
     let mut notes = Vec::new();
     if range.start > 0 {
-        notes.push(format!("{} elements before [{}] omitted.", range.start, range.start + 1));
+        notes.push(format!(
+            "{} elements before [{}] omitted.",
+            range.start,
+            range.start + 1
+        ));
     }
     if range.end < total {
         notes.push(format!(

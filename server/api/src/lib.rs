@@ -7,6 +7,7 @@ mod guard;
 mod guide;
 mod h264;
 mod mcp;
+mod projects;
 mod push;
 mod schedules;
 mod screen;
@@ -16,7 +17,9 @@ mod ws;
 
 use std::{future::Future, path::PathBuf, sync::Arc};
 
-use agent::{PushService, Scheduler, SessionManager, ToolRegistry, calendar::CalendarService};
+use agent::{
+    ProjectService, PushService, Scheduler, SessionManager, ToolRegistry, calendar::CalendarService,
+};
 use axum::{
     Json, Router,
     extract::State,
@@ -34,6 +37,7 @@ pub use calendar::{EventUpdateRequest, SnoozeRequest};
 pub use devices::DeviceInput;
 pub use guard::{GuardConfig, Tailnet, TailnetSlot};
 pub use guide::{GameJournal, Guide, PlaySession, Playbook, PlaybookSummary};
+pub use projects::{ProjectDetailInfo, ThreadInfo};
 pub use schedules::ScheduleInfo;
 pub use screen::ScreenMessage;
 pub use sessions::{SendMessageRequest, SessionInfo};
@@ -43,6 +47,8 @@ pub use ws::{ClientMessage, ServerMessage, WS_PROTOCOL};
 #[derive(Clone)]
 pub struct Services {
     pub sessions: Arc<SessionManager>,
+    /// 프로젝트·스레드·아티팩트.
+    pub projects: Arc<ProjectService>,
     /// 예약 실행(방치형 게임 보상 수령 등).
     pub schedules: Arc<Scheduler>,
     /// 캘린더(로컬 + Google 동기화)와 비서 알림.
@@ -103,6 +109,24 @@ pub fn router(guard: GuardConfig, services: Services) -> Router {
         .route(
             "/api/sessions/{id}/changes/discard",
             post(sessions::discard_changes),
+        )
+        .route("/api/sessions/{id}/resolved", post(projects::resolve))
+        .route("/api/projects", get(projects::list).post(projects::create))
+        .route(
+            "/api/projects/{id}",
+            get(projects::get)
+                .patch(projects::update)
+                .delete(projects::delete),
+        )
+        .route("/api/projects/{id}/threads", post(projects::start_thread))
+        .route("/api/artifacts", get(projects::artifacts))
+        .route(
+            "/api/artifacts/{id}",
+            get(projects::artifact).delete(projects::delete_artifact),
+        )
+        .route(
+            "/api/artifacts/{id}/versions/{version}",
+            get(projects::artifact_version),
         )
         .route(
             "/api/schedules",

@@ -34,7 +34,9 @@ use crate::{geometry::Rect, keys::Key, ui_tree::UiSnapshot};
 /// 이미 선언했으면(두 번째 호출 등) 실패하지만 결과는 같으므로 무시한다.
 pub fn set_dpi_awareness() {
     // SAFETY: 인자는 상수 컨텍스트이고 포인터를 넘기지 않는다.
-    if let Err(error) = unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) } {
+    if let Err(error) =
+        unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) }
+    {
         tracing::debug!(%error, "DPI awareness was already set");
     }
     // 다른 값으로 먼저 선언됐으면 모니터마다 배율이 다를 때 좌표가 어긋난다.
@@ -46,7 +48,9 @@ pub fn set_dpi_awareness() {
         )
     };
     if !per_monitor_v2.as_bool() {
-        tracing::warn!("the process is not Per-Monitor DPI Aware v2; coordinates may be off on scaled monitors");
+        tracing::warn!(
+            "the process is not Per-Monitor DPI Aware v2; coordinates may be off on scaled monitors"
+        );
     }
 }
 
@@ -145,11 +149,25 @@ impl State {
         message::focus_of(window)
     }
 
-    pub fn post_click(&self, root: isize, x: i32, y: i32, button: Button, double: bool) -> Result<isize, String> {
+    pub fn post_click(
+        &self,
+        root: isize,
+        x: i32,
+        y: i32,
+        button: Button,
+        double: bool,
+    ) -> Result<isize, String> {
         message::click(root, x, y, button, double)
     }
 
-    pub fn post_scroll(&self, root: isize, x: i32, y: i32, dx: i32, dy: i32) -> Result<isize, String> {
+    pub fn post_scroll(
+        &self,
+        root: isize,
+        x: i32,
+        y: i32,
+        dx: i32,
+        dy: i32,
+    ) -> Result<isize, String> {
         message::scroll(root, x, y, dx, dy)
     }
 
@@ -175,7 +193,9 @@ impl State {
         let result = automation.snapshot(handle, max_depth, max_elements);
         self.automation = Some(automation);
         let (mut snapshot, elements) = result?;
-        snapshot.window_title = window::info(handle).map(|info| info.title).unwrap_or_default();
+        snapshot.window_title = window::info(handle)
+            .map(|info| info.title)
+            .unwrap_or_default();
         self.elements = elements;
         Ok(snapshot)
     }

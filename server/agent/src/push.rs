@@ -11,7 +11,7 @@ use tokio::sync::broadcast::error::RecvError;
 
 use domain::event::TurnEndReason;
 
-use crate::{SessionManager, TurnNotice, calendar::CalendarService};
+use crate::{ProjectService, SessionManager, TurnNotice, calendar::CalendarService};
 
 /// 턴 끝 알림 본문의 최대 글자 수.
 const TURN_BODY_CHARS: usize = 140;
@@ -104,7 +104,12 @@ impl PushService {
 impl PushService {
     /// 코딩 세션의 턴이 끝나거나 실패하면 푸시로 알린다. 끝나지 않는다.
     /// 사용자가 멈춘 턴, 화면에 띄워 보고 있던 세션은 알리지 않는다.
-    pub async fn run_turn_alerts(self: Arc<Self>, sessions: Arc<SessionManager>) {
+    /// 프로젝트 스레드 턴은 코디네이터가 정리해 알리므로 건너뛰고, 코디네이터 턴은 코딩 세션처럼 알린다.
+    pub async fn run_turn_alerts(
+        self: Arc<Self>,
+        sessions: Arc<SessionManager>,
+        projects: Option<Arc<ProjectService>>,
+    ) {
         let mut notices = sessions.subscribe_turns();
         loop {
             let notice = match notices.recv().await {
@@ -115,6 +120,15 @@ impl PushService {
                 }
                 Err(RecvError::Closed) => return,
             };
+            let mut notice = notice;
+            match projects
+                .as_ref()
+                .and_then(|projects| projects.push_policy(&notice.session))
+            {
+                Some(false) => continue,
+                Some(true) => notice.coding = true,
+                None => {}
+            }
             if let Some(message) = turn_message(&notice) {
                 self.notify(&message, None).await;
             }

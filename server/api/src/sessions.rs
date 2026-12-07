@@ -11,7 +11,8 @@ use axum::{
 };
 use domain::{
     event::{AgentEvent, EventSink},
-    ids::SessionId,
+    ids::{ProjectId, SessionId},
+    project::ProjectRole,
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -35,6 +36,12 @@ pub struct SessionInfo {
     /// 세션 전용 워크트리의 브랜치.
     pub branch: Option<String>,
     pub running: bool,
+    /// 속한 프로젝트. 프로젝트 밖 대화면 없다.
+    #[serde(default)]
+    pub project: Option<ProjectId>,
+    /// 프로젝트 안의 역할(코디네이터·스레드).
+    #[serde(default)]
+    pub role: Option<ProjectRole>,
 }
 
 impl From<SessionSummary> for SessionInfo {
@@ -50,6 +57,8 @@ impl From<SessionSummary> for SessionInfo {
             repo: meta.repo,
             branch: meta.branch,
             running: summary.running,
+            project: None,
+            role: None,
         }
     }
 }
@@ -84,7 +93,19 @@ pub struct SendMessageRequest {
 pub async fn list(State(state): State<AppState>) -> Response {
     match state.sessions.list() {
         Ok(list) => {
-            Json(list.into_iter().map(SessionInfo::from).collect::<Vec<_>>()).into_response()
+            let links = state.projects.links();
+            let infos: Vec<SessionInfo> = list
+                .into_iter()
+                .map(|summary| {
+                    let mut info = SessionInfo::from(summary);
+                    if let Some(link) = links.iter().find(|link| link.session == info.id) {
+                        info.project = Some(link.project.clone());
+                        info.role = Some(link.role);
+                    }
+                    info
+                })
+                .collect();
+            Json(infos).into_response()
         }
         Err(error) => store_failed(&error),
     }
@@ -160,7 +181,7 @@ pub async fn send_message(
     }
     match state.sessions.get(&SessionId::new(id)) {
         Some(session) => {
-            session.send(request.text);
+            state.projects.send(&session, request.text);
             StatusCode::ACCEPTED.into_response()
         }
         None => not_found(),

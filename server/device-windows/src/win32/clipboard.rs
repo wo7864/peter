@@ -3,7 +3,9 @@
 use windows::Win32::{
     Foundation::{HGLOBAL, HWND},
     System::{
-        DataExchange::{CloseClipboard, GetClipboardData, IsClipboardFormatAvailable, OpenClipboard},
+        DataExchange::{
+            CloseClipboard, GetClipboardData, IsClipboardFormatAvailable, OpenClipboard,
+        },
         Memory::{GlobalLock, GlobalSize, GlobalUnlock},
         Ole::CF_UNICODETEXT,
     },
@@ -63,6 +65,8 @@ fn open() -> Result<Opened, String> {
     }
     Err(format!(
         "Another app is holding the clipboard: {}",
-        last_error.map(|error| error.to_string()).unwrap_or_default()
+        last_error
+            .map(|error| error.to_string())
+            .unwrap_or_default()
     ))
 }
