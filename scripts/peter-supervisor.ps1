@@ -16,7 +16,12 @@ param(
     [int]$Port = 7878,
     [switch]$NoInitialBuild,
     [int]$HealthTimeoutSec = 25,
-    [int]$MaxCycles = 0
+    [int]$MaxCycles = 0,
+    [switch]$DisableEmuWatchdog,
+    [int]$EmuCheckIntervalMin = 15,
+    [double]$EmuMaxLoad = 10.0,
+    [int]$EmuMaxSwapPct = 75,
+    [double]$EmuMaxUptimeHours = 24.0
 )
 
 Set-StrictMode -Version Latest
@@ -173,6 +178,155 @@ function Wait-Health([System.Diagnostics.Process]$Proc, [int]$TimeoutSec) {
     return $false
 }
 
+function Resolve-AndroidTool([string]$Name) {
+    $cmd = Get-Command $Name -ErrorAction SilentlyContinue
+    if ($cmd) { return $cmd.Source }
+    $sdk = if ($env:ANDROID_HOME) { $env:ANDROID_HOME } elseif ($env:ANDROID_SDK_ROOT) { $env:ANDROID_SDK_ROOT } else { Join-Path $env:LOCALAPPDATA "Android\Sdk" }
+    $candidates = @(
+        (Join-Path $sdk "platform-tools\$Name.exe"),
+        (Join-Path $sdk "emulator\$Name.exe")
+    )
+    foreach ($c in $candidates) {
+        if (Test-Path $c) { return $c }
+    }
+    return $null
+}
+
+function Get-EmulatorHealth([string]$AdbExe) {
+    if (-not $AdbExe) { return $null }
+    $prevEap = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        $devOut = (& $AdbExe devices 2>$null) -join "`n"
+        if ($devOut -notmatch "emulator-\d+\s+device") {
+            return $null
+        }
+        $raw = (& $AdbExe shell "cat /proc/loadavg; echo '---'; cat /proc/uptime; echo '---'; grep -E '^(MemFree|SwapTotal|SwapFree):' /proc/meminfo" 2>$null) -join "`n"
+        if ($LASTEXITCODE -ne 0 -or -not $raw) { return $null }
+        $parts = $raw -split "---"
+        if ($parts.Count -lt 3) { return $null }
+
+        $loadTokens = ($parts[0].Trim() -split "\s+")
+        $load5 = if ($loadTokens.Count -ge 2) { [double]$loadTokens[1] } else { 0.0 }
+
+        $upTokens = ($parts[1].Trim() -split "\s+")
+        $uptimeHours = if ($upTokens.Count -ge 1) { [double]$upTokens[0] / 3600.0 } else { 0.0 }
+
+        $swapTotal = 0.0; $swapFree = 0.0; $memFree = 0.0
+        foreach ($line in ($parts[2] -split "`n")) {
+            if ($line -match "^SwapTotal:\s+(\d+)") { $swapTotal = [double]$Matches[1] }
+            elseif ($line -match "^SwapFree:\s+(\d+)") { $swapFree = [double]$Matches[1] }
+            elseif ($line -match "^MemFree:\s+(\d+)") { $memFree = [double]$Matches[1] }
+        }
+        $swapPct = if ($swapTotal -gt 0) { [int][Math]::Round((($swapTotal - $swapFree) / $swapTotal) * 100.0) } else { 0 }
+        return @{
+            load5       = [Math]::Round($load5, 2)
+            uptimeHours = [Math]::Round($uptimeHours, 1)
+            swapPct     = $swapPct
+            memFreeMb   = [int][Math]::Round($memFree / 1024.0)
+        }
+    } catch {
+        return $null
+    } finally {
+        $ErrorActionPreference = $prevEap
+    }
+}
+
+function Get-PeterApiToken {
+    try {
+        $resp = Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:$Port/api/token" -Headers @{ Origin = "http://localhost:5173" } -TimeoutSec 3 -ErrorAction Stop
+        return [string]$resp.token
+    } catch {
+        return $null
+    }
+}
+
+function Invoke-SafeEmulatorReboot([string]$AdbExe, [string]$EmuExe, [string]$Reason) {
+    $token = Get-PeterApiToken
+    if (-not $token) {
+        Write-SupLog "EmuWatchdog: failed to acquire API token; deferring reboot."
+        return $false
+    }
+    $headers = @{ Authorization = "Bearer $token"; "Content-Type" = "application/json" }
+    try {
+        $scheds = @(Invoke-RestMethod -Uri "http://127.0.0.1:$Port/api/schedules" -Headers $headers -TimeoutSec 4 -ErrorAction Stop)
+    } catch {
+        Write-SupLog "EmuWatchdog: failed to query schedules; deferring reboot."
+        return $false
+    }
+    if ($scheds | Where-Object { $_.running -eq $true }) {
+        return $false
+    }
+
+    $pausedIds = @()
+    try {
+        foreach ($s in ($scheds | Where-Object { $_.enabled -eq $true })) {
+            try {
+                Invoke-RestMethod -Method Patch -Uri "http://127.0.0.1:$Port/api/schedules/$($s.id)" -Headers $headers -Body '{"enabled":false}' -TimeoutSec 4 -ErrorAction Stop | Out-Null
+                $pausedIds += [string]$s.id
+            } catch {}
+        }
+
+        $prevEap = $ErrorActionPreference
+        $ErrorActionPreference = "Continue"
+        try {
+            $avdName = $null
+            $avdLines = @(& $AdbExe emu avd name 2>$null | ForEach-Object { $_.Trim() } | Where-Object { $_ -and $_ -ne "OK" })
+            if ($avdLines.Count -gt 0) { $avdName = $avdLines[0] }
+            if (-not $avdName -and $env:AGENT_ANDROID_AVD) { $avdName = $env:AGENT_ANDROID_AVD }
+            if (-not $avdName -and $EmuExe) {
+                $listed = @(& $EmuExe -list-avds 2>$null | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+                if ($listed.Count -gt 0) { $avdName = $listed[0] }
+            }
+            if (-not $avdName -or -not $EmuExe) {
+                Write-SupLog "EmuWatchdog: cannot resolve AVD name or emulator.exe; skipping reboot."
+                return $true
+            }
+
+            Write-SupLog "EmuWatchdog: rebooting AVD '$avdName' ($Reason)..."
+            & $AdbExe emu kill 2>$null | Out-Null
+            $stopDeadline = (Get-Date).AddSeconds(20)
+            while ((Get-Date) -lt $stopDeadline) {
+                $q = Get-Process -Name "qemu-system-*" -ErrorAction SilentlyContinue
+                if (-not $q) { break }
+                Start-Sleep -Milliseconds 500
+            }
+
+            Start-Process -FilePath $EmuExe -ArgumentList @("-avd", $avdName, "-no-snapshot-load") -WindowStyle Minimized | Out-Null
+            $bootDeadline = (Get-Date).AddSeconds(90)
+            $booted = $false
+            while ((Get-Date) -lt $bootDeadline) {
+                $prop = (& $AdbExe shell getprop sys.boot_completed 2>$null)
+                if ($prop -and ($prop.Trim() -eq "1")) {
+                    $booted = $true
+                    break
+                }
+                Start-Sleep -Seconds 2
+            }
+            if ($booted) {
+                Start-Sleep -Seconds 5
+                $after = Get-EmulatorHealth $AdbExe
+                if ($after) {
+                    Write-SupLog "EmuWatchdog: AVD '$avdName' rebooted cleanly (load5=$($after.load5), swap=$($after.swapPct)%, memFree=$($after.memFreeMb)MB)."
+                } else {
+                    Write-SupLog "EmuWatchdog: AVD '$avdName' booted cleanly."
+                }
+            } else {
+                Write-SupLog "EmuWatchdog: WARNING - AVD '$avdName' did not report boot_completed within 90s."
+            }
+        } finally {
+            $ErrorActionPreference = $prevEap
+        }
+    } finally {
+        foreach ($id in $pausedIds) {
+            try {
+                Invoke-RestMethod -Method Patch -Uri "http://127.0.0.1:$Port/api/schedules/$id" -Headers $headers -Body '{"enabled":true}' -TimeoutSec 4 -ErrorAction Stop | Out-Null
+            } catch {}
+        }
+    }
+    return $true
+}
+
 $slotState = Read-SlotState
 $activeExe = Get-SlotExe $slotState.active
 
@@ -241,7 +395,34 @@ while ($true) {
 
     Write-SupLog "Slot '$activeSlot' (PID $($proc.Id)) is healthy."
     $crashBackoffSec = 3
-    $proc.WaitForExit()
+    $adbExe = Resolve-AndroidTool "adb"
+    $emuExe = Resolve-AndroidTool "emulator"
+    $nextEmuCheck = (Get-Date).AddMinutes(2)
+    $emuPendingReason = $null
+    while (-not $proc.WaitForExit(30000)) {
+        if ($DisableEmuWatchdog -or (-not $adbExe)) { continue }
+        $now = Get-Date
+        if (-not $emuPendingReason -and $now -ge $nextEmuCheck) {
+            $nextEmuCheck = $now.AddMinutes([Math]::Max(5, $EmuCheckIntervalMin))
+            $h = Get-EmulatorHealth $adbExe
+            if ($h) {
+                $reasons = @()
+                if ($h.load5 -ge $EmuMaxLoad) { $reasons += "load5=$($h.load5)>=$EmuMaxLoad" }
+                if ($h.swapPct -ge $EmuMaxSwapPct) { $reasons += "swap=$($h.swapPct)%>=$EmuMaxSwapPct%" }
+                if ($h.uptimeHours -ge $EmuMaxUptimeHours) { $reasons += "uptime=$($h.uptimeHours)h>=$EmuMaxUptimeHours" }
+                if ($reasons.Count -gt 0) {
+                    $emuPendingReason = $reasons -join ", "
+                    Write-SupLog "EmuWatchdog: emulator degraded ($emuPendingReason); waiting for idle window to reboot."
+                }
+            }
+        }
+        if ($emuPendingReason) {
+            if (Invoke-SafeEmulatorReboot $adbExe $emuExe $emuPendingReason) {
+                $emuPendingReason = $null
+                $nextEmuCheck = (Get-Date).AddMinutes(60)
+            }
+        }
+    }
     $code = $proc.ExitCode
     $uptimeSec = [int]((Get-Date) - $startedAt).TotalSeconds
     Write-SupLog "Slot '$activeSlot' exited with code=$code after ${uptimeSec}s."
