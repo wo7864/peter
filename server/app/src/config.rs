@@ -191,6 +191,7 @@ impl Config {
     ///   (기본 `claude`, `gemini`. 예: `gemini:gemini-4-neon-medium`)
     /// - `CLAUDE_BIN`: claude 실행 파일 (기본: PATH, npm 설치 폴더 순서로 찾음)
     /// - `AGENT_CLAUDE_MODEL`, `AGENT_CLAUDE_EFFORT`: Claude CLI 모델·추론 강도 (기본 `claude-opus-5-5`, `high`)
+    /// - `AGENT_CLAUDE_WORK_DIR`: Claude CLI 시스템 프롬프트·MCP 설정 폴더 (기본 `~/.agent/claude-cli`). 서버를 둘 띄울 때 나눈다.
     /// - `AGENT_GEMINI_BIN`: Antigravity CLI(`agy`) 실행 파일 (기본: PATH, `%LOCALAPPDATA%\agy\bin` 순서로 찾음)
     /// - `AGENT_GEMINI_MODEL`: Gemini 모델 (기본 `gemini-4-hydrogen-medium`, 목록은 `agy models`)
     /// - `AGENT_ROUTER_DEFAULT`: 라우터가 규칙에 걸리지 않은 메시지를 보낼 역할 `code` | `think` (기본 `code`)
@@ -537,7 +538,10 @@ fn claude_from_env(model: Option<String>, effort: Option<String>) -> anyhow::Res
         effort: effort
             .or_else(|| env("AGENT_CLAUDE_EFFORT"))
             .unwrap_or_else(|| ClaudeConfig::DEFAULT_EFFORT.to_owned()),
-        work_dir: agent_home()?.join("claude-cli"),
+        work_dir: match env("AGENT_CLAUDE_WORK_DIR") {
+            Some(path) => PathBuf::from(path),
+            None => agent_home()?.join("claude-cli"),
+        },
         permission_mode: env("AGENT_CLAUDE_PERMISSION_MODE")
             .unwrap_or_else(|| ClaudeConfig::DEFAULT_PERMISSION_MODE.to_owned()),
     })
