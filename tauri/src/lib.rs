@@ -47,6 +47,7 @@ pub fn run() {
 
     let mut builder = tauri::Builder::default()
         .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_dialog::init())
         .manage(Arc::clone(&server_manager));
 
     #[cfg(not(any(target_os = "android", target_os = "ios")))]

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { AccountUsage } from '../../shared/types/AccountUsage'
-import { compactNumber, providerLabel, resetText, tokenText, usageLines, windowLabel } from './model'
+import { compactNumber, limitReached, providerLabel, resetText, tokenText, usageLines, windowLabel } from './model'
 
 const now = new Date(2026, 10, 17, 15, 0)
 const seconds = (date: Date) => date.getTime() / 1000
@@ -48,6 +48,17 @@ describe('usageLines', () => {
       limit_reached: 'rate_limit_reached',
     }
     expect(usageLines(reached, now)).toEqual([{ label: '5시간', percent: 100, resets: null, level: 'full' }])
+    expect(limitReached(reached, now)).toBe(true)
+  })
+
+  it('hides a window past its reset and the limit it set', () => {
+    const stale: AccountUsage = {
+      ...usage,
+      primary: { used_percent: 100, window_minutes: 300, resets_at: seconds(new Date(2026, 10, 17, 3, 30)) },
+      limit_reached: 'rejected',
+    }
+    expect(usageLines(stale, now).map((line) => line.label)).toEqual(['주간'])
+    expect(limitReached(stale, now)).toBe(false)
   })
 })
 

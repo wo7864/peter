@@ -9,12 +9,9 @@
   font-size: 13px;
 }
 
-@media (prefers-color-scheme: dark) {
-  .calendar-page,
-  .reminders {
-    --ag: #a78bfa;
-    --ag-soft: #221a38;
-  }
+:root[data-theme='dark'] :is(.calendar-page, .reminders) {
+  --ag: #a78bfa;
+  --ag-soft: #221a38;
 }
 
 .calendar-page button,

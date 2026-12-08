@@ -146,10 +146,8 @@
   color: var(--inverse-text);
 }
 
-@media (prefers-color-scheme: dark) {
-  .a2ui-button.primary {
-    color: #0b1220;
-  }
+:root[data-theme='dark'] .a2ui-button.primary {
+  color: #0b1220;
 }
 
 .a2ui-button.borderless {

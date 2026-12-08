@@ -1,6 +1,6 @@
 //! 공급자 하나의 사용량: 서버 실행 중 누적한 토큰·비용과, 계정 한도(알 수 있을 때).
 
-use domain::sys::lock;
+use domain::sys::{lock, now_millis};
 use std::sync::Mutex;
 
 use domain::usage::{AccountUsage, TokenTally, UsageWindow};
@@ -56,15 +56,62 @@ impl Meter {
     }
 
     pub fn snapshot(&self) -> AccountUsage {
+        self.snapshot_at(now_millis() / 1000)
+    }
+
+    /// 초기화 시각이 지난 창은 더는 맞지 않으니 뺀다(다음 턴이 새 값을 알려 줄 때까지).
+    /// 남은 창 중 다 쓴 창이 없으면 한도 도달도 지난 일이다.
+    fn snapshot_at(&self, now_secs: u64) -> AccountUsage {
         let quota = lock(&self.quota).clone();
+        let had_windows = quota.primary.is_some() || quota.secondary.is_some();
+        let fresh = |window: Option<UsageWindow>| {
+            window.filter(|window| window.resets_at.is_none_or(|at| at > now_secs))
+        };
+        let primary = fresh(quota.primary);
+        let secondary = fresh(quota.secondary);
+        let full = [&primary, &secondary]
+            .into_iter()
+            .flatten()
+            .any(|window| window.used_percent >= 100.0);
         AccountUsage {
             provider: Some(self.provider.to_owned()),
             model: Some(self.model.clone()),
             plan: quota.plan,
-            primary: quota.primary,
-            secondary: quota.secondary,
-            limit_reached: quota.limit_reached,
+            primary,
+            secondary,
+            limit_reached: quota.limit_reached.filter(|_| full || !had_windows),
             tokens: Some(lock(&self.tally).clone()),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn window(used_percent: f64, resets_at: u64) -> Option<UsageWindow> {
+        Some(UsageWindow {
+            used_percent,
+            window_minutes: Some(300),
+            resets_at: Some(resets_at),
+        })
+    }
+
+    #[test]
+    fn a_window_past_its_reset_is_dropped_with_the_limit() {
+        let meter = Meter::new("claude", "m".into());
+        meter.set_quota(Quota {
+            plan: None,
+            primary: window(100.0, 1_000),
+            secondary: window(75.0, 9_000),
+            limit_reached: Some("rejected".into()),
+        });
+        let before = meter.snapshot_at(500);
+        assert_eq!(before.primary.map(|w| w.used_percent), Some(100.0));
+        assert!(before.limit_reached.is_some());
+        let after = meter.snapshot_at(2_000);
+        assert!(after.primary.is_none());
+        assert_eq!(after.secondary.map(|w| w.used_percent), Some(75.0));
+        assert_eq!(after.limit_reached, None);
     }
 }

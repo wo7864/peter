@@ -3,6 +3,7 @@ import { useRouterRoles } from '../../features/models/useRouterRoles'
 import type { RefObject } from 'react'
 import { CALENDAR_PREFIX } from '../../features/calendar/route'
 import { NotificationSettings } from '../../features/calendar/Sidebar'
+import { ThemePicker } from '../../shared/ui/ThemePicker'
 import type { MoreSection } from '../../features/games/route'
 import { groupOf, tabKindLabel, useLayout, type PaneTab } from '../../features/workspace/layout'
 import { TabBody } from '../../features/workspace/TabBody'
@@ -87,6 +88,10 @@ export function MoreScreen({ section, schedules, usage, scrollRef, panelProject,
           <MoreRow icon="globe" label="브라우저" onClick={() => onOpenPanel('browser')} />
           <MoreRow icon="bell" label="알림" onClick={() => pushHash('#more/notify')} />
         </ul>
+        <h2 className="m-section-title">화면</h2>
+        <div className="more-card">
+          <ThemePicker />
+        </div>
         {usage.length > 0 && (
           <>
             <h2 className="m-section-title">계정 사용량</h2>

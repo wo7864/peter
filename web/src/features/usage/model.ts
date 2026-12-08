@@ -38,12 +38,25 @@ function line(window: UsageWindow, reached: boolean, now: Date): UsageLine {
   return { label: windowLabel(window.window_minutes), percent, resets: resetText(window.resets_at, now), level }
 }
 
-/** 상단 바에 보여 줄 한도 창들(주 창, 보조 창 순). */
+/** 초기화 시각이 지난 창은 지난 값이라 보이지 않는다(다음 실행이 새 값을 알려 줄 때까지). */
+function current(window: UsageWindow | null, now: Date): window is UsageWindow {
+  return window !== null && (window.resets_at === null || window.resets_at * 1000 > now.getTime())
+}
+
+/** 보여 줄 한도 창들(주 창, 보조 창 순). */
 export function usageLines(usage: AccountUsage, now: Date = new Date()): UsageLine[] {
   const reached = usage.limit_reached !== null
   return [usage.primary, usage.secondary]
-    .filter((window): window is UsageWindow => window !== null)
+    .filter((window) => current(window, now))
     .map((window) => line(window, reached && window.used_percent >= 100, now))
+}
+
+/** 아직 다 쓴 창이 있을 때만 한도 도달이다. 창이 모두 지났으면 한도도 풀렸다. */
+export function limitReached(usage: AccountUsage, now: Date = new Date()): boolean {
+  if (usage.limit_reached === null) return false
+  const windows = [usage.primary, usage.secondary].filter((window) => window !== null)
+  if (windows.length === 0) return true
+  return windows.some((window) => current(window, now) && window.used_percent >= 100)
 }
 
 const PROVIDER_NAMES: Record<string, string> = { codex: 'Codex', claude: 'Claude', gemini: 'Gemini' }

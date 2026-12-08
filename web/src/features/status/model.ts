@@ -1,12 +1,10 @@
 import type { ProviderStatus } from '../../shared/types/ProviderStatus'
 
-/** 문제가 있는 공급자가 있는지(한도, 시작 점검 경고, 최근 실행 실패). */
-export function hasTrouble(status: ProviderStatus[] | null): boolean {
+/** 지금 문제가 있는 공급자가 있는지(아직 안 풀린 한도, 시작 점검 경고). 지난 실패는 세지 않는다. */
+export function hasTrouble(status: ProviderStatus[] | null, now: Date = new Date()): boolean {
   return (status ?? []).some(
     (provider) =>
-      provider.limited_until !== null ||
-      provider.warning !== null ||
-      (provider.recent[0] !== undefined && !['completed', 'cancelled'].includes(provider.recent[0].outcome)),
+      provider.warning !== null || (provider.limited_until !== null && provider.limited_until * 1000 > now.getTime()),
   )
 }
 

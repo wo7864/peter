@@ -4,6 +4,8 @@ import type { CreateProjectRequest } from '../../shared/types/CreateProjectReque
 import type { Project } from '../../shared/types/Project'
 import type { UpdateProjectRequest } from '../../shared/types/UpdateProjectRequest'
 import { confirmDialog } from '../../shared/ui/confirmStore'
+import { Icon } from '../../shared/ui/icons'
+import { isTauri } from '../../shared/platform/runtime'
 import { Modal } from '../../shared/ui/Modal'
 import { showToast } from '../../shared/ui/toastStore'
 import { folderName } from '../sessions/model'
@@ -20,42 +22,59 @@ function FoldersField({ value, onChange }: { value: string[]; onChange: (value: 
     if (clean && !value.includes(clean)) onChange([...value, clean])
     setTyped('')
   }
+  /** 데스크톱 앱은 윈도우 폴더 선택 창을, 브라우저·폰은 서버 PC의 폴더를 훑는 자체 선택 창을 쓴다. */
+  const browse = async () => {
+    if (!isTauri()) return setPicking(true)
+    const { open } = await import('@tauri-apps/plugin-dialog')
+    const picked = await open({ directory: true, defaultPath: value.at(-1) })
+    if (typeof picked === 'string') add(picked)
+  }
   return (
-    <div className="folders-field">
-      <span className="folders-label">폴더 (첫 폴더가 기본, git 저장소면 스레드마다 전용 브랜치)</span>
+    <div className="pd-field">
+      <span className="pd-label">작업 폴더</span>
       {value.length > 0 && (
-        <ul className="folders-list">
-          {value.map((path) => (
+        <ul className="pd-folders">
+          {value.map((path, index) => (
             <li key={path} title={path}>
-              <span className="folders-name">{folderName(path)}</span>
-              <span className="folders-path">{path}</span>
-              <button type="button" aria-label={`${path} 빼기`} onClick={() => onChange(value.filter((item) => item !== path))}>
-                ×
+              <Icon name="folder" size={16} strokeWidth={1.7} />
+              <span className="pd-folder-text">
+                <span className="pd-folder-name">
+                  {folderName(path)}
+                  {index === 0 && <span className="pd-badge">기본</span>}
+                </span>
+                <span className="pd-folder-path">{path}</span>
+              </span>
+              <button type="button" className="pd-remove" aria-label={`${path} 빼기`} onClick={() => onChange(value.filter((item) => item !== path))}>
+                <Icon name="close" size={14} />
               </button>
             </li>
           ))}
         </ul>
       )}
-      <span className="folder-field">
-        <input
-          value={typed}
-          onChange={(event) => setTyped(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
-              event.preventDefault()
-              add(typed)
-            }
-          }}
-          placeholder="C:\projects\app"
-          aria-label="추가할 폴더"
-          autoCapitalize="off"
-          autoCorrect="off"
-          spellCheck={false}
-        />
-        <button type="button" onClick={() => (typed.trim() ? add(typed) : setPicking(true))}>
-          {typed.trim() ? '추가' : '고르기'}
+      <div className="pd-folder-add">
+        <span className="pd-input pd-path">
+          <Icon name="folder" size={16} strokeWidth={1.7} />
+          <input
+            value={typed}
+            onChange={(event) => setTyped(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
+                event.preventDefault()
+                add(typed)
+              }
+            }}
+            placeholder="경로를 붙여 넣고 Enter"
+            aria-label="추가할 폴더"
+            autoCapitalize="off"
+            autoCorrect="off"
+            spellCheck={false}
+          />
+        </span>
+        <button type="button" className="pd-button" onClick={() => (typed.trim() ? add(typed) : void browse())}>
+          {typed.trim() ? '추가' : '찾아보기…'}
         </button>
-      </span>
+      </div>
+      <span className="pd-hint">첫 폴더가 기본 작업 위치예요. git 저장소면 스레드마다 전용 브랜치를 씁니다.</span>
       {picking && (
         <FolderPicker
           initial={value.at(-1)}
@@ -93,17 +112,29 @@ export function NewProjectDialog({ onClose, onCreated }: { onClose: () => void; 
 
   return (
     <Modal title="새 프로젝트" className="project-dialog" header={false} onClose={onClose}>
-      <h2>새 프로젝트</h2>
-      <label>
-        이름
-        <input value={name} onChange={(event) => setName(event.target.value)} autoFocus />
+      <header className="pd-head">
+        <h2>새 프로젝트</h2>
+        <p>대화와 작업 폴더를 한 프로젝트로 묶습니다.</p>
+      </header>
+      <label className="pd-field">
+        <span className="pd-label">이름</span>
+        <input
+          className="pd-input"
+          value={name}
+          onChange={(event) => setName(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter' && !event.nativeEvent.isComposing && name.trim() && !busy) void submit()
+          }}
+          placeholder="예: 쇼핑몰 리뉴얼"
+          autoFocus
+        />
       </label>
       <FoldersField value={folders} onChange={setFolders} />
-      <div className="modal-actions">
-        <button type="button" onClick={onClose} disabled={busy}>
+      <div className="pd-actions">
+        <button type="button" className="pd-button" onClick={onClose} disabled={busy}>
           취소
         </button>
-        <button type="button" className="primary" onClick={() => void submit()} disabled={busy || !name.trim()}>
+        <button type="button" className="pd-button pd-primary" onClick={() => void submit()} disabled={busy || !name.trim()}>
           만들기
         </button>
       </div>
@@ -153,31 +184,35 @@ export function ProjectSettingsDialog({
 
   return (
     <Modal title="프로젝트 설정" className="project-dialog" header={false} onClose={onClose}>
-      <h2>프로젝트 설정</h2>
-      <label>
-        이름
-        <input value={name} onChange={(event) => setName(event.target.value)} />
+      <header className="pd-head">
+        <h2>프로젝트 설정</h2>
+      </header>
+      <label className="pd-field">
+        <span className="pd-label">이름</span>
+        <input className="pd-input" value={name} onChange={(event) => setName(event.target.value)} />
       </label>
       <FoldersField value={folders} onChange={setFolders} />
-      <label>
-        지침 (코디네이터와 모든 스레드가 받음)
-        <textarea rows={6} value={instructions} onChange={(event) => setInstructions(event.target.value)} />
+      <label className="pd-field">
+        <span className="pd-label">지침</span>
+        <textarea className="pd-input" rows={6} value={instructions} onChange={(event) => setInstructions(event.target.value)} />
+        <span className="pd-hint">코디네이터와 모든 스레드가 받습니다.</span>
       </label>
-      <label>
-        메모리 (에이전트가 쌓는 프로젝트 사실)
-        <textarea rows={8} value={memory} onChange={(event) => setMemory(event.target.value)} />
+      <label className="pd-field">
+        <span className="pd-label">메모리</span>
+        <textarea className="pd-input" rows={8} value={memory} onChange={(event) => setMemory(event.target.value)} />
+        <span className="pd-hint">에이전트가 쌓는 프로젝트 사실입니다.</span>
       </label>
-      <div className="modal-actions">
+      <div className="pd-actions">
         {!project.is_default && (
-          <button type="button" className="danger-text" onClick={() => void remove()} disabled={busy}>
+          <button type="button" className="pd-button pd-danger" onClick={() => void remove()} disabled={busy}>
             프로젝트 지우기
           </button>
         )}
         <span className="spacer" />
-        <button type="button" onClick={onClose} disabled={busy}>
+        <button type="button" className="pd-button" onClick={onClose} disabled={busy}>
           취소
         </button>
-        <button type="button" className="primary" onClick={() => void save()} disabled={busy || !name.trim()}>
+        <button type="button" className="pd-button pd-primary" onClick={() => void save()} disabled={busy || !name.trim()}>
           저장
         </button>
       </div>

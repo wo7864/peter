@@ -27,81 +27,229 @@
   font: inherit;
 }
 
-/* 프로젝트 폴더 목록 */
-.folders-field {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
+/* 새 프로젝트·프로젝트 설정: 차분한 입력칸과 또렷한 주 버튼 */
+.modal.project-dialog:has(.pd-head) {
+  width: min(520px, 100%);
+  gap: 18px;
+  padding: 24px;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  box-shadow: 0 24px 64px rgb(0 0 0 / 0.18);
 }
 
-.folders-label {
+.pd-head {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.pd-head h2 {
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.pd-head p {
+  margin: 0;
   color: var(--muted);
   font-size: 13px;
 }
 
-.folders-list {
+.project-dialog .pd-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  color: var(--text);
+}
+
+.pd-label {
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.pd-hint {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.project-dialog .pd-input {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 38px;
+  padding: 8px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  background: var(--bg);
+  color: var(--text);
+  font-size: 14px;
+  outline: none;
+  transition: border-color 120ms, box-shadow 120ms;
+}
+
+.project-dialog textarea.pd-input {
+  resize: vertical;
+  line-height: 1.5;
+}
+
+.project-dialog .pd-input:focus,
+.project-dialog .pd-input:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.project-dialog .pd-input::placeholder,
+.pd-path input::placeholder {
+  color: var(--muted);
+}
+
+/* 경로 입력칸: 아이콘 + 맨 입력 */
+.pd-path {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+}
+
+.project-dialog .pd-path input {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  font-family: var(--mono);
+  font-size: 13px;
+  outline: none;
+}
+
+.project-dialog .pd-path input::placeholder {
+  font-family: system-ui, sans-serif;
+}
+
+.pd-folder-add {
+  display: flex;
+  gap: 8px;
+}
+
+.pd-folder-add .pd-path {
+  flex: 1;
+  min-width: 0;
+}
+
+.pd-folders {
   margin: 0;
   padding: 0;
   list-style: none;
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: 10px;
+  overflow: hidden;
 }
 
-.folders-list li {
+.pd-folders li {
   display: flex;
   align-items: center;
-  gap: 8px;
-  min-height: 34px;
-  padding: 0 4px 0 10px;
+  gap: 10px;
+  padding: 8px 6px 8px 12px;
+  color: var(--muted);
 }
 
-.folders-list li + li {
+.pd-folders li + li {
   border-top: 1px solid var(--border);
 }
 
-.folders-name {
+.pd-folder-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.pd-folder-name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text);
+  font-size: 14px;
   font-weight: 500;
 }
 
-.folders-path {
-  flex: 1;
-  min-width: 0;
+.pd-folder-path {
   overflow: hidden;
-  color: var(--muted);
   font-family: var(--mono);
   font-size: 12px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.folders-list button {
+.pd-badge {
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.project-dialog button.pd-remove {
+  display: grid;
+  place-items: center;
   width: 28px;
   height: 28px;
   padding: 0;
   border: 0;
+  border-radius: 8px;
   background: none;
   color: var(--muted);
 }
 
-.project-dialog .modal-actions .spacer {
-  flex: 1;
+.project-dialog button.pd-remove:hover {
+  background: var(--surface);
+  color: var(--text);
 }
 
-.danger-text {
+.project-dialog button.pd-button {
+  flex-shrink: 0;
+  height: 38px;
+  padding: 0 14px;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  background: var(--panel);
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.project-dialog button.pd-button:hover:not(:disabled) {
+  background: var(--surface);
+}
+
+.project-dialog button.pd-primary {
+  border-color: var(--inverse);
+  background: var(--inverse);
+  color: var(--inverse-text);
+}
+
+.project-dialog button.pd-primary:hover:not(:disabled) {
+  background: var(--inverse);
+  opacity: 0.88;
+}
+
+.project-dialog button.pd-danger {
   border-color: transparent;
   background: none;
   color: var(--error);
 }
 
-/* 작업 폴더 입력칸 + 고르기 버튼 */
-.folder-field {
+.pd-actions {
   display: flex;
-  gap: 6px;
+  justify-content: flex-end;
+  gap: 8px;
+  padding-top: 4px;
 }
 
-.folder-field input {
+.pd-actions .spacer {
   flex: 1;
-  min-width: 0;
 }
 
 /* 작업 폴더 고르기 */

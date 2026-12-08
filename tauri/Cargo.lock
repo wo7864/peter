@@ -93,6 +93,7 @@ name = "agent"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "base64 0.22.1",
  "chrono",
  "chrono-tz",
  "domain",
@@ -156,6 +157,7 @@ dependencies = [
  "futures-util",
  "playbooks",
  "rmcp",
+ "self-heal",
  "serde",
  "serde_json",
  "tokio",
@@ -176,19 +178,21 @@ dependencies = [
  "calendar",
  "chrono",
  "chrono-tz",
- "codex",
+ "cli-agents",
  "device-android",
  "device-browser",
  "device-windows",
  "domain",
+ "dynamic-tools",
  "getrandom 0.3.4",
  "gmail",
  "google-calendar",
+ "google-oauth",
  "iana-time-zone",
  "inflation-rpg",
- "llm",
  "playbooks",
  "rankingdak",
+ "self-heal",
  "serde",
  "serde_json",
  "store-sqlite",
@@ -316,28 +320,6 @@ dependencies = [
  "signal-hook-registry",
  "slab",
  "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "async-stream"
-version = "0.3.6"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0b5a71a6f37880a80d1d7f19efd781e4b5de42c88f0722cc13bcb6cc2cfe8476"
-dependencies = [
- "async-stream-impl",
- "futures-core",
- "pin-project-lite",
-]
-
-[[package]]
-name = "async-stream-impl"
-version = "0.3.6"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c7c24de15d275a1ecfd47a380fb4d5ec9bfe0933f309ed5e705b775596a3574d"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 2.0.119",
 ]
 
 [[package]]
@@ -825,6 +807,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "cli-agents"
+version = "0.1.0"
+dependencies = [
+ "agent",
+ "async-trait",
+ "axum",
+ "chrono",
+ "domain",
+ "http",
+ "rmcp",
+ "serde_json",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "uuid",
+ "windows",
+]
+
+[[package]]
 name = "cmov"
 version = "0.5.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -839,20 +840,6 @@ dependencies = [
  "libc",
  "wasix",
  "wasm-bindgen",
-]
-
-[[package]]
-name = "codex"
-version = "0.1.0"
-dependencies = [
- "agent",
- "async-trait",
- "domain",
- "serde_json",
- "thiserror 2.0.21",
- "tokio",
- "tokio-util",
- "tracing",
 ]
 
 [[package]]
@@ -1239,6 +1226,7 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
+ "device-kit",
  "domain",
  "futures-util",
  "image",
@@ -1255,6 +1243,7 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
+ "device-kit",
  "domain",
  "futures-util",
  "image",
@@ -1266,11 +1255,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "device-kit"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "domain",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "device-windows"
 version = "0.1.0"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
+ "device-kit",
  "domain",
  "image",
  "serde",
@@ -1445,6 +1445,20 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d0881ea181b1df73ff77ffaaf9c7544ecc11e82fba9b5f27b262a3c73a332555"
 
 [[package]]
+name = "dynamic-tools"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "device-android",
+ "domain",
+ "inflation-rpg",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "ecdsa"
 version = "0.16.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1605,17 +1619,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8be9f3dfaaffdae2972880079a491a1a8bb7cbed0b8dd7a347f668b4150a3b93"
 dependencies = [
  "event-listener",
- "pin-project-lite",
-]
-
-[[package]]
-name = "eventsource-stream"
-version = "0.2.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "74fef4569247a5f429d9156b9d0a2599914385dd189c539334c625d8099d90ab"
-dependencies = [
- "futures-core",
- "nom",
  "pin-project-lite",
 ]
 
@@ -2100,6 +2103,7 @@ dependencies = [
  "base64 0.22.1",
  "domain",
  "futures-util",
+ "google-oauth",
  "reqwest 0.12.28",
  "serde",
  "serde_json",
@@ -2124,9 +2128,19 @@ dependencies = [
  "async-trait",
  "chrono",
  "domain",
+ "google-oauth",
  "reqwest 0.12.28",
  "serde",
  "serde_json",
+ "tokio",
+]
+
+[[package]]
+name = "google-oauth"
+version = "0.1.0"
+dependencies = [
+ "reqwest 0.12.28",
+ "serde",
  "tokio",
 ]
 
@@ -2665,6 +2679,7 @@ name = "inflation-rpg"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "base64 0.22.1",
  "device-android",
  "domain",
  "image",
@@ -3059,20 +3074,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "47d9d19d1d6efa0109d2f65ff4c85cddd50bd572e5a00127ab10987290bcefae"
 
 [[package]]
-name = "llm"
-version = "0.1.0"
-dependencies = [
- "async-stream",
- "domain",
- "eventsource-stream",
- "futures-util",
- "reqwest 0.12.28",
- "serde_json",
- "tokio",
- "tracing",
-]
-
-[[package]]
 name = "lock_api"
 version = "0.4.14"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3157,12 +3158,6 @@ dependencies = [
  "mime",
  "unicase",
 ]
-
-[[package]]
-name = "minimal-lexical"
-version = "0.2.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "68354c5c6bd36d73ff3feceb05efa59b6acb7626617f4962be322a825e61f79a"
 
 [[package]]
 name = "miniz_oxide"
@@ -3325,16 +3320,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "nom"
-version = "7.1.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d273983c5a657a70a3e8f2a01329822f3b8c8172b73826411a55751e404a0a4a"
-dependencies = [
- "memchr",
- "minimal-lexical",
-]
-
-[[package]]
 name = "notify-rust"
 version = "4.19.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3416,6 +3401,7 @@ dependencies = [
  "objc2-core-foundation",
  "objc2-foundation",
  "objc2-quartz-core",
+ "objc2-uniform-type-identifiers",
 ]
 
 [[package]]
@@ -3589,6 +3575,16 @@ dependencies = [
  "objc2-foundation",
  "objc2-quartz-core",
  "objc2-user-notifications",
+]
+
+[[package]]
+name = "objc2-uniform-type-identifiers"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7902ac02859fc1f7045f8b598c63f1ae0cc7efeaa06a9bc9f3d9a3c955974fa4"
+dependencies = [
+ "objc2",
+ "objc2-foundation",
 ]
 
 [[package]]
@@ -3818,6 +3814,7 @@ dependencies = [
  "tauri",
  "tauri-build",
  "tauri-plugin-autostart",
+ "tauri-plugin-dialog",
  "tauri-plugin-notification",
  "tauri-plugin-single-instance",
  "tokio",
@@ -4394,6 +4391,33 @@ dependencies = [
 ]
 
 [[package]]
+name = "rfd"
+version = "0.18.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c4b9d4857b10297ffb0f64cae711e983a7aeaee561848d56d429d3858bd8ed93"
+dependencies = [
+ "block2",
+ "dispatch2",
+ "glib-sys",
+ "gobject-sys",
+ "gtk-sys",
+ "js-sys",
+ "libc",
+ "log",
+ "objc2",
+ "objc2-app-kit",
+ "objc2-core-foundation",
+ "objc2-foundation",
+ "objc2-uniform-type-identifiers",
+ "percent-encoding",
+ "raw-window-handle",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "ring"
 version = "0.17.14"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4714,6 +4738,24 @@ dependencies = [
  "rustc-hash",
  "servo_arc",
  "smallvec",
+]
+
+[[package]]
+name = "self-heal"
+version = "0.1.0"
+dependencies = [
+ "agent",
+ "async-trait",
+ "base64 0.22.1",
+ "device-android",
+ "domain",
+ "dynamic-tools",
+ "inflation-rpg",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
+ "uuid",
 ]
 
 [[package]]
@@ -5531,6 +5573,48 @@ dependencies = [
  "tauri",
  "tauri-plugin",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "tauri-plugin-dialog"
+version = "2.9.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "96f4dcf1a6c6009f4a58928e8a523b95465e982d12c58db054a1ea7c6c8e1a0f"
+dependencies = [
+ "log",
+ "raw-window-handle",
+ "rfd",
+ "serde",
+ "serde_json",
+ "tauri",
+ "tauri-plugin",
+ "tauri-plugin-fs",
+ "thiserror 2.0.21",
+ "url",
+]
+
+[[package]]
+name = "tauri-plugin-fs"
+version = "2.8.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4a1649dc7e9429b2f32164fb6614abff8bc10ed8802fa186cef72df4276eed20"
+dependencies = [
+ "anyhow",
+ "dunce",
+ "glob",
+ "log",
+ "objc2-foundation",
+ "percent-encoding",
+ "schemars 0.8.22",
+ "serde",
+ "serde_json",
+ "serde_repr",
+ "tauri",
+ "tauri-plugin",
+ "tauri-utils",
+ "thiserror 2.0.21",
+ "toml",
+ "url",
 ]
 
 [[package]]

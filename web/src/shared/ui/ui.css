@@ -12,12 +12,10 @@
   --m-warn-text: #7a5a00;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --m-press: rgb(255 255 255 / 0.08);
-    --m-warn-bg: #3a2f0b;
-    --m-warn-text: #f0c84b;
-  }
+:root[data-theme='dark'] {
+  --m-press: rgb(255 255 255 / 0.08);
+  --m-warn-bg: #3a2f0b;
+  --m-warn-text: #f0c84b;
 }
 
 /* 상단 바 */
@@ -461,4 +459,45 @@
   margin: 0 0 16px;
   line-height: 1.5;
   white-space: pre-wrap;
+}
+
+/* 다크 모드 스위치 */
+.theme-switch {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  color: var(--text);
+}
+
+.theme-switch button[role='switch'] {
+  position: relative;
+  width: 40px;
+  height: 24px;
+  flex: none;
+  padding: 0;
+  border: none;
+  border-radius: 999px;
+  background: var(--border-strong);
+  transition: background 0.15s;
+}
+
+.theme-switch button[role='switch'][aria-checked='true'] {
+  background: var(--accent);
+}
+
+.theme-switch button[role='switch'] > span {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 25%);
+  transition: transform 0.15s;
+}
+
+.theme-switch button[role='switch'][aria-checked='true'] > span {
+  transform: translateX(16px);
 }

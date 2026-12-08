@@ -662,3 +662,27 @@
   max-height: 100%;
   overflow: auto;
 }
+
+/* 설정 창의 사용량: 공급자마다 한 줄 */
+.settings-body .usage-badge {
+  flex-direction: column;
+  align-items: flex-start;
+  font-size: 13px;
+}
+
+.settings-body .usage-provider {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 16px;
+}
+
+.settings-body .usage-provider .provider {
+  min-width: 4.5em;
+  color: var(--text);
+  font-weight: 600;
+}
+
+.settings-body .usage-bar {
+  width: 110px;
+}

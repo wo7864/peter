@@ -1,5 +1,5 @@
 import type { AccountUsage } from '../../shared/types/AccountUsage'
-import { providerLabel, tokenText, usageLines } from './model'
+import { limitReached, providerLabel, tokenText, usageLines } from './model'
 import './usage.css'
 
 /** 상단 바의 공급자별 플랜·한도 사용률과 누적 토큰. */
@@ -41,7 +41,7 @@ function ProviderUsage({ usage }: { usage: AccountUsage }) {
           {tokens}
         </span>
       )}
-      {usage.limit_reached && <span data-level="full">한도 도달</span>}
+      {limitReached(usage) && <span data-level="full">한도 도달</span>}
     </div>
   )
 }
