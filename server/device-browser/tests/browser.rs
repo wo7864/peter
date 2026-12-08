@@ -145,6 +145,16 @@ async fn drives_a_real_browser() {
     drop(frames);
 
     // 탭.
+    let value = call(
+        &tools,
+        "browser_evaluate",
+        json!({ "expression": "console.log('hello', 1); await fetch('data:text/plain,x'); 6 * 7" }),
+    )
+    .await;
+    assert_eq!(text(&value), "42");
+    let console = text(&call(&tools, "browser_console", json!({})).await);
+    assert!(console.contains("log: hello 1"), "{console}");
+
     let opened = call(&tools, "browser_new_tab", json!({ "screenshot": false })).await;
     assert!(!opened.is_error, "{}", text(&opened));
     let tabs = text(&call(&tools, "browser_list_tabs", json!({})).await);

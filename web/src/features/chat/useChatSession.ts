@@ -4,7 +4,8 @@ import { postJson } from '../../shared/api/http'
 import { sendDesktopNotification } from '../../shared/platform/notify'
 import { isAppFocused } from '../../shared/platform/window'
 import type { SendMessageRequest } from '../../shared/types/SendMessageRequest'
-import { useLayout } from '../workspace/layout'
+import { createBrowserTab } from '../panels/tabs'
+import { groupOf, useLayout } from '../workspace/layout'
 import { useChatStoreApi, type ChatStoreApi } from './store'
 
 /** 이보다 오래된 턴 끝 이벤트는 다시 받은 기록으로 보고 알리지 않는다. */
@@ -44,6 +45,12 @@ export function useChatSession(sessionId: string, project: string | null, onSess
         const layout = useLayout.getState()
         if (message.event.type === 'tab_opened') layout.openTab(project, message.event.tab)
         else if (message.event.type === 'tab_closed') layout.closeTabs(project, message.event.id ?? null)
+        // 에이전트가 브라우저를 조작하기 시작하면 화면을 보여 준다. 이미 있으면 포커스를 빼앗지 않는다.
+        else if (message.event.type === 'tool_call_running' && message.event.name.startsWith('browser_')) {
+          const fresh = message.at_ms !== undefined && Date.now() - message.at_ms < FRESH_EVENT_MS
+          const open = groupOf(layout.groups, project).tabs.some((tab) => tab.kind.type === 'browser')
+          if (fresh && !open) layout.openTab(project, createBrowserTab())
+        }
       },
     })
     document.addEventListener('visibilitychange', reportVisible)

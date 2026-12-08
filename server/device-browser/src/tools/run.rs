@@ -1,7 +1,6 @@
 //! 도구 실행. 실패는 모두 `ToolOutput::error`로 바꿔 모델이 보고 복구하게 한다.
 
 use device_kit::{
-    geometry::{SCREENSHOT_LONG_SIDE, fit, rescale},
     settle::{self, Outcome},
     wait::{self, Read, WaitSpec, Waited},
 };
@@ -22,7 +21,7 @@ use std::sync::Mutex;
 use super::Action;
 use crate::{
     browser::Browser,
-    chrome::VIEWPORT,
+    inspect::MAX_OUTPUT,
     instance::{Instance, LOAD_TIMEOUT, Tab, normalize_url},
     keys,
     page_tree::{self, PageElement, PageSnapshot},
@@ -163,8 +162,8 @@ async fn dispatch(instance: &Instance, action: Action, input: Value) -> Outcome 
             let (at, label) = match (input.element_id, input.x, input.y) {
                 (None, None, None) => (
                     Point {
-                        x: VIEWPORT.0 / 2,
-                        y: VIEWPORT.1 / 2,
+                        x: instance.viewport().0 / 2,
+                        y: instance.viewport().1 / 2,
                     },
                     "the viewport center".to_owned(),
                 ),
@@ -189,7 +188,86 @@ async fn dispatch(instance: &Instance, action: Action, input: Value) -> Outcome 
             let message = format!("{verb} the {}.", dialog.describe());
             after(instance, input.screenshot, message).await
         }
+        Action::Console => {
+            let input: ConsoleInput = parse_input(input)?;
+            let (_, session) = selected(instance, input.tab).await?;
+            let lines = instance.console(&session).await.map_err(failed)?;
+            Ok(listing(lines, input.pattern.as_deref(), "console messages"))
+        }
+        Action::Network => {
+            let input: NetworkInput = parse_input(input)?;
+            let (_, session) = selected(instance, input.tab).await?;
+            if let Some(id) = &input.request_id {
+                let body = instance.response_body(&session, id).await.map_err(failed)?;
+                return Ok(ToolOutput::text(body));
+            }
+            let lines = instance
+                .requests(&session)
+                .iter()
+                .map(|request| request.describe())
+                .collect();
+            Ok(listing(lines, input.pattern.as_deref(), "requests"))
+        }
+        Action::Evaluate => {
+            let input: EvaluateInput = parse_input(input)?;
+            let (_, session) = selected(instance, input.tab).await?;
+            let value = instance
+                .evaluate(&session, &input.expression)
+                .await
+                .map_err(failed)?;
+            Ok(ToolOutput::text(value))
+        }
     }
+}
+
+/// `pattern`이 든 줄만, 최신 것을 남겨 `MAX_OUTPUT` 안에 담는다.
+fn listing(lines: Vec<String>, pattern: Option<&str>, what: &str) -> ToolOutput {
+    let pattern = pattern.map(str::to_lowercase);
+    let matching: Vec<String> = lines
+        .into_iter()
+        .filter(|line| {
+            pattern
+                .as_ref()
+                .is_none_or(|p| line.to_lowercase().contains(p))
+        })
+        .collect();
+    if matching.is_empty() {
+        return ToolOutput::text(format!("No {what}."));
+    }
+    let mut size = 0;
+    let kept = matching
+        .iter()
+        .rev()
+        .take_while(|line| {
+            size += line.len() + 1;
+            size <= MAX_OUTPUT
+        })
+        .count();
+    let skipped = matching.len() - kept;
+    let mut text = matching[skipped..].join("\n");
+    if skipped > 0 {
+        text = format!("({skipped} older {what} omitted)\n{text}");
+    }
+    ToolOutput::text(text)
+}
+
+#[derive(Deserialize)]
+struct ConsoleInput {
+    tab: Option<u32>,
+    pattern: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct NetworkInput {
+    tab: Option<u32>,
+    pattern: Option<String>,
+    request_id: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct EvaluateInput {
+    tab: Option<u32>,
+    expression: String,
 }
 
 #[derive(Deserialize)]
@@ -382,31 +460,14 @@ async fn navigate(instance: &Instance, input: NavigateInput) -> Outcome {
     after(instance, input.screenshot, message).await
 }
 
-/// 스크린샷 이미지 크기. 뷰포트를 긴 변 기준으로 줄인 크기다.
-fn image_size() -> (u32, u32) {
-    fit(VIEWPORT.0, VIEWPORT.1, SCREENSHOT_LONG_SIDE)
-}
-
-fn to_image(point: Point) -> (u32, u32) {
-    let (width, height) = image_size();
-    (
-        rescale(point.x, VIEWPORT.0, width),
-        rescale(point.y, VIEWPORT.1, height),
-    )
-}
-
-/// 스크린샷 이미지 좌표를 뷰포트 좌표로 바꾼다.
-fn to_viewport(x: u32, y: u32) -> Result<Point, ToolOutput> {
-    let (width, height) = image_size();
+/// 스크린샷은 뷰포트와 같은 크기이므로 이미지 좌표가 곧 뷰포트 좌표다. 범위만 확인한다.
+fn to_viewport(x: u32, y: u32, (width, height): (u32, u32)) -> Result<Point, ToolOutput> {
     if x >= width || y >= height {
         return Err(ToolOutput::error(format!(
             "({x}, {y}) is outside the {width}x{height} screenshot."
         )));
     }
-    Ok(Point {
-        x: rescale(x, width, VIEWPORT.0),
-        y: rescale(y, height, VIEWPORT.1),
-    })
+    Ok(Point { x, y })
 }
 
 /// `start`(1부터 매긴 요소 번호)부터 `limit`개를 보여 줄 범위(0부터 매긴 인덱스).
@@ -445,7 +506,7 @@ async fn describe_tree(
     range: std::ops::Range<usize>,
 ) -> String {
     let shown: Vec<&PageElement> = snapshot.elements[range.clone()].iter().collect();
-    let (width, height) = image_size();
+    let (width, height) = instance.viewport();
     let mut text = format!(
         "Page \"{}\" {} (tab {}): {} elements. `@x,y` is the element center in screenshot image pixels ({width}x{height}); `@outside` is outside the viewport. Pass `element_id` to browser_click / browser_type_text / browser_scroll.\n",
         snapshot.title,
@@ -472,7 +533,9 @@ async fn format_elements(
     elements
         .iter()
         .zip(centers)
-        .map(|(element, center)| page_tree::format_element(element, center.map(to_image), indent))
+        .map(|(element, center)| {
+            page_tree::format_element(element, center.map(|point| (point.x, point.y)), indent)
+        })
         .collect::<Vec<_>>()
         .join("\n")
 }
@@ -577,7 +640,10 @@ async fn target(
             };
             Ok((at, format!("element [{id}] {}{name}", element.role)))
         }
-        (None, Some(x), Some(y)) => Ok((to_viewport(x, y)?, format!("({x}, {y})"))),
+        (None, Some(x), Some(y)) => Ok((
+            to_viewport(x, y, instance.viewport())?,
+            format!("({x}, {y})"),
+        )),
         _ => Err(ToolOutput::error(
             "Pass either `element_id` or both `x` and `y`.",
         )),
@@ -640,7 +706,7 @@ async fn screenshot(instance: &Instance, tab: &Tab, message: Option<String>) -> 
         .unwrap_or_default();
     text.push_str(&format!(
         "Screenshot of tab {} \"{}\" {}: {}x{} image (viewport {}x{}). Use this image's pixel coordinates.",
-        tab.number, tab.title, tab.url, shot.width, shot.height, VIEWPORT.0, VIEWPORT.1
+        tab.number, tab.title, tab.url, shot.width, shot.height, instance.viewport().0, instance.viewport().1
     ));
     Ok(ToolOutput {
         content: vec![

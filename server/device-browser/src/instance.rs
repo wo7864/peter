@@ -19,6 +19,7 @@ use tokio::{
 use crate::{
     cdp::{Cdp, Event},
     chrome::{self, BrowserConfig, VIEWPORT},
+    inspect::{self, Log},
     page_tree::{self, AxNode, PageSnapshot},
 };
 
@@ -83,6 +84,8 @@ struct State {
     next_number: u32,
     snapshot: Option<PageSnapshot>,
     dialog: Option<Dialog>,
+    /// flatten 세션 id → 콘솔·네트워크 기록.
+    logs: HashMap<String, Log>,
     /// 다음 도구 결과에 붙일 알림(새 탭, 다운로드 등).
     notices: Vec<String>,
     /// 다운로드 guid → 저장 경로.
@@ -345,6 +348,8 @@ impl Instance {
         };
         let (width, height) = self.viewport();
         call("Page.enable", json!({})).await?;
+        // 요청 기록은 지난 것을 되돌려 받을 수 없어 붙을 때 켠다. 페이지는 이를 알 수 없다.
+        call("Network.enable", json!({})).await?;
         if !self.headless {
             self.fit_window(target, &session, width, height).await;
         }
@@ -618,7 +623,7 @@ impl Instance {
         join_all(nodes.iter().map(|node| async move {
             let node = (*node)?;
             let (x, y) = self.node_center(session, node).await.ok()?;
-            in_viewport(x, y)
+            in_viewport(x, y, self.viewport())
         }))
         .await
     }
@@ -634,7 +639,7 @@ impl Instance {
             )
             .await;
         let (x, y) = self.node_center(session, node).await?;
-        in_viewport(x, y).ok_or_else(|| {
+        in_viewport(x, y, self.viewport()).ok_or_else(|| {
             DeviceError::Failed("the element is still outside the viewport after scrolling".into())
         })
     }
@@ -667,6 +672,62 @@ impl Instance {
             .await?;
         quad_center(&model["model"]["border"])
             .ok_or_else(|| DeviceError::Failed("the element has no box".into()))
+    }
+
+    // ---- 개발자 도구 ----
+
+    /// 콘솔 메시지(오래된 것부터). 처음 부를 때 `Runtime`을 켜며, Chrome이 쌓아 둔 지난 메시지를 보내 준다.
+    /// `Runtime`을 늘 켜 두면 자동화 탐지에 걸리기 쉬워 필요할 때만 켠다.
+    pub async fn console(&self, session: &str) -> Result<Vec<String>, DeviceError> {
+        self.cdp
+            .call(Some(session), "Runtime.enable", json!({}))
+            .await?;
+        // 응답 앞에 온 이벤트가 기록에 반영될 틈을 준다.
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        Ok(self
+            .state()
+            .logs
+            .get(session)
+            .map(|log| log.console.iter().cloned().collect())
+            .unwrap_or_default())
+    }
+
+    pub fn requests(&self, session: &str) -> Vec<inspect::Request> {
+        self.state()
+            .logs
+            .get(session)
+            .map(|log| log.requests.iter().cloned().collect())
+            .unwrap_or_default()
+    }
+
+    pub async fn response_body(&self, session: &str, request: &str) -> Result<String, DeviceError> {
+        let result = self
+            .cdp
+            .call(
+                Some(session),
+                "Network.getResponseBody",
+                json!({ "requestId": request }),
+            )
+            .await?;
+        if result["base64Encoded"] == true {
+            return Ok("(binary response body)".to_owned());
+        }
+        Ok(inspect::clip(
+            result["body"].as_str().unwrap_or_default(),
+            inspect::MAX_OUTPUT,
+        ))
+    }
+
+    pub async fn evaluate(&self, session: &str, expression: &str) -> Result<String, DeviceError> {
+        let result = self
+            .cdp
+            .call(
+                Some(session),
+                "Runtime.evaluate",
+                inspect::evaluate_params(expression),
+            )
+            .await?;
+        inspect::evaluation(&result)
     }
 
     // ---- 대화상자·알림 ----
@@ -724,6 +785,16 @@ async fn watch_events(mut events: broadcast::Receiver<Event>, state: Arc<Mutex<S
         };
         let mut state = state.lock().unwrap_or_else(PoisonError::into_inner);
         let params = &event.params;
+        if let Some(session) = &event.session
+            && (event.method.starts_with("Network.") || event.method.starts_with("Runtime."))
+        {
+            state
+                .logs
+                .entry(session.clone())
+                .or_default()
+                .record(&event);
+            continue;
+        }
         match event.method.as_str() {
             "Page.javascriptDialogOpening" => {
                 if let Some(session) = &event.session {
@@ -823,8 +894,8 @@ fn quad_center(quad: &Value) -> Option<(f64, f64)> {
     Some((x, y))
 }
 
-fn in_viewport(x: f64, y: f64) -> Option<Point> {
-    let inside = x >= 0.0 && y >= 0.0 && x < f64::from(VIEWPORT.0) && y < f64::from(VIEWPORT.1);
+fn in_viewport(x: f64, y: f64, (width, height): (u32, u32)) -> Option<Point> {
+    let inside = x >= 0.0 && y >= 0.0 && x < f64::from(width) && y < f64::from(height);
     inside.then_some(Point {
         x: x as u32,
         y: y as u32,
@@ -859,8 +930,15 @@ mod tests {
         let quad = json!([10.0, 20.0, 30.0, 20.0, 30.0, 40.0, 10.0, 40.0]);
         assert_eq!(quad_center(&quad), Some((20.0, 30.0)));
         assert_eq!(quad_center(&json!([1, 2])), None);
-        assert_eq!(in_viewport(20.0, 30.0), Some(Point { x: 20, y: 30 }));
-        assert_eq!(in_viewport(20.0, 900.0), None);
-        assert_eq!(in_viewport(-1.0, 3.0), None);
+        assert_eq!(
+            in_viewport(20.0, 30.0, VIEWPORT),
+            Some(Point { x: 20, y: 30 })
+        );
+        assert_eq!(in_viewport(20.0, 900.0, VIEWPORT), None);
+        assert_eq!(
+            in_viewport(20.0, 900.0, (600, 1000)).map(|p| p.y),
+            Some(900)
+        );
+        assert_eq!(in_viewport(-1.0, 3.0, VIEWPORT), None);
     }
 }
