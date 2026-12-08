@@ -27,8 +27,9 @@ impl Adb {
 
     /// 출력이 끝나지 않는 `exec-out` 명령을 띄운다. 표준 출력을 직접 읽어야 한다.
     pub fn spawn_exec_out(&self, serial: &str, command: &str) -> Result<Child, DeviceError> {
-        Command::new(&self.program)
-            .args(["-s", serial, "exec-out", command])
+        let mut cmd = Command::new(&self.program);
+        domain::sys::hide_window(cmd.as_std_mut());
+        cmd.args(["-s", serial, "exec-out", command])
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -40,6 +41,7 @@ impl Adb {
     /// `adb <args>`를 실행하고 표준 출력을 돌려준다. 실패하면 표준 에러를 담아 돌려준다.
     pub async fn run(&self, args: &[&str]) -> Result<Vec<u8>, DeviceError> {
         let mut command = Command::new(&self.program);
+        domain::sys::hide_window(command.as_std_mut());
         command
             .args(args)
             .stdin(Stdio::null())

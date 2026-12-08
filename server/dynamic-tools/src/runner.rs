@@ -160,6 +160,7 @@ fn write_if_changed(path: &Path, content: &str) -> Result<(), String> {
 /// `node --check <file>`로 ESM 문법을 검사한다.
 pub async fn syntax_check(file: &Path) -> Result<(), String> {
     let mut cmd = Command::new("node");
+    domain::sys::hide_window(cmd.as_std_mut());
     cmd.arg("--check")
         .arg(file)
         .stdout(Stdio::piped())
@@ -186,6 +187,7 @@ pub async fn syntax_check(file: &Path) -> Result<(), String> {
 pub async fn run_unit_tests(root: &Path, test_file: &Path) -> Result<String, String> {
     let (_, test_runner) = ensure_runtime_scripts(root)?;
     let mut cmd = Command::new("node");
+    domain::sys::hide_window(cmd.as_std_mut());
     cmd.arg(&test_runner)
         .arg(test_file)
         .stdout(Stdio::piped())
@@ -226,7 +228,9 @@ pub async fn execute_script(
 
     let input_json =
         serde_json::to_string(&input).map_err(|error| format!("입력 JSON 직렬화 실패: {error}"))?;
-    let mut child = Command::new("node")
+    let mut cmd = Command::new("node");
+    domain::sys::hide_window(cmd.as_std_mut());
+    let mut child = cmd
         .arg(&runner)
         .arg(tool_file)
         .arg(&input_json)

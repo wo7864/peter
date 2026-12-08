@@ -86,7 +86,9 @@ struct Recorder {
 
 impl Drop for Recorder {
     fn drop(&mut self) {
-        let result = std::process::Command::new(&self.adb_program)
+        let mut cmd = std::process::Command::new(&self.adb_program);
+        domain::sys::hide_window(&mut cmd);
+        let result = cmd
             .args([
                 "-s",
                 &self.serial,

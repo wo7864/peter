@@ -101,7 +101,9 @@ impl DeviceCatalog for AndroidCatalog {
 #[async_trait]
 impl EmulatorControl for AndroidCatalog {
     async fn emulators(&self) -> Result<Vec<String>, DeviceError> {
-        let output = Command::new(&self.sdk.emulator)
+        let mut cmd = Command::new(&self.sdk.emulator);
+        domain::sys::hide_window(cmd.as_std_mut());
+        let output = cmd
             .arg("-list-avds")
             .stdin(Stdio::null())
             .output()
