@@ -1,0 +1,71 @@
+# Peter 기능 목록
+
+main의 코드(`e57ebc7`)를 기준으로 정리했다. 기능을 더하거나 빼거나 위치·API·도구를 바꾸면 **같은 커밋에서** 이 파일을 고친다.
+- **데스크톱**: 넓은 화면 웹 UI. Tauri 앱도 같은 화면이다.
+- **모바일**: 좁은 화면 웹 UI(아이폰 PWA). 하단 탭은 프로젝트·더보기다.
+
+## 1. 화면 기능
+
+| 기능 | 설명 | 데스크톱 | 모바일 | 서버 모듈 / API |
+|---|---|---|---|---|
+| 프로젝트 | 이름·폴더·지침·메모리. 기본 프로젝트가 늘 하나 있다 | 왼쪽 사이드바, 칸 머리의 프로젝트 설정 | 프로젝트 탭(목록, 새 프로젝트). 설정 편집 화면은 없다 | `agent/projects.rs`, `api/projects.rs` · `/api/projects[/{id}]` |
+| 폴더 고르기 | 서버 PC의 폴더 탐색, 새 폴더(+git). 데스크톱 앱은 윈도우 선택 창 | 프로젝트 대화상자 | 새 프로젝트 | `api/fs.rs` · `/api/fs/dirs` |
+| 코디네이터·스레드 | 코디네이터가 일을 스레드(전용 워크트리)에 맡긴다. 동시 3개, 20분 멈추면 취소 | 프로젝트 칸, "스레드" 메뉴(새 스레드) | 대화 화면의 스레드 시트 | `agent/projects.rs` · `/api/projects/{id}/threads`, `/api/sessions/{id}/resolved` |
+| 대화 | 스트리밍, 진행 중 추가 지시, 중단, 마크다운·표, 도구 호출 카드. 재시작 때 30분 안에 끊긴 턴 이어 하기 | 칸 | 대화 화면 | `agent/session.rs`, `api/sessions.rs`, `store-sqlite` · `/api/sessions…`, `/ws/events` |
+| 할 일 패널 | `todo_write` 계획 표시 | 대화 위 | 대화 위 | `agent/tools/todo.rs` |
+| 결정 카드 | `ask_user` 질문을 버튼으로. 프로젝트에 "답 필요" 표시 | 대화 | 대화 | `agent/tools/project.rs`, `agent/event_log.rs` |
+| A2UI | 답변의 ```` ```a2ui ```` 블록을 양식·카드·차트로 그리고 조작을 되돌려 보낸다 | 대화 | 대화 | `agent/prompt.rs`, `web/src/features/a2ui` |
+| 변경 사항·체크포인트 | 작업 폴더 diff, 커밋·버리기, 턴 체크포인트 복원 | 스레드 메뉴 "변경" → 패널 | 스레드의 ⋯ → 변경 사항 보기 | `agent/git.rs` · `/api/sessions/{id}/changes…`, `/checkpoints/{commit}/restore` |
+| 아티팩트(문서) | html·svg·markdown·pdf·text, 버전 기록 | "스레드" 메뉴의 문서 목록, 발행 시 패널 | 발행 때 열린 화면 패널(목록 없음) | `agent/projects.rs` · `/api/artifacts…` |
+| 칸·패널 배치 | 여러 프로젝트를 칸으로, 탭 붙이기·꺼내기, 뒤 칸 | 작업 공간 | 더보기의 "화면" 탭 줄 | `web/src/features/workspace`, `domain/panel.rs` |
+| **내장 브라우저** | 서버가 전용 Chrome(없으면 Edge)을 CDP로 띄운다. 화면을 함께 보고 직접 조작, 주소 이동. 에이전트는 `browser_*`로 조작 | 사이드바 "브라우저" | 더보기 → 브라우저, 대화 ⋯ → 브라우저 열기 | `device-browser`, `api/browser.rs`, `api/screen.rs` · `/api/browser…`, `/ws/screen` |
+| 에뮬레이터 화면 | Android 화면 실시간(H.264/JPEG), 터치·키보드 입력, AVD 실행 | 사이드바 "에뮬레이터" | 더보기 → 에뮬레이터 화면, 대화 ⋯ | `device-android`, `api/devices.rs`, `api/screen.rs` · `/api/devices…`, `/api/emulators…`, `/ws/screen` |
+| 캘린더 | 월·주·목록(모바일은 월·목록·일), 반복 일정, 되돌리기, Google 양방향 동기화(인증값 있을 때), 예약 실행 겹쳐 보기 | 사이드바 "캘린더" | 더보기 → 캘린더 | `agent/calendar`, `google-calendar`, `api/calendar.rs` · `/api/calendar…`, `/ws/calendar` |
+| 알림 | 일정 알림(놓친 알림, 다시 알림), 턴 알림, Web Push·OS 알림 | 캘린더 설정, 알림 토스트 | 더보기 → 알림 | `agent/push.rs`, `web-push`, `api/push.rs` · `/api/push…` |
+| 예약 실행 | 간격 또는 매일 시각에 새 대화로 지시. Android 작업은 에뮬레이터 자동 기동 | 사이드바 "예약" | 더보기 → 예약 실행 | `agent/scheduler.rs`, `api/schedules.rs` · `/api/schedules…` |
+| 게임존 | Inflation RPG 현황·진행 기록·플레이북·도구, 자동 플레이 시작·정지, 셀프힐링 상태 | 사이드바 "게임존" | 더보기 → 게임존 | `api/guide.rs`, `inflation-rpg`, `playbooks` · `/api/games…`, `/api/toolsets`, `/api/playbooks…` |
+| 설정 | 테마(다크 모드), 계정 사용량, 역할별 모델 선택, 모델 상태 | 사이드바 "설정" | 더보기 하단 | `cli-agents` · `/api/usages`, `/api/router`, `/api/status` |
+
+## 2. 화면 밖 기능
+
+| 기능 | 설명 | 위치 |
+|---|---|---|
+| CLI 백엔드·라우터 | `AGENT_BACKEND`=`router`(기본)·`claude`·`gemini`·`codex`. 라우터는 생각→Claude, 코딩·가벼운 일→Gemini(agy). `/think`·`/code` 등으로 지정, 한도·오류 시 처리, 시작 때 CLI 점검 | `cli-agents` |
+| 도구 다리(MCP) | CLI에 Peter 도구를 `peter` MCP 서버로 턴마다 빌려준다 | `cli-agents/bridge.rs` |
+| 외부 MCP | `agent`·`project`를 뺀 도구를 외부 MCP 클라이언트에 노출 | `api/mcp.rs` · `/mcp` |
+| 셀프힐링 | 오류·정체 감지 → 규칙·동적 도구·전략·Rust 패치, 검증·롤백 | `self-heal`, `api/self_heal.rs` · `/api/self-heal…`, `/api/admin/drain-restart` |
+| 원격 접속·인증 | 토큰, Host/Origin 검사, `tailscale serve` + Tailnet 신원, 웹 빌드 서빙 | `api/guard.rs`, `api/web.rs`, `app/tailscale.rs` |
+| 데스크톱 앱 | 내장 서버, 트레이, 자동 시작, 단일 인스턴스, Windows 토스트 | `tauri/` |
+| 실행 스크립트 | 시작 메뉴 실행, Blue-Green 슈퍼바이저(에뮬레이터 감시 포함), 게임 스택 복구 | `scripts/` |
+
+## 3. 에이전트 도구
+
+### 백엔드별 제공 범위
+
+Peter 도구(아래 표)는 Claude·Gemini·Codex **모두** 같은 목록을 받는다. 다른 것은 CLI 내장 도구다.
+
+| 백엔드 | CLI 내장 도구(파일·명령 등) |
+|---|---|
+| Claude | 작업 폴더가 있는 대화만 켠다(권한 모드 `auto`, 승인 요청은 거부). 폴더가 없으면 모두 끈다 |
+| Gemini(agy) | agy 기본 모드. 작업 폴더 안은 승인 없이 실행, 승인이 필요한 것은 거부 |
+| Codex | 셸·웹 검색·브라우저 등을 설정에서 끄고 읽기 전용(`cli-agents/codex.rs`) |
+
+### 툴셋
+
+기본값은 `app/config.rs`의 `DEFAULT_TOOLSETS`이고 `AGENT_TOOLSETS`로 바꾼다. `project`·`peter`는 늘 켠다.
+
+| 툴셋 | 기본 | 도구 | `/mcp` | 모듈 |
+|---|---|---|---|---|
+| `agent` | 켬 | `todo_write`, `panel_open`, `panel_close` | ✕ | `agent/tools` |
+| `project` | 늘 | `project_info`, `thread_start`, `thread_message`, `thread_read`, `thread_resolve`, `project_memory_write`, `ask_user`, `artifact_publish`, `artifact_read` | ✕ | `agent/tools/project.rs` |
+| `peter` | 늘 | `peter_projects`, `peter_project_create`, `peter_project_update`, `peter_sessions`, `peter_session_message`, `peter_session_read`, `peter_session_delete` | ○ | `agent/tools/project.rs` |
+| `browser` | 켬 | `browser_list_tabs`, `browser_new_tab`, `browser_switch_tab`, `browser_close_tab`, `browser_navigate`, `browser_screenshot`, `browser_get_page_tree`, `browser_wait_for`, `browser_click`, `browser_type_text`, `browser_press_key`, `browser_scroll`, `browser_handle_dialog` | ○ | `device-browser` |
+| `android` | 켬 | `android_list_devices`, `android_screenshot`, `android_get_ui_tree`, `android_wait_for`, `android_current_app`, `android_list_apps`, `android_launch_app`, `android_tap`, `android_long_press`, `android_swipe`, `android_type_text`, `android_press_key` | ○ | `device-android` |
+| `windows` | 켬 | `windows_list_windows`, `windows_screenshot`, `windows_get_ui_tree`, `windows_click`, `windows_type_text`, `windows_press_key`, `windows_scroll`, `windows_read_clipboard` | ○ | `device-windows` |
+| `calendar` | 켬 | `calendar_list_calendars`, `calendar_list_events`, `calendar_create_event`, `calendar_update_event`, `calendar_delete_event` | ○ | `calendar` |
+| `gmail` | 인증값 있을 때 | `gmail_search`, `gmail_read`, `gmail_labels`, `gmail_modify` (보내기·삭제 없음) | ○ | `gmail` |
+| `playbook` | 켬 | `playbook_read` | ○ | `playbooks` |
+| `rankingdak` | 켬 | `rankingdak_ranking`, `rankingdak_buy` | ○ | `rankingdak` |
+| `inflation_rpg` | 켬 | `irpg_status`, `irpg_observe`, `irpg_input`, `irpg_goto`, `irpg_move`, `irpg_fight`, `irpg_boss`, `irpg_allocate`, `irpg_shop`, `irpg_preset`, `irpg_bonus`, `irpg_new_run`, `irpg_journal`, `irpg_strategy_update`, `irpg_request_self_improve`, `irpg_rules_get`, `irpg_rules_patch`, `irpg_rules_rollback` | ○ | `inflation-rpg` |
+| `dynamic_tools` | 켬 | `dyn_tool_list`, `dyn_tool_upsert`, `dyn_tool_test`, `dyn_tool_run`, `dyn_tool_rollback`, `dyn_tool_delete` + 만들어 둔 스크립트 도구 | ○ | `dynamic-tools` |
+| `debug` | 끔 | `echo`, `sleep` | 켜면 ○ | `agent/tools` |
