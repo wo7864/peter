@@ -120,6 +120,11 @@ struct ThreadRef {
 }
 
 #[derive(Deserialize)]
+struct MemorySearch {
+    query: String,
+}
+
+#[derive(Deserialize)]
 struct MemoryWrite {
     text: String,
     #[serde(default)]
@@ -288,6 +293,33 @@ pub fn project_toolset(projects: &Arc<ProjectService>) -> Toolset {
             let input: MemoryWrite = try_out!(parse_input(input));
             match projects.write_memory(try_out!(caller(session)), &input.text, input.replace) {
                 Ok(memory) => ToolOutput::text(format!("메모리를 저장했습니다({}자).", memory.chars().count())),
+                Err(error) => failed(error),
+            }
+        },
+    ))
+    .with(tool(
+        projects,
+        "project_memory_search",
+        ToolKind::Observe,
+        "프로젝트 메모리에서 질문과 관련된 항목을 찾는다. 메시지에 붙은 `<peter-memory>`에 없는 사실이 필요할 때 쓴다.",
+        object(json!({"query": {"type": "string"}}), &["query"]),
+        |projects, input, session, _| {
+            let input: MemorySearch = try_out!(parse_input(input));
+            match projects.search_memory(try_out!(caller(session)), &input.query) {
+                Ok(found) => ToolOutput::text(found),
+                Err(error) => failed(error),
+            }
+        },
+    ))
+    .with(tool(
+        projects,
+        "project_memory_read",
+        ToolKind::Observe,
+        "프로젝트 메모리 전체를 읽는다. `project_memory_write`의 replace로 고쳐 쓰기 전에만 쓴다.",
+        object(json!({}), &[]),
+        |projects, _, session, _| {
+            match projects.read_memory(try_out!(caller(session))) {
+                Ok(memory) => ToolOutput::text(memory),
                 Err(error) => failed(error),
             }
         },

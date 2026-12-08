@@ -2,7 +2,8 @@
 //!
 //! - 프로젝트를 만들면 코디네이터 대화를 함께 만든다. 코디네이터는 사용자의 요청을 받아 스레드를 띄우고,
 //!   스레드 결과를 모아 사용자에게 정리해 준다. 라우터 백엔드면 코디네이터는 늘 Claude로 보낸다.
-//! - 스레드는 프로젝트 폴더 하나에서 전용 워크트리로 일하는 보통 세션이다. 첫 메시지에 프로젝트 지침·메모리를 붙인다.
+//! - 스레드는 프로젝트 폴더 하나에서 전용 워크트리로 일하는 보통 세션이다. 첫 메시지에 프로젝트 지침을 붙인다.
+//! - 프로젝트 메모리는 통째로 붙이지 않는다. 메시지마다 관련 청크를 검색해(`memory`), 이 대화에 아직 넣지 않은 것만 붙인다.
 //! - 모든 대화는 프로젝트에 속한다. 기본 프로젝트가 늘 하나 있고, 프로젝트를 정하지 않은 대화는 거기 들어간다.
 //! - 스레드 턴이 끝나면 그 결과를 코디네이터에게 메시지로 넘긴다. 코디네이터가 턴 중이면 세션 수신함에
 //!   쌓였다가 다음 모델 요청에 한꺼번에 들어가므로 따로 묶지 않아도 된다.
@@ -23,11 +24,15 @@ use domain::{
     panel::{WorkspaceTab, WorkspaceTabKind},
     project::{Artifact, Project, ProjectRole, ProjectSession, ProjectStore},
     session::StoreError,
+    trace::{Span, SpanKind},
 };
 use tokio::{sync::broadcast::error::RecvError, time::MissedTickBehavior};
 
 use crate::{
-    ConversationOptions, Session, SessionManager, TurnNotice, session::has_unfinished_turn,
+    ConversationOptions, Session, SessionManager, TurnNotice,
+    memory::{Hit, MemoryRetriever, Search, chunk},
+    session::has_unfinished_turn,
+    trace::{Tracing, new_span_id},
 };
 
 /// 코디네이터에게 넘길 스레드 결과의 최대 글자 수.
@@ -46,6 +51,7 @@ const COORDINATOR_ROLE: &str = "너는 이 프로젝트의 코디네이터다. �
 - 스레드에 추가 지시나 답을 줄 때는 `thread_message`, 자세한 진행을 볼 때는 `thread_read`를 쓴다. 끝난 스레드는 `thread_resolve`로 정리한다.
 - 사용자가 골라야 하는 갈림길은 `ask_user`로 결정 카드를 띄운다(추천안을 첫 번째에). 답은 다음 사용자 메시지로 온다.
 - 다음 스레드가 다시 물어야 할 사실(사용자 선호, 결정, 저장소 사실)은 `project_memory_write`로 프로젝트 메모리에 남긴다.
+- 프로젝트 메모리는 메시지와 관련된 부분만 `<peter-memory>`로 온다. 거기 없는 사실이 필요하면 추측하거나 사용자에게 묻기 전에 `project_memory_search`로 찾는다.
 - 보고서·설계·화면 시안처럼 보여 줄 결과물은 `artifact_publish`로 발행하면 사용자 화면의 아티팩트 패널에 뜬다.
 - 되돌리기 어려운 일(머지, 푸시, 대량 삭제, 외부로 메시지 보내기)은 사용자 승인 없이 스레드에 시키지 않는다.";
 
@@ -54,6 +60,7 @@ const THREAD_ROLE: &str = "너는 이 프로젝트의 스레드(작업자)다. �
 - 작업 폴더는 너만의 git 워크트리·브랜치다. 커밋은 해도 되지만 푸시·머지는 지시가 있을 때만 한다.
 - 턴을 마칠 때 마지막 글은 코디네이터가 읽을 보고다. 결과, 확인한 방법, 남은 일·막힌 점을 짧게 쓴다. 사용자 결정이 필요하면 무엇을 골라야 하는지 분명히 적는다.
 - 다음 작업자가 알아야 할 사실은 `project_memory_write`로 프로젝트 메모리에 남긴다.
+- 프로젝트 메모리는 메시지와 관련된 부분만 `<peter-memory>`로 온다. 거기 없는 사실이 필요하면 `project_memory_search`로 찾는다.
 - 문서·HTML 화면 같은 결과물은 `artifact_publish`로 발행한다.";
 
 #[derive(Debug, thiserror::Error)]
@@ -170,6 +177,10 @@ pub struct ProjectService {
     active: Mutex<HashSet<SessionId>>,
     /// 감시가 멈췄다고 보고 취소한 스레드. 턴 끝 알림을 코디네이터에 넘길 때 이유를 붙인다.
     stalled: Mutex<HashSet<SessionId>>,
+    memory: MemoryRetriever,
+    /// 대화마다 이미 붙인 메모리 청크(해시). 같은 청크를 다시 붙이지 않는다.
+    recalled: Mutex<HashMap<SessionId, HashSet<u64>>>,
+    tracing: Arc<Tracing>,
 }
 
 impl ProjectService {
@@ -180,7 +191,20 @@ impl ProjectService {
             limits: ThreadLimits::default(),
             active: Mutex::default(),
             stalled: Mutex::default(),
+            memory: MemoryRetriever::default(),
+            recalled: Mutex::default(),
+            tracing: Arc::default(),
         }
+    }
+
+    pub fn with_memory(mut self, memory: MemoryRetriever) -> Self {
+        self.memory = memory;
+        self
+    }
+
+    pub fn with_tracing(mut self, tracing: Arc<Tracing>) -> Self {
+        self.tracing = tracing;
+        self
     }
 
     pub fn with_limits(mut self, limits: ThreadLimits) -> Self {
@@ -555,17 +579,20 @@ impl ProjectService {
         self.deliver(session, text.clone(), text);
     }
 
-    /// 프로젝트 세션의 첫 메시지에는 역할·지침·메모리를 붙이고, 라우터면 코디네이터를 Claude로 보낸다.
+    /// 프로젝트 세션의 메시지에는 관련 메모리를, 첫 메시지에는 역할·지침도 붙인다. 라우터면 코디네이터를 Claude로 보낸다.
     fn deliver(&self, session: &Session, shown: String, text: String) {
         let Some(link) = self.link(session.id()) else {
             session.send_as(shown, text);
             return;
         };
         let mut text = text;
-        if is_first_message(session)
-            && let Ok(project) = self.get(&link.project)
-        {
-            text = with_context(&text, &context_block(&project, link.role));
+        if let Ok(project) = self.get(&link.project) {
+            if let Some(memory) = self.recall(session.id(), &project, &text) {
+                text = with_context(&text, &memory);
+            }
+            if is_first_message(session) {
+                text = with_context(&text, &context_block(&project, link.role));
+            }
         }
         if link.role == ProjectRole::Coordinator
             && self
@@ -576,6 +603,87 @@ impl ProjectService {
             text = format!("/claude {text}");
         }
         session.send_as(shown, text);
+    }
+
+    /// 메시지에 붙일 메모리 블록. 이미 붙인 청크는 빼고, 남는 것이 없으면 `None`.
+    fn recall(&self, session: &SessionId, project: &Project, text: &str) -> Option<String> {
+        let search = self.search_traced(session, project, &query_of(text));
+        let mut recalled = lock(&self.recalled);
+        let seen = recalled.entry(session.clone()).or_default();
+        let mut fresh: Vec<&Hit> = search
+            .hits
+            .iter()
+            .filter(|hit| seen.insert(hit.hash))
+            .collect();
+        if fresh.is_empty() {
+            return None;
+        }
+        fresh.sort_by_key(|hit| hit.position);
+        Some(memory_block(&fresh))
+    }
+
+    /// 메모리를 검색하고 어떤 청크가 나왔는지 추적에 남긴다.
+    fn search_traced(&self, session: &SessionId, project: &Project, query: &str) -> Search {
+        let start_ms = now_millis();
+        let search = self.memory.search(&project.id, &project.memory, query);
+        if self.tracing.enabled() && search.total_chunks > 0 {
+            let turn = self.tracing.upcoming(session);
+            let rank = |rank: Option<usize>| rank.map_or_else(|| "-".into(), |r| r.to_string());
+            let chunks: Vec<String> = search
+                .hits
+                .iter()
+                .map(|hit| {
+                    format!(
+                        "#{} score={:.4} bm25={} vector={}",
+                        hit.position,
+                        hit.score,
+                        rank(hit.bm25_rank),
+                        rank(hit.vector_rank)
+                    )
+                })
+                .collect();
+            let texts: Vec<String> = search
+                .hits
+                .iter()
+                .map(|hit| format!("#{} {}", hit.position, hit.text))
+                .collect();
+            self.tracing.record(Span {
+                trace_id: turn.trace_id,
+                id: new_span_id(),
+                parent: Some(turn.root_id),
+                name: "memory-search".into(),
+                kind: SpanKind::Retriever,
+                start_ms,
+                end_ms: now_millis(),
+                session: Some(session.to_string()),
+                input: Some(query.to_owned()),
+                output: Some(texts.join("\n\n")),
+                metadata: vec![
+                    ("mode".into(), if search.hybrid { "hybrid" } else { "bm25" }.into()),
+                    ("total_chunks".into(), search.total_chunks.to_string()),
+                    ("chunks".into(), chunks.join("; ")),
+                ],
+                ..Span::default()
+            });
+        }
+        search
+    }
+
+    /// 프로젝트 메모리에서 `query`와 가까운 청크를 글로.
+    pub fn search_memory(&self, session: &SessionId, query: &str) -> Result<String, ProjectError> {
+        let project = self.project_of(session)?;
+        let search = self.search_traced(session, &project, query);
+        let hits: Vec<&Hit> = search.hits.iter().collect();
+        Ok(if hits.is_empty() {
+            "찾은 메모리가 없습니다.".into()
+        } else {
+            memory_block(&hits)
+        })
+    }
+
+    /// 프로젝트 메모리 전체(고쳐 쓰기 전에 읽는다).
+    pub fn read_memory(&self, session: &SessionId) -> Result<String, ProjectError> {
+        Ok(or_none(&self.project_of(session)?.memory).to_owned())
     }
 
     /// 코디네이터가 스레드에 메시지를 보낸다. 다른 프로젝트의 세션이면 거절한다.
@@ -679,11 +787,11 @@ impl ProjectService {
         let project = self.project_of(session)?;
         let detail = self.detail(&project.id)?;
         let mut out = format!(
-            "프로젝트: {}\n폴더(첫 폴더가 기본): {}\n\n## 지침\n{}\n\n## 메모리\n{}\n\n## 스레드\n",
+            "프로젝트: {}\n폴더(첫 폴더가 기본): {}\n\n## 지침\n{}\n\n## 메모리\n{}개 항목. `project_memory_search`로 찾고, 전체는 `project_memory_read`로 읽는다.\n\n## 스레드\n",
             project.name,
             folders_text(&project.folders),
             or_none(&project.instructions),
-            or_none(&project.memory),
+            chunk(&project.memory).len(),
         );
         if detail.threads.is_empty() {
             out.push_str("(없음)\n");
@@ -1028,12 +1136,27 @@ fn context_block(project: &Project, role: ProjectRole) -> String {
         ProjectRole::Thread => THREAD_ROLE,
     };
     format!(
-        "<peter-project name=\"{}\" role=\"{}\">\n{role_text}\n\n## 프로젝트 지침\n{}\n\n## 프로젝트 메모리\n{}\n</peter-project>",
+        "<peter-project name=\"{}\" role=\"{}\">\n{role_text}\n\n## 프로젝트 지침\n{}\n</peter-project>",
         project.name.replace('"', "'"),
         role.as_str(),
         or_none(&project.instructions),
-        or_none(&project.memory),
     )
+}
+
+fn memory_block(hits: &[&Hit]) -> String {
+    let items: Vec<&str> = hits.iter().map(|hit| hit.text.as_str()).collect();
+    format!(
+        "<peter-memory note=\"이 메시지와 관련해 프로젝트 메모리에서 찾은 부분\">\n{}\n</peter-memory>",
+        items.join("\n")
+    )
+}
+
+/// 검색어: 메시지에서 감싼 태그 줄을 뺀 글.
+fn query_of(text: &str) -> String {
+    text.lines()
+        .filter(|line| !(line.starts_with('<') && line.ends_with('>')))
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// 메시지 앞에 프로젝트 맥락을 붙인다. `/think`처럼 맨 앞의 라우터 명령은 그대로 맨 앞에 둔다.

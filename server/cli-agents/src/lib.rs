@@ -13,6 +13,7 @@ mod gemini;
 mod health;
 mod job;
 mod meter;
+mod observe;
 mod router;
 mod run;
 

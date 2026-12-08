@@ -129,14 +129,29 @@ pub fn classify(text: &str, default: Route) -> (Route, String, &'static str) {
             return (route, rest.trim_start().to_owned(), DIRECT);
         }
     }
-    let lower = text.to_lowercase();
+    // 붙여 준 프로젝트 메모리는 사용자의 요청이 아니므로 규칙에 넣지 않는다.
+    let asked = without_memory(text);
+    let lower = asked.to_lowercase();
     if HEAVY_WORDS.iter().any(|word| lower.contains(word)) {
         return (Route::Think, text.to_owned(), "생각·계획 요청");
     }
-    if text.chars().count() > LONG_REQUEST_CHARS {
+    if asked.chars().count() > LONG_REQUEST_CHARS {
         return (Route::Think, text.to_owned(), "긴 요청");
     }
     (default, text.to_owned(), "기본")
+}
+
+fn without_memory(text: &str) -> String {
+    let mut rest = text;
+    let mut out = String::new();
+    while let Some((before, after)) = rest.split_once("<peter-memory") {
+        out.push_str(before);
+        rest = after
+            .split_once("</peter-memory>")
+            .map_or("", |(_, after)| after);
+    }
+    out.push_str(rest);
+    out
 }
 
 /// 턴의 글 묶음을 분류한다. 세션이 맨 앞에 현재 시각 줄을 붙이므로, 접두어는 글마다 맨 앞에서 찾는다.
@@ -776,6 +791,14 @@ impl UsageSource for RouterUsage {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn recalled_memory_does_not_change_the_route() {
+        let text = "<peter-memory note=\"x\">\n- 설계 결정: 계획 문서\n</peter-memory>\n\n안녕";
+        let (route, sent, _) = super::classify(text, super::Route::Code);
+        assert_eq!(route, super::Route::Code);
+        assert_eq!(sent, text);
+    }
+
     use super::*;
 
     #[test]

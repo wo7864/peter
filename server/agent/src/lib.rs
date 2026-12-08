@@ -4,6 +4,7 @@ pub mod calendar;
 mod conversation;
 mod event_log;
 pub mod git;
+pub mod memory;
 mod projects;
 mod prompt;
 mod push;
@@ -11,6 +12,7 @@ mod registry;
 mod router_control;
 mod scheduler;
 mod session;
+pub mod trace;
 
 pub mod tools;
 
