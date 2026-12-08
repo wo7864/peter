@@ -147,11 +147,10 @@ fn roots() -> Vec<DirEntry> {
 fn recent(state: &AppState) -> Vec<DirEntry> {
     let mut found: Vec<(u64, String)> = Vec::new();
     if let Ok(projects) = state.projects.list() {
-        found.extend(
-            projects
-                .into_iter()
-                .filter_map(|project| project.work_dir.map(|dir| (project.created_at, dir))),
-        );
+        found.extend(projects.into_iter().flat_map(|project| {
+            let at = project.created_at;
+            project.folders.into_iter().map(move |dir| (at, dir))
+        }));
     }
     if let Ok(sessions) = state.sessions.list() {
         found.extend(sessions.into_iter().filter_map(|summary| {

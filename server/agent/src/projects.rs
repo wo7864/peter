@@ -2,7 +2,8 @@
 //!
 //! - 프로젝트를 만들면 코디네이터 대화를 함께 만든다. 코디네이터는 사용자의 요청을 받아 스레드를 띄우고,
 //!   스레드 결과를 모아 사용자에게 정리해 준다. 라우터 백엔드면 코디네이터는 늘 Claude로 보낸다.
-//! - 스레드는 프로젝트 작업 폴더에서 전용 워크트리로 일하는 보통 세션이다. 첫 메시지에 프로젝트 지침·메모리를 붙인다.
+//! - 스레드는 프로젝트 폴더 하나에서 전용 워크트리로 일하는 보통 세션이다. 첫 메시지에 프로젝트 지침·메모리를 붙인다.
+//! - 모든 대화는 프로젝트에 속한다. 기본 프로젝트가 늘 하나 있고, 프로젝트를 정하지 않은 대화는 거기 들어간다.
 //! - 스레드 턴이 끝나면 그 결과를 코디네이터에게 메시지로 넘긴다. 코디네이터가 턴 중이면 세션 수신함에
 //!   쌓였다가 다음 모델 요청에 한꺼번에 들어가므로 따로 묶지 않아도 된다.
 //! - 도구가 세션 관리자를 써야 하는데 도구는 세션 관리자보다 먼저 만든다. 그래서 세션 관리자는 나중에 붙인다.
@@ -67,6 +68,9 @@ pub enum ProjectError {
     NotReady,
 }
 
+/// 기본 프로젝트 이름.
+pub const DEFAULT_PROJECT_NAME: &str = "기본";
+
 /// 스레드 하나의 요약.
 #[derive(Debug, Clone)]
 pub struct ThreadSummary {
@@ -78,7 +82,30 @@ pub struct ThreadSummary {
     pub queued: bool,
     pub branch: Option<String>,
     pub work_dir: Option<String>,
+    /// 턴 중이면 지금 하는 일(예: `cargo test`, `reminders.rs 고치는 중`).
+    pub activity: Option<String>,
+    /// 마지막 이벤트 시각(Unix 밀리초).
+    pub last_at: Option<u64>,
     pub created_at: u64,
+}
+
+/// 프로젝트 목록 한 줄에 필요한 상태.
+#[derive(Debug, Clone)]
+pub struct ProjectOverview {
+    pub project: Project,
+    /// 진행 중인 스레드 수(코디네이터 제외).
+    pub running: usize,
+    pub queued: usize,
+    /// 코디네이터가 턴 중인지.
+    pub coordinator_running: bool,
+    /// 진행 중인 스레드 하나가 지금 하는 일.
+    pub activity: Option<String>,
+    /// 사용자 답을 기다리는 질문(코디네이터의 결정 카드).
+    pub question: Option<String>,
+    /// 마지막으로 끝난 일: 스레드면 제목, 코디네이터 턴이면 답의 첫 줄.
+    pub last_title: Option<String>,
+    /// 마지막 활동 시각(Unix 밀리초).
+    pub last_at: Option<u64>,
 }
 
 /// 프로젝트 화면에 필요한 것 전부.
@@ -93,7 +120,7 @@ pub struct ProjectDetail {
 #[derive(Debug, Clone, Default)]
 pub struct NewProject {
     pub name: String,
-    pub work_dir: Option<String>,
+    pub folders: Vec<String>,
     pub instructions: String,
 }
 
@@ -101,7 +128,7 @@ pub struct NewProject {
 #[derive(Debug, Clone, Default)]
 pub struct ProjectPatch {
     pub name: Option<String>,
-    pub work_dir: Option<Option<String>>,
+    pub folders: Option<Vec<String>>,
     pub instructions: Option<String>,
     pub memory: Option<String>,
 }
@@ -206,15 +233,26 @@ impl ProjectService {
         if name.is_empty() {
             return Err(ProjectError::Invalid("name must not be empty".into()));
         }
-        let work_dir = clean_dir(input.work_dir)?;
+        let folders = clean_dirs(input.folders)?;
+        self.create_project(name, folders, input.instructions, false)
+    }
+
+    fn create_project(
+        &self,
+        name: String,
+        folders: Vec<String>,
+        instructions: String,
+        is_default: bool,
+    ) -> Result<Project, ProjectError> {
         let sessions = self.sessions()?;
         let mut project = Project {
             id: ProjectId::new(uuid::Uuid::new_v4().to_string()),
             name,
-            work_dir,
-            instructions: input.instructions,
+            folders,
+            instructions,
             memory: String::new(),
             coordinator: None,
+            is_default,
             created_at: now_millis(),
         };
         self.store.create_project(&project)?;
@@ -241,8 +279,8 @@ impl ProjectService {
             }
             project.name = name;
         }
-        if let Some(work_dir) = patch.work_dir {
-            project.work_dir = clean_dir(work_dir)?;
+        if let Some(folders) = patch.folders {
+            project.folders = clean_dirs(folders)?;
         }
         if let Some(instructions) = patch.instructions {
             project.instructions = instructions;
@@ -254,10 +292,121 @@ impl ProjectService {
         Ok(project)
     }
 
-    /// 프로젝트를 지운다. 세션(코디네이터·스레드)과 아티팩트는 일반 목록으로 남는다.
+    /// 프로젝트를 지운다. 대화(코디네이터·스레드)는 기본 프로젝트로 옮기고 아티팩트는 남긴다. 기본 프로젝트는 지울 수 없다.
     pub fn delete(&self, id: &ProjectId) -> Result<(), ProjectError> {
-        self.get(id)?;
-        Ok(self.store.delete_project(id)?)
+        let project = self.get(id)?;
+        if project.is_default {
+            return Err(ProjectError::Invalid("기본 프로젝트는 지울 수 없습니다.".into()));
+        }
+        let fallback = self.default_project()?;
+        let links = self.store.project_sessions(id)?;
+        self.store.delete_project(id)?;
+        for link in links {
+            self.store.link_session(&ProjectSession {
+                project: fallback.id.clone(),
+                role: ProjectRole::Thread,
+                resolved: true,
+                pending: None,
+                ..link
+            })?;
+        }
+        Ok(())
+    }
+
+    /// 기본 프로젝트. 없으면 만든다.
+    pub fn default_project(&self) -> Result<Project, ProjectError> {
+        if let Some(project) = self.list()?.into_iter().find(|project| project.is_default) {
+            return Ok(project);
+        }
+        self.create_project(
+            DEFAULT_PROJECT_NAME.to_owned(),
+            Vec::new(),
+            String::new(),
+            true,
+        )
+    }
+
+    /// 어느 프로젝트에도 속하지 않은 대화를 기본 프로젝트의 (해결된) 스레드로 넣는다. 돌려준 값은 옮긴 수.
+    pub fn adopt_orphans(&self) -> Result<usize, ProjectError> {
+        let sessions = self.sessions()?;
+        let default = self.default_project()?;
+        let linked: HashSet<SessionId> = self.links().into_iter().map(|link| link.session).collect();
+        let mut adopted = 0;
+        for summary in sessions.list()? {
+            if linked.contains(&summary.meta.id) {
+                continue;
+            }
+            self.store.link_session(&ProjectSession {
+                session: summary.meta.id,
+                project: default.id.clone(),
+                role: ProjectRole::Thread,
+                resolved: !summary.running,
+                pending: None,
+            })?;
+            adopted += 1;
+        }
+        Ok(adopted)
+    }
+
+    /// 모든 프로젝트와 한 줄 상태. 답을 기다리는 프로젝트, 진행 중인 프로젝트, 최근 활동 순이다.
+    pub fn overview(&self) -> Result<Vec<ProjectOverview>, ProjectError> {
+        let sessions = self.sessions()?;
+        let links = self.links();
+        let mut list: Vec<ProjectOverview> = self
+            .list()?
+            .into_iter()
+            .map(|project| {
+                let mut overview = ProjectOverview {
+                    project,
+                    running: 0,
+                    queued: 0,
+                    coordinator_running: false,
+                    activity: None,
+                    question: None,
+                    last_title: None,
+                    last_at: None,
+                };
+                for link in links.iter().filter(|link| link.project == overview.project.id) {
+                    let Some(session) = sessions.get(&link.session) else {
+                        continue;
+                    };
+                    let running = session.is_running();
+                    let last_at = session.log().last_at();
+                    if last_at > overview.last_at {
+                        overview.last_at = last_at;
+                        if !running {
+                            overview.last_title = match link.role {
+                                ProjectRole::Thread => session.meta().title,
+                                ProjectRole::Coordinator => session.log().last_reply(),
+                            };
+                        }
+                    }
+                    match link.role {
+                        ProjectRole::Coordinator => {
+                            overview.coordinator_running = running;
+                            overview.question = session.log().open_question();
+                        }
+                        ProjectRole::Thread if link.pending.is_some() => overview.queued += 1,
+                        ProjectRole::Thread if running => {
+                            overview.running += 1;
+                            if overview.activity.is_none() {
+                                overview.activity = session.log().activity();
+                            }
+                        }
+                        ProjectRole::Thread => {}
+                    }
+                }
+                overview
+            })
+            .collect();
+        list.sort_by_key(|item| {
+            (
+                item.question.is_none(),
+                item.running == 0 && !item.coordinator_running,
+                std::cmp::Reverse(item.last_at.unwrap_or(item.project.created_at)),
+            )
+        });
+        Ok(list)
     }
 
     pub fn detail(&self, id: &ProjectId) -> Result<ProjectDetail, ProjectError> {
@@ -271,14 +420,17 @@ impl ProjectService {
             .filter_map(|link| {
                 let session = sessions.get(&link.session)?;
                 let meta = session.meta();
+                let running = session.is_running();
                 Some(ThreadSummary {
                     session: link.session,
                     title: meta.title,
-                    running: session.is_running(),
+                    running,
                     resolved: link.resolved,
                     queued: link.pending.is_some(),
                     branch: meta.branch,
                     work_dir: meta.work_dir,
+                    activity: running.then(|| session.log().activity()).flatten(),
+                    last_at: session.log().last_at(),
                     created_at: meta.created_at,
                 })
             })
@@ -291,21 +443,31 @@ impl ProjectService {
         })
     }
 
-    /// 프로젝트에 스레드를 띄우고 브리프를 첫 메시지로 보낸다.
+    /// 프로젝트에 스레드를 띄우고 브리프를 첫 메시지로 보낸다. 브리프가 비었으면 사용자가 직접 지시할 빈 스레드를 만든다.
+    /// `folder`를 주면 그 폴더에서 일한다(프로젝트에 없던 폴더면 프로젝트에 더한다). 없으면 프로젝트의 첫 폴더.
     pub fn start_thread(
         &self,
         id: &ProjectId,
         title: &str,
         brief: &str,
+        folder: Option<&str>,
     ) -> Result<Arc<Session>, ProjectError> {
-        if brief.trim().is_empty() {
-            return Err(ProjectError::Invalid("brief must not be empty".into()));
-        }
-        let project = self.get(id)?;
+        let brief = brief.trim();
+        let mut project = self.get(id)?;
         let sessions = self.sessions()?;
-        let session = match &project.work_dir {
+        let folder = match clean_dir(folder.map(str::to_owned))? {
+            Some(folder) => {
+                if !project.folders.contains(&folder) {
+                    project.folders.push(folder.clone());
+                    self.store.update_project(&project)?;
+                }
+                Some(folder)
+            }
+            None => project.folders.first().cloned(),
+        };
+        let session = match folder {
             Some(dir) if sessions.supports_work_dir() => sessions
-                .create_in(Path::new(dir), true)
+                .create_in(Path::new(&dir), true)
                 .map_err(ProjectError::Invalid)?,
             _ => sessions.create(ConversationOptions::default())?,
         };
@@ -314,7 +476,7 @@ impl ProjectService {
             session.set_title(title);
         }
         // 한도가 찼으면 브리프를 대기열에 두고, 앞 스레드가 끝나면 보낸다.
-        let queued = self.is_full();
+        let queued = !brief.is_empty() && self.is_full();
         self.store.link_session(&ProjectSession {
             session: session.id().clone(),
             project: project.id.clone(),
@@ -322,7 +484,7 @@ impl ProjectService {
             resolved: false,
             pending: queued.then(|| brief.to_owned()),
         })?;
-        if !queued {
+        if !queued && !brief.is_empty() {
             self.dispatch(&session, brief.to_owned());
         }
         Ok(session)
@@ -403,7 +565,7 @@ impl ProjectService {
         if is_first_message(session)
             && let Ok(project) = self.get(&link.project)
         {
-            text = format!("{}\n\n{text}", context_block(&project, link.role));
+            text = with_context(&text, &context_block(&project, link.role));
         }
         if link.role == ProjectRole::Coordinator
             && self
@@ -517,9 +679,9 @@ impl ProjectService {
         let project = self.project_of(session)?;
         let detail = self.detail(&project.id)?;
         let mut out = format!(
-            "프로젝트: {}\n작업 폴더: {}\n\n## 지침\n{}\n\n## 메모리\n{}\n\n## 스레드\n",
+            "프로젝트: {}\n폴더(첫 폴더가 기본): {}\n\n## 지침\n{}\n\n## 메모리\n{}\n\n## 스레드\n",
             project.name,
-            project.work_dir.as_deref().unwrap_or("(없음)"),
+            folders_text(&project.folders),
             or_none(&project.instructions),
             or_none(&project.memory),
         );
@@ -537,9 +699,14 @@ impl ProjectService {
                 "대기"
             };
             out.push_str(&format!(
-                "- {} `{}` — {state}{}\n",
+                "- {} `{}` — {state}{}{}\n",
                 thread.session,
                 thread.title.as_deref().unwrap_or(""),
+                thread
+                    .work_dir
+                    .as_ref()
+                    .map(|dir| format!(", 폴더 {dir}"))
+                    .unwrap_or_default(),
                 thread
                     .branch
                     .as_ref()
@@ -651,6 +818,7 @@ impl ProjectService {
             return;
         };
         let mut notices = sessions.subscribe_turns();
+        self.adopt();
         self.recover_interrupted();
         self.dispatch_queued();
         let mut watch = tokio::time::interval(WATCH_PERIOD);
@@ -668,10 +836,20 @@ impl ProjectService {
                     Err(RecvError::Closed) => return,
                 },
                 _ = watch.tick() => {
+                    self.adopt();
                     self.cancel_stalled(now_millis());
                     self.dispatch_queued();
                 }
             }
+        }
+    }
+
+    /// 예약 실행·자가 수리처럼 서버가 만든 대화를 기본 프로젝트로 모은다.
+    fn adopt(&self) {
+        match self.adopt_orphans() {
+            Ok(0) => {}
+            Ok(count) => tracing::info!(count, "moved loose conversations into the default project"),
+            Err(error) => tracing::error!(%error, "failed to move loose conversations"),
         }
     }
 
@@ -858,6 +1036,16 @@ fn context_block(project: &Project, role: ProjectRole) -> String {
     )
 }
 
+/// 메시지 앞에 프로젝트 맥락을 붙인다. `/think`처럼 맨 앞의 라우터 명령은 그대로 맨 앞에 둔다.
+fn with_context(text: &str, context: &str) -> String {
+    if text.starts_with('/')
+        && let Some((command, rest)) = text.split_once(char::is_whitespace)
+    {
+        return format!("{command} {context}\n\n{}", rest.trim_start());
+    }
+    format!("{context}\n\n{text}")
+}
+
 /// 아직 사용자 메시지가 한 번도 없었는지.
 fn is_first_message(session: &Session) -> bool {
     let (events, _) = session.log().subscribe(0);
@@ -911,6 +1099,28 @@ fn tail_chars(text: &str, max: usize) -> String {
     format!("…(앞부분 생략)\n{tail}")
 }
 
+/// 폴더 목록을 글로.
+pub fn folders_text(folders: &[String]) -> String {
+    if folders.is_empty() {
+        "(없음)".to_owned()
+    } else {
+        folders.join(", ")
+    }
+}
+
+/// 빈 글은 빼고, 남은 것은 모두 이미 있는 절대 경로 폴더여야 한다. 같은 폴더는 한 번만 남긴다.
+fn clean_dirs(dirs: Vec<String>) -> Result<Vec<String>, ProjectError> {
+    let mut out: Vec<String> = Vec::new();
+    for dir in dirs {
+        if let Some(dir) = clean_dir(Some(dir))?
+            && !out.contains(&dir)
+        {
+            out.push(dir);
+        }
+    }
+    Ok(out)
+}
+
 /// 비었으면 `None`, 아니면 이미 있는 절대 경로 폴더여야 한다.
 fn clean_dir(dir: Option<String>) -> Result<Option<String>, ProjectError> {
     let Some(dir) = dir
@@ -922,7 +1132,7 @@ fn clean_dir(dir: Option<String>) -> Result<Option<String>, ProjectError> {
     let path = Path::new(&dir);
     if !path.is_absolute() || !path.is_dir() {
         return Err(ProjectError::Invalid(format!(
-            "work_dir must be an existing absolute folder: {dir}"
+            "folder must be an existing absolute folder: {dir}"
         )));
     }
     Ok(Some(dir))
@@ -992,9 +1202,9 @@ mod tests {
             .unwrap();
         tokio::spawn(Arc::clone(&projects).run_relay());
 
-        let first = projects.start_thread(&project.id, "first", "do a").unwrap();
+        let first = projects.start_thread(&project.id, "first", "do a", None).unwrap();
         let second = projects
-            .start_thread(&project.id, "second", "do b")
+            .start_thread(&project.id, "second", "do b", None)
             .unwrap();
         assert!(!projects.is_queued(first.id()));
         assert!(projects.is_queued(second.id()));
@@ -1020,7 +1230,7 @@ mod tests {
                 ..NewProject::default()
             })
             .unwrap();
-        let thread = before.start_thread(&project.id, "work", "do it").unwrap();
+        let thread = before.start_thread(&project.id, "work", "do it", None).unwrap();
         eventually(|| thread.is_running()).await;
         store.flush();
 
@@ -1060,6 +1270,12 @@ mod tests {
             transcript(&events),
             "[user]\ndo it\n[assistant]\ndone now\n"
         );
+    }
+
+    #[test]
+    fn context_goes_after_a_leading_route_command() {
+        assert_eq!(with_context("/think do it", "CTX"), "/think CTX\n\ndo it");
+        assert_eq!(with_context("do it", "CTX"), "CTX\n\ndo it");
     }
 
     #[test]

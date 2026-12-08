@@ -21,7 +21,7 @@ repo: string | null,
  */
 branch: string | null, running: boolean, 
 /**
- * 속한 프로젝트. 프로젝트 밖 대화면 없다.
+ * 속한 프로젝트. 서버가 막 만든 대화는 기본 프로젝트에 들어가기 전이라 잠깐 없을 수 있다.
  */
 project: ProjectId | null, 
 /**

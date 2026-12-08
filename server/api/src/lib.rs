@@ -43,7 +43,7 @@ pub use devices::DeviceInput;
 pub use fs::{CreateDirRequest, DirEntry, DirListing};
 pub use guard::{GuardConfig, Tailnet, TailnetSlot};
 pub use guide::{GameJournal, Guide, PlaySession, Playbook, PlaybookSummary};
-pub use projects::{ProjectDetailInfo, ThreadInfo};
+pub use projects::{ProjectDetailInfo, ProjectSummary, ThreadInfo};
 pub use schedules::ScheduleInfo;
 pub use screen::ScreenMessage;
 pub use sessions::{SendMessageRequest, SessionInfo};
@@ -100,7 +100,7 @@ pub fn router(guard: GuardConfig, services: Services) -> Router {
     let web_dist = services.web_dist.clone();
     let api = Router::new()
         .route("/api/health", get(health))
-        .route("/api/sessions", get(sessions::list).post(sessions::create))
+        .route("/api/sessions", get(sessions::list))
         .route(
             "/api/sessions/{id}",
             axum::routing::delete(sessions::delete),

@@ -5,7 +5,7 @@ use domain::{
     project::{Artifact, ArtifactVersion, Project, ProjectRole, ProjectSession, ProjectStore},
     session::StoreError,
 };
-use rusqlite::{OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::{SqliteStore, to_i64, to_u64};
 
@@ -13,12 +13,18 @@ pub(crate) const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS projects (
     id TEXT PRIMARY KEY,
     name TEXT NOT NULL,
-    work_dir TEXT,
     instructions TEXT NOT NULL,
     memory TEXT NOT NULL,
     coordinator TEXT,
+    is_default INTEGER NOT NULL DEFAULT 0,
     created_at INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS project_folders (
+    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    position INTEGER NOT NULL,
+    path TEXT NOT NULL,
+    PRIMARY KEY (project_id, path)
+) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS project_sessions (
     session_id TEXT PRIMARY KEY,
     project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
@@ -48,20 +54,42 @@ CREATE TABLE IF NOT EXISTS artifact_versions (
 ) WITHOUT ROWID;
 ";
 
-const PROJECT_COLUMNS: &str = "id, name, work_dir, instructions, memory, coordinator, created_at";
+const PROJECT_COLUMNS: &str = "id, name, instructions, memory, coordinator, is_default, created_at";
 const ARTIFACT_COLUMNS: &str =
     "id, title, kind, project_id, session_id, version, created_at, updated_at";
 
+/// 폴더는 [`with_folders`]가 채운다.
 fn read_project(row: &rusqlite::Row<'_>) -> rusqlite::Result<Project> {
     Ok(Project {
         id: ProjectId::new(row.get::<_, String>(0)?),
         name: row.get(1)?,
-        work_dir: row.get(2)?,
-        instructions: row.get(3)?,
-        memory: row.get(4)?,
-        coordinator: row.get::<_, Option<String>>(5)?.map(SessionId::new),
+        folders: Vec::new(),
+        instructions: row.get(2)?,
+        memory: row.get(3)?,
+        coordinator: row.get::<_, Option<String>>(4)?.map(SessionId::new),
+        is_default: row.get::<_, i64>(5)? != 0,
         created_at: to_u64(row.get(6)?),
     })
+}
+
+fn with_folders(connection: &Connection, mut project: Project) -> rusqlite::Result<Project> {
+    let mut query = connection
+        .prepare_cached("SELECT path FROM project_folders WHERE project_id = ?1 ORDER BY position")?;
+    project.folders = query
+        .query_map([project.id.as_str()], |row| row.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(project)
+}
+
+fn write_folders(connection: &Connection, project: &Project) -> rusqlite::Result<()> {
+    connection.execute("DELETE FROM project_folders WHERE project_id = ?1", [project.id.as_str()])?;
+    let mut insert = connection.prepare_cached(
+        "INSERT OR IGNORE INTO project_folders (project_id, position, path) VALUES (?1, ?2, ?3)",
+    )?;
+    for (position, path) in project.folders.iter().enumerate() {
+        insert.execute(params![project.id.as_str(), i64::try_from(position).unwrap_or(i64::MAX), path])?;
+    }
+    Ok(())
 }
 
 fn read_link(row: &rusqlite::Row<'_>) -> rusqlite::Result<ProjectSession> {
@@ -92,62 +120,73 @@ impl ProjectStore for SqliteStore {
     fn create_project(&self, project: &Project) -> Result<(), StoreError> {
         let project = project.clone();
         self.call(move |connection| {
-            connection.execute(
+            let tx = connection.transaction()?;
+            tx.execute(
                 &format!(
                     "INSERT INTO projects ({PROJECT_COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)"
                 ),
                 params![
                     project.id.as_str(),
                     project.name,
-                    project.work_dir,
                     project.instructions,
                     project.memory,
                     project.coordinator.as_ref().map(SessionId::as_str),
+                    i64::from(project.is_default),
                     to_i64(project.created_at)
                 ],
             )?;
-            Ok(())
+            write_folders(&tx, &project)?;
+            tx.commit()
         })
     }
 
     fn get_project(&self, id: &ProjectId) -> Result<Option<Project>, StoreError> {
         let id = id.as_str().to_owned();
         self.call(move |connection| {
-            connection
+            let found = connection
                 .query_row(
                     &format!("SELECT {PROJECT_COLUMNS} FROM projects WHERE id = ?1"),
                     [id],
                     read_project,
                 )
-                .optional()
+                .optional()?;
+            found.map(|project| with_folders(connection, project)).transpose()
         })
     }
 
     fn list_projects(&self) -> Result<Vec<Project>, StoreError> {
         self.call(|connection| {
-            let mut query = connection.prepare(&format!(
-                "SELECT {PROJECT_COLUMNS} FROM projects ORDER BY created_at DESC"
-            ))?;
-            query.query_map([], read_project)?.collect()
+            let projects: Vec<Project> = {
+                let mut query = connection.prepare(&format!(
+                    "SELECT {PROJECT_COLUMNS} FROM projects ORDER BY created_at DESC"
+                ))?;
+                query.query_map([], read_project)?.collect::<rusqlite::Result<_>>()?
+            };
+            projects
+                .into_iter()
+                .map(|project| with_folders(connection, project))
+                .collect()
         })
     }
 
     fn update_project(&self, project: &Project) -> Result<(), StoreError> {
         let project = project.clone();
         self.call(move |connection| {
-            connection.execute(
-                "UPDATE projects SET name = ?2, work_dir = ?3, instructions = ?4, memory = ?5, coordinator = ?6
+            let tx = connection.transaction()?;
+            tx.execute(
+                "UPDATE projects SET name = ?2, instructions = ?3, memory = ?4, coordinator = ?5, is_default = ?6
                  WHERE id = ?1",
                 params![
                     project.id.as_str(),
                     project.name,
-                    project.work_dir,
                     project.instructions,
                     project.memory,
-                    project.coordinator.as_ref().map(SessionId::as_str)
+                    project.coordinator.as_ref().map(SessionId::as_str),
+                    i64::from(project.is_default)
                 ],
             )?;
-            Ok(())
+            write_folders(&tx, &project)?;
+            tx.commit()
         })
     }
 
@@ -155,6 +194,7 @@ impl ProjectStore for SqliteStore {
         let id = id.as_str().to_owned();
         self.call(move |connection| {
             connection.execute("DELETE FROM project_sessions WHERE project_id = ?1", [&id])?;
+            connection.execute("DELETE FROM project_folders WHERE project_id = ?1", [&id])?;
             connection.execute("DELETE FROM projects WHERE id = ?1", [&id])?;
             Ok(())
         })

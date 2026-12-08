@@ -1,127 +1,3 @@
-.project-section {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.project-section ul {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.project-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 0 4px 0 10px;
-  color: var(--muted);
-  font-size: 12px;
-  font-weight: 600;
-}
-
-.project-add {
-  width: 28px;
-  height: 28px;
-  padding: 0;
-  border-radius: 8px;
-}
-
-.project-empty {
-  margin: 0;
-  padding: 2px 10px;
-  color: var(--muted);
-  font-size: 12px;
-}
-
-.project-row,
-.project-item {
-  width: 100%;
-  height: auto;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 10px;
-  border: none;
-  border-radius: 8px;
-  background: none;
-  color: inherit;
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-
-.project-row:hover,
-.project-item:hover,
-.project-row[data-active='true'],
-.project-item[data-active='true'] {
-  background: var(--surface);
-}
-
-.project-row {
-  font-weight: 600;
-}
-
-.project-caret {
-  width: 12px;
-  color: var(--muted);
-  font-size: 11px;
-}
-
-.project-name,
-.project-item-title {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.project-body {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-  padding-left: 14px;
-}
-
-.project-item {
-  padding: 6px 10px;
-  font-size: 14px;
-}
-
-.project-item-meta {
-  color: var(--muted);
-  font-size: 12px;
-}
-
-.project-label {
-  margin: 6px 0 0;
-  padding: 0 10px;
-  color: var(--muted);
-  font-size: 12px;
-}
-
-.project-resolved summary {
-  padding: 4px 10px;
-  color: var(--muted);
-  font-size: 12px;
-  cursor: pointer;
-}
-
-.project-actions {
-  display: flex;
-  gap: 6px;
-  padding: 6px 10px;
-}
-
-.project-actions button {
-  height: 28px;
-  font-size: 12px;
-}
-
 .modal.project-dialog {
   width: min(560px, 100%);
   max-height: 100%;
@@ -151,23 +27,70 @@
   font: inherit;
 }
 
-/* 휴대폰 대화 목록 위에 놓일 때 */
-.m-projects {
-  padding: 8px 12px 4px;
-  border-bottom: 1px solid var(--border);
+/* 프로젝트 폴더 목록 */
+.folders-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
 }
 
-.m-projects .project-row,
-.m-projects .project-item {
-  min-height: 44px;
+.folders-label {
+  color: var(--muted);
+  font-size: 13px;
 }
 
-.sidebar > .project-section {
-  flex-shrink: 0;
-  max-height: 50%;
-  overflow-y: auto;
-  padding: 12px 12px 8px;
-  border-bottom: 1px solid var(--border);
+.folders-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.folders-list li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 34px;
+  padding: 0 4px 0 10px;
+}
+
+.folders-list li + li {
+  border-top: 1px solid var(--border);
+}
+
+.folders-name {
+  font-weight: 500;
+}
+
+.folders-path {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.folders-list button {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--muted);
+}
+
+.project-dialog .modal-actions .spacer {
+  flex: 1;
+}
+
+.danger-text {
+  border-color: transparent;
+  background: none;
+  color: var(--error);
 }
 
 /* 작업 폴더 입력칸 + 고르기 버튼 */

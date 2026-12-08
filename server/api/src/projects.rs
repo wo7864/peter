@@ -1,6 +1,6 @@
 //! 프로젝트·아티팩트 REST API.
 
-use agent::{NewProject, ProjectDetail, ProjectError, ProjectPatch, ThreadSummary};
+use agent::{NewProject, ProjectDetail, ProjectError, ProjectOverview, ProjectPatch, ThreadSummary};
 use axum::{
     Json,
     extract::{Path, Query, State},
@@ -27,6 +27,10 @@ pub struct ThreadInfo {
     pub queued: bool,
     pub branch: Option<String>,
     pub work_dir: Option<String>,
+    /// 턴 중이면 지금 하는 일.
+    pub activity: Option<String>,
+    #[ts(type = "number | null")]
+    pub last_at: Option<u64>,
     #[ts(type = "number")]
     pub created_at: u64,
 }
@@ -41,7 +45,44 @@ impl From<ThreadSummary> for ThreadInfo {
             queued: thread.queued,
             branch: thread.branch,
             work_dir: thread.work_dir,
+            activity: thread.activity,
+            last_at: thread.last_at,
             created_at: thread.created_at,
+        }
+    }
+}
+
+/// 프로젝트 목록 한 줄: 프로젝트와 그 상태.
+#[derive(Debug, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ProjectSummary {
+    pub project: Project,
+    /// 진행 중인 스레드 수.
+    pub running: u32,
+    /// 대기열의 스레드 수.
+    pub queued: u32,
+    pub coordinator_running: bool,
+    /// 진행 중인 스레드 하나가 지금 하는 일.
+    pub activity: Option<String>,
+    /// 사용자 답을 기다리는 질문.
+    pub question: Option<String>,
+    /// 마지막으로 끝난 일: 스레드면 제목, 코디네이터 턴이면 답의 첫 줄.
+    pub last_title: Option<String>,
+    #[ts(type = "number | null")]
+    pub last_at: Option<u64>,
+}
+
+impl From<ProjectOverview> for ProjectSummary {
+    fn from(item: ProjectOverview) -> Self {
+        Self {
+            project: item.project,
+            running: u32::try_from(item.running).unwrap_or(u32::MAX),
+            queued: u32::try_from(item.queued).unwrap_or(u32::MAX),
+            coordinator_running: item.coordinator_running,
+            activity: item.activity,
+            question: item.question,
+            last_title: item.last_title,
+            last_at: item.last_at,
         }
     }
 }
@@ -62,13 +103,13 @@ pub struct CreateProjectRequest {
     pub name: String,
     #[serde(default)]
     #[ts(optional)]
-    pub work_dir: Option<String>,
+    pub folders: Option<Vec<String>>,
     #[serde(default)]
     #[ts(optional)]
     pub instructions: Option<String>,
 }
 
-/// 준 것만 바꾼다. `work_dir`를 빈 글로 주면 없앤다.
+/// 준 것만 바꾼다. `folders`는 목록 전체를 바꾼다.
 #[derive(Debug, Default, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct UpdateProjectRequest {
@@ -77,7 +118,7 @@ pub struct UpdateProjectRequest {
     pub name: Option<String>,
     #[serde(default)]
     #[ts(optional)]
-    pub work_dir: Option<String>,
+    pub folders: Option<Vec<String>>,
     #[serde(default)]
     #[ts(optional)]
     pub instructions: Option<String>,
@@ -92,7 +133,14 @@ pub struct StartThreadRequest {
     #[serde(default)]
     #[ts(optional)]
     pub title: Option<String>,
-    pub brief: String,
+    /// 첫 지시. 비우면 사용자가 직접 지시할 빈 스레드를 만든다.
+    #[serde(default)]
+    #[ts(optional)]
+    pub brief: Option<String>,
+    /// 스레드가 일할 폴더. 없으면 프로젝트의 첫 폴더.
+    #[serde(default)]
+    #[ts(optional)]
+    pub folder: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize, TS)]
@@ -121,9 +169,18 @@ fn detail_info(state: &AppState, detail: ProjectDetail) -> ProjectDetailInfo {
     }
 }
 
+/// 모든 프로젝트와 한 줄 상태. 답을 기다리는 것, 진행 중인 것, 최근 것 순이다.
 pub async fn list(State(state): State<AppState>) -> Response {
-    match state.projects.list() {
-        Ok(list) => Json(list).into_response(),
+    if let Err(error) = state.projects.adopt_orphans() {
+        tracing::error!(%error, "failed to move loose conversations into the default project");
+    }
+    match state.projects.overview() {
+        Ok(list) => Json(
+            list.into_iter()
+                .map(ProjectSummary::from)
+                .collect::<Vec<_>>(),
+        )
+        .into_response(),
         Err(error) => failed(&error),
     }
 }
@@ -134,7 +191,7 @@ pub async fn create(
 ) -> Response {
     let input = NewProject {
         name: request.name,
-        work_dir: request.work_dir,
+        folders: request.folders.unwrap_or_default(),
         instructions: request.instructions.unwrap_or_default(),
     };
     let projects = state.projects.clone();
@@ -160,7 +217,7 @@ pub async fn update(
 ) -> Response {
     let patch = ProjectPatch {
         name: request.name,
-        work_dir: request.work_dir.map(Some),
+        folders: request.folders,
         instructions: request.instructions,
         memory: request.memory,
     };
@@ -189,7 +246,8 @@ pub async fn start_thread(
             .start_thread(
                 &ProjectId::new(id),
                 request.title.as_deref().unwrap_or(""),
-                &request.brief,
+                request.brief.as_deref().unwrap_or(""),
+                request.folder.as_deref(),
             )
             .map(|session| session.id().clone())
     })

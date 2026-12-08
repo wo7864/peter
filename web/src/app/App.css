@@ -25,66 +25,6 @@
   color: var(--error);
 }
 
-.app.wide {
-  max-width: none;
-  height: 100dvh;
-  padding: 0;
-  gap: 0;
-}
-
-.app-header {
-  flex-shrink: 0;
-  min-height: 56px;
-  box-sizing: border-box;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px 16px;
-  padding: 8px 20px;
-  border-bottom: 1px solid var(--border);
-  background: var(--panel);
-}
-
-.brand {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-
-.brand-mark {
-  width: 26px;
-  height: 26px;
-  box-sizing: border-box;
-  display: flex;
-}
-
-.app.wide > .hint.error {
-  padding: 8px 20px;
-}
-
-.workspace {
-  flex: 1;
-  min-height: 0;
-  display: grid;
-  /* 기본은 사이드바 + 채팅 2열. 우측 패널 탭이 열리면 3열로 확장한다. */
-  grid-template-columns: clamp(200px, 18vw, 256px) minmax(0, 1fr);
-}
-
-.workspace.with-panel {
-  grid-template-columns: clamp(200px, 18vw, 256px) minmax(0, 1fr) clamp(420px, 46vw, 860px);
-}
-
-.workspace > * {
-  min-height: 0;
-}
-
-/* 휴대폰 화면은 `mobile/MobileShell`이 따로 그린다(헤더·서랍 대신 상단 바·하단 탭 바). */
-.drawer-toggle,
-.drawer-backdrop {
-  display: none;
-}
-
 @media (max-width: 899px), (max-height: 500px) and (pointer: coarse) {
   /* iOS는 16px보다 작은 입력창에 초점이 가면 화면을 확대한다. */
   input:not([type='checkbox']):not([type='radio']),

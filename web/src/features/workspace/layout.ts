@@ -1,0 +1,231 @@
+import { create } from 'zustand'
+import { persist } from 'zustand/middleware'
+import type { WorkspaceTab } from '../../shared/types/WorkspaceTab'
+
+/** 칸에 띄울 수 있는 것: 에이전트·사용자가 연 패널 탭과 스레드 대화. */
+export type PaneTab = WorkspaceTab | { id: string; title: string; kind: { type: 'thread'; session: string } }
+
+/** 프로젝트 하나의 탭들. `detached`인 탭은 따로 꺼낸 칸으로, 나머지는 프로젝트 대화 옆에 붙어 보인다. */
+export interface Group {
+  tabs: PaneTab[]
+  /** 붙어 있는 탭 중 보이는 것. */
+  active: string | null
+  detached: string[]
+}
+
+/** 화면의 칸. `tab`이 없으면 프로젝트 대화(와 붙은 탭), 있으면 따로 꺼낸 탭이다. */
+export interface Column {
+  project: string
+  tab?: string
+}
+
+interface LayoutState {
+  /** 열린 칸(보이는 순서). 앞에 다 못 띄우면 오래 안 본 칸부터 뒤 칸으로 간다. */
+  columns: Column[]
+  groups: Record<string, Group>
+  /** 칸마다 마지막으로 본 시각. */
+  seen: Record<string, number>
+  openProject: (project: string) => void
+  openTab: (project: string, tab: PaneTab) => void
+  selectTab: (project: string, tab: string) => void
+  /** `tab`이 `null`이면 스레드를 뺀 패널 탭을 모두 닫는다(에이전트가 모두 닫을 때). */
+  closeTabs: (project: string, tab: string | null) => void
+  detach: (project: string, tab: string) => void
+  attach: (project: string, tab: string) => void
+  closeColumn: (column: Column) => void
+  focus: (column: Column) => void
+}
+
+export function columnKey(column: Column): string {
+  return column.tab ? `${column.project}/${column.tab}` : column.project
+}
+
+const EMPTY_GROUP: Group = { tabs: [], active: null, detached: [] }
+
+export function groupOf(groups: Record<string, Group>, project: string): Group {
+  return groups[project] ?? EMPTY_GROUP
+}
+
+/** 프로젝트 대화 옆에 붙어 있는 탭. */
+export function attachedTabs(group: Group): PaneTab[] {
+  return group.tabs.filter((tab) => !group.detached.includes(tab.id))
+}
+
+/** 칸이 차지하는 폭(칸 수). 프로젝트 대화에 탭이 붙어 있으면 두 칸이다. */
+export function columnWidth(column: Column, groups: Record<string, Group>): number {
+  if (column.tab) return 1
+  return attachedTabs(groupOf(groups, column.project)).length > 0 ? 2 : 1
+}
+
+/**
+ * 앞에 띄울 칸과 뒤 칸. 최근에 본 칸부터 `capacity` 칸이 찰 때까지 앞에 두고(가장 최근 칸은 늘 앞),
+ * 앞 칸은 원래 순서대로, 뒤 칸은 최근에 본 순서대로 돌려준다.
+ */
+export function arrange(
+  columns: Column[],
+  groups: Record<string, Group>,
+  seen: Record<string, number>,
+  capacity: number,
+): { front: Column[]; back: Column[] } {
+  const recent = [...columns].sort((a, b) => (seen[columnKey(b)] ?? 0) - (seen[columnKey(a)] ?? 0))
+  const front = new Set<string>()
+  let used = 0
+  for (const column of recent) {
+    const width = columnWidth(column, groups)
+    if (front.size > 0 && used + width > capacity) continue
+    front.add(columnKey(column))
+    used += width
+  }
+  return {
+    front: columns.filter((column) => front.has(columnKey(column))),
+    back: recent.filter((column) => !front.has(columnKey(column))),
+  }
+}
+
+function sameColumn(a: Column, b: Column): boolean {
+  return columnKey(a) === columnKey(b)
+}
+
+function withColumn(columns: Column[], column: Column): Column[] {
+  return columns.some((item) => sameColumn(item, column)) ? columns : [...columns, column]
+}
+
+function touch(seen: Record<string, number>, column: Column): Record<string, number> {
+  return { ...seen, [columnKey(column)]: Date.now() }
+}
+
+export const useLayout = create<LayoutState>()(
+  persist(
+    (set) => ({
+      columns: [],
+      groups: {},
+      seen: {},
+      openProject: (project) =>
+        set((state) => {
+          const column = { project }
+          return { columns: withColumn(state.columns, column), seen: touch(state.seen, column) }
+        }),
+      openTab: (project, tab) =>
+        set((state) => {
+          const group = groupOf(state.groups, project)
+          const exists = group.tabs.some((item) => item.id === tab.id)
+          const tabs = exists ? group.tabs.map((item) => (item.id === tab.id ? tab : item)) : [...group.tabs, tab]
+          const detached = group.detached.includes(tab.id)
+          const column = detached ? { project, tab: tab.id } : { project }
+          return {
+            groups: { ...state.groups, [project]: { ...group, tabs, active: detached ? group.active : tab.id } },
+            columns: withColumn(state.columns, column),
+            seen: touch(state.seen, column),
+          }
+        }),
+      selectTab: (project, tab) =>
+        set((state) => {
+          const group = groupOf(state.groups, project)
+          return { groups: { ...state.groups, [project]: { ...group, active: tab } } }
+        }),
+      closeTabs: (project, tab) =>
+        set((state) => {
+          const group = groupOf(state.groups, project)
+          const closing = (item: PaneTab) => (tab === null ? item.kind.type !== 'thread' : item.id === tab)
+          const tabs = group.tabs.filter((item) => !closing(item))
+          const ids = new Set(tabs.map((item) => item.id))
+          const detached = group.detached.filter((id) => ids.has(id))
+          const attached = tabs.filter((item) => !detached.includes(item.id))
+          const active = group.active && ids.has(group.active) && !detached.includes(group.active) ? group.active : (attached.at(-1)?.id ?? null)
+          return {
+            groups: { ...state.groups, [project]: { tabs, active, detached } },
+            columns: state.columns.filter((column) => column.project !== project || !column.tab || ids.has(column.tab)),
+          }
+        }),
+      detach: (project, tab) =>
+        set((state) => {
+          const group = groupOf(state.groups, project)
+          if (group.detached.includes(tab)) return {}
+          const detached = [...group.detached, tab]
+          const attached = group.tabs.filter((item) => !detached.includes(item.id))
+          const column = { project, tab }
+          // 꺼낸 칸은 프로젝트 칸 바로 오른쪽에 둔다.
+          const at = state.columns.findIndex((item) => item.project === project && !item.tab)
+          const columns = [...state.columns]
+          columns.splice(at === -1 ? columns.length : at + 1, 0, column)
+          return {
+            groups: {
+              ...state.groups,
+              [project]: { ...group, detached, active: group.active === tab ? (attached.at(-1)?.id ?? null) : group.active },
+            },
+            columns,
+            seen: touch(state.seen, column),
+          }
+        }),
+      attach: (project, tab) =>
+        set((state) => {
+          const group = groupOf(state.groups, project)
+          const column = { project }
+          const columns = state.columns.filter((item) => !(item.project === project && item.tab === tab))
+          return {
+            groups: { ...state.groups, [project]: { ...group, detached: group.detached.filter((id) => id !== tab), active: tab } },
+            columns: withColumn(columns, column),
+            seen: touch(state.seen, column),
+          }
+        }),
+      closeColumn: (column) =>
+        set((state) => {
+          const columns = state.columns.filter((item) => !sameColumn(item, column))
+          const group = groupOf(state.groups, column.project)
+          if (column.tab) {
+            const tabs = group.tabs.filter((item) => item.id !== column.tab)
+            const detached = group.detached.filter((id) => id !== column.tab)
+            return { columns, groups: { ...state.groups, [column.project]: { ...group, tabs, detached } } }
+          }
+          // 프로젝트 칸을 닫으면 붙어 있던 탭도 닫는다. 꺼낸 칸은 남는다.
+          const tabs = group.tabs.filter((item) => group.detached.includes(item.id))
+          return { columns, groups: { ...state.groups, [column.project]: { ...group, tabs, active: null } } }
+        }),
+      focus: (column) => set((state) => ({ seen: touch(state.seen, column) })),
+    }),
+    {
+      name: 'peter.layout',
+      version: 1,
+      partialize: (state) => ({ columns: state.columns, groups: state.groups, seen: state.seen }),
+    },
+  ),
+)
+
+/** 지금 가장 최근에 본 칸의 프로젝트(기기 탭을 열 곳). */
+export function focusedProject(state: Pick<LayoutState, 'columns' | 'seen'>): string | null {
+  let best: Column | null = null
+  for (const column of state.columns) {
+    if (!best || (state.seen[columnKey(column)] ?? 0) > (state.seen[columnKey(best)] ?? 0)) best = column
+  }
+  return best?.project ?? null
+}
+
+/** 앞 칸의 번호(묶음은 `1·2`)를 프로젝트별로. 사이드바에서 어느 칸에 떠 있는지 보인다. */
+export function columnNumbers(front: Column[], groups: Record<string, Group>): Map<string, string> {
+  const numbers = new Map<string, string>()
+  let next = 1
+  for (const column of front) {
+    const width = columnWidth(column, groups)
+    const label = width > 1 ? `${next}·${next + 1}` : `${next}`
+    next += width
+    const previous = numbers.get(column.project)
+    numbers.set(column.project, previous ? `${previous},${label}` : label)
+  }
+  return numbers
+}
+
+/** 탭 종류를 짧게. */
+export function tabKindLabel(tab: PaneTab): string {
+  switch (tab.kind.type) {
+    case 'thread':
+      return '스레드'
+    case 'emulator':
+      return '폰'
+    case 'diff':
+      return '변경'
+    case 'artifact':
+      return '문서'
+    case 'browser':
+      return '웹'
+  }
+}

@@ -1,47 +1,56 @@
 :root {
-  --text: #18181b;
-  --muted: #52525b;
-  --bg: #fafafa;
+  --text: #1b1b1a;
+  --muted: #6b6964;
+  --bg: #f7f6f3;
   --panel: #ffffff;
-  --border: #e4e4e7;
-  --border-strong: #d4d4d8;
-  --surface: #f4f4f5;
-  --accent: #2563eb;
-  --accent-text: #1d4ed8;
-  --accent-soft: #eff6ff;
-  --inverse: #18181b;
-  --inverse-text: #fafafa;
-  --ok: #15803d;
+  --pane: #f1f0ec;
+  --rail: #efeee9;
+  --border: #e4e2dc;
+  --border-strong: #d3d0c8;
+  --surface: #ecebe6;
+  --accent: #3b5bdb;
+  --accent-text: #3049b8;
+  --accent-soft: #eef1fd;
+  --inverse: #1b1b1a;
+  --inverse-text: #f7f6f3;
+  --run: #0e9fb3;
+  --wait: #c98512;
+  --ok: #2f8a4c;
   --warn: #9a6700;
-  --error: #b91c1c;
-  --scrollbar-thumb: rgb(24 24 27 / 0.22);
-  --scrollbar-thumb-hover: rgb(24 24 27 / 0.38);
+  --error: #b3261e;
+  --scrollbar-thumb: rgb(27 27 26 / 0.2);
+  --scrollbar-thumb-hover: rgb(27 27 26 / 0.36);
   --mono: ui-monospace, 'Cascadia Code', 'JetBrains Mono', Consolas, monospace;
   color-scheme: light dark;
-  font: 14px/1.55 system-ui, 'Segoe UI', 'Malgun Gothic', sans-serif;
+  font: 14px/1.55 Inter, system-ui, 'Segoe UI', 'Malgun Gothic', sans-serif;
   color: var(--text);
   background: var(--bg);
 }
 
+/* Graphite: 따뜻한 회색 바탕, 색은 상태(진행·기다림)와 프로젝트 표시에만 쓴다. */
 @media (prefers-color-scheme: dark) {
   :root {
-    --text: #e6e4ea;
-    --muted: #a1a1aa;
-    --bg: #111113;
-    --panel: #18181b;
-    --border: #2a2a2f;
-    --border-strong: #3a3a41;
-    --surface: #232328;
-    --accent: #60a5fa;
-    --accent-text: #93c5fd;
-    --accent-soft: #172033;
-    --inverse: #e6e4ea;
-    --inverse-text: #18181b;
-    --ok: #3fb950;
-    --warn: #d29922;
-    --error: #f85149;
-    --scrollbar-thumb: rgb(255 255 255 / 0.24);
-    --scrollbar-thumb-hover: rgb(255 255 255 / 0.38);
+    --text: #ecebe7;
+    --muted: #8a8882;
+    --bg: #1b1b1a;
+    --panel: #242423;
+    --pane: #171716;
+    --rail: #151514;
+    --border: #2a2a28;
+    --border-strong: #3a3a37;
+    --surface: #2b2b29;
+    --accent: #9db4ff;
+    --accent-text: #b4c6ff;
+    --accent-soft: #23283a;
+    --inverse: #ecebe7;
+    --inverse-text: #1b1b1a;
+    --run: #67e3f2;
+    --wait: #f0b35a;
+    --ok: #8fd6a8;
+    --warn: #f0b35a;
+    --error: #f08a80;
+    --scrollbar-thumb: rgb(255 255 255 / 0.18);
+    --scrollbar-thumb-hover: rgb(255 255 255 / 0.32);
   }
 }
 
@@ -121,4 +130,12 @@ select {
 code,
 pre {
   font-family: var(--mono);
+}
+
+.running-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--run);
 }

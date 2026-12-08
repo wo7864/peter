@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 
 use super::parse_input;
 use crate::{
-    ConversationOptions, DeleteOutcome, NewProject, ProjectPatch, ProjectService, Publish,
+    DeleteOutcome, NewProject, ProjectPatch, ProjectService, Publish, folders_text,
 };
 
 type Handler =
@@ -106,6 +106,8 @@ struct ThreadStart {
     brief: String,
     #[serde(default)]
     project: Option<String>,
+    #[serde(default)]
+    folder: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -175,17 +177,21 @@ pub fn project_toolset(projects: &Arc<ProjectService>) -> Toolset {
         projects,
         "thread_start",
         ToolKind::Act,
-        "프로젝트에 스레드(코딩 에이전트 세션)를 띄우고 브리프를 첫 메시지로 보낸다. 프로젝트 작업 폴더가 git 저장소면 스레드 전용 워크트리·브랜치에서 일한다. 스레드가 턴을 끝내면 결과가 `<thread-update>` 메시지로 돌아온다.",
+        "프로젝트에 스레드(코딩 에이전트 세션)를 띄우고 브리프를 첫 메시지로 보낸다. 프로젝트 폴더(`folder`, 생략하면 첫 폴더)가 git 저장소면 스레드 전용 워크트리·브랜치에서 일한다. 스레드가 턴을 끝내면 결과가 `<thread-update>` 메시지로 돌아온다.",
         object(
             json!({
                 "title": {"type": "string", "description": "스레드 이름(3~6단어, 목표를 동사로)."},
                 "brief": {"type": "string", "description": "목표, 관련 파일·영역, 완료 기준, 하지 말 것."},
-                "project": {"type": "string", "description": "다른 프로젝트에 띄울 때 그 id. 생략하면 이 대화의 프로젝트."}
+                "project": {"type": "string", "description": "다른 프로젝트에 띄울 때 그 id. 생략하면 이 대화의 프로젝트."},
+                "folder": {"type": "string", "description": "스레드가 일할 폴더(절대 경로). 프로젝트 폴더 중 하나를 고른다. 프로젝트에 없던 폴더면 프로젝트에 더한다. 생략하면 첫 폴더."}
             }),
             &["title", "brief"],
         ),
         |projects, input, session, _| {
             let input: ThreadStart = try_out!(parse_input(input));
+            if input.brief.trim().is_empty() {
+                return ToolOutput::error("brief가 비었습니다.");
+            }
             let project = match input.project {
                 Some(id) => ProjectId::new(id),
                 None => match projects.project_of(try_out!(caller(session))) {
@@ -193,7 +199,7 @@ pub fn project_toolset(projects: &Arc<ProjectService>) -> Toolset {
                     Err(error) => return failed(error),
                 },
             };
-            match projects.start_thread(&project, &input.title, &input.brief) {
+            match projects.start_thread(&project, &input.title, &input.brief, input.folder.as_deref()) {
                 Ok(thread) => ToolOutput::text(format!(
                     "스레드를 {}: {} (브랜치 {}).",
                     if projects.is_queued(thread.id()) {
@@ -408,14 +414,14 @@ fn read_text(path: &Path) -> Result<String, String> {
     std::fs::read_to_string(path).map_err(|error| format!("{}: {error}", path.display()))
 }
 
-const PETER_INSTRUCTIONS: &str = "- 사용자가 Peter 앱 자체를 조작해 달라고 하면(프로젝트·대화·워크트리 만들기, 목록 보기, 지우기) `peter_*` 도구를 쓴다.
+const PETER_INSTRUCTIONS: &str = "- 사용자가 Peter 앱 자체를 조작해 달라고 하면(프로젝트 만들기·고치기, 대화 목록 보기, 지우기) `peter_*` 도구를 쓴다. 새 작업은 `thread_start`로 알맞은 프로젝트(따로 없으면 기본 프로젝트)에 띄운다.
 - 대화를 지우면 그 대화의 전용 워크트리·브랜치도 지워진다. 지우기 전에 사용자에게 확인받는다.";
 
 #[derive(Deserialize)]
 struct ProjectCreate {
     name: String,
     #[serde(default)]
-    work_dir: Option<String>,
+    folders: Vec<String>,
     #[serde(default)]
     instructions: Option<String>,
     #[serde(default)]
@@ -428,23 +434,11 @@ struct ProjectUpdate {
     #[serde(default)]
     name: Option<String>,
     #[serde(default)]
-    work_dir: Option<String>,
+    folders: Option<Vec<String>>,
     #[serde(default)]
     instructions: Option<String>,
     #[serde(default)]
     memory: Option<String>,
-}
-
-#[derive(Deserialize)]
-struct SessionCreate {
-    #[serde(default)]
-    work_dir: Option<String>,
-    #[serde(default)]
-    worktree: Option<bool>,
-    #[serde(default)]
-    title: Option<String>,
-    #[serde(default)]
-    message: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -461,14 +455,14 @@ pub fn peter_toolset(projects: &Arc<ProjectService>) -> Toolset {
     Toolset::new(
         "peter",
         "Peter 조작",
-        "에이전트가 Peter 앱의 프로젝트, 대화(세션), 세션 전용 워크트리를 만들고 보고 지우는 도구.",
+        "에이전트가 Peter 앱의 프로젝트를 만들고 고치며, 대화(세션)와 세션 전용 워크트리를 보고 지우는 도구.",
     )
     .instructions(PETER_INSTRUCTIONS)
     .with(tool(
         projects,
         "peter_projects",
         ToolKind::Observe,
-        "모든 프로젝트(id, 이름, 작업 폴더, 코디네이터 대화 id)를 본다.",
+        "모든 프로젝트(id, 이름, 폴더, 코디네이터 대화 id, 기본 프로젝트 여부)를 본다.",
         object(json!({}), &[]),
         |projects, _, _, _| match projects.list() {
             Ok(list) if list.is_empty() => ToolOutput::text("프로젝트가 없습니다."),
@@ -476,10 +470,11 @@ pub fn peter_toolset(projects: &Arc<ProjectService>) -> Toolset {
                 list.iter()
                     .map(|project| {
                         format!(
-                            "- {} `{}` 폴더 {} 코디네이터 {}",
+                            "- {} `{}`{} 폴더 {} 코디네이터 {}",
                             project.id,
                             project.name,
-                            project.work_dir.as_deref().unwrap_or("(없음)"),
+                            if project.is_default { " (기본)" } else { "" },
+                            folders_text(&project.folders),
                             project.coordinator.as_ref().map_or("(없음)", SessionId::as_str)
                         )
                     })
@@ -497,7 +492,7 @@ pub fn peter_toolset(projects: &Arc<ProjectService>) -> Toolset {
         object(
             json!({
                 "name": {"type": "string"},
-                "work_dir": {"type": "string", "description": "스레드가 일할 기본 폴더(절대 경로, 보통 git 저장소)."},
+                "folders": {"type": "array", "items": {"type": "string"}, "description": "스레드가 일할 폴더들(절대 경로, 보통 git 저장소). 첫 폴더가 기본이다. 같은 폴더를 여러 프로젝트에 넣어도 된다."},
                 "instructions": {"type": "string", "description": "코디네이터와 모든 스레드가 받을 프로젝트 지침."},
                 "first_message": {"type": "string"}
             }),
@@ -507,7 +502,7 @@ pub fn peter_toolset(projects: &Arc<ProjectService>) -> Toolset {
             let input: ProjectCreate = try_out!(parse_input(input));
             let project = match projects.create(NewProject {
                 name: input.name,
-                work_dir: input.work_dir,
+                folders: input.folders,
                 instructions: input.instructions.unwrap_or_default(),
             }) {
                 Ok(project) => project,
@@ -533,12 +528,12 @@ pub fn peter_toolset(projects: &Arc<ProjectService>) -> Toolset {
         projects,
         "peter_project_update",
         ToolKind::Act,
-        "프로젝트의 이름·작업 폴더·지침·메모리를 바꾼다(준 것만). 작업 폴더를 빈 글로 주면 없앤다.",
+        "프로젝트의 이름·폴더 목록·지침·메모리를 바꾼다(준 것만). `folders`는 목록 전체를 바꾼다(빈 목록이면 폴더 없음).",
         object(
             json!({
                 "project": {"type": "string"},
                 "name": {"type": "string"},
-                "work_dir": {"type": "string"},
+                "folders": {"type": "array", "items": {"type": "string"}},
                 "instructions": {"type": "string"},
                 "memory": {"type": "string"}
             }),
@@ -548,7 +543,7 @@ pub fn peter_toolset(projects: &Arc<ProjectService>) -> Toolset {
             let input: ProjectUpdate = try_out!(parse_input(input));
             let patch = ProjectPatch {
                 name: input.name,
-                work_dir: input.work_dir.map(Some),
+                folders: input.folders,
                 instructions: input.instructions,
                 memory: input.memory,
             };
@@ -600,60 +595,6 @@ pub fn peter_toolset(projects: &Arc<ProjectService>) -> Toolset {
                 ),
                 Err(error) => failed(error),
             }
-        },
-    ))
-    .with(tool(
-        projects,
-        "peter_session_create",
-        ToolKind::Act,
-        "새 대화(세션)를 만든다. `work_dir`가 git 저장소 안이고 `worktree`가 참(기본)이면 세션 전용 워크트리·브랜치를 만들어 그곳에서 일한다. `message`를 주면 첫 메시지로 보낸다.",
-        object(
-            json!({
-                "work_dir": {"type": "string", "description": "절대 경로. 생략하면 작업 폴더 없는 일반 대화."},
-                "worktree": {"type": "boolean"},
-                "title": {"type": "string"},
-                "message": {"type": "string"}
-            }),
-            &[],
-        ),
-        |projects, input, _, _| {
-            let input: SessionCreate = try_out!(parse_input(input));
-            let sessions = match projects.sessions() {
-                Ok(sessions) => sessions,
-                Err(error) => return failed(error),
-            };
-            let created = match input.work_dir.as_deref().map(str::trim).filter(|dir| !dir.is_empty()) {
-                Some(dir) => {
-                    let path = Path::new(dir);
-                    if !path.is_absolute() || !path.is_dir() {
-                        return ToolOutput::error(format!("있는 절대 경로 폴더가 아닙니다: {dir}"));
-                    }
-                    if !sessions.supports_work_dir() {
-                        return ToolOutput::error("이 백엔드는 작업 폴더를 지원하지 않습니다.");
-                    }
-                    sessions.create_in(path, input.worktree.unwrap_or(true))
-                }
-                None => sessions
-                    .create(ConversationOptions::default())
-                    .map_err(|error| error.to_string()),
-            };
-            let session = match created {
-                Ok(session) => session,
-                Err(error) => return ToolOutput::error(error),
-            };
-            if let Some(title) = input.title.filter(|title| !title.trim().is_empty()) {
-                session.set_title(title.trim());
-            }
-            if let Some(text) = input.message.filter(|text| !text.trim().is_empty()) {
-                session.send(text);
-            }
-            let meta = session.meta();
-            ToolOutput::text(format!(
-                "대화를 만들었습니다: {}{}{}",
-                meta.id,
-                meta.work_dir.map(|dir| format!(", 폴더 {dir}")).unwrap_or_default(),
-                meta.branch.map(|branch| format!(", 브랜치 {branch}")).unwrap_or_default()
-            ))
         },
     ))
     .with(tool(

@@ -9,6 +9,7 @@ use domain::{
     ids::SessionId,
     session::SessionStore,
 };
+use serde_json::Value;
 use tokio::sync::broadcast;
 
 const LIVE_BUFFER: usize = 1024;
@@ -71,6 +72,67 @@ impl EventLog {
         error.unwrap_or(text)
     }
 
+    /// 지금 턴(마지막 `TurnStarted` 이후)에서 하는 일을 짧은 글로. 턴이 끝났으면 `None`.
+    pub fn activity(&self) -> Option<String> {
+        let events = self.lock();
+        let start = events
+            .iter()
+            .rposition(|entry| matches!(entry.event, AgentEvent::TurnStarted))?;
+        let turn = &events[start + 1..];
+        if turn
+            .iter()
+            .any(|entry| matches!(entry.event, AgentEvent::TurnFinished { .. }))
+        {
+            return None;
+        }
+        let label = turn.iter().rev().find_map(|entry| match &entry.event {
+            AgentEvent::ToolCallRunning { name, input, .. } => Some(tool_label(name, input)),
+            AgentEvent::ToolCallStarted { name, .. } => Some(tool_label(name, &Value::Null)),
+            AgentEvent::TextDelta { .. } => Some("답 쓰는 중".to_owned()),
+            AgentEvent::ThinkingDelta { .. } => Some("생각하는 중".to_owned()),
+            _ => None,
+        });
+        Some(label.unwrap_or_else(|| "시작하는 중".to_owned()))
+    }
+
+    /// 마지막 사용자 메시지 뒤에 띄운 결정 카드(`ask_user`)의 질문. 사용자가 답했으면 `None`.
+    pub fn open_question(&self) -> Option<String> {
+        let events = self.lock();
+        for entry in events.iter().rev() {
+            match &entry.event {
+                AgentEvent::UserMessage { .. } => return None,
+                AgentEvent::ToolCallRunning { name, input, .. } if is_ask_user(name) => {
+                    return input
+                        .get("question")
+                        .and_then(Value::as_str)
+                        .map(|question| question.trim().to_owned())
+                        .filter(|question| !question.is_empty());
+                }
+                _ => {}
+            }
+        }
+        None
+    }
+
+    /// 마지막 답의 첫 줄(마크다운 머리 기호를 뺀). 답이 없으면 `None`.
+    pub fn last_reply(&self) -> Option<String> {
+        let events = self.lock();
+        let mut parts = Vec::new();
+        for entry in events.iter().rev() {
+            match &entry.event {
+                AgentEvent::TextDelta { text } => parts.push(text.as_str()),
+                AgentEvent::UserMessage { .. } => break,
+                _ if !parts.is_empty() => break,
+                _ => {}
+            }
+        }
+        let text: String = parts.into_iter().rev().collect();
+        text.lines()
+            .map(|line| line.trim().trim_start_matches(['#', '>', '-', '*', ' ']).trim())
+            .find(|line| !line.is_empty())
+            .map(str::to_owned)
+    }
+
     /// 마지막 이벤트의 기록 시각(Unix 밀리초). 이벤트가 없거나 시각이 없으면 `None`.
     pub fn last_at(&self) -> Option<u64> {
         self.lock().last().and_then(|entry| entry.at_ms)
@@ -104,6 +166,39 @@ impl EventSink for EventLog {
     }
 }
 
+/// MCP로 붙으면 `mcp__peter__ask_user`처럼 앞이 붙는다.
+fn is_ask_user(name: &str) -> bool {
+    name == "ask_user" || name.ends_with("__ask_user")
+}
+
+/// 도구 호출을 사람이 읽을 한 줄로: 명령이면 명령, 파일이면 파일 이름.
+fn tool_label(name: &str, input: &Value) -> String {
+    let short = name.rsplit("__").next().unwrap_or(name);
+    let text = |key: &str| input.get(key).and_then(Value::as_str).map(str::trim);
+    if let Some(command) = text("command").filter(|command| !command.is_empty()) {
+        let line = command.lines().next().unwrap_or(command);
+        return clip(line, 60);
+    }
+    for key in ["file_path", "path", "notebook_path"] {
+        if let Some(path) = text(key).filter(|path| !path.is_empty()) {
+            let file = path.rsplit(['/', '\\']).next().unwrap_or(path);
+            return format!("{short} · {file}");
+        }
+    }
+    if let Some(pattern) = text("pattern").or_else(|| text("query")).filter(|it| !it.is_empty()) {
+        return format!("{short} · {}", clip(pattern, 40));
+    }
+    short.to_owned()
+}
+
+fn clip(text: &str, max: usize) -> String {
+    if text.chars().count() <= max {
+        text.to_owned()
+    } else {
+        format!("{}…", text.chars().take(max).collect::<String>())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -120,5 +215,59 @@ mod tests {
 
         log.emit(AgentEvent::TextDelta { text: "b".into() });
         assert_eq!(live.try_recv().unwrap().seq, 3);
+    }
+
+    fn running(log: &EventLog, name: &str, input: serde_json::Value) {
+        log.emit(AgentEvent::ToolCallRunning {
+            id: domain::ids::ToolCallId::new("t"),
+            name: name.into(),
+            input,
+        });
+    }
+
+    #[test]
+    fn activity_names_the_running_tool_until_the_turn_ends() {
+        let log = EventLog::new();
+        assert_eq!(log.activity(), None);
+        log.emit(AgentEvent::TurnStarted);
+        assert_eq!(log.activity().as_deref(), Some("시작하는 중"));
+        running(&log, "Bash", serde_json::json!({ "command": "cargo test -p agent\necho done" }));
+        assert_eq!(log.activity().as_deref(), Some("cargo test -p agent"));
+        running(&log, "Edit", serde_json::json!({ "file_path": r"C:\repo\src\reminders.rs" }));
+        assert_eq!(log.activity().as_deref(), Some("Edit · reminders.rs"));
+        log.emit(AgentEvent::TurnFinished {
+            reason: domain::event::TurnEndReason::Completed,
+        });
+        assert_eq!(log.activity(), None);
+    }
+
+    #[test]
+    fn an_open_question_lasts_until_the_user_answers() {
+        let log = EventLog::new();
+        log.emit(AgentEvent::UserMessage { text: "go".into(), queued: false });
+        running(
+            &log,
+            "mcp__peter__ask_user",
+            serde_json::json!({ "question": "병합할까요?", "options": [] }),
+        );
+        assert_eq!(log.open_question().as_deref(), Some("병합할까요?"));
+        log.emit(AgentEvent::UserMessage { text: "[결정] 병합".into(), queued: false });
+        assert_eq!(log.open_question(), None);
+    }
+
+    #[test]
+    fn last_reply_is_the_first_line_of_the_last_answer() {
+        let log = EventLog::new();
+        assert_eq!(log.last_reply(), None);
+        log.emit(AgentEvent::UserMessage { text: "hi".into(), queued: false });
+        log.emit(AgentEvent::TextDelta { text: "먼저 볼게요".into() });
+        running(&log, "Bash", serde_json::json!({ "command": "ls" }));
+        log.emit(AgentEvent::TextDelta { text: "
+## 정리".into() });
+        log.emit(AgentEvent::TextDelta { text: "했어요
+자세히는".into() });
+        assert_eq!(log.last_reply().as_deref(), Some("정리했어요"));
+        log.emit(AgentEvent::UserMessage { text: "또".into(), queued: false });
+        assert_eq!(log.last_reply(), None);
     }
 }

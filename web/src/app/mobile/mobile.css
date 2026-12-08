@@ -267,3 +267,183 @@
     display: none;
   }
 }
+
+/* 프로젝트 홈: 프로젝트마다 이름과 한 줄 상태 */
+.m-projects-home li + li {
+  border-top: 1px solid var(--border);
+}
+
+.m-project {
+  box-sizing: border-box;
+  width: 100%;
+  height: auto;
+  min-height: 60px;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 3px;
+  padding: 12px 16px;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  font-weight: 400;
+  text-align: left;
+}
+
+.m-project:active {
+  background: var(--surface);
+}
+
+.m-project-line {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.m-project-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 17px;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.m-project-status {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding-left: 18px;
+  color: var(--muted);
+  font-size: 14px;
+}
+
+.m-project-status > span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.m-project-status[data-tone='wait'] {
+  color: var(--text);
+}
+
+/* 대화 화면 위의 상태 줄: 진행 중인 일·기다리는 질문. 누르면 스레드 시트. */
+.m-status-strip {
+  flex: none;
+  box-sizing: border-box;
+  width: 100%;
+  height: 34px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 12px 0 16px;
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  border-radius: 0;
+  background: var(--panel);
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 400;
+  text-align: left;
+}
+
+.m-status-strip[data-tone='wait'] {
+  color: var(--text);
+}
+
+.m-status-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 스레드 시트 */
+.m-threads .m-row {
+  gap: 10px;
+}
+
+.m-threads .m-row[data-active='true'] {
+  background: var(--surface);
+}
+
+.m-threads .m-row[data-done='true'] {
+  color: var(--muted);
+}
+
+.m-thread-meta {
+  display: block;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.m-thread-empty {
+  padding: 12px 16px;
+  color: var(--muted);
+}
+
+.m-thread-actions {
+  padding: 12px 16px;
+}
+
+.m-thread-actions button {
+  width: 100%;
+  height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
+/* 더보기의 화면: 탭 줄 + 고른 탭 */
+.m-panel {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
+.m-panel-tabs {
+  flex: none;
+  display: flex;
+  gap: 4px;
+  padding: 8px 12px;
+  overflow-x: auto;
+}
+
+.m-panel-tab {
+  flex: none;
+  display: flex;
+  align-items: center;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.m-panel-tab[data-active='true'] {
+  background: var(--surface);
+}
+
+.m-panel-tab button {
+  height: 32px;
+  padding: 0 8px;
+  border: 0;
+  background: none;
+  font-size: 13px;
+}
+
+.m-panel-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.m-panel-body > * {
+  flex: 1;
+  min-height: 0;
+}

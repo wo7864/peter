@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { useChatStore } from '../../features/chat/store'
+import { useChatStoreApi } from '../../features/chat/store'
 import { showToast } from '../../shared/ui/toastStore'
 
 /** 잠깐 끊겼다 바로 붙는 경우(앱 복귀 직후 등)는 띠를 띄우지 않는다. */
@@ -13,6 +13,7 @@ type Link = 'ok' | 'offline' | 'lost'
  */
 export function ConnectionBanner({ watchChat }: { watchChat: boolean }) {
   const [link, setLink] = useState<Link>('ok')
+  const chat = useChatStoreApi()
 
   useEffect(() => {
     // 처음 연결하는 중(대화를 막 연 때)은 끊김이 아니다. 한 번 연결된 뒤 끊긴 것만 본다.
@@ -20,7 +21,7 @@ export function ConnectionBanner({ watchChat }: { watchChat: boolean }) {
     let shown = false
     let timer: number | undefined
     const evaluate = () => {
-      const socket = useChatStore.getState().socket
+      const socket = chat.getState().socket
       if (socket === 'open') seenOpen = true
       const next: Link = !navigator.onLine ? 'offline' : watchChat && seenOpen && socket !== 'open' ? 'lost' : 'ok'
       window.clearTimeout(timer)
@@ -35,7 +36,7 @@ export function ConnectionBanner({ watchChat }: { watchChat: boolean }) {
         setLink(next)
       }, SHOW_AFTER_MS)
     }
-    const unsubscribe = useChatStore.subscribe((state, previous) => {
+    const unsubscribe = chat.subscribe((state, previous) => {
       if (state.socket !== previous.socket) evaluate()
     })
     window.addEventListener('online', evaluate)
@@ -48,7 +49,7 @@ export function ConnectionBanner({ watchChat }: { watchChat: boolean }) {
       window.clearTimeout(first)
       window.clearTimeout(timer)
     }
-  }, [watchChat])
+  }, [chat, watchChat])
 
   if (link === 'ok') return null
   return (

@@ -15,8 +15,11 @@ export interface ChatHeaderProps {
   usage: AccountUsage[]
   /** 열려 있는 화면·브라우저 패널 탭 수. */
   panelCount: number
+  /** 뒤로 가기 버튼 이름(예: 프로젝트 목록). */
+  backLabel: string
   onBack: () => void
-  onNewChat: () => void
+  /** 이 프로젝트의 스레드 목록을 연다. */
+  onThreads: () => void
   onOpenPanel: (kind: 'emulator' | 'browser' | null) => void
   /** 작업 폴더가 있는 대화면 변경 사항(diff) 화면을 연다. */
   onOpenChanges?: () => void
@@ -28,8 +31,9 @@ export function ChatHeader({
   model,
   usage,
   panelCount,
+  backLabel,
   onBack,
-  onNewChat,
+  onThreads,
   onOpenPanel,
   onOpenChanges,
   onCancel,
@@ -43,7 +47,7 @@ export function ChatHeader({
     <>
       <TopBar
         title={title}
-        back={{ label: '대화 목록', onBack }}
+        back={{ label: backLabel, onBack }}
         subtitle={
           <>
             {model && <span className="m-ellipsis">{model}</span>}
@@ -60,6 +64,9 @@ export function ChatHeader({
                 <Icon name="screen" />
               </IconButton>
             )}
+            <IconButton label="스레드" onClick={onThreads}>
+              <Icon name="chat" />
+            </IconButton>
             <IconButton label="대화 정보" onClick={() => setInfo(true)}>
               <Icon name="more" size={24} strokeWidth={3} />
             </IconButton>
@@ -100,15 +107,6 @@ export function ChatHeader({
                 <Icon name="stop" size={18} /> 작업 중단
               </button>
             )}
-            <button
-              type="button"
-              onClick={() => {
-                setInfo(false)
-                onNewChat()
-              }}
-            >
-              <Icon name="compose" size={18} /> 새 대화
-            </button>
             <button type="button" onClick={() => onOpenPanel('emulator')}>
               <Icon name="screen" size={18} /> 에뮬레이터 화면 열기
             </button>

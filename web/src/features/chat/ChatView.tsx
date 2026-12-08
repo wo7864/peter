@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react'
 import { useNarrowScreen } from '../../shared/platform/viewport'
 import { Icon } from '../../shared/ui/icons'
 import { TodoPanel } from '../todos/TodoPanel'
@@ -26,18 +26,23 @@ const QUICK_ACTIONS = [
 
 interface Props {
   sessionId: string
+  /** 대화가 속한 프로젝트. 에이전트가 연 패널 탭이 이 프로젝트 칸 묶음에 붙는다. */
+  project: string | null
   onSessionLost: () => void
+  /** 입력창 안내 문구. */
+  placeholder?: string
   /** 휴대폰 상단 바. 넘기면 상태줄 대신 이 바를 그린다. */
   header?: ChatHeaderProps
+  /** 상단 바 바로 아래에 놓을 줄(휴대폰 상태 줄). */
+  strip?: ReactNode
 }
 
-export function ChatView({ sessionId, onSessionLost, header }: Props) {
+export function ChatView({ sessionId, project, onSessionLost, placeholder, header, strip }: Props) {
   const narrow = useNarrowScreen()
-  const { send, cancel } = useChatSession(sessionId, onSessionLost)
+  const { send, cancel } = useChatSession(sessionId, project, onSessionLost)
   const items = useChatStore((state) => state.items)
   const running = useChatStore((state) => state.running)
   const socket = useChatStore((state) => state.socket)
-  const usage = useChatStore((state) => state.usage)
   const todos = useChatStore((state) => state.todos)
   const [draft, setDraft] = useState('')
   const [error, setError] = useState<string | null>(null)
@@ -66,14 +71,14 @@ export function ChatView({ sessionId, onSessionLost, header }: Props) {
     endRef.current?.scrollIntoView({ block: 'end', behavior: 'smooth' })
   }
 
-  // 휴대폰 입력창은 내용에 맞춰 1~6줄로 자란다.
+  // 입력창은 내용에 맞춰 1~6줄로 자란다.
   useLayoutEffect(() => {
     const element = textarea.current
-    if (!narrow || !element) return
+    if (!element) return
     element.style.height = 'auto'
     const line = parseFloat(getComputedStyle(element).lineHeight) || 22
     element.style.height = `${Math.min(element.scrollHeight, line * MAX_COMPOSER_LINES + 4)}px`
-  }, [draft, narrow])
+  }, [draft])
 
   const sendText = async (text: string) => {
     atBottom.current = true
@@ -108,17 +113,13 @@ export function ChatView({ sessionId, onSessionLost, header }: Props) {
   return (
     <section className="chat">
       {header && <ChatHeader {...header} onCancel={() => void cancel()} />}
-      {!header && (
-      <div className="status-bar">
-        <span className="socket" data-state={socket}>
-          {SOCKET_LABEL[socket]}
-        </span>
-        <span>
-          토큰 입력 {usage.input.toLocaleString()} · 출력 {usage.output.toLocaleString()}
-        </span>
-        <span className="spacer" />
-        {running && <span className="working">작업 중</span>}
-      </div>
+      {strip}
+      {!header && socket !== 'open' && (
+        <div className="status-bar">
+          <span className="socket" data-state={socket}>
+            {SOCKET_LABEL[socket]}
+          </span>
+        </div>
       )}
 
       <div className="messages" ref={scroller} onScroll={narrow ? onScroll : undefined}>
@@ -159,12 +160,11 @@ export function ChatView({ sessionId, onSessionLost, header }: Props) {
           value={draft}
           onChange={(event) => setDraft(event.target.value)}
           onKeyDown={onKeyDown}
-          placeholder={running ? '진행 중에도 이어서 지시할 수 있어요' : '무엇을 할까요?'}
+          placeholder={running ? '진행 중에도 이어서 지시할 수 있어요' : (placeholder ?? '무엇을 할까요?')}
           aria-label="메시지"
-          rows={narrow ? 1 : 2}
+          rows={1}
         />
         <div className="actions">
-          {!narrow && <span className="hint">Enter 보내기 · Shift+Enter 줄바꿈</span>}
           {running && narrow && (
             <button type="button" className="stop round" aria-label="작업 중단" onClick={() => void cancel()}>
               <Icon name="stop" size={16} strokeWidth={2.6} />

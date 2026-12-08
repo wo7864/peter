@@ -1,6 +1,7 @@
 import type { SessionEvent } from '../../shared/types/SessionEvent'
 import type { TodoItem } from '../../shared/types/TodoItem'
 import type { WorkspaceTab } from '../../shared/types/WorkspaceTab'
+import { decisionOf } from './decision'
 
 export type ToolStatus = 'pending' | 'running' | 'done' | 'error'
 
@@ -298,7 +299,10 @@ export type ChatEntry = { kind: 'item'; item: ChatItem } | { kind: 'tools'; key:
 
 /** 성공한 캘린더 도구는 일정 카드로 따로 보여 주므로 묶지 않는다. */
 function groupable(item: ChatItem): item is ToolItem {
-  return item.kind === 'tool' && !(item.name.startsWith('calendar_') && item.status === 'done')
+  if (item.kind !== 'tool') return false
+  // 일정 카드와 결정 카드는 묶지 않고 따로 보여 준다.
+  if (item.name.startsWith('calendar_') && item.status === 'done') return false
+  return !(item.name === 'ask_user' && decisionOf(item.input) !== null)
 }
 
 /** 이어진 도구 호출을 한 묶음으로 모은다(휴대폰에서 도구 카드가 화면을 덮지 않게). */

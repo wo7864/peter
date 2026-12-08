@@ -60,9 +60,17 @@ export function DecisionCard({
             if (other.trim()) void pick(other.trim())
           }}
         >
-          <input value={other} onChange={(event) => setOther(event.target.value)} placeholder="직접 답하기" disabled={busy} />
-          <button type="submit" disabled={busy || !other.trim()}>
-            보내기
+          <input
+            value={other}
+            onChange={(event) => setOther(event.target.value)}
+            placeholder="직접 답하기"
+            aria-label="직접 답하기"
+            disabled={busy}
+          />
+          <button type="submit" className="send" aria-label="답 보내기" disabled={busy || !other.trim()}>
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" aria-hidden="true">
+              <path d="M12 19V5M5 12l7-7 7 7" />
+            </svg>
           </button>
         </form>
       )}

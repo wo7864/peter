@@ -336,13 +336,13 @@
 
 .composer {
   flex-shrink: 0;
-  margin: 0 var(--gutter) 24px;
+  margin: 0 var(--gutter) 16px;
   display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 12px 12px 10px 16px;
+  align-items: flex-end;
+  gap: 6px;
+  padding: 6px 6px 6px 14px;
   border: 1px solid var(--border-strong);
-  border-radius: 14px;
+  border-radius: 18px;
   background: var(--panel);
   box-shadow: 0 1px 2px rgb(0 0 0 / 4%);
 }
@@ -352,21 +352,31 @@
 }
 
 .composer textarea {
-  width: 100%;
+  flex: 1;
+  min-width: 0;
+  align-self: center;
   box-sizing: border-box;
+  max-height: calc(6 * 1.45em + 4px);
   resize: none;
-  padding: 0;
+  padding: 5px 0;
+  overflow-y: auto;
   border: none;
   outline: none;
   background: transparent;
   color: var(--text);
   font: inherit;
+  line-height: 1.45;
 }
 
 .composer .actions {
+  flex-shrink: 0;
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
+}
+
+.composer button[hidden] {
+  display: none;
 }
 
 .composer .actions .hint {
@@ -379,7 +389,9 @@ button.stop {
 }
 
 button.send {
-  width: 36px;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
   padding: 0;
   border: none;
   background: var(--inverse);
@@ -851,12 +863,38 @@ button.send {
 
 .decision-other {
   display: flex;
+  align-items: center;
   gap: 6px;
+  padding: 4px 4px 4px 14px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--panel);
+}
+
+.decision-other:focus-within {
+  border-color: var(--accent);
 }
 
 .decision-other input {
   flex: 1;
   min-width: 0;
+  height: 28px;
+  padding: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+}
+
+.decision-other button.send {
+  width: 28px;
+  height: 28px;
+  flex: none;
+}
+
+.decision-other button.send:disabled {
+  opacity: 0.35;
 }
 
 .decision-done {

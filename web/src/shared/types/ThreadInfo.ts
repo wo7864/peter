@@ -5,4 +5,8 @@ export type ThreadInfo = { id: SessionId, title: string | null, running: boolean
 /**
  * 동시 실행 한도에 걸려 대기열에 있는지.
  */
-queued: boolean, branch: string | null, work_dir: string | null, created_at: number, };
+queued: boolean, branch: string | null, work_dir: string | null, 
+/**
+ * 턴 중이면 지금 하는 일.
+ */
+activity: string | null, last_at: number | null, created_at: number, };

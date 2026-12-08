@@ -4,9 +4,9 @@ import type { SessionId } from "./SessionId";
 
 export type Project = { id: ProjectId, name: string, 
 /**
- * 스레드가 일할 기본 폴더(보통 git 저장소). 없으면 스레드는 백엔드 기본 폴더에서 일한다.
+ * 스레드가 일할 수 있는 폴더(보통 git 저장소). 첫 폴더가 기본이다. 비어 있으면 스레드는 백엔드 기본 폴더에서 일한다.
  */
-work_dir: string | null, 
+folders: Array<string>, 
 /**
  * 사용자가 정한 프로젝트 지침. 코디네이터와 모든 스레드가 받는다.
  */
@@ -18,4 +18,8 @@ memory: string,
 /**
  * 코디네이터 대화. 프로젝트를 만들 때 함께 만든다.
  */
-coordinator: SessionId | null, created_at: number, };
+coordinator: SessionId | null, 
+/**
+ * 기본 프로젝트(하나뿐). 지울 수 없고, 따로 정하지 않은 대화가 들어간다.
+ */
+is_default: boolean, created_at: number, };

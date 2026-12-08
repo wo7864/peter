@@ -170,15 +170,40 @@ struct Client {
 impl Client {
     async fn create(base: &str, body: Value) -> (Self, SessionInfo) {
         let http = reqwest::Client::new();
-        let response = http
-            .post(format!("{base}/api/sessions"))
+        // 대화는 프로젝트 스레드로 만든다. `work_dir`를 주면 그 폴더를 가진 프로젝트에서 일한다.
+        let folders: Vec<Value> = body.get("work_dir").cloned().into_iter().collect();
+        let project: Value = http
+            .post(format!("{base}/api/projects"))
             .bearer_auth(TOKEN)
-            .json(&body)
+            .json(&json!({ "name": "e2e", "folders": folders }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let response = http
+            .post(format!("{base}/api/projects/{}/threads", project["id"].as_str().unwrap()))
+            .bearer_auth(TOKEN)
+            .json(&json!({}))
             .send()
             .await
             .unwrap();
         assert_eq!(response.status(), 201, "{}", response.text().await.unwrap());
-        let info: SessionInfo = response.json().await.unwrap();
+        let started: Value = response.json().await.unwrap();
+        let list: Vec<SessionInfo> = http
+            .get(format!("{base}/api/sessions"))
+            .bearer_auth(TOKEN)
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let info = list
+            .into_iter()
+            .find(|info| info.id.as_str() == started["id"].as_str().unwrap())
+            .unwrap();
         let ws = base.replacen("http://", "ws://", 1);
         let mut request = format!("{ws}/ws/events?session={}", info.id)
             .into_client_request()

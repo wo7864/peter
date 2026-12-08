@@ -22,7 +22,7 @@ use serde_json::Value;
 // 모든 문장이 `IF NOT EXISTS`라 이전 버전 DB에 다시 실행해도 빠진 테이블만 생긴다.
 // 5: 캘린더 테이블(4는 events.at). 6: Web Push 구독. 7: sessions.work_dir. 8: sessions.repo·branch.
 // 9: 프로젝트·세션 연결·아티팩트. 10: project_sessions.pending(스레드 대기열).
-const SCHEMA_VERSION: i32 = 10;
+const SCHEMA_VERSION: i32 = 11;
 
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS sessions (
@@ -149,6 +149,19 @@ fn migrate(connection: &Connection) -> rusqlite::Result<()> {
         }
         if !has_column(connection, "project_sessions", "pending")? {
             connection.execute_batch("ALTER TABLE project_sessions ADD COLUMN pending TEXT")?;
+        }
+        // v11: 프로젝트 폴더가 하나(projects.work_dir)에서 여러 개(project_folders)로 바뀌었다.
+        if has_column(connection, "projects", "work_dir")? {
+            connection.execute_batch(
+                "INSERT OR IGNORE INTO project_folders (project_id, position, path)
+                     SELECT id, 0, work_dir FROM projects WHERE work_dir IS NOT NULL AND work_dir <> '';
+                 ALTER TABLE projects DROP COLUMN work_dir;",
+            )?;
+        }
+        if !has_column(connection, "projects", "is_default")? {
+            connection.execute_batch(
+                "ALTER TABLE projects ADD COLUMN is_default INTEGER NOT NULL DEFAULT 0",
+            )?;
         }
         connection.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     }

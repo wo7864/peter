@@ -1,4 +1,5 @@
 import { useRef, useState, type CSSProperties, type ReactNode, type TouchEvent } from 'react'
+import { goBack } from '../../shared/navigation/history'
 import { BottomSheet } from '../../shared/ui/BottomSheet'
 import { EmptyState } from '../../shared/ui/EmptyState'
 import { Icon } from '../../shared/ui/icons'
@@ -43,6 +44,7 @@ export function MobileCalendar({ route, items, error, sidebar, onGo, onSelect, o
     <>
       <TopBar
         title={title}
+        back={{ label: '더보기', onBack: () => goBack('#more') }}
         actions={
           <>
             {route.date !== todayKey() && (

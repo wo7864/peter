@@ -1,11 +1,9 @@
 import { Icon, type IconName } from '../../shared/ui/icons'
 
-export type MobileTab = 'chat' | 'calendar' | 'games' | 'more'
+export type MobileTab = 'chat' | 'more'
 
 const TABS: { id: MobileTab; label: string; icon: IconName }[] = [
-  { id: 'chat', label: '채팅', icon: 'chat' },
-  { id: 'calendar', label: '캘린더', icon: 'calendar' },
-  { id: 'games', label: '게임존', icon: 'games' },
+  { id: 'chat', label: '프로젝트', icon: 'folder' },
   { id: 'more', label: '더보기', icon: 'more' },
 ]
 

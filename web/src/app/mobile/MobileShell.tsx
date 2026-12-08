@@ -1,25 +1,33 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { CalendarPage } from '../../features/calendar/CalendarPage'
 import { ReminderCenter } from '../../features/calendar/ReminderCenter'
-import { calendarHash, CALENDAR_PREFIX, parseCalendarHash } from '../../features/calendar/route'
+import { parseCalendarHash } from '../../features/calendar/route'
 import { ChatView } from '../../features/chat/ChatView'
+import { ChatStoreProvider } from '../../features/chat/store'
 import { GameZone } from '../../features/games/GameZone'
-import { routeHash, type Route } from '../../features/games/route'
-import { usePanelStore } from '../../features/panels/store'
-import { createArtifactTab, createBrowserTab, createDiffTab, createEmulatorTab } from '../../features/panels/tabs'
-import { ProjectSection } from '../../features/projects/ProjectSection'
+import { routeHash, useRoute, type Route } from '../../features/games/route'
+import { createBrowserTab, createDiffTab, createEmulatorTab } from '../../features/panels/tabs'
+import { NewProjectDialog } from '../../features/projects/ProjectDialogs'
+import { projectColor, projectStatus, useProject, useProjects } from '../../features/projects/useProjects'
 import type { useSchedules } from '../../features/schedules/useSchedules'
-import { sessionTitle } from '../../features/sessions/model'
-import { SessionScreen } from '../../features/sessions/SessionScreen'
-import type { useSessions } from '../../features/sessions/useSessions'
+import { useLayout } from '../../features/workspace/layout'
+import { findSession, useSessionLinks } from '../../features/workspace/openSession'
+import { postJson } from '../../shared/api/http'
+import { usePolled } from '../../shared/api/usePolled'
 import { goBack, pushHash, switchHash } from '../../shared/navigation/history'
 import { isStandalone } from '../../shared/platform/viewport'
 import type { AccountUsage } from '../../shared/types/AccountUsage'
-import { SkeletonList } from '../../shared/ui/EmptyState'
+import type { ProjectDetailInfo } from '../../shared/types/ProjectDetailInfo'
+import type { ProjectSummary } from '../../shared/types/ProjectSummary'
+import type { StartThreadRequest } from '../../shared/types/StartThreadRequest'
+import { BottomSheet } from '../../shared/ui/BottomSheet'
 import { ConfirmHost } from '../../shared/ui/ConfirmHost'
+import { EmptyState, SkeletonList } from '../../shared/ui/EmptyState'
+import { Icon } from '../../shared/ui/icons'
+import { PullToRefresh } from '../../shared/ui/PullToRefresh'
 import { ToastHost } from '../../shared/ui/Toast'
 import { showToast } from '../../shared/ui/toastStore'
-import { TopBar } from '../../shared/ui/TopBar'
+import { IconButton, TopBar } from '../../shared/ui/TopBar'
 import { useEdgeSwipeBack } from '../../shared/ui/useEdgeSwipeBack'
 import { ConnectionBanner } from './ConnectionBanner'
 import { MoreScreen } from './MoreScreen'
@@ -28,12 +36,27 @@ import '../../shared/ui/ui.css'
 import './mobile.css'
 
 interface Props {
-  route: Route
-  sessions: ReturnType<typeof useSessions>
   schedules: ReturnType<typeof useSchedules>
   usage: AccountUsage[]
-  /** 예약·일정이 만든 대화를 연다(목록에 아직 없을 수 있어 다시 읽는다). */
-  onOpenScheduledSession: (id: string) => void
+}
+
+/** 휴대폰에서 지금 연 대화: 프로젝트의 코디네이터 또는 스레드. */
+interface OpenChat {
+  project: string
+  session: string
+  /** 스레드면 제목. 코디네이터면 `null`(프로젝트 이름을 보인다). */
+  thread: string | null
+}
+
+const CHAT_KEY = 'peter.mobileChat'
+
+function storedChat(): OpenChat | null {
+  try {
+    const saved = sessionStorage.getItem(CHAT_KEY)
+    return saved ? (JSON.parse(saved) as OpenChat) : null
+  } catch {
+    return null
+  }
 }
 
 function tabOf(route: Route): MobileTab {
@@ -42,39 +65,62 @@ function tabOf(route: Route): MobileTab {
     case 'sessions':
       return 'chat'
     case 'calendar':
-      return 'calendar'
     case 'games':
-      return 'games'
     case 'more':
       return 'more'
   }
 }
 
-/** 각 탭을 처음 누를 때 여는 화면. 채팅은 마지막 대화로 바로 들어간다. */
-const TAB_HOME: Record<MobileTab, string> = { chat: '', calendar: CALENDAR_PREFIX, games: '#games', more: '#more' }
+/** 각 탭을 처음 누를 때 여는 화면. 프로젝트 탭은 프로젝트 목록에서 시작한다. */
+const TAB_HOME: Record<MobileTab, string> = { chat: '#sessions', more: '#more' }
 
-/** 휴대폰(아이폰 PWA) 화면 틀: 화면 단계 이동, 하단 탭 바, 가장자리 스와이프 뒤로, 연결 상태. */
-export function MobileShell({ route, sessions, schedules, usage, onOpenScheduledSession }: Props) {
-  const tabsCount = usePanelStore((state) => state.tabs.length)
-  const openTab = usePanelStore((state) => state.openTab)
+/** 휴대폰(아이폰 PWA) 화면 틀: 프로젝트 목록 → 대화, 하단 탭 바, 가장자리 스와이프 뒤로, 연결 상태. */
+export function MobileShell({ schedules, usage }: Props) {
+  const [route] = useRoute()
   const screen = useRef<HTMLElement>(null)
   const scroller = useRef<HTMLDivElement>(null)
   const active = tabOf(route)
-  // 탭마다 마지막으로 본 화면. 다른 탭에 다녀와도 그 자리로 돌아간다.
   const lastHash = useRef<Record<MobileTab, string>>({ ...TAB_HOME })
+  const [chat, setChat] = useState<OpenChat | null>(storedChat)
+  const projects = useProjects((state) => state.list)
+  const working = projects.some((item) => item.running > 0 || item.coordinator_running)
 
   useEffect(() => {
     lastHash.current[active] = window.location.hash
   }, [active, route])
 
+  const openChat = (next: OpenChat) => {
+    setChat(next)
+    try {
+      sessionStorage.setItem(CHAT_KEY, JSON.stringify(next))
+    } catch {
+      // 기억하지 못해도 지금은 연다.
+    }
+    if (route.page !== 'work') pushHash('')
+  }
+
+  const openProject = (summary: ProjectSummary) => {
+    if (summary.project.coordinator) openChat({ project: summary.project.id, session: summary.project.coordinator, thread: null })
+  }
+
+  useSessionLinks((id) => {
+    void findSession(id).then((session) => {
+      if (!session) return
+      openChat({ project: session.project, session: session.id, thread: session.role === 'thread' ? (session.title ?? '스레드') : null })
+    })
+  })
+
+  // 프로젝트 목록 없이 대화 주소로 들어왔는데 열 대화가 없으면 목록으로 간다.
   useEffect(() => {
-    if (sessions.error) showToast(sessions.error, 'error')
-  }, [sessions.error])
+    if (route.page === 'work' && !chat) switchHash('#sessions')
+  }, [route.page, chat])
 
   const back =
     route.page === 'work'
       ? () => goBack('#sessions')
-      : route.page === 'more' && route.section
+      : (route.page === 'more' && route.section) ||
+          route.page === 'games' ||
+          (route.page === 'calendar' && !parseCalendarHash(window.location.hash).event)
         ? () => goBack('#more')
         : null
   useEdgeSwipeBack(screen, isStandalone() ? back : null)
@@ -91,108 +137,43 @@ export function MobileShell({ route, sessions, schedules, usage, onOpenScheduled
     }
     // 지금 탭을 다시 누르면 그 탭의 첫 화면으로, 이미 첫 화면이면 맨 위로.
     if (route.page === 'work') switchHash('#sessions')
-    else if (route.page === 'more' && route.section) switchHash('#more')
-    else if (route.page === 'calendar' && parseCalendarHash(window.location.hash).event) {
-      switchHash(calendarHash({ ...parseCalendarHash(window.location.hash), event: null }))
-    } else scrollToTop()
+    else if ((route.page === 'more' && route.section) || route.page === 'calendar' || route.page === 'games') switchHash('#more')
+    else scrollToTop()
   }
 
-  const openSession = (id: string) => {
-    sessions.open(id)
-    pushHash('')
-  }
-
+  /** 기기 화면은 지금 연 프로젝트(없으면 기본 프로젝트)에 붙여 더보기의 화면에서 보인다. */
+  const panelProject = chat?.project ?? projects.find((item) => item.project.is_default)?.project.id ?? null
   const openPanel = (kind: 'emulator' | 'browser' | null) => {
-    if (kind) openTab(kind === 'emulator' ? createEmulatorTab() : createBrowserTab())
+    if (kind && panelProject) useLayout.getState().openTab(panelProject, kind === 'emulator' ? createEmulatorTab() : createBrowserTab())
     pushHash('#more/panel')
   }
 
-  const current = sessions.list.find((session) => session.id === sessions.current) ?? null
+  const showSession = (id: string) => {
+    void findSession(id).then((session) => {
+      if (session) openChat({ project: session.project, session: session.id, thread: session.role === 'thread' ? (session.title ?? '스레드') : null })
+    })
+  }
 
   return (
     <div className="m-shell" data-tab={active}>
       <main className="m-screen" ref={screen}>
-        {route.page === 'sessions' && (
-          <SessionScreen
-            header={
-              <div className="m-projects">
-                <ProjectSection
-                  current={sessions.current}
-                  currentProject={current?.project}
-                  onOpenSession={openSession}
-                  onOpenArtifact={(artifact) => {
-                    openTab(createArtifactTab(artifact.id, artifact.title))
-                    pushHash('#more/panel')
-                  }}
-                  onChanged={() => void sessions.refresh()}
-                />
-              </div>
-            }
-            list={sessions.list.filter((session) => !session.project)}
-            current={sessions.current}
-            loaded={sessions.loaded}
-            scrollRef={scroller}
-            onOpen={openSession}
-            onCreate={() => {
-              void sessions.create().then(() => pushHash(''))
-            }}
-            onCreateInFolder={() => {
-              void sessions.createInFolder().then((created) => {
-                if (created) pushHash('')
-              })
-            }}
-            onDelete={(id) => void sessions.remove(id)}
-            onRefresh={sessions.refresh}
-          />
+        {route.page === 'sessions' && <ProjectHome scrollRef={scroller} onOpen={openProject} />}
+        {route.page === 'work' && chat && (
+          <ChatStoreProvider sessionId={chat.session}>
+            <MobileChat chat={chat} usage={usage} onOpen={openChat} onOpenPanel={openPanel} />
+            <ConnectionBanner key={`banner:${chat.session}`} watchChat />
+          </ChatStoreProvider>
         )}
-        {route.page === 'work' &&
-          (sessions.current ? (
-            <ChatView
-              key={sessions.current}
-              sessionId={sessions.current}
-              onSessionLost={() => void sessions.recover()}
-              header={{
-                title: current ? sessionTitle(current) : '대화',
-                model: current?.model ?? null,
-                usage,
-                panelCount: tabsCount,
-                onBack: () => goBack('#sessions'),
-                onNewChat: () => void sessions.create(),
-                onOpenPanel: openPanel,
-                onOpenChanges: current?.work_dir
-                  ? () => {
-                      openTab(createDiffTab(current.id))
-                      pushHash('#more/panel')
-                    }
-                  : undefined,
-              }}
-            />
-          ) : (
-            <>
-              <TopBar title="대화" back={{ label: '대화 목록', onBack: () => goBack('#sessions') }} />
-              <SkeletonList label="대화를 여는 중" />
-            </>
-          ))}
-        {route.page === 'calendar' && (
-          <CalendarPage
-            onOpenSession={(id) => {
-              onOpenScheduledSession(id)
-              pushHash('')
-            }}
-          />
-        )}
+        {route.page === 'calendar' && <CalendarPage onOpenSession={showSession} />}
         {route.page === 'games' && (
           <>
-            <TopBar title="게임존" large />
+            <TopBar title="게임존" back={{ label: '더보기', onBack: () => goBack('#more') }} />
             <div className="m-scroll m-games">
               <GameZone
                 route={route}
                 onNavigate={(next) => switchHash(routeHash(next))}
                 schedules={schedules}
-                onOpenSession={(id) => {
-                  onOpenScheduledSession(id)
-                  pushHash('')
-                }}
+                onOpenSession={showSession}
                 onOpenScreen={() => openPanel('emulator')}
               />
             </div>
@@ -204,22 +185,215 @@ export function MobileShell({ route, sessions, schedules, usage, onOpenScheduled
             schedules={schedules}
             usage={usage}
             scrollRef={scroller}
-            onOpenSession={(id) => {
-              onOpenScheduledSession(id)
-              pushHash('')
-            }}
+            panelProject={panelProject}
+            onOpenPanel={openPanel}
+            onOpenSession={showSession}
           />
         )}
-        <ConnectionBanner key={`banner:${sessions.current ?? ''}`} watchChat={route.page === 'work'} />
+        {route.page !== 'work' && <ConnectionBanner watchChat={false} />}
       </main>
-      <TabBar
-        active={active}
-        working={sessions.list.some((session) => session.running)}
-        onSelect={selectTab}
-      />
+      <TabBar active={active} working={working} onSelect={selectTab} />
       <ReminderCenter />
       <ConfirmHost />
       <ToastHost />
     </div>
+  )
+}
+
+/** 프로젝트 탭의 첫 화면: 프로젝트마다 한 줄 상태. 답이 필요한 것이 맨 위에 온다. */
+function ProjectHome({ scrollRef, onOpen }: { scrollRef: React.RefObject<HTMLDivElement | null>; onOpen: (summary: ProjectSummary) => void }) {
+  const list = useProjects((state) => state.list)
+  const loaded = useProjects((state) => state.loaded)
+  const refresh = useProjects((state) => state.refresh)
+  const [creating, setCreating] = useState(false)
+
+  return (
+    <>
+      <TopBar
+        title="프로젝트"
+        large
+        actions={
+          <IconButton label="새 프로젝트" className="accent" onClick={() => setCreating(true)}>
+            <Icon name="plus" />
+          </IconButton>
+        }
+      />
+      <PullToRefresh className="m-scroll" onRefresh={refresh} scrollRef={scrollRef}>
+        {!loaded && <SkeletonList label="프로젝트를 불러오는 중" />}
+        {loaded && list.length === 0 && <EmptyState icon="folder" title="프로젝트가 없습니다" description="새 프로젝트를 만들어 보세요." />}
+        <ul className="m-list m-projects-home" aria-label="프로젝트">
+          {list.map((summary) => {
+            const status = projectStatus(summary)
+            return (
+              <li key={summary.project.id}>
+                <button type="button" className="m-project" onClick={() => onOpen(summary)}>
+                  <span className="m-project-line">
+                    <span className="swatch" style={{ background: projectColor(summary.project) }} aria-hidden="true" />
+                    <span className="m-project-name">{summary.project.name}</span>
+                    {status.tone === 'wait' && <span className="badge-wait">답 필요</span>}
+                  </span>
+                  {status.text && (
+                    <span className="m-project-status" data-tone={status.tone}>
+                      {status.tone !== 'idle' && <span className="dot" data-tone={status.tone} aria-hidden="true" />}
+                      <span>{status.text}</span>
+                    </span>
+                  )}
+                </button>
+              </li>
+            )
+          })}
+        </ul>
+      </PullToRefresh>
+      {creating && (
+        <NewProjectDialog
+          onClose={() => setCreating(false)}
+          onCreated={(project) => {
+            setCreating(false)
+            if (project.coordinator) onOpen({ project, running: 0, queued: 0, coordinator_running: false, activity: null, question: null, last_title: null, last_at: null })
+          }}
+        />
+      )}
+    </>
+  )
+}
+
+/** 대화 화면: 위에 프로젝트 상태 줄(진행·기다림), 스레드 시트. */
+function MobileChat({
+  chat,
+  usage,
+  onOpen,
+  onOpenPanel,
+}: {
+  chat: OpenChat
+  usage: AccountUsage[]
+  onOpen: (chat: OpenChat) => void
+  onOpenPanel: (kind: 'emulator' | 'browser' | null) => void
+}) {
+  const summary = useProject(chat.project)
+  const panelCount = useLayout((state) => state.groups[chat.project]?.tabs.filter((tab) => tab.kind.type !== 'thread').length ?? 0)
+  const [threads, setThreads] = useState(false)
+  const status = summary ? projectStatus(summary) : null
+  const name = summary?.project.name ?? '프로젝트'
+  const coordinator = summary?.project.coordinator ?? null
+
+  return (
+    <>
+      <ChatView
+        key={chat.session}
+        sessionId={chat.session}
+        project={chat.project}
+        placeholder={chat.thread ? '이 스레드에 지시하기' : `${name}에 지시하기`}
+        onSessionLost={() => switchHash('#sessions')}
+        strip={
+          status && status.tone !== 'idle' ? (
+            <button type="button" className="m-status-strip" data-tone={status.tone} onClick={() => setThreads(true)}>
+              <span className="dot" data-tone={status.tone} aria-hidden="true" />
+              <span className="m-status-text">{status.tone === 'wait' ? `답 기다림 · ${status.text}` : status.text}</span>
+              <Icon name="chevron" size={16} />
+            </button>
+          ) : null
+        }
+        header={{
+          title: chat.thread ?? name,
+          model: null,
+          usage,
+          panelCount,
+          backLabel: chat.thread ? name : '프로젝트',
+          onBack: () =>
+            chat.thread && coordinator ? onOpen({ project: chat.project, session: coordinator, thread: null }) : goBack('#sessions'),
+          onThreads: () => setThreads(true),
+          onOpenPanel,
+          onOpenChanges: chat.thread
+            ? () => {
+                useLayout.getState().openTab(chat.project, createDiffTab(chat.session, `변경 · ${chat.thread}`))
+                pushHash('#more/panel')
+              }
+            : undefined,
+        }}
+      />
+      {threads && (
+        <ThreadSheet
+          project={chat.project}
+          current={chat.session}
+          onClose={() => setThreads(false)}
+          onOpen={(next) => {
+            setThreads(false)
+            onOpen(next)
+          }}
+        />
+      )}
+    </>
+  )
+}
+
+/** 프로젝트의 스레드 목록. 누르면 그 스레드 대화로 간다. */
+function ThreadSheet({
+  project,
+  current,
+  onClose,
+  onOpen,
+}: {
+  project: string
+  current: string
+  onClose: () => void
+  onOpen: (chat: OpenChat) => void
+}) {
+  const { data } = usePolled<ProjectDetailInfo>(`/api/projects/${project}`, { intervalMs: 4_000 })
+  const threads = data?.threads ?? []
+  const open = threads.filter((thread) => !thread.resolved)
+  const done = threads.filter((thread) => thread.resolved)
+  const coordinator = data?.project.coordinator ?? null
+
+  const startThread = async () => {
+    try {
+      const body: StartThreadRequest = {}
+      const started = await postJson<{ id: string }>(`/api/projects/${project}/threads`, body)
+      if (started) onOpen({ project, session: started.id, thread: '새 스레드' })
+      void useProjects.getState().refresh()
+    } catch (cause) {
+      showToast(`스레드를 만들 수 없습니다: ${String(cause)}`, 'error')
+    }
+  }
+
+  return (
+    <BottomSheet title="스레드" onClose={onClose}>
+      <ul className="m-list m-threads">
+        {coordinator && coordinator !== current && (
+          <li>
+            <button type="button" className="m-row" onClick={() => onOpen({ project, session: coordinator, thread: null })}>
+              <span className="m-row-main">{data?.project.name ?? '프로젝트'} 대화</span>
+              <Icon name="chevron" size={18} />
+            </button>
+          </li>
+        )}
+        {data === null && <li className="m-thread-empty">불러오는 중…</li>}
+        {data !== null && threads.length === 0 && <li className="m-thread-empty">코디네이터에게 일을 맡기면 스레드가 생깁니다.</li>}
+        {[...open, ...done].map((thread) => (
+          <li key={thread.id}>
+            <button
+              type="button"
+              className="m-row"
+              data-active={thread.id === current}
+              data-done={thread.resolved}
+              onClick={() => onOpen({ project, session: thread.id, thread: thread.title ?? '스레드' })}
+            >
+              <span className="dot" data-tone={thread.running ? 'run' : 'idle'} aria-hidden="true" />
+              <span className="m-row-main">
+                {thread.title ?? '스레드'}
+                {(thread.activity || thread.queued || thread.resolved) && (
+                  <span className="m-thread-meta">{thread.running ? thread.activity : thread.queued ? '대기' : '끝남'}</span>
+                )}
+              </span>
+              <Icon name="chevron" size={18} />
+            </button>
+          </li>
+        ))}
+      </ul>
+      <div className="m-thread-actions">
+        <button type="button" onClick={() => void startThread()}>
+          <Icon name="plus" size={18} /> 새 스레드
+        </button>
+      </div>
+    </BottomSheet>
   )
 }

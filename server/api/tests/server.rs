@@ -203,14 +203,10 @@ where
     }
 }
 
-#[tokio::test]
-async fn chat_round_trip_and_replay_from_last_seq() {
-    let address = spawn_server().await;
-    let http = reqwest::Client::new();
-    let base = format!("http://{address}");
-
-    let session: SessionInfo = http
-        .post(format!("{base}/api/sessions"))
+/// 기본 프로젝트(목록을 처음 보면 생긴다).
+async fn default_project(http: &reqwest::Client, base: &str) -> domain::project::Project {
+    let list: Vec<api::ProjectSummary> = http
+        .get(format!("{base}/api/projects"))
         .bearer_auth(TOKEN)
         .send()
         .await
@@ -218,15 +214,43 @@ async fn chat_round_trip_and_replay_from_last_seq() {
         .json()
         .await
         .unwrap();
+    list.into_iter()
+        .map(|item| item.project)
+        .find(|project| project.is_default)
+        .expect("a default project")
+}
 
-    let mut socket = connect_events(address, &format!("?session={}", session.id)).await;
+/// 기본 프로젝트에 스레드를 띄우고 그 세션 id를 돌려준다.
+async fn start_thread(http: &reqwest::Client, base: &str, brief: &str) -> domain::ids::SessionId {
+    let project = default_project(http, base).await;
+    let started: serde_json::Value = http
+        .post(format!("{base}/api/projects/{}/threads", project.id))
+        .bearer_auth(TOKEN)
+        .json(&serde_json::json!({ "brief": brief }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    domain::ids::SessionId::new(started["id"].as_str().unwrap())
+}
+
+#[tokio::test]
+async fn chat_round_trip_and_replay_from_last_seq() {
+    let address = spawn_server().await;
+    let http = reqwest::Client::new();
+    let base = format!("http://{address}");
+
+    let session = default_project(&http, &base).await.coordinator.unwrap();
+    let mut socket = connect_events(address, &format!("?session={session}")).await;
     assert!(matches!(
         next_server_message(&mut socket).await,
         ServerMessage::Hello { .. }
     ));
 
     let status = http
-        .post(format!("{base}/api/sessions/{}/messages", session.id))
+        .post(format!("{base}/api/sessions/{session}/messages"))
         .bearer_auth(TOKEN)
         .json(&serde_json::json!({ "text": "ping" }))
         .send()
@@ -247,7 +271,7 @@ async fn chat_round_trip_and_replay_from_last_seq() {
     let last = events.len() as u64;
     let mut replay = connect_events(
         address,
-        &format!("?session={}&last_seq={}", session.id, last - 1),
+        &format!("?session={session}&last_seq={}", last - 1),
     )
     .await;
     next_server_message(&mut replay).await; // hello
@@ -258,27 +282,42 @@ async fn chat_round_trip_and_replay_from_last_seq() {
 }
 
 #[tokio::test]
-async fn a_work_folder_needs_a_backend_that_supports_it() {
+async fn projects_hold_several_folders() {
     let address = spawn_server().await;
     let http = reqwest::Client::new();
     let base = format!("http://{address}");
-    let create = |body: serde_json::Value| {
-        http.post(format!("{base}/api/sessions"))
-            .bearer_auth(TOKEN)
-            .json(&body)
-            .send()
-    };
-    // 빈 본문은 작업 폴더 없이 만든다.
-    let created: SessionInfo = create(serde_json::json!({}))
+    let first = std::env::temp_dir();
+    let second = std::env::current_dir().unwrap();
+    let project: domain::project::Project = http
+        .post(format!("{base}/api/projects"))
+        .bearer_auth(TOKEN)
+        .json(&serde_json::json!({ "name": "multi", "folders": [first, second, first] }))
+        .send()
         .await
         .unwrap()
         .json()
         .await
         .unwrap();
-    assert_eq!(created.work_dir, None);
-    // 테스트 백엔드는 작업 폴더를 지원하지 않는다.
-    let dir = std::env::temp_dir();
-    let response = create(serde_json::json!({ "work_dir": dir }))
+    assert_eq!(
+        project.folders,
+        vec![first.display().to_string(), second.display().to_string()]
+    );
+    assert!(!project.is_default);
+    // 없는 폴더는 거절한다.
+    let response = http
+        .post(format!("{base}/api/projects"))
+        .bearer_auth(TOKEN)
+        .json(&serde_json::json!({ "name": "bad", "folders": ["/no/such/folder"] }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 400);
+    // 기본 프로젝트는 지울 수 없다.
+    let default = default_project(&http, &base).await;
+    let response = http
+        .delete(format!("{base}/api/projects/{}", default.id))
+        .bearer_auth(TOKEN)
+        .send()
         .await
         .unwrap();
     assert_eq!(response.status(), 400);
@@ -289,20 +328,8 @@ async fn sessions_are_listed_and_deleted() {
     let address = spawn_server().await;
     let http = reqwest::Client::new();
     let base = format!("http://{address}");
-    let created: SessionInfo = http
-        .post(format!("{base}/api/sessions"))
-        .bearer_auth(TOKEN)
-        .send()
-        .await
-        .unwrap()
-        .json()
-        .await
-        .unwrap();
-    assert_eq!(
-        (created.backend.as_str(), created.model.as_str()),
-        ("test", "scripted")
-    );
-    assert_eq!(created.title, None);
+    let thread = start_thread(&http, &base, "hello").await;
+    let default = default_project(&http, &base).await;
 
     let list: Vec<SessionInfo> = http
         .get(format!("{base}/api/sessions"))
@@ -313,10 +340,17 @@ async fn sessions_are_listed_and_deleted() {
         .json()
         .await
         .unwrap();
-    assert_eq!(list.len(), 1);
-    assert_eq!(list[0].id, created.id);
+    // 기본 프로젝트의 코디네이터와 스레드.
+    assert_eq!(list.len(), 2);
+    let created = list.iter().find(|session| session.id == thread).unwrap();
+    assert_eq!(
+        (created.backend.as_str(), created.model.as_str()),
+        ("test", "scripted")
+    );
+    assert_eq!(created.project.as_ref(), Some(&default.id));
+    assert_eq!(created.role, Some(domain::project::ProjectRole::Thread));
 
-    let url = format!("{base}/api/sessions/{}", created.id);
+    let url = format!("{base}/api/sessions/{thread}");
     let delete = |url: String| http.delete(url).bearer_auth(TOKEN).send();
     assert_eq!(delete(url.clone()).await.unwrap().status(), 204);
     assert_eq!(delete(url).await.unwrap().status(), 404);
@@ -389,9 +423,12 @@ async fn a_thread_reports_to_its_project_coordinator() {
         .json()
         .await
         .unwrap();
-    assert!(
+    // 코디네이터와 스레드가 이 프로젝트에 속한다.
+    assert_eq!(
         list.iter()
-            .all(|session| session.project.as_ref() == Some(&project.id))
+            .filter(|session| session.project.as_ref() == Some(&project.id))
+            .count(),
+        2
     );
 }
 
@@ -793,11 +830,7 @@ async fn game_journal_and_sessions() {
     );
 
     // 게임 도구를 부른 세션이 없으면 빈 목록이다(채팅만 한 세션은 빠진다).
-    http.post(format!("{base}/api/sessions"))
-        .bearer_auth(TOKEN)
-        .send()
-        .await
-        .unwrap();
+    start_thread(&http, &base, "hello").await;
     let sessions: Vec<api::PlaySession> = http
         .get(format!("{base}/api/games/inflation-rpg/sessions"))
         .bearer_auth(TOKEN)

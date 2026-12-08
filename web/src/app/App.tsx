@@ -2,22 +2,16 @@ import { useCallback, useEffect, useState } from 'react'
 import { AuthGate } from '../features/auth/AuthGate'
 import { CalendarPage } from '../features/calendar/CalendarPage'
 import { ReminderCenter } from '../features/calendar/ReminderCenter'
-import { ChatView } from '../features/chat/ChatView'
-import { useChatStore } from '../features/chat/store'
 import { GameZone } from '../features/games/GameZone'
 import { useRoute } from '../features/games/route'
-import { RightPanel } from '../features/panels/RightPanel'
-import { usePanelStore } from '../features/panels/store'
-import { createArtifactTab, createBrowserTab, createDiffTab, createEmulatorTab } from '../features/panels/tabs'
-import { ProjectSection } from '../features/projects/ProjectSection'
-import { SchedulePanel } from '../features/schedules/SchedulePanel'
+import { useProjectPolling, useProjects } from '../features/projects/useProjects'
 import { useSchedules } from '../features/schedules/useSchedules'
-import { SessionList } from '../features/sessions/SessionList'
-import { useSessions } from '../features/sessions/useSessions'
-import { RouterRolesButton } from '../features/models/RouterRoles'
-import { CliStatusButton } from '../features/status/CliStatus'
-import { UsageBadge } from '../features/usage/UsageBadge'
 import { useAccountUsage } from '../features/usage/useAccountUsage'
+import { Columns } from '../features/workspace/Columns'
+import { columnNumbers, useLayout, type Column } from '../features/workspace/layout'
+import { openSession, useSessionLinks } from '../features/workspace/openSession'
+import { Sidebar, type SidePage } from '../features/workspace/Sidebar'
+import '../features/workspace/workspace.css'
 import { ConfirmHost } from '../shared/ui/ConfirmHost'
 import { ToastHost } from '../shared/ui/Toast'
 import { setAuthToken } from '../shared/api/auth'
@@ -113,159 +107,85 @@ export function App() {
 
 function Workspace() {
   const narrow = useNarrowScreen()
-  const sessions = useSessions()
+  useProjectPolling()
   const schedules = useSchedules()
-  const running = useChatStore((state) => state.running)
-  const tabsCount = usePanelStore((state) => state.tabs.length)
-  const openTab = usePanelStore((state) => state.openTab)
-  const usage = useAccountUsage(running)
-  const { refresh } = sessions
-  const { refresh: refreshSchedules } = schedules
-  const [fullRoute, navigate] = useRoute()
-  // 대화 목록·더보기는 휴대폰 전용 화면이다. 넓은 화면은 작업 공간으로 보여 준다.
-  const route = narrow || (fullRoute.page !== 'sessions' && fullRoute.page !== 'more') ? fullRoute : { page: 'work' as const }
+  const busy = useProjects((state) => state.list.some((item) => item.running > 0 || item.coordinator_running))
+  const usage = useAccountUsage(busy)
+  if (narrow) return <MobileShell schedules={schedules} usage={usage} />
+  return <DesktopShell schedules={schedules} usage={usage} />
+}
 
-  // 턴이 시작·끝날 때 목록(제목, 진행 상태)을 다시 읽는다.
+/** 사이드바를 아이콘 줄로 접을지 사용자가 정한 값. 없으면 프로젝트 칸이 둘 이상 열려 있을 때 접는다. */
+const RAIL_KEY = 'peter.sidebar'
+
+function DesktopShell({ schedules, usage }: { schedules: ReturnType<typeof useSchedules>; usage: ReturnType<typeof useAccountUsage> }) {
+  const [route, navigate] = useRoute()
+  const groups = useLayout((state) => state.groups)
+  const columnCount = useLayout((state) => state.columns.length)
+  const hasColumns = columnCount > 0
+  const openProject = useLayout((state) => state.openProject)
+  const projects = useProjects((state) => state.list)
+  const loaded = useProjects((state) => state.loaded)
+  const [arranged, setArranged] = useState<{ front: Column[]; back: Column[] }>({ front: [], back: [] })
+  const [railChoice, setRailChoice] = useState<boolean | null>(() => {
+    const saved = localStorage.getItem(RAIL_KEY)
+    return saved === null ? null : saved === 'rail'
+  })
+  const page: SidePage = route.page === 'calendar' || route.page === 'games' ? route.page : 'work'
+  const rail = railChoice ?? columnCount > 1
+
+  useSessionLinks((id) => {
+    navigate({ page: 'work' })
+    void openSession(id)
+  })
+
+  // 처음 열었거나 칸을 모두 닫았으면 기본 프로젝트를 띄운다.
+  const fallback = projects.find((item) => item.project.is_default)?.project.id
   useEffect(() => {
-    void refresh()
-    void refreshSchedules()
-  }, [running, refresh, refreshSchedules])
+    if (loaded && !hasColumns && fallback) openProject(fallback)
+  }, [loaded, hasColumns, fallback, openProject])
 
-  /** 예약이 만든 세션은 목록에 아직 없을 수 있어 다시 읽고 연다. */
-  const openScheduledSession = (id: string) => {
-    void refresh()
-    sessions.open(id)
+  const onArranged = useCallback((front: Column[], back: Column[]) => setArranged({ front, back }), [])
+
+  const toggleRail = () => {
+    const next = !rail
+    setRailChoice(next)
+    localStorage.setItem(RAIL_KEY, next ? 'rail' : 'full')
   }
 
-  const currentSession = sessions.list.find((session) => session.id === sessions.current) ?? null
-
-  if (narrow) {
-    return (
-      <MobileShell
-        route={route}
-        sessions={sessions}
-        schedules={schedules}
-        usage={usage}
-        onOpenScheduledSession={openScheduledSession}
-      />
-    )
+  const showSession = (id: string) => {
+    navigate({ page: 'work' })
+    void openSession(id)
   }
 
   return (
-    <main className="app wide">
-      <header className="app-header">
-        <div className="brand">
-          <span className="brand-mark" aria-hidden="true">
-            <img src="/favicon.svg" width="26" height="26" alt="" />
-          </span>
-          <h1>Peter</h1>
-          <nav className="page-nav" aria-label="페이지">
-            <button
-              type="button"
-              aria-current={route.page === 'work' ? 'page' : undefined}
-              onClick={() => navigate({ page: 'work' })}
-            >
-              작업 공간
-            </button>
-            <button
-              type="button"
-              aria-current={route.page === 'games' ? 'page' : undefined}
-              onClick={() => navigate({ page: 'games', game: null, tab: 'overview', doc: null })}
-            >
-              게임존
-            </button>
-            <button
-              type="button"
-              aria-current={route.page === 'calendar' ? 'page' : undefined}
-              onClick={() => navigate({ page: 'calendar' })}
-            >
-              캘린더
-            </button>
-          </nav>
-        </div>
-        <div className="header-right">
-          {route.page === 'work' && (
-            <div className="panel-launchers" aria-label="패널 열기">
-              <button type="button" onClick={() => openTab(createEmulatorTab())}>
-                + 에뮬레이터
-              </button>
-              <button type="button" onClick={() => openTab(createBrowserTab())}>
-                + 브라우저
-              </button>
-              {currentSession?.work_dir && (
-                <button
-                  type="button"
-                  title="이 대화의 작업 폴더에서 커밋하지 않은 변경을 봅니다"
-                  onClick={() => openTab(createDiffTab(currentSession.id))}
-                >
-                  + 변경 사항
-                </button>
-              )}
-            </div>
-          )}
-          <UsageBadge usages={usage} />
-          <RouterRolesButton />
-          <CliStatusButton />
-        </div>
-      </header>
+    <div className="shell">
+      <Sidebar
+        rail={rail}
+        onToggle={toggleRail}
+        numbers={columnNumbers(arranged.front, groups)}
+        behind={new Set(arranged.back.map((column) => column.project))}
+        page={page}
+        onPage={(next) =>
+          navigate(next === 'games' ? { page: 'games', game: null, tab: 'overview', doc: null } : { page: next })
+        }
+        schedules={schedules}
+        usage={usage}
+      />
       {route.page === 'calendar' ? (
-        <CalendarPage
-          onOpenSession={(id) => {
-            navigate({ page: 'work' })
-            openScheduledSession(id)
-          }}
-        />
+        <div className="page">
+          <CalendarPage onOpenSession={showSession} />
+        </div>
       ) : route.page === 'games' ? (
-        <GameZone
-          route={route}
-          onNavigate={navigate}
-          schedules={schedules}
-          onOpenSession={(id) => {
-            navigate({ page: 'work' })
-            openScheduledSession(id)
-          }}
-        />
+        <div className="page">
+          <GameZone route={route} onNavigate={navigate} schedules={schedules} onOpenSession={showSession} />
+        </div>
       ) : (
-        <>
-          {sessions.error && <p className="hint error">{sessions.error}</p>}
-          <div className={tabsCount > 0 ? 'workspace with-panel' : 'workspace'}>
-            <div className="sidebar">
-              <ProjectSection
-                current={sessions.current}
-                currentProject={currentSession?.project}
-                onOpenSession={sessions.open}
-                onOpenArtifact={(artifact) => openTab(createArtifactTab(artifact.id, artifact.title))}
-                onChanged={() => void refresh()}
-              />
-              <SessionList
-                list={sessions.list.filter((session) => !session.project)}
-                current={sessions.current}
-                onOpen={sessions.open}
-                onCreate={() => void sessions.create()}
-                onCreateInFolder={() => void sessions.createInFolder()}
-                onDelete={(id) => void sessions.remove(id)}
-              />
-              <SchedulePanel
-                schedules={schedules}
-                onOpenSession={openScheduledSession}
-              />
-            </div>
-            {sessions.current ? (
-              <ChatView
-                key={sessions.current}
-                sessionId={sessions.current}
-                onSessionLost={() => void sessions.recover()}
-              />
-            ) : (
-              <div />
-            )}
-            <RightPanel />
-          </div>
-        </>
+        <Columns onArranged={onArranged} />
       )}
       <ReminderCenter />
       <ConfirmHost />
       <ToastHost />
-    </main>
+    </div>
   )
 }

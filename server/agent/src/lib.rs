@@ -23,8 +23,8 @@ pub use conversation::{
 };
 pub use event_log::EventLog;
 pub use projects::{
-    NewProject, ProjectDetail, ProjectError, ProjectPatch, ProjectService, Publish, ThreadLimits,
-    ThreadSummary, artifact_tab,
+    DEFAULT_PROJECT_NAME, NewProject, ProjectDetail, ProjectError, ProjectOverview, ProjectPatch,
+    ProjectService, Publish, ThreadLimits, ThreadSummary, artifact_tab, folders_text,
 };
 pub use prompt::{SYSTEM_PROMPT, system_prompt};
 pub use push::PushService;

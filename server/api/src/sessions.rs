@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use agent::{ConversationOptions, DeleteOutcome, SessionSummary, git};
+use agent::{DeleteOutcome, SessionSummary, git};
 use axum::{
     Json,
     extract::{Path, Query, State},
@@ -36,7 +36,7 @@ pub struct SessionInfo {
     /// 세션 전용 워크트리의 브랜치.
     pub branch: Option<String>,
     pub running: bool,
-    /// 속한 프로젝트. 프로젝트 밖 대화면 없다.
+    /// 속한 프로젝트. 서버가 막 만든 대화는 기본 프로젝트에 들어가기 전이라 잠깐 없을 수 있다.
     #[serde(default)]
     pub project: Option<ProjectId>,
     /// 프로젝트 안의 역할(코디네이터·스레드).
@@ -61,20 +61,6 @@ impl From<SessionSummary> for SessionInfo {
             role: None,
         }
     }
-}
-
-/// 세션 생성 요청. 본문 없이 보내도 된다.
-#[derive(Debug, Default, Serialize, Deserialize, TS)]
-#[ts(export)]
-pub struct CreateSessionRequest {
-    /// 에이전트가 일할 폴더(절대 경로, 이미 있어야 한다). 세션을 만든 뒤에는 바꿀 수 없다.
-    #[serde(default)]
-    #[ts(optional)]
-    pub work_dir: Option<String>,
-    /// 작업 폴더가 git 저장소면 세션 전용 워크트리·브랜치를 만들어 그곳에서 일한다. 기본은 참.
-    #[serde(default)]
-    #[ts(optional)]
-    pub worktree: Option<bool>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -108,49 +94,6 @@ pub async fn list(State(state): State<AppState>) -> Response {
             Json(infos).into_response()
         }
         Err(error) => failed(&error),
-    }
-}
-
-pub async fn create(
-    State(state): State<AppState>,
-    request: Option<Json<CreateSessionRequest>>,
-) -> Response {
-    let request = request.map(|Json(request)| request).unwrap_or_default();
-    let created = match request.work_dir.as_deref().map(str::trim) {
-        None | Some("") => state
-            .sessions
-            .create(ConversationOptions::default())
-            .map_err(|error| failed(&error)),
-        Some(dir) => {
-            if !state.sessions.supports_work_dir() {
-                return (
-                    StatusCode::BAD_REQUEST,
-                    "this backend does not support a work folder",
-                )
-                    .into_response();
-            }
-            let dir = match work_dir(dir) {
-                Ok(dir) => dir,
-                Err(message) => return (StatusCode::BAD_REQUEST, message).into_response(),
-            };
-            state
-                .sessions
-                .create_in(&dir, request.worktree.unwrap_or(true))
-                .map_err(|message| {
-                    tracing::warn!(%message, "failed to create a work-folder session");
-                    (StatusCode::INTERNAL_SERVER_ERROR, message).into_response()
-                })
-        }
-    };
-    match created {
-        Ok(session) => {
-            let info = SessionInfo::from(SessionSummary {
-                meta: session.meta(),
-                running: false,
-            });
-            (StatusCode::CREATED, Json(info)).into_response()
-        }
-        Err(response) => response,
     }
 }
 
@@ -370,24 +313,6 @@ pub async fn restore_checkpoint(
         }
         Err(error) => error.into_response(),
     }
-}
-
-/// 절대 경로이고 이미 있는 폴더여야 한다. 끝의 경로 구분자는 뗀다.
-fn work_dir(dir: &str) -> Result<PathBuf, String> {
-    let trimmed = dir.trim_end_matches(['/', '\\']);
-    // `C:\`처럼 뿌리만 남는 경로는 그대로 둔다.
-    let path = PathBuf::from(if trimmed.ends_with(':') || trimmed.is_empty() {
-        dir
-    } else {
-        trimmed
-    });
-    if !path.is_absolute() {
-        return Err(format!("work_dir must be an absolute path: {dir}"));
-    }
-    if !path.is_dir() {
-        return Err(format!("work_dir is not an existing folder: {dir}"));
-    }
-    Ok(path)
 }
 
 fn not_found() -> Response {

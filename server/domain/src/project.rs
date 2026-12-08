@@ -1,6 +1,7 @@
 //! 프로젝트·스레드·아티팩트 저장 포트.
 //!
-//! - 프로젝트는 저장소(기본 작업 폴더)·지침·메모리와 코디네이터 대화 하나를 묶는다.
+//! - 프로젝트는 작업 폴더 여러 개·지침·메모리와 코디네이터 대화 하나를 묶는다. 같은 폴더를 여러 프로젝트가 같이 쓸 수 있다.
+//! - 모든 대화는 어느 프로젝트에 속한다. 따로 정하지 않은 대화는 기본 프로젝트에 들어간다.
 //! - 스레드는 프로젝트에 딸린 세션이다. 세션 자체는 `SessionStore`에 그대로 있고, 여기에는 연결만 둔다.
 //! - 아티팩트는 에이전트가 만든 문서·HTML 등을 버전으로 쌓는다. 어느 세션에서도 만들 수 있다.
 
@@ -17,14 +18,16 @@ use crate::{
 pub struct Project {
     pub id: ProjectId,
     pub name: String,
-    /// 스레드가 일할 기본 폴더(보통 git 저장소). 없으면 스레드는 백엔드 기본 폴더에서 일한다.
-    pub work_dir: Option<String>,
+    /// 스레드가 일할 수 있는 폴더(보통 git 저장소). 첫 폴더가 기본이다. 비어 있으면 스레드는 백엔드 기본 폴더에서 일한다.
+    pub folders: Vec<String>,
     /// 사용자가 정한 프로젝트 지침. 코디네이터와 모든 스레드가 받는다.
     pub instructions: String,
     /// 코디네이터·스레드가 함께 쓰는 프로젝트 메모리(마크다운).
     pub memory: String,
     /// 코디네이터 대화. 프로젝트를 만들 때 함께 만든다.
     pub coordinator: Option<SessionId>,
+    /// 기본 프로젝트(하나뿐). 지울 수 없고, 따로 정하지 않은 대화가 들어간다.
+    pub is_default: bool,
     #[ts(type = "number")]
     pub created_at: u64,
 }
@@ -108,7 +111,7 @@ pub trait ProjectStore: Send + Sync {
     fn get_project(&self, id: &ProjectId) -> Result<Option<Project>, StoreError>;
     /// 최근에 만든 프로젝트가 먼저 온다.
     fn list_projects(&self) -> Result<Vec<Project>, StoreError>;
-    /// 이름·작업 폴더·지침·메모리·코디네이터를 덮어쓴다.
+    /// 이름·폴더·지침·메모리·코디네이터를 덮어쓴다.
     fn update_project(&self, project: &Project) -> Result<(), StoreError>;
     /// 프로젝트와 세션 연결을 지운다(세션 자체와 아티팩트는 남긴다).
     fn delete_project(&self, id: &ProjectId) -> Result<(), StoreError>;

@@ -1,11 +1,11 @@
 import { RouterRolesView } from '../../features/models/RouterRoles'
 import { useRouterRoles } from '../../features/models/useRouterRoles'
 import type { RefObject } from 'react'
+import { CALENDAR_PREFIX } from '../../features/calendar/route'
 import { NotificationSettings } from '../../features/calendar/Sidebar'
 import type { MoreSection } from '../../features/games/route'
-import { RightPanel } from '../../features/panels/RightPanel'
-import { usePanelStore } from '../../features/panels/store'
-import { createBrowserTab, createEmulatorTab } from '../../features/panels/tabs'
+import { groupOf, tabKindLabel, useLayout, type PaneTab } from '../../features/workspace/layout'
+import { TabBody } from '../../features/workspace/TabBody'
 import { SchedulePanel } from '../../features/schedules/SchedulePanel'
 import type { useSchedules } from '../../features/schedules/useSchedules'
 import { CliStatusView } from '../../features/status/CliStatus'
@@ -23,17 +23,20 @@ interface Props {
   schedules: ReturnType<typeof useSchedules>
   usage: AccountUsage[]
   scrollRef: RefObject<HTMLDivElement | null>
+  /** 기기 화면·문서 탭이 붙는 프로젝트(지금 연 프로젝트). */
+  panelProject: string | null
+  onOpenPanel: (kind: 'emulator' | 'browser' | null) => void
   onOpenSession: (id: string) => void
 }
 
 const TITLE: Record<MoreSection, string> = { schedules: '예약 실행', panel: '화면', notify: '알림' }
 
 /** 휴대폰 더보기 탭: 예약 실행, 화면·브라우저, 알림, 사용량·연결 상태. */
-export function MoreScreen({ section, schedules, usage, scrollRef, onOpenSession }: Props) {
-  const openTab = usePanelStore((state) => state.openTab)
+export function MoreScreen({ section, schedules, usage, scrollRef, panelProject, onOpenPanel, onOpenSession }: Props) {
   const cliStatus = useCliStatus(OPEN_POLL_MS)
   const roles = useRouterRoles()
-  const tabs = usePanelStore((state) => state.tabs)
+  const group = useLayout((state) => (panelProject ? groupOf(state.groups, panelProject) : null))
+  const tabs = group?.tabs.filter((tab) => tab.kind.type !== 'thread') ?? []
 
   if (section) {
     return (
@@ -48,8 +51,8 @@ export function MoreScreen({ section, schedules, usage, scrollRef, onOpenSession
             </div>
           )}
           {section === 'panel' &&
-            (tabs.length > 0 ? (
-              <RightPanel />
+            (tabs.length > 0 && panelProject ? (
+              <PanelTabs project={panelProject} tabs={tabs} active={group?.active ?? null} />
             ) : (
               <EmptyState
                 icon="screen"
@@ -57,10 +60,10 @@ export function MoreScreen({ section, schedules, usage, scrollRef, onOpenSession
                 description="에뮬레이터나 브라우저를 열어 에이전트가 보는 화면을 함께 보세요."
                 action={
                   <div className="more-panel-actions">
-                    <button type="button" onClick={() => openTab(createEmulatorTab())}>
+                    <button type="button" onClick={() => onOpenPanel('emulator')}>
                       에뮬레이터 열기
                     </button>
-                    <button type="button" onClick={() => openTab(createBrowserTab())}>
+                    <button type="button" onClick={() => onOpenPanel('browser')}>
                       브라우저 열기
                     </button>
                   </div>
@@ -72,19 +75,16 @@ export function MoreScreen({ section, schedules, usage, scrollRef, onOpenSession
     )
   }
 
-  const openPanel = (kind: 'emulator' | 'browser') => {
-    openTab(kind === 'emulator' ? createEmulatorTab() : createBrowserTab())
-    pushHash('#more/panel')
-  }
-
   return (
     <>
       <TopBar title="더보기" large />
       <div className="m-scroll more-root" ref={scrollRef}>
         <ul className="m-list more-list">
+          <MoreRow icon="calendar" label="캘린더" onClick={() => pushHash(CALENDAR_PREFIX)} />
+          <MoreRow icon="games" label="게임존" onClick={() => pushHash('#games')} />
           <MoreRow icon="clock" label="예약 실행" detail={`${schedules.list.length}개`} onClick={() => pushHash('#more/schedules')} />
-          <MoreRow icon="screen" label="에뮬레이터 화면" onClick={() => openPanel('emulator')} />
-          <MoreRow icon="globe" label="브라우저" onClick={() => openPanel('browser')} />
+          <MoreRow icon="screen" label="에뮬레이터 화면" onClick={() => onOpenPanel('emulator')} />
+          <MoreRow icon="globe" label="브라우저" onClick={() => onOpenPanel('browser')} />
           <MoreRow icon="bell" label="알림" onClick={() => pushHash('#more/notify')} />
         </ul>
         {usage.length > 0 && (
@@ -119,6 +119,32 @@ export function MoreScreen({ section, schedules, usage, scrollRef, onOpenSession
         </div>
       </div>
     </>
+  )
+}
+
+/** 휴대폰의 화면 탭: 위에 탭 줄, 아래에 고른 탭. */
+function PanelTabs({ project, tabs, active }: { project: string; tabs: PaneTab[]; active: string | null }) {
+  const selectTab = useLayout((state) => state.selectTab)
+  const closeTabs = useLayout((state) => state.closeTabs)
+  const shown = tabs.find((tab) => tab.id === active) ?? tabs[tabs.length - 1]
+  return (
+    <div className="m-panel">
+      <div className="m-panel-tabs" role="tablist">
+        {tabs.map((tab) => (
+          <span key={tab.id} className="m-panel-tab" data-active={tab.id === shown.id}>
+            <button type="button" role="tab" aria-selected={tab.id === shown.id} onClick={() => selectTab(project, tab.id)}>
+              <span className="pane-kind">{tabKindLabel(tab)}</span> {tab.title}
+            </button>
+            <button type="button" aria-label={`${tab.title} 닫기`} onClick={() => closeTabs(project, tab.id)}>
+              <Icon name="close" size={14} />
+            </button>
+          </span>
+        ))}
+      </div>
+      <div className="m-panel-body">
+        <TabBody key={shown.id} tab={shown} project={project} />
+      </div>
+    </div>
   )
 }
 

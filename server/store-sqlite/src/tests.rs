@@ -247,3 +247,61 @@ fn upgrades_v3_with_daily_at_but_no_event_timestamps() {
     let schedule = store.get_schedule(&ScheduleId::new("g")).unwrap().unwrap();
     assert_eq!(schedule.daily_at, Some(540));
 }
+
+#[test]
+fn projects_keep_folders_in_order() {
+    use domain::project::{Project, ProjectStore};
+    let store = SqliteStore::open_in_memory().unwrap();
+    let mut project = Project {
+        id: domain::ids::ProjectId::new("p"),
+        name: "peter".into(),
+        folders: vec!["C:/a".into(), "C:/b".into()],
+        instructions: String::new(),
+        memory: String::new(),
+        coordinator: None,
+        is_default: false,
+        created_at: 1,
+    };
+    store.create_project(&project).unwrap();
+    assert_eq!(store.get_project(&project.id).unwrap().unwrap().folders, ["C:/a", "C:/b"]);
+    project.folders = vec!["C:/b".into()];
+    project.is_default = true;
+    store.update_project(&project).unwrap();
+    let listed = store.list_projects().unwrap();
+    assert_eq!(listed[0].folders, ["C:/b"]);
+    assert!(listed[0].is_default);
+}
+
+#[test]
+fn upgrades_a_single_project_folder_to_a_folder_list() {
+    use domain::project::ProjectStore;
+    let db = TempDb::new();
+    std::fs::create_dir_all(db.0.parent().unwrap()).unwrap();
+    {
+        let connection = Connection::open(&db.0).unwrap();
+        connection
+            .execute_batch(
+                "CREATE TABLE projects (
+                    id TEXT PRIMARY KEY, name TEXT NOT NULL, work_dir TEXT,
+                    instructions TEXT NOT NULL, memory TEXT NOT NULL, coordinator TEXT,
+                    created_at INTEGER NOT NULL
+                 );
+                 INSERT INTO projects VALUES ('p', 'peter', 'C:/repo', '', '', NULL, 1);
+                 INSERT INTO projects VALUES ('q', 'notes', NULL, '', '', NULL, 2);
+                 PRAGMA user_version = 10;",
+            )
+            .unwrap();
+    }
+    let store = SqliteStore::open(&db.0).unwrap();
+    let projects = store.list_projects().unwrap();
+    let folders = |id: &str| {
+        projects
+            .iter()
+            .find(|project| project.id.as_str() == id)
+            .unwrap()
+            .folders
+            .clone()
+    };
+    assert_eq!(folders("p"), ["C:/repo"]);
+    assert!(folders("q").is_empty());
+}
