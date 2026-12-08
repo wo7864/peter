@@ -619,13 +619,33 @@ impl ProjectService {
             return None;
         }
         fresh.sort_by_key(|hit| hit.position);
-        Some(memory_block(&fresh))
+        let block = memory_block(&fresh);
+        tracing::info!(
+            session = %session,
+            mode = search.mode.as_str(),
+            chunks = fresh.len(),
+            chars = block.chars().count(),
+            "memory recalled"
+        );
+        Some(block)
     }
 
     /// 메모리를 검색하고 어떤 청크가 나왔는지 추적에 남긴다.
     fn search_traced(&self, session: &SessionId, project: &Project, query: &str) -> Search {
         let start_ms = now_millis();
+        let clock = std::time::Instant::now();
         let search = self.memory.search(&project.id, &project.memory, query);
+        let micros = clock.elapsed().as_micros();
+        if search.total_chunks > 0 {
+            tracing::info!(
+                session = %session,
+                mode = search.mode.as_str(),
+                total_chunks = search.total_chunks,
+                hits = search.hits.len(),
+                search_us = micros as u64,
+                "memory search"
+            );
+        }
         if self.tracing.enabled() && search.total_chunks > 0 {
             let turn = self.tracing.upcoming(session);
             let rank = |rank: Option<usize>| rank.map_or_else(|| "-".into(), |r| r.to_string());
@@ -634,8 +654,9 @@ impl ProjectService {
                 .iter()
                 .map(|hit| {
                     format!(
-                        "#{} score={:.4} bm25={} vector={}",
+                        "#{} id={:016x} score={:.4} bm25={} vector={}",
                         hit.position,
+                        hit.hash,
                         hit.score,
                         rank(hit.bm25_rank),
                         rank(hit.vector_rank)
@@ -659,8 +680,11 @@ impl ProjectService {
                 input: Some(query.to_owned()),
                 output: Some(texts.join("\n\n")),
                 metadata: vec![
-                    ("mode".into(), if search.hybrid { "hybrid" } else { "bm25" }.into()),
+                    ("mode".into(), search.mode.as_str().into()),
+                    ("top_k".into(), self.memory.config().top_k.to_string()),
                     ("total_chunks".into(), search.total_chunks.to_string()),
+                    ("hits".into(), search.hits.len().to_string()),
+                    ("search_ms".into(), format!("{:.2}", micros as f64 / 1000.0)),
                     ("chunks".into(), chunks.join("; ")),
                 ],
                 ..Span::default()
@@ -1363,6 +1387,51 @@ mod tests {
         let texts = user_texts(&sessions, &project.coordinator.unwrap());
         assert_eq!(texts.len(), 1);
         assert!(texts[0].starts_with("[재시작]"));
+    }
+
+    #[test]
+    fn recalls_only_related_memory_once_per_session() {
+        use crate::memory::RetrievalConfig;
+
+        let store = Arc::new(SqliteStore::open_in_memory().unwrap());
+        let projects = ProjectService::new(Arc::clone(&store) as _).with_memory(
+            MemoryRetriever::keyword_only(RetrievalConfig {
+                top_k: 1,
+                full_below_chars: 100,
+                ..RetrievalConfig::default()
+            }),
+        );
+        let filler = "- 회의록 정리 규칙은 날짜순이다.\n".repeat(10);
+        let project = Project {
+            id: ProjectId::new("p"),
+            name: "p".into(),
+            folders: Vec::new(),
+            instructions: String::new(),
+            memory: format!("{filler}\n- 배포 서버 포트는 7979다.\n- 결제 담당자는 민수다.\n"),
+            coordinator: None,
+            is_default: false,
+            created_at: 0,
+        };
+        let session = SessionId::new("s");
+        let first = projects
+            .recall(&session, &project, "결제 담당자가 누구야?")
+            .unwrap();
+        assert!(first.starts_with("<peter-memory"));
+        assert!(first.contains("민수"));
+        assert!(!first.contains("7979"));
+        assert!(!first.contains("회의록"));
+        // 같은 대화에 같은 청크는 다시 붙이지 않는다.
+        assert_eq!(projects.recall(&session, &project, "결제 담당자"), None);
+        let port = projects
+            .recall(&session, &project, "배포 서버 포트")
+            .unwrap();
+        assert!(port.contains("7979"));
+        // 다른 대화에는 다시 붙인다.
+        assert!(
+            projects
+                .recall(&SessionId::new("other"), &project, "결제 담당자")
+                .is_some()
+        );
     }
 
     #[test]

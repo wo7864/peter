@@ -3,6 +3,9 @@
 //!
 //! 색인은 검색할 때 맞춘다. 메모리를 고치는 길이 여러 개라, 쓰는 쪽마다 색인을 부르는 대신
 //! 청크 해시로 비교해 새 청크만 임베딩한다. 임베딩 모델이 없거나 실패하면 BM25만 쓴다.
+//!
+//! 메모리가 짧으면(`full_below_chars` 이하) 검색하지 않고 통째로 돌려준다. 고를 것이 없을 만큼
+//! 작으면 검색이 빠뜨릴 위험만 남기 때문이다. `full_below_chars`를 아주 크게 두면 예전 방식(늘 통째 주입)이다.
 
 use std::{
     collections::{HashMap, HashSet},
@@ -15,6 +18,8 @@ use domain::{
 };
 
 pub const DEFAULT_TOP_K: usize = 5;
+/// 이 글자 수 이하의 메모리는 검색하지 않고 통째로 넣는다.
+pub const DEFAULT_FULL_BELOW_CHARS: usize = 2_000;
 /// 청크 하나의 최대 글자 수(제목 경로 제외).
 const CHUNK_CHARS: usize = 600;
 const BM25_K1: f32 = 1.2;
@@ -34,43 +39,99 @@ pub struct Hit {
     pub vector_rank: Option<usize>,
 }
 
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct Search {
-    /// 점수가 높은 것부터.
-    pub hits: Vec<Hit>,
-    pub total_chunks: usize,
-    /// 벡터 검색까지 했는지.
-    pub hybrid: bool,
+/// 검색이 어느 길로 청크를 골랐는지.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum SearchMode {
+    /// 메모리가 비었다.
+    #[default]
+    Empty,
+    /// 짧거나 설정에 따라 검색 없이 전부.
+    Full,
+    /// 키워드(BM25)만. 임베딩을 못 쓸 때.
+    Bm25,
+    /// BM25와 벡터 순위를 합쳤다.
+    Hybrid,
 }
 
-pub struct MemoryRetriever {
-    vectors: Option<(Arc<dyn Embedder>, Arc<dyn MemoryIndexStore>)>,
-    top_k: usize,
-}
-
-impl Default for MemoryRetriever {
-    fn default() -> Self {
-        Self::keyword_only(DEFAULT_TOP_K)
+impl SearchMode {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Empty => "empty",
+            Self::Full => "full",
+            Self::Bm25 => "bm25",
+            Self::Hybrid => "hybrid",
+        }
     }
 }
 
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Search {
+    /// 점수가 높은 것부터. `Full`이면 메모리 순서대로.
+    pub hits: Vec<Hit>,
+    pub total_chunks: usize,
+    pub mode: SearchMode,
+}
+
+/// 검색 설정. 가중치는 RRF 점수에 곱한다(0이면 그 검색을 쓰지 않는다).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RetrievalConfig {
+    pub top_k: usize,
+    pub bm25_weight: f32,
+    pub vector_weight: f32,
+    pub full_below_chars: usize,
+}
+
+impl Default for RetrievalConfig {
+    fn default() -> Self {
+        Self {
+            top_k: DEFAULT_TOP_K,
+            bm25_weight: 1.0,
+            vector_weight: 1.0,
+            full_below_chars: DEFAULT_FULL_BELOW_CHARS,
+        }
+    }
+}
+
+impl RetrievalConfig {
+    /// 늘 통째로 넣는다(검색 전 방식).
+    pub fn always_full() -> Self {
+        Self {
+            full_below_chars: usize::MAX,
+            ..Self::default()
+        }
+    }
+}
+
+#[derive(Default)]
+pub struct MemoryRetriever {
+    vectors: Option<(Arc<dyn Embedder>, Arc<dyn MemoryIndexStore>)>,
+    config: RetrievalConfig,
+}
+
 impl MemoryRetriever {
-    pub fn keyword_only(top_k: usize) -> Self {
+    pub fn keyword_only(config: RetrievalConfig) -> Self {
         Self {
             vectors: None,
-            top_k: top_k.max(1),
+            config: RetrievalConfig {
+                top_k: config.top_k.max(1),
+                ..config
+            },
         }
     }
 
     pub fn hybrid(
         embedder: Arc<dyn Embedder>,
         index: Arc<dyn MemoryIndexStore>,
-        top_k: usize,
+        config: RetrievalConfig,
     ) -> Self {
         Self {
             vectors: Some((embedder, index)),
-            top_k: top_k.max(1),
+            ..Self::keyword_only(config)
         }
+    }
+
+    pub fn config(&self) -> RetrievalConfig {
+        self.config
     }
 
     pub fn search(&self, project: &ProjectId, memory: &str, query: &str) -> Search {
@@ -78,8 +139,30 @@ impl MemoryRetriever {
         if chunks.is_empty() {
             return Search::default();
         }
+        if memory.chars().count() <= self.config.full_below_chars {
+            return Search {
+                hits: chunks
+                    .iter()
+                    .enumerate()
+                    .map(|(position, text)| Hit {
+                        hash: hash(text),
+                        position,
+                        text: text.clone(),
+                        score: 0.0,
+                        bm25_rank: None,
+                        vector_rank: None,
+                    })
+                    .collect(),
+                total_chunks: chunks.len(),
+                mode: SearchMode::Full,
+            };
+        }
         let keyword = bm25(&chunks, query);
-        let vector = self.vectors.as_ref().and_then(|(embedder, index)| {
+        let vector = self
+            .vectors
+            .as_ref()
+            .filter(|_| self.config.vector_weight > 0.0);
+        let vector = vector.and_then(|(embedder, index)| {
             match vector_ranking(embedder.as_ref(), index.as_ref(), project, &chunks, query) {
                 Ok(ranking) => Some(ranking),
                 Err(error) => {
@@ -88,23 +171,32 @@ impl MemoryRetriever {
                 }
             }
         });
-        let hybrid = vector.is_some();
-        let hits = fuse(&keyword, vector.as_deref().unwrap_or_default())
-            .into_iter()
-            .take(self.top_k)
-            .map(|fused| Hit {
-                hash: hash(&chunks[fused.position]),
-                position: fused.position,
-                text: chunks[fused.position].clone(),
-                score: fused.score,
-                bm25_rank: fused.bm25_rank,
-                vector_rank: fused.vector_rank,
-            })
-            .collect();
+        let mode = if vector.is_some() {
+            SearchMode::Hybrid
+        } else {
+            SearchMode::Bm25
+        };
+        let hits = fuse(
+            &keyword,
+            vector.as_deref().unwrap_or_default(),
+            self.config.bm25_weight,
+            self.config.vector_weight,
+        )
+        .into_iter()
+        .take(self.config.top_k)
+        .map(|fused| Hit {
+            hash: hash(&chunks[fused.position]),
+            position: fused.position,
+            text: chunks[fused.position].clone(),
+            score: fused.score,
+            bm25_rank: fused.bm25_rank,
+            vector_rank: fused.vector_rank,
+        })
+        .collect();
         Search {
             hits,
             total_chunks: chunks.len(),
-            hybrid,
+            mode,
         }
     }
 }
@@ -260,7 +352,12 @@ fn bm25(chunks: &[String], query: &str) -> Vec<usize> {
             })
             .sum::<f32>()
     });
-    ranked(scores.enumerate().filter(|(_, score)| *score > 0.0).collect())
+    ranked(
+        scores
+            .enumerate()
+            .filter(|(_, score)| *score > 0.0)
+            .collect(),
+    )
 }
 
 fn ranked(mut scored: Vec<(usize, f32)>) -> Vec<usize> {
@@ -359,9 +456,17 @@ struct Fused {
     vector_rank: Option<usize>,
 }
 
-fn fuse(keyword: &[usize], vector: &[usize]) -> Vec<Fused> {
+fn fuse(keyword: &[usize], vector: &[usize], bm25_weight: f32, vector_weight: f32) -> Vec<Fused> {
     let mut fused: HashMap<usize, Fused> = HashMap::new();
     for (ranking, is_keyword) in [(keyword, true), (vector, false)] {
+        let weight = if is_keyword {
+            bm25_weight
+        } else {
+            vector_weight
+        };
+        if weight <= 0.0 {
+            continue;
+        }
         for (index, &position) in ranking.iter().enumerate() {
             let entry = fused.entry(position).or_insert(Fused {
                 position,
@@ -370,7 +475,7 @@ fn fuse(keyword: &[usize], vector: &[usize]) -> Vec<Fused> {
                 vector_rank: None,
             });
             let rank = index + 1;
-            entry.score += 1.0 / (RRF_K + rank as f32);
+            entry.score += weight / (RRF_K + rank as f32);
             if is_keyword {
                 entry.bm25_rank = Some(rank);
             } else {
@@ -425,14 +530,23 @@ mod tests {
         assert!(chunks.iter().all(|c| c.chars().count() <= CHUNK_CHARS));
     }
 
+    /// 검색을 늘 하도록(통째 주입 없이) 상위 `top_k`개.
+    fn searching(top_k: usize) -> RetrievalConfig {
+        RetrievalConfig {
+            top_k,
+            full_below_chars: 0,
+            ..RetrievalConfig::default()
+        }
+    }
+
     #[test]
     fn keyword_search_matches_korean_with_particles() {
-        let search = MemoryRetriever::keyword_only(1).search(
+        let search = MemoryRetriever::keyword_only(searching(1)).search(
             &ProjectId::new("p"),
             MEMORY,
             "결제 담당자가 누구야?",
         );
-        assert!(!search.hybrid);
+        assert_eq!(search.mode, SearchMode::Bm25);
         assert_eq!(search.total_chunks, 4);
         assert!(search.hits[0].text.contains("민수"));
     }
@@ -488,16 +602,96 @@ mod tests {
         let retriever = MemoryRetriever::hybrid(
             Arc::clone(&embedder) as _,
             Arc::clone(&index) as _,
-            1,
+            searching(1),
         );
         let project = ProjectId::new("p");
         let search = retriever.search(&project, MEMORY, "뭘 마실까");
-        assert!(search.hybrid);
+        assert_eq!(search.mode, SearchMode::Hybrid);
         assert!(search.hits[0].text.contains("보리차"));
         retriever.search(&project, MEMORY, "뭘 마실까");
         assert_eq!(*lock(&embedder.passages), 4);
 
         retriever.search(&project, "- 하나만 남김", "하나");
         assert_eq!(lock(&index.0).len(), 1);
+    }
+
+    #[test]
+    fn short_memory_is_returned_whole_in_order() {
+        let retriever = MemoryRetriever::keyword_only(RetrievalConfig {
+            top_k: 1,
+            ..RetrievalConfig::default()
+        });
+        let search = retriever.search(&ProjectId::new("p"), MEMORY, "보리차");
+        assert_eq!(search.mode, SearchMode::Full);
+        let positions: Vec<usize> = search.hits.iter().map(|hit| hit.position).collect();
+        assert_eq!(positions, [0, 1, 2, 3]);
+
+        let empty = retriever.search(&ProjectId::new("p"), "  \n", "보리차");
+        assert_eq!(empty.mode, SearchMode::Empty);
+        assert!(empty.hits.is_empty());
+    }
+
+    #[test]
+    fn always_full_ignores_the_length() {
+        let long = format!("{MEMORY}\n\n{}", "- 기타 항목\n".repeat(500));
+        let search = MemoryRetriever::keyword_only(RetrievalConfig::always_full()).search(
+            &ProjectId::new("p"),
+            &long,
+            "보리차",
+        );
+        assert_eq!(search.mode, SearchMode::Full);
+        assert_eq!(search.hits.len(), search.total_chunks);
+    }
+
+    #[test]
+    fn weights_scale_each_ranking() {
+        // 키워드 1위는 0, 벡터 1위는 1. 가중치가 큰 쪽의 1위가 앞선다.
+        let first = |bm25: f32, vector: f32| fuse(&[0, 1], &[1, 0], bm25, vector)[0].position;
+        assert_eq!(first(2.0, 1.0), 0);
+        assert_eq!(first(1.0, 2.0), 1);
+        let keyword_only = fuse(&[0], &[1, 0], 1.0, 0.0);
+        assert_eq!(keyword_only.len(), 1);
+        assert_eq!(keyword_only[0].vector_rank, None);
+    }
+
+    #[test]
+    fn a_zero_vector_weight_skips_embedding() {
+        let embedder = Arc::new(Meaning::default());
+        let retriever = MemoryRetriever::hybrid(
+            Arc::clone(&embedder) as _,
+            Arc::new(Index::default()) as _,
+            RetrievalConfig {
+                vector_weight: 0.0,
+                ..searching(2)
+            },
+        );
+        let search = retriever.search(&ProjectId::new("p"), MEMORY, "결제 담당자");
+        assert_eq!(search.mode, SearchMode::Bm25);
+        assert_eq!(*lock(&embedder.passages), 0);
+    }
+
+    /// 임베딩이 실패하면 키워드 검색으로 답한다.
+    struct Broken;
+
+    impl Embedder for Broken {
+        fn model(&self) -> &str {
+            "broken"
+        }
+
+        fn embed(&self, _: &[String], _: EmbedKind) -> Result<Vec<Vec<f32>>, String> {
+            Err("no model".into())
+        }
+    }
+
+    #[test]
+    fn falls_back_to_keywords_when_embedding_fails() {
+        let retriever = MemoryRetriever::hybrid(
+            Arc::new(Broken) as _,
+            Arc::new(Index::default()) as _,
+            searching(1),
+        );
+        let search = retriever.search(&ProjectId::new("p"), MEMORY, "결제 담당자");
+        assert_eq!(search.mode, SearchMode::Bm25);
+        assert!(search.hits[0].text.contains("민수"));
     }
 }

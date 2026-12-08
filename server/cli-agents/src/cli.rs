@@ -296,13 +296,8 @@ impl<C: Cli> CliConversation<C> {
             let session = self.session.clone();
             let span_id = new_span_id();
             let session_name = context.session_id.to_string();
-            let observe = Observe::new(
-                context.sink,
-                &shared.tracing,
-                turn,
-                &span_id,
-                &session_name,
-            );
+            let observe =
+                Observe::new(context.sink, &shared.tracing, turn, &span_id, &session_name);
             let track = Track {
                 inner: &observe,
                 visible: AtomicBool::new(false),
@@ -350,7 +345,9 @@ impl<C: Cli> CliConversation<C> {
                 ],
             };
             if matches!(outcome, Ok(TurnEndReason::Cancelled)) {
-                generation.metadata.push(("cancelled".into(), "true".into()));
+                generation
+                    .metadata
+                    .push(("cancelled".into(), "true".into()));
             }
             shared.tracing.record(generation);
             reply.push_str(&text);

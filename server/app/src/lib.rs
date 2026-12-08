@@ -16,7 +16,9 @@ use agent::{
     Clock, ProjectService, PushService, RouterControl, SchedulePreflight, Scheduler,
     SessionManager, ThreadLimits, ToolRegistry,
     calendar::{CalendarService, current_time_line},
+    memory::MemoryRetriever,
     system_prompt, tools,
+    trace::Tracing,
 };
 use anyhow::Context;
 use cli_agents::{
@@ -142,11 +144,15 @@ pub async fn start(config: Config) -> anyhow::Result<RunningServer> {
     tracing::info!(path = %config.db.display(), "session db");
     let browser = Arc::new(Browser::new(config.browser.clone()));
     let calendar = build_calendar(&config, &db, &store)?;
+    let traces = build_tracing(&config);
     let projects = Arc::new(
-        ProjectService::new(Arc::clone(&db) as _).with_limits(ThreadLimits {
-            max_running: config.max_threads,
-            idle_ms: config.thread_idle_minutes.saturating_mul(60_000),
-        }),
+        ProjectService::new(Arc::clone(&db) as _)
+            .with_limits(ThreadLimits {
+                max_running: config.max_threads,
+                idle_ms: config.thread_idle_minutes.saturating_mul(60_000),
+            })
+            .with_memory(build_memory(&config, &db))
+            .with_tracing(Arc::clone(&traces)),
     );
     let (tools, dynamic_registry) = build_tools(&config, &android, &browser, &calendar, &projects)?;
     let toolsets: Vec<_> = tools.toolsets().iter().map(Toolset::info).collect();
@@ -213,7 +219,8 @@ pub async fn start(config: Config) -> anyhow::Result<RunningServer> {
         _ => (None, config.db.with_file_name("codex-home")),
     };
 
-    let (sessions, usage, router) = build_sessions(config, tools, Arc::clone(&store)).await?;
+    let (sessions, usage, router) =
+        build_sessions(config, tools, Arc::clone(&store), Arc::clone(&traces)).await?;
     let sessions = Arc::new(sessions);
     projects.attach(Arc::clone(&sessions));
     let relay_loop = tokio::spawn(Arc::clone(&projects).run_relay());
@@ -233,6 +240,7 @@ pub async fn start(config: Config) -> anyhow::Result<RunningServer> {
         repo_root,
         runner,
         enabled: self_heal_rust,
+        tracing: Some(Arc::clone(&traces)),
     });
     let mut sh_config =
         default_self_heal_config(self_heal_dir, journal_path, rules_path, codex_home, tier3);
@@ -372,10 +380,53 @@ pub async fn run(
     server.shutdown().await
 }
 
+/// Langfuse 키가 있으면 추적을 켠다. 없으면 아무것도 보내지 않는 빈 추적.
+fn build_tracing(config: &Config) -> Arc<Tracing> {
+    match &config.langfuse {
+        Some(langfuse) => {
+            tracing::info!(
+                base_url = %langfuse.base_url,
+                content = config.trace_content,
+                "langfuse tracing on"
+            );
+            Arc::new(Tracing::new(
+                Arc::new(langfuse::LangfuseTracer::spawn(langfuse.clone())),
+                config.trace_content,
+            ))
+        }
+        None => Arc::default(),
+    }
+}
+
+/// 프로젝트 메모리 검색. 임베딩 모델 파일은 뒤에서 받고, 받기 전에는 BM25만 쓴다.
+fn build_memory(config: &Config, db: &Arc<SqliteStore>) -> MemoryRetriever {
+    let retrieval = config.memory.retrieval;
+    tracing::info!(
+        top_k = retrieval.top_k,
+        bm25_weight = retrieval.bm25_weight,
+        vector_weight = retrieval.vector_weight,
+        full_below_chars = retrieval.full_below_chars,
+        embed = config.memory.embed_cache.is_some(),
+        "project memory search"
+    );
+    let Some(cache) = &config.memory.embed_cache else {
+        return MemoryRetriever::keyword_only(retrieval);
+    };
+    let embedder = Arc::new(embed_local::LocalEmbedder::new(cache));
+    let preparing = Arc::clone(&embedder);
+    tokio::spawn(async move {
+        if let Err(error) = preparing.prepare().await {
+            tracing::warn!(%error, "embedding model download failed; memory search uses BM25 only");
+        }
+    });
+    MemoryRetriever::hybrid(embedder as _, Arc::clone(db) as _, retrieval)
+}
+
 async fn build_sessions(
     config: Config,
     tools: ToolRegistry,
     store: Arc<dyn SessionStore>,
+    traces: Arc<Tracing>,
 ) -> anyhow::Result<(
     SessionManager,
     Option<Arc<dyn UsageSource>>,
@@ -390,21 +441,24 @@ async fn build_sessions(
     let (sessions, usage) = match config.backend {
         Backend::Codex(codex) => {
             let bridge = Arc::new(ToolBridge::new(tools));
-            let backend = CliBackend::new(codex_cli(codex, &instructions)?, bridge);
+            let backend = CliBackend::new(codex_cli(codex, &instructions)?, bridge)
+                .with_tracing(Arc::clone(&traces));
             backend.spawn_check();
             let usage = backend.usage_source();
             (SessionManager::new(backend, store), Some(usage))
         }
         Backend::Claude(claude) => {
             let bridge = Arc::new(ToolBridge::new(tools));
-            let backend = CliBackend::new(claude_cli(claude, &instructions)?, bridge);
+            let backend = CliBackend::new(claude_cli(claude, &instructions)?, bridge)
+                .with_tracing(Arc::clone(&traces));
             backend.spawn_check();
             let usage = backend.usage_source();
             (SessionManager::new(backend, store), Some(usage))
         }
         Backend::Gemini(gemini) => {
             let bridge = Arc::new(ToolBridge::new(tools));
-            let backend = CliBackend::new(gemini_cli(gemini, &instructions)?, bridge);
+            let backend = CliBackend::new(gemini_cli(gemini, &instructions)?, bridge)
+                .with_tracing(Arc::clone(&traces));
             backend.spawn_check();
             let usage = backend.usage_source();
             (SessionManager::new(backend, store), Some(usage))
@@ -428,7 +482,7 @@ async fn build_sessions(
                     id: role.id(),
                     label: role.label(),
                     kind: role.kind(),
-                    side: route_side(role, &bridge, &instructions)?,
+                    side: route_side(role, &bridge, &instructions, &traces)?,
                 });
             }
             tracing::info!(
@@ -477,11 +531,17 @@ fn route_side(
     role: Role,
     bridge: &Arc<ToolBridge>,
     instructions: &str,
+    traces: &Arc<Tracing>,
 ) -> anyhow::Result<RouteSide> {
     let bridge = Arc::clone(bridge);
+    let traces = Arc::clone(traces);
     Ok(match role {
-        Role::Claude(config) => side(CliBackend::new(claude_cli(config, instructions)?, bridge)),
-        Role::Gemini(config) => side(CliBackend::new(gemini_cli(config, instructions)?, bridge)),
+        Role::Claude(config) => {
+            side(CliBackend::new(claude_cli(config, instructions)?, bridge).with_tracing(traces))
+        }
+        Role::Gemini(config) => {
+            side(CliBackend::new(gemini_cli(config, instructions)?, bridge).with_tracing(traces))
+        }
     })
 }
 

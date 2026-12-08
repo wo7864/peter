@@ -37,6 +37,8 @@ pub struct Tier3Config {
     pub repo_root: PathBuf,
     pub runner: Tier3Runner,
     pub enabled: bool,
+    /// `agy -p`·`codex exec` 호출을 남길 추적.
+    pub tracing: Option<Arc<agent::trace::Tracing>>,
 }
 
 #[derive(Debug, Clone)]
@@ -359,10 +361,25 @@ async fn execute_in_worktree(
         }
     };
 
+    let start_ms = domain::sys::now_millis();
     let output = tokio::time::timeout(TIER3_CODEX_TIMEOUT, cmd.output())
         .await
-        .map_err(|_| format!("Tier 3 {runner_label} 시간 초과(10분)"))?
-        .map_err(|error| format!("Tier 3 {runner_label} 실행 실패: {error}"))?;
+        .map_err(|_| format!("Tier 3 {runner_label} 시간 초과(10분)"))
+        .and_then(|output| {
+            output.map_err(|error| format!("Tier 3 {runner_label} 실행 실패: {error}"))
+        });
+    if let Some(tracing) = &tier3.tracing {
+        trace_tier3(
+            tracing,
+            tier3,
+            runner_label,
+            &prompt,
+            start_ms,
+            &output,
+            bundle,
+        );
+    }
+    let output = output?;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
         let stdout = String::from_utf8_lossy(&output.stdout);
@@ -672,6 +689,54 @@ fn build_maintainer_prompt(bundle: &DiagnosticBundle) -> String {
         live_summary,
         bundle.journal_tail
     )
+}
+
+/// Tier 3 CLI 호출 한 번을 모델 호출 구간(추적의 뿌리)으로 남긴다.
+fn trace_tier3(
+    tracing: &agent::trace::Tracing,
+    tier3: &Tier3Config,
+    runner_label: &str,
+    prompt: &str,
+    start_ms: u64,
+    output: &Result<std::process::Output, String>,
+    bundle: &DiagnosticBundle,
+) {
+    use domain::trace::{Span, SpanKind};
+
+    let (model, provider) = match &tier3.runner {
+        Tier3Runner::Agy { model, .. } => (model.clone(), "gemini"),
+        Tier3Runner::Codex { .. } => ("codex".to_owned(), "codex"),
+    };
+    let error = match output {
+        Ok(output) if output.status.success() => None,
+        Ok(output) => Some(format!("exit status {}", output.status)),
+        Err(error) => Some(error.clone()),
+    };
+    let reply = output
+        .as_ref()
+        .ok()
+        .map(|output| String::from_utf8_lossy(&output.stdout).into_owned());
+    let trace = agent::trace::TurnTrace::new();
+    tracing.record(Span {
+        trace_id: trace.trace_id,
+        id: trace.root_id,
+        parent: None,
+        name: format!("self-heal tier3 ({runner_label})"),
+        kind: SpanKind::Generation,
+        start_ms,
+        end_ms: domain::sys::now_millis(),
+        session: Some(format!("self-heal/{}", bundle.incident_id)),
+        input: Some(prompt.to_owned()),
+        output: reply,
+        model: Some(model),
+        error,
+        metadata: vec![
+            ("provider".into(), provider.into()),
+            ("incident".into(), bundle.incident_id.clone()),
+            ("prompt_chars".into(), prompt.chars().count().to_string()),
+        ],
+        ..Span::default()
+    });
 }
 
 fn extract_diagnosis(text: &str) -> Option<String> {

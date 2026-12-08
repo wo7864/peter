@@ -71,6 +71,20 @@ pub struct Config {
     pub windows_input: InputMode,
     /// 원격 접속(Tailscale)·PWA 설정.
     pub remote: RemoteConfig,
+    /// 프로젝트 메모리 검색 설정.
+    pub memory: MemoryConfig,
+    /// Langfuse 추적. 키가 없으면 `None`(추적하지 않는다).
+    pub langfuse: Option<langfuse::LangfuseConfig>,
+    /// 추적에 프롬프트·답·청크 본문까지 보낼지(기본: 길이·id·점수·토큰·지연만).
+    pub trace_content: bool,
+}
+
+/// 프로젝트 메모리를 메시지에 넣는 방식.
+#[derive(Debug, Clone)]
+pub struct MemoryConfig {
+    pub retrieval: agent::memory::RetrievalConfig,
+    /// 로컬 임베딩 모델 폴더. `None`이면 임베딩 없이 BM25만 쓴다.
+    pub embed_cache: Option<PathBuf>,
 }
 
 /// 아이폰 PWA가 `tailscale serve`로 접속하고 Web Push 알림을 받는 데 필요한 설정.
@@ -190,6 +204,14 @@ impl Config {
     /// - `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REFRESH_TOKEN`: Gmail과 같은 OAuth 클라이언트로
     ///   `gmail.modify`와 `calendar` 범위를 함께 승인해 받은 값. 있으면 Gmail도 이 값을 쓰고 캘린더 동기화를 켠다
     /// - `AGENT_TIMEZONE`: 사용자의 IANA 시간대 (기본: 이 PC의 시간대)
+    /// - `AGENT_MEMORY_MODE`: 프로젝트 메모리를 `rag`(메시지와 관련된 청크만, 기본) | `full`(통째, 예전 방식)로 넣는다
+    /// - `AGENT_MEMORY_TOP_K`(기본 5), `AGENT_MEMORY_BM25_WEIGHT`·`AGENT_MEMORY_VECTOR_WEIGHT`(RRF 가중치, 기본 1),
+    ///   `AGENT_MEMORY_FULL_BELOW_CHARS`(이 글자 수 이하 메모리는 검색 없이 통째로, 기본 2000)
+    /// - `AGENT_EMBED`: `local`(fastembed `multilingual-e5-small`, 기본) | `off`(BM25만)
+    /// - `AGENT_EMBED_CACHE`: 임베딩 모델 폴더 (기본 `~/.agent/models`). 처음 쓸 때 약 470MB를 내려받는다
+    /// - `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY`, `LANGFUSE_BASE_URL`(기본 `https://cloud.langfuse.com`):
+    ///   둘 다 있으면 모델 호출·도구·메모리 검색을 Langfuse로 보낸다
+    /// - `LANGFUSE_CAPTURE_CONTENT`: `true`면 프롬프트·답·청크 본문도 보낸다 (기본 `false`)
     ///
     /// 저장소 루트의 `.env`(`AGENT_ENV_FILE`로 바꿀 수 있다)에 같은 이름으로 적어 둘 수도 있다.
     /// 환경 변수가 있으면 그쪽이 우선이다.
@@ -262,6 +284,9 @@ impl Config {
                     .map_err(|error: String| anyhow::anyhow!("AGENT_WINDOWS_INPUT: {error}"))?,
                 None => InputMode::default(),
             },
+            memory: memory_from_env()?,
+            langfuse: langfuse_from_env(),
+            trace_content: parse_env("LANGFUSE_CAPTURE_CONTENT", false)?,
         })
     }
 
@@ -276,6 +301,48 @@ impl Config {
             tailnet: api::TailnetSlot::default(),
         }
     }
+}
+
+fn memory_from_env() -> anyhow::Result<MemoryConfig> {
+    use agent::memory::RetrievalConfig;
+
+    let base = match env("AGENT_MEMORY_MODE").as_deref().unwrap_or("rag") {
+        "rag" => RetrievalConfig::default(),
+        "full" => RetrievalConfig::always_full(),
+        other => anyhow::bail!("AGENT_MEMORY_MODE must be `rag` or `full`, got `{other}`"),
+    };
+    let retrieval = RetrievalConfig {
+        top_k: parse_env("AGENT_MEMORY_TOP_K", base.top_k)?,
+        bm25_weight: parse_env("AGENT_MEMORY_BM25_WEIGHT", base.bm25_weight)?,
+        vector_weight: parse_env("AGENT_MEMORY_VECTOR_WEIGHT", base.vector_weight)?,
+        full_below_chars: if base.full_below_chars == usize::MAX {
+            usize::MAX
+        } else {
+            parse_env("AGENT_MEMORY_FULL_BELOW_CHARS", base.full_below_chars)?
+        },
+    };
+    let embed_cache = match env("AGENT_EMBED").as_deref().unwrap_or("local") {
+        "local" => Some(match env("AGENT_EMBED_CACHE") {
+            Some(path) => PathBuf::from(path),
+            None => agent_home()?.join("models"),
+        }),
+        "off" => None,
+        other => anyhow::bail!("AGENT_EMBED must be `local` or `off`, got `{other}`"),
+    };
+    Ok(MemoryConfig {
+        retrieval,
+        embed_cache,
+    })
+}
+
+/// 공개키·비밀키가 모두 있을 때만 켠다.
+fn langfuse_from_env() -> Option<langfuse::LangfuseConfig> {
+    Some(langfuse::LangfuseConfig {
+        public_key: env("LANGFUSE_PUBLIC_KEY")?,
+        secret_key: env("LANGFUSE_SECRET_KEY")?,
+        base_url: env("LANGFUSE_BASE_URL")
+            .unwrap_or_else(|| "https://cloud.langfuse.com".to_owned()),
+    })
 }
 
 fn remote_from_env() -> anyhow::Result<RemoteConfig> {

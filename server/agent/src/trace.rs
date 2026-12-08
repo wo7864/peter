@@ -21,8 +21,15 @@ pub struct TurnTrace {
     pub root_id: String,
 }
 
+impl Default for TurnTrace {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl TurnTrace {
-    fn new() -> Self {
+    /// 새 추적 id와 뿌리 구간 id.
+    pub fn new() -> Self {
         Self {
             trace_id: uuid::Uuid::new_v4().simple().to_string(),
             root_id: new_span_id(),
@@ -44,6 +51,15 @@ pub struct Tracing {
     pending: Mutex<HashMap<SessionId, TurnTrace>>,
 }
 
+impl std::fmt::Debug for Tracing {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Tracing")
+            .field("enabled", &self.enabled())
+            .field("capture_content", &self.capture_content)
+            .finish_non_exhaustive()
+    }
+}
+
 impl Tracing {
     pub fn new(tracer: Arc<dyn Tracer>, capture_content: bool) -> Self {
         Self {
@@ -61,15 +77,13 @@ impl Tracing {
     pub fn upcoming(&self, session: &SessionId) -> TurnTrace {
         lock(&self.pending)
             .entry(session.clone())
-            .or_insert_with(TurnTrace::new)
+            .or_default()
             .clone()
     }
 
     /// 지금 시작하는 턴의 추적을 가져간다.
     pub fn begin(&self, session: &SessionId) -> TurnTrace {
-        lock(&self.pending)
-            .remove(session)
-            .unwrap_or_else(TurnTrace::new)
+        lock(&self.pending).remove(session).unwrap_or_default()
     }
 
     pub fn record(&self, mut span: Span) {
