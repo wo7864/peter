@@ -32,6 +32,11 @@
   font-size: 13px;
 }
 
+.artifact-bar select {
+  min-width: 0;
+  max-width: 45%;
+}
+
 .artifact-note {
   margin: 0;
   padding: 6px 10px;
@@ -64,4 +69,23 @@
   white-space: pre-wrap;
   word-break: break-word;
   font-size: 13px;
+}
+
+/* 지난 판을 볼 때: 어느 판인지와 앞뒤로 옮기기 */
+.artifact-old {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--border);
+  background: color-mix(in srgb, var(--wait, #f0b35a) 14%, transparent);
+  font-size: 13px;
+}
+
+.artifact-old button {
+  height: 26px;
+  padding: 0 8px;
+  font-size: 12px;
 }

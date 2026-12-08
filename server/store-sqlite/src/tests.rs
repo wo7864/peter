@@ -305,3 +305,24 @@ fn upgrades_a_single_project_folder_to_a_folder_list() {
     assert_eq!(folders("p"), ["C:/repo"]);
     assert!(folders("q").is_empty());
 }
+
+#[test]
+fn lists_artifact_versions_newest_first_without_content() {
+    use domain::project::{Artifact, ProjectStore};
+    let store = SqliteStore::open_in_memory().unwrap();
+    let artifact = Artifact {
+        id: domain::ids::ArtifactId::new("a"),
+        title: "보고서".into(),
+        kind: "markdown".into(),
+        project: None,
+        session: None,
+        version: 0,
+        created_at: 1,
+        updated_at: 1,
+    };
+    store.publish_artifact(&artifact, "# 1", None).unwrap();
+    store.publish_artifact(&artifact, "# 2", Some("표 추가")).unwrap();
+    let versions = store.artifact_versions(&artifact.id).unwrap();
+    assert_eq!(versions.iter().map(|item| item.version).collect::<Vec<_>>(), [2, 1]);
+    assert_eq!(versions[0].note.as_deref(), Some("표 추가"));
+}

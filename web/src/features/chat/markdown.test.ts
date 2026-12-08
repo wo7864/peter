@@ -19,6 +19,20 @@ describe('parseMarkdown', () => {
     expect(blocks[3]).toMatchObject({ ordered: true })
     expect(blocks[5]).toEqual({ type: 'code', text: 'let x = 1' })
   })
+
+  it('reads a pipe table with alignment, even right after a paragraph', () => {
+    const blocks = parseMarkdown('비교:\n| 이름 | 값 |\n|:---|---:|\n| a \\| b | **1** |\n| c |\n\n끝')
+    expect(blocks.map((block) => block.type)).toEqual(['paragraph', 'table', 'paragraph'])
+    expect(blocks[1]).toEqual({
+      type: 'table',
+      align: ['left', 'right'],
+      header: [[{ type: 'text', text: '이름' }], [{ type: 'text', text: '값' }]],
+      rows: [
+        [[{ type: 'text', text: 'a | b' }], [{ type: 'strong', children: [{ type: 'text', text: '1' }] }]],
+        [[{ type: 'text', text: 'c' }], []],
+      ],
+    })
+  })
 })
 
 describe('parseInline', () => {

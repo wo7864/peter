@@ -106,6 +106,16 @@ pub struct ArtifactVersion {
     pub created_at: u64,
 }
 
+/// 판 목록 한 줄(내용 없이).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ArtifactVersionInfo {
+    pub version: u32,
+    pub note: Option<String>,
+    #[ts(type = "number")]
+    pub created_at: u64,
+}
+
 pub trait ProjectStore: Send + Sync {
     fn create_project(&self, project: &Project) -> Result<(), StoreError>;
     fn get_project(&self, id: &ProjectId) -> Result<Option<Project>, StoreError>;
@@ -142,5 +152,7 @@ pub trait ProjectStore: Send + Sync {
         id: &ArtifactId,
         version: Option<u32>,
     ) -> Result<Option<ArtifactVersion>, StoreError>;
+    /// 모든 판(내용 없이), 최근 판이 먼저 온다.
+    fn artifact_versions(&self, id: &ArtifactId) -> Result<Vec<ArtifactVersionInfo>, StoreError>;
     fn delete_artifact(&self, id: &ArtifactId) -> Result<(), StoreError>;
 }

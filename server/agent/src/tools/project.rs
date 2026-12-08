@@ -335,7 +335,7 @@ pub fn project_toolset(projects: &Arc<ProjectService>) -> Toolset {
                 "title": {"type": "string"},
                 "kind": {
                     "type": "string",
-                    "description": "`html`(완결된 HTML 문서, 스크립트 허용·격리 실행), `markdown`, `svg`, `mermaid`, `a2ui`(A2UI JSON 메시지), `text` 중 하나."
+                    "description": "`html`(완결된 HTML 문서, 스크립트 허용·격리 실행), `markdown`, `svg`, `mermaid`, `a2ui`(A2UI JSON 메시지), `pdf`(`path`로만), `text` 중 하나."
                 },
                 "content": {"type": "string"},
                 "path": {"type": "string", "description": "작업 폴더 기준 상대 경로 또는 절대 경로."},
@@ -355,13 +355,17 @@ pub fn project_toolset(projects: &Arc<ProjectService>) -> Toolset {
                     {
                         file = dir.join(file);
                     }
-                    match read_text(&file) {
+                    let read = if input.kind.eq_ignore_ascii_case("pdf") { read_pdf(&file) } else { read_text(&file) };
+                    match read {
                         Ok(content) => content,
                         Err(error) => return ToolOutput::error(error),
                     }
                 }
                 (None, None) => return ToolOutput::error("content나 path 중 하나가 필요합니다."),
             };
+            if input.kind.eq_ignore_ascii_case("pdf") && !content.starts_with(PDF_BASE64_HEAD) {
+                return ToolOutput::error("pdf는 `content` 대신 파일 `path`로 주세요.");
+            }
             let publish = Publish {
                 id: input.artifact_id.map(ArtifactId::new),
                 title: input.title,
@@ -412,6 +416,23 @@ fn read_text(path: &Path) -> Result<String, String> {
         return Err(format!("파일이 너무 큽니다: {}", path.display()));
     }
     std::fs::read_to_string(path).map_err(|error| format!("{}: {error}", path.display()))
+}
+
+/// base64로 바꾼 PDF의 첫머리(`%PDF-`).
+const PDF_BASE64_HEAD: &str = "JVBERi";
+
+/// PDF 파일을 base64로 읽는다. base64가 아티팩트 한도를 넘지 않게 원본은 한도의 3/4까지다.
+fn read_pdf(path: &Path) -> Result<String, String> {
+    use base64::Engine;
+    let meta = std::fs::metadata(path).map_err(|error| format!("{}: {error}", path.display()))?;
+    if meta.len() > (crate::projects::ARTIFACT_MAX_BYTES / 4 * 3) as u64 {
+        return Err(format!("파일이 너무 큽니다: {}", path.display()));
+    }
+    let bytes = std::fs::read(path).map_err(|error| format!("{}: {error}", path.display()))?;
+    if !bytes.starts_with(b"%PDF-") {
+        return Err(format!("PDF 파일이 아닙니다: {}", path.display()));
+    }
+    Ok(base64::engine::general_purpose::STANDARD.encode(bytes))
 }
 
 const PETER_INSTRUCTIONS: &str = "- 사용자가 Peter 앱 자체를 조작해 달라고 하면(프로젝트 만들기·고치기, 대화 목록 보기, 지우기) `peter_*` 도구를 쓴다. 새 작업은 `thread_start`로 알맞은 프로젝트(따로 없으면 기본 프로젝트)에 띄운다.
@@ -665,4 +686,22 @@ pub fn peter_toolset(projects: &Arc<ProjectService>) -> Toolset {
             }
         },
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_a_pdf_as_base64_and_refuses_other_files() {
+        let dir = std::env::temp_dir().join(format!("peter-pdf-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let pdf = dir.join("a.pdf");
+        let text = dir.join("a.txt");
+        std::fs::write(&pdf, b"%PDF-1.4\n%%EOF").expect("write pdf");
+        std::fs::write(&text, b"hello").expect("write text");
+        assert!(read_pdf(&pdf).expect("pdf").starts_with(PDF_BASE64_HEAD));
+        assert!(read_pdf(&text).is_err());
+        let _ = std::fs::remove_dir_all(dir);
+    }
 }

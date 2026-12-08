@@ -3,7 +3,10 @@ import { getJson } from '../../shared/api/http'
 import { usePolled } from '../../shared/api/usePolled'
 import type { Artifact } from '../../shared/types/Artifact'
 import type { ArtifactVersion } from '../../shared/types/ArtifactVersion'
-import { artifactRenderer, openableType } from './renderers'
+import type { ArtifactVersionInfo } from '../../shared/types/ArtifactVersionInfo'
+import { sessionTime } from '../sessions/model'
+import { artifactBlob, openableType } from './files'
+import { artifactRenderer } from './renderers'
 import './artifacts.css'
 
 /** 새 버전이 나왔는지 확인하는 간격. */
@@ -24,6 +27,21 @@ export function ArtifactView({ artifactId }: { artifactId: string }) {
   const [versionError, setVersionError] = useState<string | null>(null)
   const error = polled.error ?? versionError
 
+  const [history, setHistory] = useState<ArtifactVersionInfo[]>([])
+  const latest = artifact?.version ?? null
+  useEffect(() => {
+    if (latest === null) return
+    let cancelled = false
+    getJson<ArtifactVersionInfo[]>(`/api/artifacts/${artifactId}/versions`).then(
+      (next) => !cancelled && setHistory(next),
+      // 판 목록을 못 읽어도 번호만으로 고를 수 있다.
+      () => {},
+    )
+    return () => {
+      cancelled = true
+    }
+  }, [artifactId, latest])
+
   const shown = picked ?? artifact?.version ?? null
   useEffect(() => {
     if (shown === null) return
@@ -42,8 +60,9 @@ export function ArtifactView({ artifactId }: { artifactId: string }) {
 
   const mime = openableType(artifact.kind)
   const openInWindow = () => {
-    if (!version || !mime) return
-    const url = URL.createObjectURL(new Blob([version.content], { type: mime }))
+    const blob = version && artifactBlob(version.content, artifact.kind)
+    if (!blob) return
+    const url = URL.createObjectURL(blob)
     window.open(url, '_blank', 'noopener')
     window.setTimeout(() => URL.revokeObjectURL(url), 60_000)
   }
@@ -61,7 +80,7 @@ export function ArtifactView({ artifactId }: { artifactId: string }) {
           <option value="latest">최신 (v{artifact.version})</option>
           {Array.from({ length: artifact.version }, (_, index) => artifact.version - index).map((number) => (
             <option key={number} value={number}>
-              v{number}
+              {versionLabel(number, history.find((item) => item.version === number))}
             </option>
           ))}
         </select>
@@ -71,6 +90,20 @@ export function ArtifactView({ artifactId }: { artifactId: string }) {
           </button>
         )}
       </div>
+      {picked !== null && picked < artifact.version && (
+        <p className="artifact-old">
+          지난 판(v{picked})을 보고 있어요.
+          <button type="button" onClick={() => setPicked(picked - 1)} disabled={picked <= 1}>
+            ‹ 이전 판
+          </button>
+          <button type="button" onClick={() => setPicked(picked + 1 >= artifact.version ? null : picked + 1)}>
+            다음 판 ›
+          </button>
+          <button type="button" onClick={() => setPicked(null)}>
+            최신으로
+          </button>
+        </p>
+      )}
       {version?.note && <p className="artifact-note">v{version.version}: {version.note}</p>}
       <div className="artifact-body">
         {version ? (
@@ -86,4 +119,11 @@ export function ArtifactView({ artifactId }: { artifactId: string }) {
       </div>
     </div>
   )
+}
+
+/** 판 고르기 한 줄: 번호, 바뀐 점, 시각. */
+function versionLabel(number: number, info: ArtifactVersionInfo | undefined): string {
+  if (!info) return `v${number}`
+  const note = info.note ? ` · ${info.note.length > 24 ? `${info.note.slice(0, 24)}…` : info.note}` : ''
+  return `v${number}${note} · ${sessionTime(info.created_at)}`
 }

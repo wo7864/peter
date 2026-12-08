@@ -27,6 +27,33 @@ function renderBlock(block: Block, key: number): ReactNode {
       return <blockquote key={key}>{block.children.map(renderInline)}</blockquote>
     case 'code':
       return <pre key={key}>{block.text}</pre>
+    case 'table':
+      return (
+        <div key={key} className="md-table">
+          <table>
+            <thead>
+              <tr>
+                {block.header.map((cell, column) => (
+                  <th key={column} style={{ textAlign: block.align[column] ?? undefined }}>
+                    {cell.map(renderInline)}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {block.rows.map((row, index) => (
+                <tr key={index}>
+                  {row.map((cell, column) => (
+                    <td key={column} style={{ textAlign: block.align[column] ?? undefined }}>
+                      {cell.map(renderInline)}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )
   }
 }
 

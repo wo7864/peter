@@ -297,6 +297,14 @@ pub async fn artifact(State(state): State<AppState>, Path(id): Path<String>) -> 
     }
 }
 
+/// 판 목록(내용 없이), 최근 판이 먼저.
+pub async fn artifact_versions(State(state): State<AppState>, Path(id): Path<String>) -> Response {
+    match state.projects.store().artifact_versions(&ArtifactId::new(id)) {
+        Ok(list) => Json(list).into_response(),
+        Err(error) => failed(&ProjectError::from(error)),
+    }
+}
+
 /// `version`은 숫자 또는 `latest`.
 pub async fn artifact_version(
     State(state): State<AppState>,

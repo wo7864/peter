@@ -2,7 +2,7 @@
 
 use domain::{
     ids::{ArtifactId, ProjectId, SessionId},
-    project::{Artifact, ArtifactVersion, Project, ProjectRole, ProjectSession, ProjectStore},
+    project::{Artifact, ArtifactVersion, ArtifactVersionInfo, Project, ProjectRole, ProjectSession, ProjectStore},
     session::StoreError,
 };
 use rusqlite::{Connection, OptionalExtension, params};
@@ -412,6 +412,25 @@ impl ProjectStore for SqliteStore {
                     )
                     .optional(),
             }
+        })
+    }
+
+    fn artifact_versions(&self, id: &ArtifactId) -> Result<Vec<ArtifactVersionInfo>, StoreError> {
+        let id = id.as_str().to_owned();
+        self.call(move |connection| {
+            let mut query = connection.prepare(
+                "SELECT version, note, created_at FROM artifact_versions WHERE artifact_id = ?1
+                 ORDER BY version DESC",
+            )?;
+            query
+                .query_map([id], |row| {
+                    Ok(ArtifactVersionInfo {
+                        version: u32::try_from(row.get::<_, i64>(0)?).unwrap_or_default(),
+                        note: row.get(1)?,
+                        created_at: to_u64(row.get(2)?),
+                    })
+                })?
+                .collect()
         })
     }
 

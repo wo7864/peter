@@ -2,6 +2,7 @@ import type { ComponentType } from 'react'
 import {
   HtmlRenderer,
   MarkdownRenderer,
+  PdfRenderer,
   SvgRenderer,
   TextRenderer,
 } from './ArtifactRenderers'
@@ -31,16 +32,5 @@ registerArtifactRenderer('html', HtmlRenderer)
 registerArtifactRenderer('svg', SvgRenderer)
 registerArtifactRenderer('markdown', MarkdownRenderer)
 registerArtifactRenderer('md', MarkdownRenderer)
+registerArtifactRenderer('pdf', PdfRenderer)
 registerArtifactRenderer('text', TextRenderer)
-
-/** 새 창(새 탭)으로 열 수 있는 종류면 그 문서의 MIME 형식. */
-export function openableType(kind: string): string | null {
-  switch (kind.toLowerCase()) {
-    case 'html':
-      return 'text/html'
-    case 'svg':
-      return 'image/svg+xml'
-    default:
-      return null
-  }
-}

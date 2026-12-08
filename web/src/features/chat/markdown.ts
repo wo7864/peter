@@ -13,12 +13,16 @@ export type Block =
   | { type: 'list'; ordered: boolean; items: Inline[][] }
   | { type: 'quote'; children: Inline[] }
   | { type: 'code'; text: string }
+  | { type: 'table'; align: Align[]; header: Inline[][]; rows: Inline[][][] }
+
+export type Align = 'left' | 'center' | 'right' | null
 
 const FENCE = /^\s*```/
 const HEADING = /^(#{1,6})\s+(.*)$/
 const BULLET = /^\s*[-*+]\s+(.*)$/
 const ORDERED = /^\s*\d+[.)]\s+(.*)$/
 const QUOTE = /^\s*>\s?(.*)$/
+const TABLE_RULE = /^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)*\|?\s*$/
 const INLINE =
   /`([^`\n]+)`|\*\*(.+?)\*\*|\*([^*\s](?:[^*\n]*[^*\s])?)\*|\[([^\]\n]+)\]\((https?:\/\/[^)\s]+)\)/
 
@@ -41,6 +45,19 @@ export function parseMarkdown(text: string): Block[] {
       }
       index += 1
       blocks.push({ type: 'code', text: body.join('\n') })
+      continue
+    }
+    if (startsTable(lines, index)) {
+      const header = tableCells(line)
+      const align = tableCells(lines[index + 1]).map(alignOf)
+      index += 2
+      const rows: Inline[][][] = []
+      while (index < lines.length && lines[index].includes('|') && lines[index].trim() !== '') {
+        const cells = tableCells(lines[index])
+        rows.push(header.map((_, column) => parseInline(cells[column] ?? '')))
+        index += 1
+      }
+      blocks.push({ type: 'table', align: header.map((_, column) => align[column] ?? null), header: header.map(parseInline), rows })
       continue
     }
     const heading = HEADING.exec(line)
@@ -72,13 +89,29 @@ export function parseMarkdown(text: string): Block[] {
       continue
     }
     const body: string[] = []
-    while (index < lines.length && lines[index].trim() !== '' && !startsBlock(lines[index])) {
+    while (index < lines.length && lines[index].trim() !== '' && !startsBlock(lines[index]) && !startsTable(lines, index)) {
       body.push(lines[index])
       index += 1
     }
     blocks.push({ type: 'paragraph', children: parseInline(body.join('\n')) })
   }
   return blocks
+}
+
+/** 표 한 줄의 칸들. 양 끝의 `|`는 떼고, `\|`는 칸 구분이 아니다. */
+function tableCells(line: string): string[] {
+  const trimmed = line.trim().replace(/^\|/, '').replace(/(?<!\\)\|$/, '')
+  return trimmed.split(/(?<!\\)\|/).map((cell) => cell.trim().replaceAll('\\|', '|'))
+}
+
+function alignOf(rule: string): Align {
+  const left = rule.startsWith(':')
+  const right = rule.endsWith(':')
+  return left && right ? 'center' : right ? 'right' : left ? 'left' : null
+}
+
+function startsTable(lines: string[], index: number): boolean {
+  return lines[index].includes('|') && TABLE_RULE.test(lines[index + 1] ?? '')
 }
 
 function startsBlock(line: string): boolean {

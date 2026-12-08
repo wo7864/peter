@@ -136,6 +136,10 @@ pub fn router(guard: GuardConfig, services: Services) -> Router {
             get(projects::artifact).delete(projects::delete_artifact),
         )
         .route(
+            "/api/artifacts/{id}/versions",
+            get(projects::artifact_versions),
+        )
+        .route(
             "/api/artifacts/{id}/versions/{version}",
             get(projects::artifact_version),
         )
