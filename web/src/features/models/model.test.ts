@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { labelOf, type RouterRoles, withRole } from './model'
+import { type RouterRoles, withRole } from './model'
 
 const roles: RouterRoles = {
   think: 'claude:claude-opus-5-5',
@@ -20,10 +20,5 @@ describe('router roles', () => {
 
   it('ignores a model that is not offered', () => {
     expect(withRole(roles, 'think', 'nope')).toBe(roles)
-  })
-
-  it('shows a friendly label and falls back to the id', () => {
-    expect(labelOf(roles, 'gemini:gemini-4-neon-medium')).toBe('Gemini Neon')
-    expect(labelOf(roles, 'x')).toBe('x')
   })
 })

@@ -1,9 +1,8 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import type { CliCall } from '../../shared/types/CliCall'
 import type { ProviderStatus } from '../../shared/types/ProviderStatus'
 import { resetText } from '../usage/model'
-import { durationText, hasTrouble } from './model'
-import { CLOSED_POLL_MS, OPEN_POLL_MS, useCliStatus } from './useCliStatus'
+import { durationText } from './model'
 import './status.css'
 
 const OUTCOME_LABEL: Record<string, string> = {
@@ -76,48 +75,5 @@ function CallRow({ call }: { call: CliCall }) {
         {call.error ?? `${call.input_tokens.toLocaleString()} → ${call.output_tokens.toLocaleString()} 토큰`}
       </span>
     </li>
-  )
-}
-
-/** 상단 바의 "모델 상태" 단추. 누르면 상태를 띄운다. 문제가 있으면 경고색이 된다. */
-export function CliStatusButton() {
-  const [open, setOpen] = useState(false)
-  // 닫혀 있어도 경고색을 보이려고 1분마다는 읽는다.
-  const status = useCliStatus(open ? OPEN_POLL_MS : CLOSED_POLL_MS)
-  const trouble = hasTrouble(status)
-  useEffect(() => {
-    if (!open) return
-    const close = (event: MouseEvent) => {
-      if (!(event.target instanceof Element) || !event.target.closest('.cli-status-anchor')) setOpen(false)
-    }
-    const escape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setOpen(false)
-    }
-    document.addEventListener('mousedown', close)
-    document.addEventListener('keydown', escape)
-    return () => {
-      document.removeEventListener('mousedown', close)
-      document.removeEventListener('keydown', escape)
-    }
-  }, [open])
-  if (status !== null && status.length === 0) return null
-  return (
-    <span className="cli-status-anchor">
-      <button
-        type="button"
-        className="cli-status-button"
-        data-trouble={trouble}
-        title="모델 CLI의 최근 실행, 오류, 응답 시간, 한도, 버전"
-        aria-expanded={open}
-        onClick={() => setOpen((value) => !value)}
-      >
-        {trouble ? '⚠ 모델 상태' : '모델 상태'}
-      </button>
-      {open && (
-        <div className="cli-status-popover" role="dialog" aria-label="모델 상태">
-          <CliStatusView status={status} />
-        </div>
-      )}
-    </span>
   )
 }

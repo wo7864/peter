@@ -3,16 +3,16 @@ import type { ProjectSummary } from '../../shared/types/ProjectSummary'
 import { Icon, type IconName } from '../../shared/ui/icons'
 import { Modal } from '../../shared/ui/Modal'
 import type { AccountUsage } from '../../shared/types/AccountUsage'
-import { RouterRolesButton } from '../models/RouterRoles'
 import { createBrowserTab, createEmulatorTab } from '../panels/tabs'
 import { NewProjectDialog } from '../projects/ProjectDialogs'
 import { projectColor, projectStatus, useProjects } from '../projects/useProjects'
 import { SchedulePanel } from '../schedules/SchedulePanel'
 import type { useSchedules } from '../schedules/useSchedules'
-import { CliStatusButton } from '../status/CliStatus'
-import { UsageBadge } from '../usage/UsageBadge'
+import { hasTrouble } from '../status/model'
+import { CLOSED_POLL_MS, useCliStatus } from '../status/useCliStatus'
 import { focusedProject, useLayout } from './layout'
 import { openSession } from './openSession'
+import { SettingsDialog } from './SettingsDialog'
 
 export type SidePage = 'work' | 'calendar' | 'games'
 
@@ -38,6 +38,9 @@ export function Sidebar({ rail, onToggle, numbers, behind, page, onPage, schedul
   const openTab = useLayout((state) => state.openTab)
   const [creating, setCreating] = useState(false)
   const [scheduling, setScheduling] = useState(false)
+  const [settings, setSettings] = useState(false)
+  // 모델에 문제가 있으면 설정 단추에 점을 찍는다.
+  const trouble = hasTrouble(useCliStatus(CLOSED_POLL_MS))
 
   const pick = (project: string) => {
     openProject(project)
@@ -52,12 +55,13 @@ export function Sidebar({ rail, onToggle, numbers, behind, page, onPage, schedul
     onPage('work')
   }
 
-  const nav: { icon: IconName; label: string; active?: boolean; onClick: () => void }[] = [
+  const nav: { icon: IconName; label: string; active?: boolean; alert?: boolean; onClick: () => void }[] = [
     { icon: 'calendar', label: '캘린더', active: page === 'calendar', onClick: () => onPage(page === 'calendar' ? 'work' : 'calendar') },
     { icon: 'games', label: '게임존', active: page === 'games', onClick: () => onPage(page === 'games' ? 'work' : 'games') },
     { icon: 'screen', label: '에뮬레이터', onClick: () => openDevice('emulator') },
     { icon: 'globe', label: '브라우저', onClick: () => openDevice('browser') },
     { icon: 'clock', label: '예약', onClick: () => setScheduling(true) },
+    { icon: 'gear', label: '설정', alert: trouble, onClick: () => setSettings(true) },
   ]
 
   return (
@@ -105,18 +109,10 @@ export function Sidebar({ rail, onToggle, numbers, behind, page, onPage, schedul
           >
             <Icon name={item.icon} size={17} />
             {!rail && <span>{item.label}</span>}
+            {item.alert && <span className="alert-dot" aria-label="문제 있음" />}
           </button>
         ))}
       </div>
-      {!rail && (
-        <div className="side-foot">
-          <UsageBadge usages={usage} />
-          <span className="side-foot-buttons">
-            <RouterRolesButton />
-            <CliStatusButton />
-          </span>
-        </div>
-      )}
       {creating && (
         <NewProjectDialog
           onClose={() => setCreating(false)}
@@ -126,6 +122,7 @@ export function Sidebar({ rail, onToggle, numbers, behind, page, onPage, schedul
           }}
         />
       )}
+      {settings && <SettingsDialog usage={usage} onClose={() => setSettings(false)} />}
       {scheduling && (
         <Modal title="예약 실행" className="schedule-dialog" onClose={() => setScheduling(false)}>
           <SchedulePanel

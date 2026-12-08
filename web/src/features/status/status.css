@@ -67,26 +67,3 @@
 .cli-status-calls li[data-outcome='fatal'] .cli-status-outcome {
   color: var(--error);
 }
-
-.cli-status-button[data-trouble='true'] {
-  color: var(--warn);
-}
-
-.cli-status-popover {
-  position: absolute;
-  top: calc(100% + 6px);
-  right: 0;
-  z-index: 20;
-  width: min(560px, 90vw);
-  max-height: 70vh;
-  overflow: auto;
-  padding: 12px 14px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--panel);
-  box-shadow: 0 8px 24px rgb(0 0 0 / 18%);
-}
-
-.cli-status-anchor {
-  position: relative;
-}

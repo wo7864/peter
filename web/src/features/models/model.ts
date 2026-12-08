@@ -16,7 +16,3 @@ export const ROLE_TEXT: Record<RoleName, { title: string; hint: string }> = {
 export function withRole(roles: RouterRoles, role: RoleName, model: string): RouterRoles {
   return roles.options.some((option) => option.id === model) ? { ...roles, [role]: model } : roles
 }
-
-export function labelOf(roles: RouterRoles, id: string): string {
-  return roles.options.find((option) => option.id === id)?.label ?? id
-}
