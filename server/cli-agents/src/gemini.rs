@@ -38,6 +38,8 @@ use crate::{
 const QUOTA_REFRESH: Duration = Duration::from_secs(60);
 /// 우리 도구 호출은 이 이름으로 온다. 이벤트는 도구 다리가 따로 내므로 여기서는 건너뛴다.
 const MCP_TOOL: &str = "call_mcp_tool";
+/// Peter 지침에 덧붙이는 agy 전용 안내.
+const COMMAND_NOTE: &str = "- 내장 명령 실행(`run_command`)은 승인이 필요하면 거부되고 턴이 끊긴다. 명령은 `shell` 도구로 실행한다.";
 
 #[derive(Debug, Clone)]
 pub struct GeminiConfig {
@@ -72,12 +74,13 @@ impl GeminiCli {
     pub fn new(config: GeminiConfig, instructions: &str) -> std::io::Result<Self> {
         let workspace = config.root.join("workspace");
         std::fs::create_dir_all(&workspace)?;
-        std::fs::write(workspace.join("AGENTS.md"), instructions)?;
+        let instructions = format!("{}\n\n{COMMAND_NOTE}\n", instructions.trim_end());
+        std::fs::write(workspace.join("AGENTS.md"), &instructions)?;
         std::fs::create_dir_all(config.root.join("homes"))?;
         Ok(Self {
             config,
             workspace,
-            instructions: instructions.to_owned(),
+            instructions,
             user_home: std::env::var_os(HOME_VAR)
                 .filter(|home| !home.is_empty())
                 .map(PathBuf::from),
@@ -324,12 +327,17 @@ impl GeminiParser {
                         .or(action["action"].as_str())
                 })
                 .collect();
-            sink.emit(AgentEvent::Error {
-                message: format!(
-                    "Gemini CLI가 승인이 필요한 내장 기능을 쓰려다 거부됐습니다: {}",
-                    names.join(", ")
-                ),
-            });
+            let names = names.join(", ");
+            if result["status"] == "SUCCESS" {
+                // agy는 거부되면 거기서 턴을 끝낸다. 공통 루프가 이어서 시킨다.
+                self.result.denied = Some(names);
+            } else {
+                sink.emit(AgentEvent::Error {
+                    message: format!(
+                        "Gemini CLI가 승인이 필요한 내장 기능을 쓰려다 거부됐습니다: {names}"
+                    ),
+                });
+            }
         }
         if result["status"] == "SUCCESS" {
             self.result.completed = true;
@@ -472,6 +480,20 @@ mod tests {
         assert_eq!(result.session_id.as_deref(), Some("c1"));
         assert_eq!(result.usage.input_tokens, 10);
         assert_eq!(result.usage.cache_read_tokens, 5);
+    }
+
+    #[test]
+    fn a_denied_built_in_is_handed_to_the_turn_loop_not_shown_as_an_error() {
+        let sink = Collect::default();
+        let mut parser = GeminiParser::default();
+        parser.line(
+            &json!({"event":"result","result":{"status":"SUCCESS","denied_actions":[{"action":"command","display_name":"Bash"}]}}),
+            &sink,
+        );
+        assert_eq!(sink.0.into_inner().unwrap_or_default(), vec![]);
+        let result = parser.finish();
+        assert!(result.completed);
+        assert_eq!(result.denied.as_deref(), Some("Bash"));
     }
 
     #[test]

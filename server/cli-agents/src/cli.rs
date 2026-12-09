@@ -55,6 +55,8 @@ pub struct TurnResult {
     pub completed: bool,
     /// 이번 실행에서 알게 된 계정 한도.
     pub quota: Option<Quota>,
+    /// 승인이 없어 거부되는 바람에 CLI가 일을 마치지 못하고 끝낸 내장 기능 이름.
+    pub denied: Option<String>,
 }
 
 pub trait CliParser: StreamParser {
@@ -154,6 +156,7 @@ impl<C: Cli> CliBackend<C> {
             session,
             work_dir: options.work_dir.clone(),
             last_usage: TurnUsage::default(),
+            denied: None,
         }
     }
 }
@@ -222,11 +225,26 @@ pub struct CliConversation<C> {
     work_dir: Option<PathBuf>,
     /// 마지막 실행이 쓴 양. 상태 기록에 쓴다.
     last_usage: TurnUsage,
+    /// 마지막 실행에서 거부된 내장 기능.
+    denied: Option<String>,
+}
+
+/// 거부로 끊긴 턴을 한 요청 안에서 이어 주는 최대 횟수.
+const DENIED_FOLLOW_UPS: u32 = 2;
+
+/// 거부된 뒤 CLI에 이어 보내는 말. 거부를 허락 없이 돌아가지 않도록 폴더 조건을 함께 준다.
+fn denied_follow_up(names: &str) -> String {
+    format!(
+        "[Peter 자동 안내] 내장 기능({names})은 승인할 수 없어 거부됐다. 같은 내장 기능을 다시 부르지 말고 하던 일을 이어서 한다. \
+         명령 실행과 파일 작업은 `shell` 도구를 쓴다. 단, 프로젝트 폴더나 사용자가 허락한 작업 폴더 밖을 다루거나 되돌리기 어려운 작업이면 \
+         실행하지 말고 사용자에게 먼저 허락을 구한다."
+    )
 }
 
 impl<C: Cli> CliConversation<C> {
     async fn drive(&mut self, texts: Vec<String>, context: &mut TurnContext<'_>) -> TurnEndReason {
         let mut input = texts;
+        let mut follow_ups = 0;
         loop {
             let reason = match self.attempts(&input.join("\n\n"), context).await {
                 Ok(reason) => reason,
@@ -242,6 +260,22 @@ impl<C: Cli> CliConversation<C> {
             }
             // CLI 한 번이 도는 동안 도착한 메시지는 이어서 보낸다.
             input = context.inbox.drain();
+            if let Some(names) = self.denied.take() {
+                if follow_ups < DENIED_FOLLOW_UPS && !context.cancel.is_cancelled() {
+                    follow_ups += 1;
+                    context.sink.emit(AgentEvent::ThinkingDelta {
+                        text: format!("내장 기능({names})이 거부돼 다른 방법으로 이어 합니다.\n"),
+                    });
+                    input.insert(0, denied_follow_up(&names));
+                } else {
+                    context.sink.emit(AgentEvent::Error {
+                        message: format!(
+                            "{} CLI가 승인이 필요한 내장 기능을 쓰려다 거부됐습니다: {names}",
+                            self.shared.cli.provider()
+                        ),
+                    });
+                }
+            }
             if input.is_empty() {
                 return TurnEndReason::Completed;
             }
@@ -408,6 +442,7 @@ impl<C: Cli> CliConversation<C> {
         .map_err(Failure::Fatal)?;
         let lines = watch.lines;
         let result = parser.finish();
+        self.denied.clone_from(&result.denied);
         if let Some(session) = result.session_id.clone() {
             self.session = Some(session);
         }
@@ -571,5 +606,143 @@ mod missing_session_tests {
         assert!(!is_missing_session(&Failure::Transient(
             "no conversation found".into()
         )));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::{Mutex, atomic::AtomicUsize};
+
+    use super::*;
+
+    /// 처음 `denials`번은 내장 기능이 거부된 채 끝나는 CLI.
+    struct Denying {
+        denials: usize,
+        runs: AtomicUsize,
+        prompts: Arc<Mutex<Vec<String>>>,
+    }
+
+    struct Done(Option<String>);
+
+    impl StreamParser for Done {
+        fn line(&mut self, _: &Value, _: &dyn EventSink) {}
+    }
+
+    impl CliParser for Done {
+        fn finish(&mut self) -> TurnResult {
+            TurnResult {
+                completed: true,
+                denied: self.0.take(),
+                ..TurnResult::default()
+            }
+        }
+        fn session_id(&self) -> Option<&str> {
+            None
+        }
+    }
+
+    #[async_trait]
+    impl Cli for Denying {
+        fn provider(&self) -> &'static str {
+            "fake"
+        }
+        fn model(&self) -> &str {
+            "m"
+        }
+        fn launch(&self, input: LaunchInput<'_>) -> Result<Launch, String> {
+            if let Ok(mut prompts) = self.prompts.lock() {
+                prompts.push(input.prompt);
+            }
+            let (program, args) = if cfg!(windows) {
+                ("cmd", vec!["/C", "exit 0"])
+            } else {
+                ("sh", vec!["-c", "exit 0"])
+            };
+            Ok(Launch {
+                program: program.into(),
+                args: args.into_iter().map(Into::into).collect(),
+                envs: Vec::new(),
+                cwd: std::env::temp_dir(),
+                stdin: String::new(),
+            })
+        }
+        fn parser(&self, _: &str) -> Box<dyn CliParser> {
+            let run = self.runs.fetch_add(1, Ordering::Relaxed);
+            Box::new(Done((run < self.denials).then(|| "Bash".to_owned())))
+        }
+        fn check_spec(&self) -> CheckSpec<'_> {
+            unreachable!("not checked in tests")
+        }
+    }
+
+    #[derive(Default)]
+    struct Events(Mutex<Vec<AgentEvent>>);
+
+    impl EventSink for Events {
+        fn emit(&self, event: AgentEvent) {
+            if let Ok(mut events) = self.0.lock() {
+                events.push(event);
+            }
+        }
+    }
+
+    struct NoInbox;
+
+    impl agent::Inbox for NoInbox {
+        fn drain(&mut self) -> Vec<String> {
+            Vec::new()
+        }
+    }
+
+    /// 보낸 프롬프트들과 오류 이벤트 수.
+    async fn turn(denials: usize) -> (Vec<String>, usize) {
+        let prompts: Arc<Mutex<Vec<String>>> = Arc::default();
+        let backend = CliBackend::new(
+            Denying {
+                denials,
+                runs: AtomicUsize::new(0),
+                prompts: Arc::clone(&prompts),
+            },
+            Arc::new(ToolBridge::new(ToolRegistry::new())),
+        );
+        let mut conversation =
+            backend.conversation("k".into(), None, &ConversationOptions::default());
+        let events = Events::default();
+        let end = conversation
+            .run_turn(
+                vec!["일 해 줘".into()],
+                TurnContext {
+                    inbox: &mut NoInbox,
+                    sink: &events,
+                    cancel: &tokio_util::sync::CancellationToken::new(),
+                    session_id: &domain::ids::SessionId::new("s"),
+                    state: &agent::testing::DiscardState,
+                },
+            )
+            .await;
+        assert_eq!(end, TurnEndReason::Completed);
+        let errors = events.0.lock().map_or(0, |events| {
+            events
+                .iter()
+                .filter(|event| matches!(event, AgentEvent::Error { .. }))
+                .count()
+        });
+        let sent = prompts.lock().map(|p| p.clone()).unwrap_or_default();
+        (sent, errors)
+    }
+
+    #[tokio::test]
+    async fn a_denial_continues_the_turn() {
+        let (sent, errors) = turn(1).await;
+        assert_eq!(sent.len(), 2);
+        assert_eq!(sent[1], denied_follow_up("Bash"));
+        assert_eq!(errors, 0);
+    }
+
+    #[tokio::test]
+    async fn repeated_denials_stop_with_an_error() {
+        let (sent, errors) = turn(10).await;
+        assert_eq!(sent.len(), 1 + DENIED_FOLLOW_UPS as usize);
+        assert_eq!(errors, 1);
     }
 }
