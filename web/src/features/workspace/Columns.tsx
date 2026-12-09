@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
 import { usePolled } from '../../shared/api/usePolled'
 import type { ProjectDetailInfo } from '../../shared/types/ProjectDetailInfo'
 import type { ProjectSummary } from '../../shared/types/ProjectSummary'
@@ -10,8 +10,30 @@ import { createArtifactTab, createDiffTab } from '../panels/tabs'
 import { ProjectIcon } from '../projects/ProjectIcon'
 import { clearCoordinator, projectColor, projectStatus, useProject, useProjects } from '../projects/useProjects'
 import { folderName } from '../sessions/model'
-import { columnDragSource, columnDropTarget, tabDragSource, useColumnDrag } from './dragColumns'
-import { arrange, attachedTabs, columnKey, groupOf, paneHost, tabKindLabel, useLayout, type Column, type PaneTab } from './layout'
+import {
+  columnDragSource,
+  columnDropTarget,
+  paneDropTarget,
+  tabDragSource,
+  useColumnDrag,
+  type ColumnDropSide,
+} from './dragColumns'
+import {
+  arrange,
+  attachedTabs,
+  columnKey,
+  groupOf,
+  paneHost,
+  resolvePane,
+  tabKindLabel,
+  useLayout,
+  type Column,
+  type DropZone,
+  type PaneLeaf,
+  type PaneNode,
+  type PaneSplit,
+  type PaneTab,
+} from './layout'
 import { threadTab } from './openSession'
 import { startThread, useProjectMenu } from './ProjectMenu'
 import { TabBody } from './TabBody'
@@ -25,6 +47,17 @@ const BACK_PX = 118
 const BACK_OVERLAP_PX = 8
 /** 뒤 칸 카드를 이만큼까지 보이고 나머지는 숫자로 줄인다. */
 const BACK_SHOWN = 3
+
+const DROP_LABELS: Record<DropZone | ColumnDropSide, string> = {
+  top: '위쪽 분할',
+  bottom: '아래쪽 분할',
+  left: '왼쪽 분할',
+  right: '오른쪽 분할',
+  center: '탭 합치기',
+  before: '왼쪽에 배치',
+  after: '오른쪽에 배치',
+  below: '아래쪽 분할',
+}
 
 function capacityFor(width: number): number {
   return Math.max(1, Math.min(MAX_COLUMNS, Math.floor(width / COLUMN_PX)))
@@ -91,13 +124,31 @@ export function Columns({ onArranged }: { onArranged: (front: Column[], back: Co
  * 끌어 놓을 자리 표시. 프로젝트 대화와 붙은 탭은 한 칸이라 앞은 대화 칸, 뒤는 탭 칸에 그린다.
  * 아래에 붙이는 자리는 `host`가 같은 칸에만 그린다.
  */
-function useDropSide(key: string, edges: 'before' | 'after' | 'both', host: string): 'before' | 'after' | 'below' | undefined {
+function useDropSide(key: string, edges: 'before' | 'after' | 'both', host: string): ColumnDropSide | undefined {
   return useColumnDrag((state) => {
     const target = state.target
-    if (target?.side === 'below') return target.key === host ? 'below' : undefined
-    if (target?.key !== key) return undefined
+    if (!target || target.kind !== 'column') return undefined
+    if (target.side === 'below') return target.key === host ? 'below' : undefined
+    if (target.key !== key) return undefined
     return edges === 'both' || edges === target.side ? target.side : undefined
   })
+}
+
+function usePaneDropZone(project: string, leafId: string): DropZone | undefined {
+  return useColumnDrag((state) => {
+    const target = state.target
+    if (!target || target.kind !== 'pane') return undefined
+    return target.project === project && target.leafId === leafId ? target.zone : undefined
+  })
+}
+
+/** 드래그 중 창이 분할/배치될 영역을 반투명 유리 하이라이트로 미리 보여 주는 오버레이. */
+function DropPreview({ zone }: { zone: DropZone | ColumnDropSide }) {
+  return (
+    <div className="drop-preview" data-zone={zone} aria-hidden="true">
+      <span className="drop-preview-label">{DROP_LABELS[zone]}</span>
+    </div>
+  )
 }
 
 /** `host` 칸과 그 아래에 붙은 칸들을 위아래로 쌓는다. 붙은 칸이 없으면 그대로 그린다. */
@@ -157,9 +208,10 @@ function ProjectGroup({ index, project }: { index: number; project: string }) {
           ) : (
             <p className="columns-empty">코디네이터 대화가 없습니다.</p>
           )}
+          {drop && <DropPreview zone={drop} />}
         </section>
       </Stack>
-      {attached.length > 0 && <AttachedPane index={index + 1} project={project} tabs={attached} active={group.active} />}
+      {attached.length > 0 && <AttachedPane index={index + 1} project={project} />}
     </ChatStoreProvider>
   )
 }
@@ -286,59 +338,208 @@ function ThreadRow({ thread, onOpen }: { thread: ThreadInfo; onOpen: (tab: PaneT
   )
 }
 
-/** 프로젝트 대화 옆에 붙은 탭 칸. 탭이 여럿이면 위에 탭 줄을 보인다. */
-function AttachedPane({ index, project, tabs, active }: { index: number; project: string; tabs: PaneTab[]; active: string | null }) {
-  const selectTab = useLayout((state) => state.selectTab)
-  const closeTabs = useLayout((state) => state.closeTabs)
-  const detach = useLayout((state) => state.detach)
-  const shown = tabs.find((tab) => tab.id === active) ?? tabs[tabs.length - 1]
+/** 프로젝트 대화 옆에 붙은 탭 칸. 분할 트리(`PaneNode`)에 따라 상하·좌우로 여러 스레드를 동시에 띄운다. */
+function AttachedPane({ index, project }: { index: number; project: string }) {
+  const group = useLayout((state) => groupOf(state.groups, project))
+  const pane = resolvePane(group)
   const drop = useDropSide(project, 'after', paneHost(project))
+
+  if (!pane) return null
+  const tabMap = new Map(group.tabs.map((tab) => [tab.id, tab]))
 
   return (
     <Stack host={paneHost(project)}>
-      <section className="col pane" data-attached="true" data-drop={drop} {...columnDropTarget({ project }, paneHost(project))}>
-        <header className="col-head">
-          <ColumnNumber index={index} />
-          {tabs.length === 1 ? (
-            <span className="col-title">{shown.title}</span>
-          ) : (
-            <div className="pane-tabs" role="tablist" onDragOver={(event) => event.stopPropagation()}>
-              {tabs.map((tab) => (
-                <span key={tab.id} className="pane-tab-item" data-selected={tab.id === shown.id} {...tabDragSource(project, tab.id)}>
-                  <button
-                    type="button"
-                    role="tab"
-                    className="pane-tab"
-                    aria-selected={tab.id === shown.id}
-                    title={tab.title}
-                    onClick={() => selectTab(project, tab.id)}
-                  >
-                    <span className="pane-kind">{tabKindLabel(tab)}</span>
-                    <span className="pane-tab-title">{tab.title}</span>
-                  </button>
-                  <button type="button" className="pane-tab-close" data-split aria-label={`${tab.title} 옆 칸에 띄우기`} title="옆 칸에 나란히 띄우기" onClick={() => detach(project, tab.id)}>
-                    <Icon name="split" size={11} strokeWidth={2.2} />
-                  </button>
-                  <button type="button" className="pane-tab-close" aria-label={`${tab.title} 닫기`} title="닫기" onClick={() => closeTabs(project, tab.id)}>
-                    <Icon name="close" size={11} strokeWidth={2.2} />
-                  </button>
-                </span>
-              ))}
-            </div>
-          )}
-          <span className="spacer" />
-          <button type="button" className="col-btn" title="옆 칸에 나란히 띄우기" aria-label="옆 칸에 나란히 띄우기" onClick={() => detach(project, shown.id)}>
-            <Icon name="split" size={15} strokeWidth={1.9} />
-          </button>
-          <button type="button" className="col-btn" aria-label={`${shown.title} 닫기`} title="닫기" onClick={() => closeTabs(project, shown.id)}>
-            <Icon name="close" size={14} />
-          </button>
-        </header>
-        <div className="pane-body">
-          <TabBody key={shown.id} tab={shown} project={project} />
-        </div>
-      </section>
+      <div className="col col-pane-root" data-attached="true" data-drop={drop} {...columnDropTarget({ project }, paneHost(project))}>
+        <PaneBranch node={pane} project={project} tabMap={tabMap} index={index} />
+        {drop && <DropPreview zone={drop} />}
+      </div>
     </Stack>
+  )
+}
+
+function PaneBranch({
+  node,
+  project,
+  tabMap,
+  index,
+}: {
+  node: PaneNode
+  project: string
+  tabMap: Map<string, PaneTab>
+  index?: number
+}) {
+  if (node.type === 'split') {
+    return <PaneSplitView node={node} project={project} tabMap={tabMap} index={index} />
+  }
+  return <PaneLeafView leaf={node} project={project} tabMap={tabMap} index={index} />
+}
+
+/** 분할 컨테이너: 자식 영역과 드래그 리사이즈 경계선을 그린다. */
+function PaneSplitView({
+  node,
+  project,
+  tabMap,
+  index,
+}: {
+  node: PaneSplit
+  project: string
+  tabMap: Map<string, PaneTab>
+  index?: number
+}) {
+  const containerRef = useRef<HTMLDivElement>(null)
+  const resizeSplit = useLayout((state) => state.resizeSplit)
+  const sizes = node.sizes.length === node.children.length ? node.sizes : node.children.map(() => 1)
+
+  const startResize = (dividerIndex: number) => (event: ReactPointerEvent<HTMLDivElement>) => {
+    const container = containerRef.current
+    if (!container) return
+    event.preventDefault()
+    event.stopPropagation()
+
+    const vertical = node.direction === 'vertical'
+    const rect = container.getBoundingClientRect()
+    const totalPx = vertical ? rect.height : rect.width
+    if (totalPx <= 0) return
+
+    const startPos = vertical ? event.clientY : event.clientX
+    const startSizes = [...sizes]
+    const totalUnits = startSizes.reduce((sum, value) => sum + value, 0)
+    const pairUnits = startSizes[dividerIndex] + startSizes[dividerIndex + 1]
+    const minUnits = Math.min(pairUnits * 0.45, Math.max(totalUnits * 0.14, (totalUnits * 110) / totalPx))
+
+    const onMove = (moveEvent: PointerEvent) => {
+      const pos = vertical ? moveEvent.clientY : moveEvent.clientX
+      const deltaUnits = ((pos - startPos) / totalPx) * totalUnits
+      const nextFirst = Math.max(minUnits, Math.min(pairUnits - minUnits, startSizes[dividerIndex] + deltaUnits))
+      const next = [...startSizes]
+      next[dividerIndex] = nextFirst
+      next[dividerIndex + 1] = pairUnits - nextFirst
+      resizeSplit(project, node.id, next)
+    }
+
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove)
+      window.removeEventListener('pointerup', onUp)
+    }
+
+    window.addEventListener('pointermove', onMove)
+    window.addEventListener('pointerup', onUp)
+  }
+
+  return (
+    <div ref={containerRef} className="pane-split" data-direction={node.direction}>
+      {node.children.map((child, i) => (
+        <Fragment key={child.id}>
+          {i > 0 && (
+            <div
+              className="pane-resizer"
+              data-direction={node.direction}
+              role="separator"
+              aria-orientation={node.direction === 'vertical' ? 'horizontal' : 'vertical'}
+              onPointerDown={startResize(i - 1)}
+            />
+          )}
+          <div className="pane-slot" style={{ flex: `${sizes[i]} 1 0` }}>
+            <PaneBranch node={child} project={project} tabMap={tabMap} index={i === 0 ? index : undefined} />
+          </div>
+        </Fragment>
+      ))}
+    </div>
+  )
+}
+
+/** 분할 트리의 잎(실제 탭 줄 + 본문 + 드래그 분할 미리보기). */
+function PaneLeafView({
+  leaf,
+  project,
+  tabMap,
+  index,
+}: {
+  leaf: PaneLeaf
+  project: string
+  tabMap: Map<string, PaneTab>
+  index?: number
+}) {
+  const selectTab = useLayout((state) => state.selectTab)
+  const closeTabs = useLayout((state) => state.closeTabs)
+  const detach = useLayout((state) => state.detach)
+  const focus = useLayout((state) => state.focus)
+  const paneDrop = usePaneDropZone(project, leaf.id)
+  const draggingTab = useColumnDrag((state) =>
+    state.dragging?.kind === 'tab' && state.dragging.project === project ? state.dragging.tab : null,
+  )
+
+  const tabs = leaf.tabs.map((id) => tabMap.get(id)).filter((tab): tab is PaneTab => tab !== undefined)
+  if (tabs.length === 0) return null
+  const shown = tabs.find((tab) => tab.id === leaf.active) ?? tabs[tabs.length - 1]
+
+  return (
+    <section
+      className="pane-leaf pane"
+      data-pane-drop={paneDrop}
+      {...paneDropTarget(project, leaf.id, tabs.length)}
+      onPointerDown={() => focus({ project })}
+    >
+      <header className="col-head">
+        <ColumnNumber index={index} />
+        {tabs.length === 1 ? (
+          <div className="pane-tabs">
+            <span
+              className="pane-tab-item pane-tab-single"
+              data-selected="true"
+              data-dragging={draggingTab === shown.id || undefined}
+              {...tabDragSource(project, shown.id, leaf.id)}
+            >
+              <span className="pane-tab" title={`${shown.title} (끌어서 화면 분할)`}>
+                <span className="pane-kind">{tabKindLabel(shown)}</span>
+                <span className="pane-tab-title">{shown.title}</span>
+              </span>
+            </span>
+          </div>
+        ) : (
+          <div className="pane-tabs" role="tablist">
+            {tabs.map((tab) => (
+              <span
+                key={tab.id}
+                className="pane-tab-item"
+                data-selected={tab.id === shown.id}
+                data-dragging={draggingTab === tab.id || undefined}
+                {...tabDragSource(project, tab.id, leaf.id)}
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  className="pane-tab"
+                  aria-selected={tab.id === shown.id}
+                  title={`${tab.title} (끌어서 화면 분할)`}
+                  onClick={() => selectTab(project, tab.id, leaf.id)}
+                >
+                  <span className="pane-kind">{tabKindLabel(tab)}</span>
+                  <span className="pane-tab-title">{tab.title}</span>
+                </button>
+                <button type="button" className="pane-tab-close" data-split aria-label={`${tab.title} 옆 칸에 띄우기`} title="옆 칸에 나란히 띄우기" onClick={() => detach(project, tab.id)}>
+                  <Icon name="split" size={11} strokeWidth={2.2} />
+                </button>
+                <button type="button" className="pane-tab-close" aria-label={`${tab.title} 닫기`} title="닫기" onClick={() => closeTabs(project, tab.id)}>
+                  <Icon name="close" size={11} strokeWidth={2.2} />
+                </button>
+              </span>
+            ))}
+          </div>
+        )}
+        <span className="spacer" />
+        <button type="button" className="col-btn" title="옆 칸에 나란히 띄우기" aria-label="옆 칸에 나란히 띄우기" onClick={() => detach(project, shown.id)}>
+          <Icon name="split" size={15} strokeWidth={1.9} />
+        </button>
+        <button type="button" className="col-btn" aria-label={`${shown.title} 닫기`} title="닫기" onClick={() => closeTabs(project, shown.id)}>
+          <Icon name="close" size={14} />
+        </button>
+      </header>
+      <div className="pane-body">
+        <TabBody key={shown.id} tab={shown} project={project} />
+      </div>
+      {paneDrop && <DropPreview zone={paneDrop} />}
+    </section>
   )
 }
 
@@ -372,6 +573,7 @@ function DetachedColumn({ index, project, tab }: { index?: number; project: stri
         <div className="pane-body">
           <TabBody tab={tab} project={project} />
         </div>
+        {drop && <DropPreview zone={drop} />}
       </section>
     </Stack>
   )
