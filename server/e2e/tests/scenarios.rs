@@ -540,6 +540,7 @@ async fn a_turn_cut_by_a_restart_resumes_in_the_same_cli_session() {
         text: "FAKE:write resumed.txt yes".into(),
         queued: false,
         from: None,
+        attachments: Vec::new(),
     });
     session.log().emit(AgentEvent::TurnStarted);
     let state = store_state(&store, &id);

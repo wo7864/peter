@@ -263,6 +263,7 @@ mod tests {
             text: "go".into(),
             queued: false,
             from: None,
+            attachments: Vec::new(),
         });
         running(
             &log,
@@ -274,6 +275,7 @@ mod tests {
             text: "[결정] 병합".into(),
             queued: false,
             from: None,
+            attachments: Vec::new(),
         });
         assert_eq!(log.open_question(), None);
     }
@@ -286,6 +288,7 @@ mod tests {
             text: "hi".into(),
             queued: false,
             from: None,
+            attachments: Vec::new(),
         });
         log.emit(AgentEvent::TextDelta {
             text: "먼저 볼게요".into(),
@@ -306,6 +309,7 @@ mod tests {
             text: "또".into(),
             queued: false,
             from: None,
+            attachments: Vec::new(),
         });
         assert_eq!(log.last_reply(), None);
     }

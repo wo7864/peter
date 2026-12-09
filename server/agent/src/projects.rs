@@ -22,7 +22,7 @@ use domain::{
     ids::{ArtifactId, ProjectId, SessionId},
     panel::{WorkspaceTab, WorkspaceTabKind},
     project::{Artifact, Project, ProjectRole, ProjectSession, ProjectStore},
-    session::StoreError,
+    session::{StoreError, StoredAttachment},
 };
 use tokio::{sync::broadcast::error::RecvError, time::MissedTickBehavior};
 
@@ -590,17 +590,38 @@ impl ProjectService {
     /// 사용자(또는 코디네이터)가 세션에 메시지를 보낸다. 프로젝트 세션이면 맥락을 붙인다.
     /// 대기열의 스레드에 사용자가 직접 보내면 한도와 상관없이 바로 시작시킨다.
     pub fn send(&self, session: &Session, text: String) {
+        self.send_with_attachments(session, text, Vec::new());
+    }
+
+    /// 첨부 이미지와 함께 메시지를 보낸다.
+    pub fn send_with_attachments(
+        &self,
+        session: &Session,
+        text: String,
+        attachments: Vec<StoredAttachment>,
+    ) {
         if let Some(brief) = self.link(session.id()).and_then(|link| link.pending) {
             let _ = self.store.set_pending(session.id(), None);
             self.dispatch(session, brief);
         }
-        self.deliver(session, text.clone(), text, None);
+        self.deliver_with_attachments(session, text.clone(), text, None, attachments);
     }
 
     /// 프로젝트 세션의 첫 메시지에는 역할·지침·메모리를 붙이고, 라우터면 코디네이터를 Claude로 보낸다.
     fn deliver(&self, session: &Session, shown: String, text: String, from: Option<MessageFrom>) {
+        self.deliver_with_attachments(session, shown, text, from, Vec::new());
+    }
+
+    fn deliver_with_attachments(
+        &self,
+        session: &Session,
+        shown: String,
+        text: String,
+        from: Option<MessageFrom>,
+        attachments: Vec<StoredAttachment>,
+    ) {
         let Some(link) = self.link(session.id()) else {
-            session.send_as(shown, text, from);
+            session.send_as_with_attachments(shown, text, from, attachments);
             return;
         };
         let mut text = text;
@@ -617,7 +638,7 @@ impl ProjectService {
         {
             text = format!("/claude {text}");
         }
-        session.send_as(shown, text, from);
+        session.send_as_with_attachments(shown, text, from, attachments);
     }
 
     /// 코디네이터가 스레드에 메시지를 보낸다. 다른 프로젝트의 세션이면 거절한다.
@@ -1319,6 +1340,7 @@ mod tests {
                 text: "do it".into(),
                 queued: false,
                 from: None,
+                attachments: Vec::new(),
             },
             AgentEvent::TurnStarted,
             AgentEvent::TextDelta {

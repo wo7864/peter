@@ -833,3 +833,183 @@ button.send {
     opacity: 1;
   }
 }
+
+/* 이미지 첨부: 드래그 하이라이트, 입력창 미리보기, 메시지 썸네일, 확대 라이트박스 */
+.chat[data-dragging='true'] {
+  outline: 2px dashed var(--accent);
+  outline-offset: -4px;
+}
+
+.composer-attachments {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0 var(--gutter) 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+}
+
+.composer-thumb {
+  position: relative;
+  width: 64px;
+  height: 64px;
+  border-radius: 8px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  background: var(--panel);
+  flex-shrink: 0;
+}
+
+.composer-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.composer-thumb-remove {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: rgb(0 0 0 / 0.68);
+  color: #fff;
+  font-size: 14px;
+  line-height: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.composer-thumb-remove:hover {
+  background: rgb(0 0 0 / 0.88);
+}
+
+.user-attachments {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.user-attachments + * {
+  margin-top: 8px;
+}
+
+.user-attachment-thumb {
+  padding: 0;
+  border: 1px solid rgb(255 255 255 / 0.18);
+  border-radius: 8px;
+  overflow: hidden;
+  background: transparent;
+  cursor: zoom-in;
+  display: block;
+  max-width: 220px;
+  max-height: 180px;
+}
+
+.user-attachment-thumb img {
+  display: block;
+  max-width: 220px;
+  max-height: 180px;
+  width: auto;
+  height: auto;
+  object-fit: cover;
+}
+
+.user-attachment-loading {
+  display: inline-block;
+  width: 96px;
+  height: 72px;
+  border-radius: 8px;
+  background: rgb(255 255 255 / 0.12);
+}
+
+.user-attachment-fallback {
+  font-size: 12px;
+  opacity: 0.75;
+}
+
+.image-lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: rgb(0 0 0 / 0.78);
+}
+
+.image-lightbox-inner {
+  max-width: min(92vw, 1200px);
+  max-height: 90vh;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border-radius: 12px;
+  background: var(--panel);
+  color: var(--text);
+  box-shadow: 0 12px 40px rgb(0 0 0 / 0.45);
+}
+
+.image-lightbox-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 13px;
+}
+
+.image-lightbox-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+}
+
+.image-lightbox-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.image-lightbox-actions a {
+  color: var(--accent);
+  text-decoration: none;
+  font-size: 12px;
+}
+
+.image-lightbox-actions a:hover {
+  text-decoration: underline;
+}
+
+.image-lightbox-actions button {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border-radius: 6px;
+  font-size: 18px;
+  line-height: 1;
+}
+
+.image-lightbox-inner img {
+  max-width: 100%;
+  max-height: calc(90vh - 64px);
+  object-fit: contain;
+  border-radius: 6px;
+}
+
+@media (max-width: 899px), (max-height: 500px) and (pointer: coarse) {
+  .composer-attachments {
+    margin: 0 10px 6px;
+  }
+}

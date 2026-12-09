@@ -1,8 +1,10 @@
 import { showToast } from '../../shared/ui/toastStore'
 import { confirmDialog } from '../../shared/ui/confirmStore'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { postJson } from '../../shared/api/http'
+import type { ImageAttachment } from '../../shared/types/ImageAttachment'
 import { AssistantContent, UserContent } from '../a2ui/ChatA2ui'
+import { fetchAttachmentUrl } from './attachments'
 import { Collapsible } from './Collapsible'
 import { CalendarToolCard } from './CalendarToolCard'
 import { DecisionCard } from './DecisionCard'
@@ -18,7 +20,10 @@ export function ChatItemView({ item, sessionId }: { item: ChatItem; sessionId?: 
       return (
         <div className="item user" data-from={item.from}>
           {item.from && <span className="from">{FROM_LABEL[item.from]}</span>}
-          {item.from ? <Collapsible text={item.text} /> : <UserContent text={item.text} />}
+          {sessionId && item.attachments && item.attachments.length > 0 && (
+            <AttachmentGallery sessionId={sessionId} attachments={item.attachments} />
+          )}
+          {item.text && (item.from ? <Collapsible text={item.text} /> : <UserContent text={item.text} />)}
           {item.queued && <span className="tag">진행 중에 보냄</span>}
         </div>
       )
@@ -81,5 +86,110 @@ function CheckpointView({
         ↺ {label}
       </button>
     </div>
+  )
+}
+
+function AttachmentGallery({
+  sessionId,
+  attachments,
+}: {
+  sessionId: string
+  attachments: ImageAttachment[]
+}) {
+  const [expanded, setExpanded] = useState<{ url: string; name: string } | null>(null)
+
+  useEffect(() => {
+    if (!expanded) return
+    const onKey = (event: globalThis.KeyboardEvent) => {
+      if (event.key === 'Escape') setExpanded(null)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [expanded])
+
+  return (
+    <>
+      <div className="user-attachments">
+        {attachments.map((attachment) => (
+          <AttachmentThumb
+            key={attachment.id}
+            sessionId={sessionId}
+            attachment={attachment}
+            onOpen={(url) => setExpanded({ url, name: attachment.name ?? '첨부 이미지' })}
+          />
+        ))}
+      </div>
+      {expanded && (
+        <div
+          className="image-lightbox"
+          role="dialog"
+          aria-modal="true"
+          aria-label={expanded.name}
+          onClick={() => setExpanded(null)}
+        >
+          <div className="image-lightbox-inner" onClick={(event) => event.stopPropagation()}>
+            <div className="image-lightbox-bar">
+              <span className="image-lightbox-title">{expanded.name}</span>
+              <div className="image-lightbox-actions">
+                <a href={expanded.url} target="_blank" rel="noreferrer">
+                  새 탭에서 열기
+                </a>
+                <button type="button" aria-label="닫기" onClick={() => setExpanded(null)}>
+                  ×
+                </button>
+              </div>
+            </div>
+            <img src={expanded.url} alt={expanded.name} />
+          </div>
+        </div>
+      )}
+    </>
+  )
+}
+
+function AttachmentThumb({
+  sessionId,
+  attachment,
+  onOpen,
+}: {
+  sessionId: string
+  attachment: ImageAttachment
+  onOpen: (url: string) => void
+}) {
+  const [url, setUrl] = useState<string | null>(null)
+  const [failed, setFailed] = useState(false)
+
+  useEffect(() => {
+    let active = true
+    void fetchAttachmentUrl(sessionId, attachment.id)
+      .then((resolved) => {
+        if (active) {
+          setFailed(false)
+          setUrl(resolved)
+        }
+      })
+      .catch(() => {
+        if (active) setFailed(true)
+      })
+    return () => {
+      active = false
+    }
+  }, [sessionId, attachment.id])
+
+  if (failed) {
+    return <span className="user-attachment-fallback">이미지를 불러올 수 없습니다</span>
+  }
+  if (!url) {
+    return <span className="user-attachment-loading" aria-label="이미지 불러오는 중" />
+  }
+  return (
+    <button
+      type="button"
+      className="user-attachment-thumb"
+      onClick={() => onOpen(url)}
+      title="클릭하여 원본 크기로 보기"
+    >
+      <img src={url} alt={attachment.name ?? '첨부 이미지'} />
+    </button>
   )
 }

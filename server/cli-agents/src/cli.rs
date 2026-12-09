@@ -10,8 +10,8 @@ use std::{
 };
 
 use agent::{
-    BackendInfo, Conversation, ConversationFactory, ConversationOptions, StateSaver, ToolRegistry,
-    TurnContext,
+    AttachedImage, BackendInfo, Conversation, ConversationFactory, ConversationOptions, StateSaver,
+    ToolRegistry, TurnContext, TurnMessage,
 };
 use async_trait::async_trait;
 use domain::{
@@ -42,6 +42,8 @@ pub struct LaunchInput<'a> {
     /// 없으면 Peter 전용 폴더에서 우리 도구만 쓴다.
     pub work_dir: Option<&'a Path>,
     pub prompt: String,
+    /// 사용자가 첨부한 로컬 이미지 파일 목록.
+    pub images: &'a [AttachedImage],
 }
 
 /// CLI 실행 한 번의 결과.
@@ -242,11 +244,22 @@ fn denied_follow_up(names: &str) -> String {
 }
 
 impl<C: Cli> CliConversation<C> {
-    async fn drive(&mut self, texts: Vec<String>, context: &mut TurnContext<'_>) -> TurnEndReason {
-        let mut input = texts;
+    async fn drive(
+        &mut self,
+        messages: Vec<TurnMessage>,
+        context: &mut TurnContext<'_>,
+    ) -> TurnEndReason {
+        let mut input = messages;
         let mut follow_ups = 0;
         loop {
-            let reason = match self.attempts(&input.join("\n\n"), context).await {
+            let prompt = input
+                .iter()
+                .map(|m| m.text.as_str())
+                .filter(|t| !t.is_empty())
+                .collect::<Vec<_>>()
+                .join("\n\n");
+            let images: Vec<AttachedImage> = input.into_iter().flat_map(|m| m.images).collect();
+            let reason = match self.attempts(&prompt, &images, context).await {
                 Ok(reason) => reason,
                 Err(failure) => {
                     context.sink.emit(AgentEvent::Error {
@@ -266,7 +279,7 @@ impl<C: Cli> CliConversation<C> {
                     context.sink.emit(AgentEvent::ThinkingDelta {
                         text: format!("내장 기능({names})이 거부돼 다른 방법으로 이어 합니다.\n"),
                     });
-                    input.insert(0, denied_follow_up(&names));
+                    input.insert(0, TurnMessage::text(denied_follow_up(&names)));
                 } else {
                     context.sink.emit(AgentEvent::Error {
                         message: format!(
@@ -287,6 +300,7 @@ impl<C: Cli> CliConversation<C> {
     async fn attempts(
         &mut self,
         prompt: &str,
+        images: &[AttachedImage],
         context: &mut TurnContext<'_>,
     ) -> Result<TurnEndReason, Failure> {
         let shared = Arc::clone(&self.shared);
@@ -308,7 +322,7 @@ impl<C: Cli> CliConversation<C> {
             let started = now_millis();
             let clock = std::time::Instant::now();
             self.last_usage = TurnUsage::default();
-            let outcome = self.once(prompt.to_owned(), &mut attempt).await;
+            let outcome = self.once(prompt.to_owned(), images, &mut attempt).await;
             let visible = track.visible.load(Ordering::Relaxed);
             let mut call = CliCall {
                 at_ms: started,
@@ -403,6 +417,7 @@ impl<C: Cli> CliConversation<C> {
     async fn once(
         &mut self,
         prompt: String,
+        images: &[AttachedImage],
         context: &mut TurnContext<'_>,
     ) -> Result<TurnEndReason, Failure> {
         let shared = Arc::clone(&self.shared);
@@ -419,6 +434,7 @@ impl<C: Cli> CliConversation<C> {
                 session: self.session.as_deref(),
                 work_dir: self.work_dir.as_deref(),
                 prompt,
+                images,
             })
             .map_err(Failure::Fatal)?;
         let mut parser = shared.cli.parser(&self.key);
@@ -554,11 +570,11 @@ pub(crate) fn is_visible(event: &AgentEvent) -> bool {
 impl<C: Cli> Conversation for CliConversation<C> {
     async fn run_turn(
         &mut self,
-        texts: Vec<String>,
+        messages: Vec<TurnMessage>,
         mut context: TurnContext<'_>,
     ) -> TurnEndReason {
         context.sink.emit(AgentEvent::TurnStarted);
-        let reason = self.drive(texts, &mut context).await;
+        let reason = self.drive(messages, &mut context).await;
         context.sink.emit(AgentEvent::TurnFinished {
             reason: reason.clone(),
         });
@@ -689,7 +705,7 @@ mod tests {
     struct NoInbox;
 
     impl agent::Inbox for NoInbox {
-        fn drain(&mut self) -> Vec<String> {
+        fn drain(&mut self) -> Vec<TurnMessage> {
             Vec::new()
         }
     }
@@ -710,7 +726,7 @@ mod tests {
         let events = Events::default();
         let end = conversation
             .run_turn(
-                vec!["일 해 줘".into()],
+                vec![TurnMessage::text("일 해 줘")],
                 TurnContext {
                     inbox: &mut NoInbox,
                     sink: &events,

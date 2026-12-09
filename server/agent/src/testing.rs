@@ -10,7 +10,8 @@ use domain::event::{AgentEvent, EventSink, TurnEndReason};
 use serde_json::{Value, json};
 
 use crate::conversation::{
-    BackendInfo, Conversation, ConversationFactory, ConversationOptions, StateSaver, TurnContext,
+    AttachedImage, BackendInfo, Conversation, ConversationFactory, ConversationOptions, StateSaver,
+    TurnContext, TurnMessage,
 };
 
 /// 미리 정한 답을 턴마다 하나씩 내는 대화 공장. 답이 바닥나면 [`Fallback`]대로 한다.
@@ -20,6 +21,8 @@ pub struct ScriptedFactory {
     fallback: Fallback,
     /// 턴마다 받은 사용자 글과, 그 대화가 그 전에 끝낸 턴 수.
     pub received: Arc<Mutex<Vec<(usize, Vec<String>)>>>,
+    /// 턴마다 받은 첨부 이미지 목록.
+    pub received_images: Arc<Mutex<Vec<Vec<AttachedImage>>>>,
 }
 
 /// 준비한 답이 바닥난 뒤의 동작.
@@ -39,6 +42,7 @@ impl ScriptedFactory {
             )),
             fallback: Fallback::Hang,
             received: Arc::default(),
+            received_images: Arc::default(),
         }
     }
 
@@ -90,13 +94,23 @@ struct ScriptedConversation {
 
 #[async_trait]
 impl Conversation for ScriptedConversation {
-    async fn run_turn(&mut self, texts: Vec<String>, context: TurnContext<'_>) -> TurnEndReason {
+    async fn run_turn(
+        &mut self,
+        messages: Vec<TurnMessage>,
+        context: TurnContext<'_>,
+    ) -> TurnEndReason {
         context.sink.emit(AgentEvent::TurnStarted);
+        let texts = messages.iter().map(|m| m.text.clone()).collect();
+        let images = messages
+            .into_iter()
+            .flat_map(|m| m.images)
+            .collect::<Vec<_>>();
         self.factory
             .received
             .lock()
             .unwrap()
             .push((self.turns, texts));
+        self.factory.received_images.lock().unwrap().push(images);
         let next = self.factory.replies.lock().unwrap().pop_front();
         let reply = next.or_else(|| match &self.factory.fallback {
             Fallback::Repeat(reply) => Some(reply.clone()),

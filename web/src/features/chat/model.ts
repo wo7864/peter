@@ -1,3 +1,4 @@
+import type { ImageAttachment } from '../../shared/types/ImageAttachment'
 import type { MessageFrom } from '../../shared/types/MessageFrom'
 import type { SessionEvent } from '../../shared/types/SessionEvent'
 import type { TodoItem } from '../../shared/types/TodoItem'
@@ -7,7 +8,7 @@ export type ToolStatus = 'pending' | 'running' | 'done' | 'error'
 
 export type ChatItem =
   /** `from`이 있으면 사용자가 아니라 코디네이터나 Peter가 보낸 메시지. */
-  | { kind: 'user'; key: string; text: string; queued: boolean; from?: MessageFrom }
+  | { kind: 'user'; key: string; text: string; queued: boolean; from?: MessageFrom; attachments?: ImageAttachment[] }
   | { kind: 'assistant'; key: string; text: string }
   | { kind: 'thinking'; key: string; text: string }
   | {
@@ -74,7 +75,20 @@ export function reduceChat(state: ChatState, { seq, event }: SessionEvent): Chat
 
   switch (event.type) {
     case 'user_message':
-      return { ...next, items: [...state.items, { kind: 'user', key, text: event.text, queued: event.queued, from: event.from }] }
+      return {
+        ...next,
+        items: [
+          ...state.items,
+          {
+            kind: 'user',
+            key,
+            text: event.text,
+            queued: event.queued,
+            from: event.from,
+            attachments: event.attachments,
+          },
+        ],
+      }
     case 'turn_started':
       return { ...next, running: true }
     case 'text_delta':

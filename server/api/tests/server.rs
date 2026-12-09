@@ -1183,3 +1183,88 @@ async fn tailnet_identity_gets_a_token_and_manages_push_subscriptions() {
         .unwrap();
     assert_eq!(tested["sent"], 0);
 }
+
+#[tokio::test]
+async fn sends_image_attachment_and_serves_it() {
+    let address = spawn_server().await;
+    let http = reqwest::Client::new();
+    let base = format!("http://{address}");
+    let default = default_project(&http, &base).await;
+    let session_id = default.coordinator.unwrap();
+
+    let mut socket = connect_events(address, &format!("?session={session_id}")).await;
+    next_server_message(&mut socket).await; // hello
+
+    // 텍스트와 이미지 모두 비면 400.
+    let empty = http
+        .post(format!("{base}/api/sessions/{session_id}/messages"))
+        .bearer_auth(TOKEN)
+        .json(&serde_json::json!({ "text": "   " }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(empty.status(), 400);
+
+    // 지원하지 않는 MIME 타입이면 400.
+    let bad_mime = http
+        .post(format!("{base}/api/sessions/{session_id}/messages"))
+        .bearer_auth(TOKEN)
+        .json(&serde_json::json!({
+            "text": "",
+            "images": [{ "media_type": "application/pdf", "data": "JVBERi0=" }]
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(bad_mime.status(), 400);
+
+    // 이미지 단독 전송(텍스트 비어 있음)도 허용된다.
+    let png_bytes: &[u8] = b"\x89PNG\r\n\x1a\nfake-png-data";
+    let encoded = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, png_bytes);
+    let sent = http
+        .post(format!("{base}/api/sessions/{session_id}/messages"))
+        .bearer_auth(TOKEN)
+        .json(&serde_json::json!({
+            "text": "",
+            "images": [{ "media_type": "image/png", "data": encoded, "name": "clip.png" }]
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(sent.status(), 202);
+
+    let events = collect_turn(&mut socket).await;
+    let attachment = events
+        .iter()
+        .find_map(|event| match &event.event {
+            AgentEvent::UserMessage {
+                text, attachments, ..
+            } => {
+                assert_eq!(text, "");
+                attachments.first().cloned()
+            }
+            _ => None,
+        })
+        .expect("user message event with attachment");
+    assert_eq!(attachment.media_type, "image/png");
+    assert_eq!(attachment.name.as_deref(), Some("clip.png"));
+    assert_eq!(attachment.size, png_bytes.len() as u64);
+
+    // 첨부 조회 엔드포인트로 원본 바이트와 Content-Type을 받는다.
+    let fetched = http
+        .get(format!(
+            "{base}/api/sessions/{session_id}/attachments/{}",
+            attachment.id
+        ))
+        .bearer_auth(TOKEN)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(fetched.status(), 200);
+    assert_eq!(
+        fetched.headers().get("content-type").unwrap(),
+        "image/png"
+    );
+    let body = fetched.bytes().await.unwrap();
+    assert_eq!(body.as_ref(), png_bytes);
+}

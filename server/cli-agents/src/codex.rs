@@ -183,13 +183,33 @@ impl Cli for CodexCli {
             ]
             .map(OsString::from),
         );
+        for image in input.images {
+            args.push("-i".into());
+            args.push(image.path.clone().into_os_string());
+        }
+        let user_prompt = if input.images.is_empty() {
+            input.prompt
+        } else {
+            let base = if input.prompt.trim().is_empty() {
+                "첨부한 이미지를 확인해 주세요.".to_owned()
+            } else {
+                input.prompt
+            };
+            let paths = input
+                .images
+                .iter()
+                .map(|image| format!("- {}", image.path.display()))
+                .collect::<Vec<_>>()
+                .join("\n");
+            format!("{base}\n\n[첨부 이미지 경로]\n{paths}")
+        };
         // `resume`은 `-s`·`-C`를 받지 않으므로 이 옵션들은 모두 앞에 둔다.
         let prompt = match input.session {
             Some(session) => {
                 args.extend(["resume", session].map(OsString::from));
-                input.prompt
+                user_prompt
             }
-            None => format!("{}\n\n---\n\n{}", self.instructions, input.prompt),
+            None => format!("{}\n\n---\n\n{}", self.instructions, user_prompt),
         };
         // 프롬프트는 표준 입력으로 준다(명령줄 길이 제한을 피하려고).
         args.push("-".into());
@@ -537,6 +557,7 @@ mod tests {
                 session,
                 work_dir: None,
                 prompt: "hello".into(),
+                images: &[],
             })
             .unwrap()
         };
@@ -557,6 +578,48 @@ mod tests {
         assert!(args.iter().position(|arg| arg == "-s").unwrap() < resume);
         assert!(args.iter().position(|arg| arg == "-C").unwrap() < resume);
         assert_eq!(&args[resume..], ["resume", "t1", "-"]);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn launch_with_images_passes_image_flag_before_resume() {
+        let dir = std::env::temp_dir().join(format!("codex-img-test-{}", crate::cli::new_key()));
+        let cli = CodexCli::new(
+            CodexConfig {
+                program: "codex".into(),
+                home: dir.clone(),
+                model: "m".into(),
+                effort: "low".into(),
+            },
+            "SYS",
+        )
+        .unwrap();
+        let img = dir.join("pic.png");
+        let images = [agent::AttachedImage {
+            path: img.clone(),
+            media_type: "image/png".into(),
+            name: None,
+        }];
+        let launch = cli
+            .launch(LaunchInput {
+                key: "k",
+                url: "http://127.0.0.1:1/mcp/k",
+                session: Some("t1"),
+                work_dir: None,
+                prompt: String::new(),
+                images: &images,
+            })
+            .unwrap();
+        let args: Vec<String> = launch
+            .args
+            .iter()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        let flag = args.iter().position(|a| a == "-i").unwrap();
+        let resume = args.iter().position(|a| a == "resume").unwrap();
+        assert!(flag < resume);
+        assert_eq!(args[flag + 1], img.to_string_lossy());
+        assert!(launch.stdin.contains("첨부한 이미지를 확인해 주세요."));
         let _ = std::fs::remove_dir_all(dir);
     }
 }

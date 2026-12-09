@@ -11,10 +11,10 @@ use std::{
 };
 
 use domain::{
-    event::SessionEvent,
+    event::{ImageAttachment, SessionEvent},
     ids::{ScheduleId, SessionId},
     schedule::{Schedule, ScheduleStore},
-    session::{SessionMeta, SessionStore, StoreError},
+    session::{SessionMeta, SessionStore, StoreError, StoredAttachment},
 };
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::Value;
@@ -22,7 +22,8 @@ use serde_json::Value;
 // 모든 문장이 `IF NOT EXISTS`라 이전 버전 DB에 다시 실행해도 빠진 테이블만 생긴다.
 // 5: 캘린더 테이블(4는 events.at). 6: Web Push 구독. 7: sessions.work_dir. 8: sessions.repo·branch.
 // 9: 프로젝트·세션 연결·아티팩트. 10: project_sessions.pending(스레드 대기열).
-const SCHEMA_VERSION: i32 = 12;
+// 13: attachments(세션 첨부 이미지 메타데이터).
+const SCHEMA_VERSION: i32 = 13;
 
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS sessions (
@@ -55,6 +56,16 @@ CREATE TABLE IF NOT EXISTS schedules (
     last_run_at INTEGER,
     last_session_id TEXT
 );
+CREATE TABLE IF NOT EXISTS attachments (
+    id TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    media_type TEXT NOT NULL,
+    name TEXT,
+    size INTEGER NOT NULL,
+    file_path TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_attachments_session ON attachments(session_id);
 ";
 
 type Job = Box<dyn FnOnce(&mut Connection) + Send>;
@@ -387,6 +398,55 @@ impl SessionStore for SqliteStore {
         self.call(move |connection| {
             connection.execute("DELETE FROM sessions WHERE id = ?1", [id])?;
             Ok(())
+        })
+    }
+
+    fn save_attachment(&self, record: &StoredAttachment) -> Result<(), StoreError> {
+        let record = record.clone();
+        self.call(move |connection| {
+            connection.execute(
+                "INSERT INTO attachments (id, session_id, media_type, name, size, file_path, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                params![
+                    record.attachment.id,
+                    record.session_id.as_str(),
+                    record.attachment.media_type,
+                    record.attachment.name,
+                    to_i64(record.attachment.size),
+                    record.path,
+                    to_i64(record.created_at),
+                ],
+            )?;
+            Ok(())
+        })
+    }
+
+    fn get_attachment(
+        &self,
+        session: &SessionId,
+        id: &str,
+    ) -> Result<Option<StoredAttachment>, StoreError> {
+        let session = session.as_str().to_owned();
+        let id = id.to_owned();
+        self.call(move |connection| {
+            connection
+                .query_row(
+                    "SELECT id, session_id, media_type, name, size, file_path, created_at FROM attachments WHERE session_id = ?1 AND id = ?2",
+                    params![session, id],
+                    |row| {
+                        Ok(StoredAttachment {
+                            attachment: ImageAttachment {
+                                id: row.get(0)?,
+                                media_type: row.get(2)?,
+                                name: row.get(3)?,
+                                size: to_u64(row.get(4)?),
+                            },
+                            session_id: SessionId::new(row.get::<_, String>(1)?),
+                            path: row.get(5)?,
+                            created_at: to_u64(row.get(6)?),
+                        })
+                    },
+                )
+                .optional()
         })
     }
 
