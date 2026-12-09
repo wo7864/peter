@@ -1002,7 +1002,8 @@ impl ProjectService {
             TurnEndReason::Error => "error",
             _ => "stopped",
         };
-        let mut text = tail_chars(notice.text.trim(), RELAY_CHARS);
+        let report = tail_chars(notice.text.trim(), RELAY_CHARS);
+        let mut text = report.clone();
         if stalled {
             text = format!(
                 "{}분 넘게 진행이 없어 Peter가 이 턴을 취소했다. `thread_read`로 상태를 보고 다시 시키거나 접근을 바꿔라.\n\n{text}",
@@ -1016,7 +1017,12 @@ impl ProjectService {
         };
         self.deliver(
             &coordinator,
-            format!("{title} · {label}"),
+            // 사용자에게는 스레드가 마지막에 한 말까지 보인다(긴 글은 "더보기"로 펼친다).
+            if report.is_empty() {
+                format!("{title} · {label}")
+            } else {
+                format!("{title} · {label}\n\n{report}")
+            },
             format!(
                 "<thread-update thread=\"{}\" title=\"{}\" state=\"{state}\">\n{text}\n</thread-update>",
                 notice.session,

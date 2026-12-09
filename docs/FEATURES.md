@@ -8,10 +8,10 @@ main의 코드(`e57ebc7`)를 기준으로 정리했다. 기능을 더하거나 �
 
 | 기능 | 설명 | 데스크톱 | 모바일 | 서버 모듈 / API |
 |---|---|---|---|---|
-| 프로젝트 | 이름·아이콘·색·폴더·지침·메모리. 기본 프로젝트가 늘 하나 있다 | 왼쪽 사이드바, 칸 머리의 프로젝트 설정 | 프로젝트 탭(목록, 새 프로젝트). 설정 편집 화면은 없다 | `agent/projects.rs`, `api/projects.rs` · `/api/projects[/{id}]` |
+| 프로젝트 | 이름·아이콘·색·폴더·지침·메모리. 기본 프로젝트가 늘 하나 있다 | 왼쪽 사이드바, 칸 머리의 프로젝트 설정, 프로젝트·칸 머리 우클릭 메뉴 | 프로젝트 탭(목록, 새 프로젝트). 설정 편집 화면은 없다 | `agent/projects.rs`, `api/projects.rs` · `/api/projects[/{id}]` |
 | 폴더 고르기 | 서버 PC의 폴더 탐색, 새 폴더(+git). 데스크톱 앱은 윈도우 선택 창 | 프로젝트 대화상자 | 새 프로젝트 | `api/fs.rs` · `/api/fs/dirs` |
 | 코디네이터·스레드 | 코디네이터가 일을 스레드(전용 워크트리)에 맡긴다. 동시 3개, 20분 멈추면 취소 | 프로젝트 칸, "스레드" 메뉴(새 스레드) | 대화 화면의 스레드 시트 | `agent/projects.rs` · `/api/projects/{id}/threads`, `/api/sessions/{id}/resolved` |
-| 대화 | 스트리밍, 진행 중 추가 지시, 중단, 마크다운·표, 도구 호출 카드. 재시작 때 30분 안에 끊긴 턴 이어 하기 | 칸 | 대화 화면 | `agent/session.rs`, `api/sessions.rs`, `store-sqlite` · `/api/sessions…`, `/ws/events` |
+| 대화 | 스트리밍, 진행 중 추가 지시, 중단, 마크다운·표, 코드 블록 복사 버튼, 긴 코디네이터·Peter 글 "더보기", 도구 호출 카드. 재시작 때 30분 안에 끊긴 턴 이어 하기 | 칸 | 대화 화면 | `agent/session.rs`, `api/sessions.rs`, `store-sqlite` · `/api/sessions…`, `/ws/events` |
 | 할 일 패널 | `todo_write` 계획 표시 | 대화 위 | 대화 위 | `agent/tools/todo.rs` |
 | 결정 카드 | `ask_user` 질문을 버튼으로. 프로젝트에 "답 필요" 표시 | 대화 | 대화 | `agent/tools/project.rs`, `agent/event_log.rs` |
 | A2UI | 답변의 ```` ```a2ui ```` 블록을 양식·카드·차트로 그리고 조작을 되돌려 보낸다 | 대화 | 대화 | `agent/prompt.rs`, `web/src/features/a2ui` |

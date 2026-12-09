@@ -758,3 +758,35 @@
 .settings-body .usage-bar {
   width: 110px;
 }
+
+/* 우클릭 메뉴: 누른 자리에 뜬다. */
+.ctx-menu {
+  position: fixed;
+  z-index: 31;
+  width: max-content;
+  min-width: 150px;
+  padding: 5px;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  background: var(--panel);
+  box-shadow: 0 10px 30px rgb(0 0 0 / 22%);
+}
+
+.ctx-menu .menu-row {
+  height: 32px;
+  gap: 10px;
+  padding: 0 16px 0 12px;
+  color: var(--text);
+}
+
+.ctx-menu .menu-row .icon {
+  color: var(--muted);
+}
+
+.ctx-menu .menu-row[data-danger] {
+  color: var(--danger, #d64545);
+}
+
+.ctx-menu .menu-row[data-danger] .icon {
+  color: inherit;
+}

@@ -3,6 +3,7 @@ import { confirmDialog } from '../../shared/ui/confirmStore'
 import { useState } from 'react'
 import { postJson } from '../../shared/api/http'
 import { AssistantContent, UserContent } from '../a2ui/ChatA2ui'
+import { Collapsible } from './Collapsible'
 import { CalendarToolCard } from './CalendarToolCard'
 import { DecisionCard } from './DecisionCard'
 import { decisionOf } from './decision'
@@ -17,7 +18,7 @@ export function ChatItemView({ item, sessionId }: { item: ChatItem; sessionId?: 
       return (
         <div className="item user" data-from={item.from}>
           {item.from && <span className="from">{FROM_LABEL[item.from]}</span>}
-          <UserContent text={item.text} />
+          {item.from ? <Collapsible text={item.text} /> : <UserContent text={item.text} />}
           {item.queued && <span className="tag">진행 중에 보냄</span>}
         </div>
       )

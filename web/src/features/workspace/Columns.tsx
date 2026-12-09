@@ -1,22 +1,19 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { postJson } from '../../shared/api/http'
 import { usePolled } from '../../shared/api/usePolled'
 import type { ProjectDetailInfo } from '../../shared/types/ProjectDetailInfo'
 import type { ProjectSummary } from '../../shared/types/ProjectSummary'
-import type { StartThreadRequest } from '../../shared/types/StartThreadRequest'
 import type { ThreadInfo } from '../../shared/types/ThreadInfo'
 import { Icon } from '../../shared/ui/icons'
-import { showToast } from '../../shared/ui/toastStore'
 import { ChatView } from '../chat/ChatView'
 import { ChatStoreProvider } from '../chat/store'
 import { createArtifactTab, createDiffTab } from '../panels/tabs'
-import { ProjectSettingsDialog } from '../projects/ProjectDialogs'
 import { ProjectIcon } from '../projects/ProjectIcon'
 import { projectColor, projectStatus, useProject, useProjects } from '../projects/useProjects'
 import { folderName } from '../sessions/model'
 import { columnDragSource, columnDropTarget, tabDragSource, useColumnDrag } from './dragColumns'
 import { arrange, attachedTabs, columnKey, groupOf, tabKindLabel, useLayout, type Column, type PaneTab } from './layout'
 import { threadTab } from './openSession'
+import { startThread, useProjectMenu } from './ProjectMenu'
 import { TabBody } from './TabBody'
 
 /** 한 칸의 최소 폭(px). 이보다 좁아지면 칸을 뒤로 보낸다. */
@@ -141,12 +138,12 @@ function ProjectHeader({ index, summary }: { index: number; summary: ProjectSumm
   const project = summary.project
   const closeColumn = useLayout((state) => state.closeColumn)
   const [menu, setMenu] = useState(false)
-  const [settings, setSettings] = useState(false)
+  const projectMenu = useProjectMenu(project)
   const status = projectStatus(summary)
   const busy = summary.running > 0 || summary.coordinator_running
 
   return (
-    <header className="col-head" {...columnDragSource({ project: project.id })}>
+    <header className="col-head" {...columnDragSource({ project: project.id })} onContextMenu={projectMenu.onContextMenu}>
       <ColumnNumber index={index} />
       <Swatch project={summary} />
       <span className="col-title">{project.name}</span>
@@ -172,22 +169,13 @@ function ProjectHeader({ index, summary }: { index: number; summary: ProjectSumm
         </button>
         {menu && <ThreadsMenu summary={summary} onClose={() => setMenu(false)} />}
       </span>
-      <button type="button" className="col-btn" aria-label="프로젝트 설정" title="프로젝트 설정" onClick={() => setSettings(true)}>
+      <button type="button" className="col-btn" aria-label="프로젝트 설정" title="프로젝트 설정" onClick={projectMenu.openSettings}>
         <Icon name="gear" size={15} />
       </button>
       <button type="button" className="col-btn" aria-label="칸 닫기" title="칸 닫기" onClick={() => closeColumn({ project: project.id })}>
         <Icon name="close" size={14} />
       </button>
-      {settings && (
-        <ProjectSettingsDialog
-          project={project}
-          onClose={() => setSettings(false)}
-          onDeleted={() => {
-            setSettings(false)
-            closeColumn({ project: project.id })
-          }}
-        />
-      )}
+      {projectMenu.element}
     </header>
   )
 }
@@ -206,22 +194,18 @@ function ThreadsMenu({ summary, onClose }: { summary: ProjectSummary; onClose: (
     onClose()
   }
 
-  const startThread = async () => {
-    try {
-      const body: StartThreadRequest = {}
-      const started = await postJson<{ id: string }>(`/api/projects/${project.id}/threads`, body)
-      if (started) pick(threadTab(started.id, '새 스레드'))
-      void useProjects.getState().refresh()
-    } catch (cause) {
-      showToast(`스레드를 만들 수 없습니다: ${String(cause)}`, 'error')
-    }
-  }
-
   return (
     <>
       <div className="menu-backdrop" onClick={onClose} />
       <div className="menu" role="dialog" aria-label={`${project.name} 스레드`}>
-        <button type="button" className="menu-row menu-new" onClick={() => void startThread()}>
+        <button
+          type="button"
+          className="menu-row menu-new"
+          onClick={() => {
+            onClose()
+            void startThread(project.id)
+          }}
+        >
           <Icon name="plus" size={15} />
           <span>새 스레드</span>
         </button>

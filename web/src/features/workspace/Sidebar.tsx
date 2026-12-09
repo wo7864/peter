@@ -13,6 +13,7 @@ import { hasTrouble } from '../status/model'
 import { CLOSED_POLL_MS, useCliStatus } from '../status/useCliStatus'
 import { focusedProject, useLayout } from './layout'
 import { openSession } from './openSession'
+import { useProjectMenu } from './ProjectMenu'
 import { SettingsDialog } from './SettingsDialog'
 
 export type SidePage = 'work' | 'calendar' | 'games'
@@ -142,8 +143,10 @@ export function Sidebar({ rail, onToggle, numbers, behind, page, onPage, schedul
 
 function ProjectRow({ summary, number, behind, onPick }: { summary: ProjectSummary; number?: string; behind: boolean; onPick: (id: string) => void }) {
   const status = projectStatus(summary)
+  const menu = useProjectMenu(summary.project, () => onPick(summary.project.id))
   return (
-    <button type="button" className="side-project" data-open={number !== undefined} onClick={() => onPick(summary.project.id)}>
+    <>
+      <button type="button" className="side-project" data-open={number !== undefined} onClick={() => onPick(summary.project.id)} onContextMenu={menu.onContextMenu}>
       <span className="side-project-line">
         <ProjectIcon project={summary.project} size={20} />
         <span className="side-project-name">{summary.project.name}</span>
@@ -156,13 +159,17 @@ function ProjectRow({ summary, number, behind, onPick }: { summary: ProjectSumma
           <span className="side-status-text">{status.tone === 'wait' ? `답 기다림 · ${status.text}` : status.text}</span>
         </span>
       )}
-    </button>
+      </button>
+      {menu.element}
+    </>
   )
 }
 
 function RailProject({ summary, number, behind, onPick }: { summary: ProjectSummary; number?: string; behind: boolean; onPick: (id: string) => void }) {
   const status = projectStatus(summary)
+  const menu = useProjectMenu(summary.project, () => onPick(summary.project.id))
   return (
+    <>
     <button
       type="button"
       className="rail-btn"
@@ -170,10 +177,13 @@ function RailProject({ summary, number, behind, onPick }: { summary: ProjectSumm
       aria-label={`${summary.project.name}${status.text ? `, ${status.text}` : ''}`}
       title={summary.project.name}
       onClick={() => onPick(summary.project.id)}
+      onContextMenu={menu.onContextMenu}
     >
       <ProjectIcon project={summary.project} size={28} />
       {status.tone !== 'idle' && <span className="dot rail-dot" data-tone={status.tone} aria-hidden="true" />}
       {(number || behind) && <span className="rail-place">{number ?? '뒤'}</span>}
     </button>
+    {menu.element}
+    </>
   )
 }

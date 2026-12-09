@@ -1,8 +1,27 @@
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import { parseMarkdown, type Block, type Inline } from './markdown'
 
 export function Markdown({ text }: { text: string }) {
   return <div className="markdown">{parseMarkdown(text).map(renderBlock)}</div>
+}
+
+/** 코드 블록. 마우스를 올리면 오른쪽 위에 복사 버튼이 뜬다. */
+function CodeBlock({ text }: { text: string }) {
+  const [copied, setCopied] = useState(false)
+  const copy = () => {
+    void navigator.clipboard.writeText(text).then(() => {
+      setCopied(true)
+      window.setTimeout(() => setCopied(false), 1500)
+    })
+  }
+  return (
+    <div className="md-code">
+      <pre>{text}</pre>
+      <button type="button" className="md-copy" onClick={copy}>
+        {copied ? '복사됨' : '복사'}
+      </button>
+    </div>
+  )
 }
 
 function renderBlock(block: Block, key: number): ReactNode {
@@ -26,7 +45,7 @@ function renderBlock(block: Block, key: number): ReactNode {
     case 'quote':
       return <blockquote key={key}>{block.children.map(renderInline)}</blockquote>
     case 'code':
-      return <pre key={key}>{block.text}</pre>
+      return <CodeBlock key={key} text={block.text} />
     case 'table':
       return (
         <div key={key} className="md-table">
