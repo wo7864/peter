@@ -553,11 +553,12 @@ fn build_calendar(
     Ok(Arc::new(service))
 }
 
-/// MCP로 노출할 도구. `agent`·`project` 툴셋(할 일, 프로젝트 협업)은 에이전트 세션 안에서만 의미가 있어 뺀다.
+/// 외부 MCP 클라이언트(`/mcp`)에 노출할 도구. `agent`·`project` 툴셋(할 일, 프로젝트 협업)은 에이전트 세션 안에서만 의미가 있어 뺀다.
+/// `shell`은 외부에 임의 명령 실행을 열지 않으려고 뺀다(CLI 백엔드는 도구 다리로 받는다).
 fn mcp_tools(tools: &ToolRegistry) -> anyhow::Result<ToolRegistry> {
     let mut registry = ToolRegistry::new();
     for toolset in tools.toolsets() {
-        if toolset.id != "agent" && toolset.id != "project" {
+        if !["agent", "project", "shell"].contains(&toolset.id.as_str()) {
             registry = registry.with_toolset(toolset.clone())?;
         }
     }
@@ -604,6 +605,7 @@ fn build_tools(
         calendar::toolset(Arc::clone(calendar)),
         tools::project_toolset(projects),
         tools::peter_toolset(projects),
+        tools::shell_toolset(),
     ];
     match &config.gmail {
         Some(gmail) => available.push(gmail::toolset(Arc::new(GmailClient::new(gmail.clone())))),
@@ -629,10 +631,11 @@ fn build_tools(
             })?;
         registry = registry.with_toolset(toolset.clone())?;
     }
-    // 프로젝트 협업과 앱 조작은 설정과 상관없이 늘 켠다(코디네이터가 기대는 기능이다).
+    // 프로젝트 협업·앱 조작·셸은 설정과 상관없이 늘 켠다(코디네이터가 기대고, 셸이 없으면 화면 조작으로 돌아간다).
     for toolset in [
         tools::project_toolset(projects),
         tools::peter_toolset(projects),
+        tools::shell_toolset(),
     ] {
         if !config.toolsets.iter().any(|id| id == &toolset.id) {
             registry = registry.with_toolset(toolset)?;

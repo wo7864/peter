@@ -1,14 +1,16 @@
-//! 에이전트 도구: 계획용 `agent` 툴셋과 루프 검증용 `debug` 툴셋.
+//! 에이전트 도구: 계획용 `agent`, 명령 실행용 `shell`, 루프 검증용 `debug` 툴셋.
 
 mod echo;
 mod panel;
 mod project;
+mod shell;
 mod sleep;
 mod todo;
 
 pub use echo::EchoTool;
 pub use panel::{PanelCloseTool, PanelOpenTool};
 pub use project::{peter_toolset, project_toolset};
+pub use shell::ShellTool;
 pub use sleep::SleepTool;
 pub use todo::TodoWriteTool;
 
@@ -31,6 +33,18 @@ pub fn agent_toolset() -> Toolset {
     .with(TodoWriteTool)
     .with(PanelOpenTool)
     .with(PanelCloseTool)
+}
+
+const SHELL_INSTRUCTIONS: &str = "- 명령으로 할 수 있는 일(스크립트 실행, git, python, cargo, `.env` 같은 파일 쓰기·덧붙이기, 프로그램 실행)은 알맞은 `cwd`를 주고 `shell`로 한다.
+- 셸로 할 수 있는 일에는 데스크톱 마우스·키보드(`windows_*` 도구)를 쓰거나 탐색기·실행 창을 열지 않는다.
+- 프로젝트 폴더나 사용자가 허락한 작업 폴더 밖을 다뤄야 하면, 먼저 대화에서 그 폴더에 대한 허락을 받고 나서 실행한다.
+- API 키 같은 비밀 값은 출력하거나 코드·커밋에 넣지 않는다.";
+
+/// 사용자 PC에서 명령을 실행하는 도구 묶음.
+pub fn shell_toolset() -> Toolset {
+    Toolset::new("shell", "셸", "사용자 PC에서 셸 명령을 실행하는 도구.")
+        .instructions(SHELL_INSTRUCTIONS)
+        .with(ShellTool)
 }
 
 /// 루프 검증용 개발 도구 묶음.
