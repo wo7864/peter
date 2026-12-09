@@ -32,6 +32,15 @@ const SOCKET_LABEL = { connecting: '연결 중', open: '연결됨', closed: '연
 
 /** 맨 아래에서 이 거리 안이면 새 내용을 따라 내려간다(px, 휴대폰). */
 const STICK_PX = 80
+/** 처음 그리는 최근 항목 수와, 위로 스크롤할 때마다 더 불러오는 수. */
+const INITIAL_ITEMS = 40
+const PAGE_ITEMS = 40
+/** 맨 위에서 이 거리 안으로 올라오면 이전 항목을 더 그린다(px). */
+const LOAD_MORE_PX = 300
+/** 이벤트가 이만큼 멈추면 기록을 다 받은 것으로 보고 대화를 보여 준다(ms). */
+const SETTLE_MS = 120
+/** 기록이 끝나지 않아도 이 시간이 지나면 보여 준다(ms). */
+const SETTLE_MAX_MS = 1500
 /** 휴대폰 입력창이 자라는 최대 줄 수. */
 const MAX_COMPOSER_LINES = 6
 
@@ -77,6 +86,24 @@ export function ChatView({ sessionId, project, onSessionLost, placeholder, heade
   // 휴대폰: 사용자가 위쪽을 읽는 중이면 끌어내리지 않고 "새 메시지" 알약을 띄운다.
   const atBottom = useRef(true)
   const [unseen, setUnseen] = useState(false)
+  // 처음 열 때 쌓여 오는 기록이 스크롤되는 모습을 보이지 않도록, 받기가 멈출 때까지 가린다.
+  const [ready, setReady] = useState(false)
+  const [limit, setLimit] = useState(INITIAL_ITEMS)
+  const prepend = useRef<{ height: number; top: number } | null>(null)
+
+  useEffect(() => {
+    setReady(false)
+    setLimit(INITIAL_ITEMS)
+    atBottom.current = true
+    const timer = window.setTimeout(() => setReady(true), SETTLE_MAX_MS)
+    return () => window.clearTimeout(timer)
+  }, [sessionId])
+
+  useEffect(() => {
+    if (ready || socket !== 'open') return
+    const timer = window.setTimeout(() => setReady(true), SETTLE_MS)
+    return () => window.clearTimeout(timer)
+  }, [ready, socket, items])
 
   useEffect(() => {
     attachmentsRef.current = attachments
@@ -88,16 +115,34 @@ export function ChatView({ sessionId, project, onSessionLost, placeholder, heade
     }
   }, [])
 
-  useEffect(() => {
-    if (!narrow || atBottom.current) endRef.current?.scrollIntoView({ block: 'end' })
-    else setUnseen(true)
-  }, [items, narrow])
+  // 이전 항목을 위에 붙인 뒤에는 보던 자리를 그대로 둔다.
+  useLayoutEffect(() => {
+    const element = scroller.current
+    const before = prepend.current
+    if (!element || !before) return
+    prepend.current = null
+    element.scrollTop = before.top + (element.scrollHeight - before.height)
+  }, [limit])
+
+  // 맨 아래를 보는 중이면 새 내용을 따라 내려간다. 애니메이션 없이 바로 이동한다.
+  useLayoutEffect(() => {
+    const element = scroller.current
+    if (!element) return
+    if (atBottom.current || !ready) {
+      element.scrollTop = element.scrollHeight
+      setUnseen(false)
+    } else if (narrow) setUnseen(true)
+  }, [items, ready, narrow])
 
   const onScroll = () => {
     const element = scroller.current
     if (!element) return
     atBottom.current = element.scrollHeight - element.scrollTop - element.clientHeight < STICK_PX
     if (atBottom.current) setUnseen(false)
+    if (ready && element.scrollTop < LOAD_MORE_PX && !prepend.current && hiddenCount > 0) {
+      prepend.current = { height: element.scrollHeight, top: element.scrollTop }
+      setLimit((value) => value + PAGE_ITEMS)
+    }
   }
 
   const scrollToEnd = () => {
@@ -216,7 +261,9 @@ export function ChatView({ sessionId, project, onSessionLost, placeholder, heade
     }
   }
 
-  const visible = items.filter(isVisible)
+  const allVisible = items.filter(isVisible)
+  const hiddenCount = Math.max(0, allVisible.length - limit)
+  const visible = hiddenCount > 0 ? allVisible.slice(hiddenCount) : allVisible
 
   return (
     <section
@@ -240,7 +287,8 @@ export function ChatView({ sessionId, project, onSessionLost, placeholder, heade
       <div
         className="messages"
         ref={scroller}
-        onScroll={narrow ? onScroll : undefined}
+        onScroll={onScroll}
+        style={ready ? undefined : { visibility: 'hidden' }}
         onClick={(event) => {
           const link = (event.target as Element).closest<HTMLAnchorElement>('a[data-local]')
           if (!link) return
