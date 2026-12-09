@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
 import { usePolled } from '../../shared/api/usePolled'
 import type { ProjectDetailInfo } from '../../shared/types/ProjectDetailInfo'
 import type { ProjectSummary } from '../../shared/types/ProjectSummary'
@@ -340,16 +340,19 @@ function ThreadRow({ thread, onOpen }: { thread: ThreadInfo; onOpen: (tab: PaneT
 
 /** 프로젝트 대화 옆에 붙은 탭 칸. 분할 트리(`PaneNode`)에 따라 상하·좌우로 여러 스레드를 동시에 띄운다. */
 function AttachedPane({ index, project }: { index: number; project: string }) {
+  const summary = useProject(project)
   const group = useLayout((state) => groupOf(state.groups, project))
   const pane = resolvePane(group)
   const drop = useDropSide(project, 'after', paneHost(project))
 
   if (!pane) return null
   const tabMap = new Map(group.tabs.map((tab) => [tab.id, tab]))
+  const color = summary ? projectColor(summary.project) : undefined
+  const style = color ? ({ '--project-color': color } as CSSProperties) : undefined
 
   return (
     <Stack host={paneHost(project)}>
-      <div className="col col-pane-root" data-attached="true" data-drop={drop} {...columnDropTarget({ project }, paneHost(project))}>
+      <div className="col col-pane-root" data-attached="true" data-drop={drop} style={style} {...columnDropTarget({ project }, paneHost(project))}>
         <PaneBranch node={pane} project={project} tabMap={tabMap} index={index} />
         {drop && <DropPreview zone={drop} />}
       </div>
@@ -388,6 +391,7 @@ function PaneSplitView({
 }) {
   const containerRef = useRef<HTMLDivElement>(null)
   const resizeSplit = useLayout((state) => state.resizeSplit)
+  const [resizingIndex, setResizingIndex] = useState<number | null>(null)
   const sizes = node.sizes.length === node.children.length ? node.sizes : node.children.map(() => 1)
 
   const startResize = (dividerIndex: number) => (event: ReactPointerEvent<HTMLDivElement>) => {
@@ -401,6 +405,7 @@ function PaneSplitView({
     const totalPx = vertical ? rect.height : rect.width
     if (totalPx <= 0) return
 
+    setResizingIndex(dividerIndex)
     const startPos = vertical ? event.clientY : event.clientX
     const startSizes = [...sizes]
     const totalUnits = startSizes.reduce((sum, value) => sum + value, 0)
@@ -418,12 +423,15 @@ function PaneSplitView({
     }
 
     const onUp = () => {
+      setResizingIndex(null)
       window.removeEventListener('pointermove', onMove)
       window.removeEventListener('pointerup', onUp)
+      window.removeEventListener('pointercancel', onUp)
     }
 
     window.addEventListener('pointermove', onMove)
     window.addEventListener('pointerup', onUp)
+    window.addEventListener('pointercancel', onUp)
   }
 
   return (
@@ -434,6 +442,7 @@ function PaneSplitView({
             <div
               className="pane-resizer"
               data-direction={node.direction}
+              data-resizing={resizingIndex === i - 1 || undefined}
               role="separator"
               aria-orientation={node.direction === 'vertical' ? 'horizontal' : 'vertical'}
               onPointerDown={startResize(i - 1)}
@@ -460,6 +469,7 @@ function PaneLeafView({
   tabMap: Map<string, PaneTab>
   index?: number
 }) {
+  const summary = useProject(project)
   const selectTab = useLayout((state) => state.selectTab)
   const closeTabs = useLayout((state) => state.closeTabs)
   const detach = useLayout((state) => state.detach)
@@ -482,6 +492,7 @@ function PaneLeafView({
     >
       <header className="col-head">
         <ColumnNumber index={index} />
+        {summary && <span className="pane-project-dot" aria-hidden="true" />}
         {tabs.length === 1 ? (
           <div className="pane-tabs">
             <span
@@ -550,13 +561,15 @@ function DetachedColumn({ index, project, tab }: { index?: number; project: stri
   const closeColumn = useLayout((state) => state.closeColumn)
   const focus = useLayout((state) => state.focus)
   const name = summary?.project.name ?? '프로젝트'
+  const color = summary ? projectColor(summary.project) : undefined
+  const style = color ? ({ '--project-color': color } as CSSProperties) : undefined
   const key = `${project}/${tab.id}`
   const drop = useDropSide(key, 'both', key)
 
   return (
     <Stack host={key}>
-      <section className="col pane" data-detached="true" data-drop={drop} {...columnDropTarget({ project, tab: tab.id })} onPointerDown={() => focus({ project, tab: tab.id })}>
-        <header className="col-head" {...columnDragSource({ project, tab: tab.id })} style={{ boxShadow: `inset 0 2px 0 ${summary ? projectColor(summary.project) : 'transparent'}` }}>
+      <section className="col pane" data-detached="true" data-drop={drop} style={style} {...columnDropTarget({ project, tab: tab.id })} onPointerDown={() => focus({ project, tab: tab.id })}>
+        <header className="col-head" {...columnDragSource({ project, tab: tab.id })}>
           <ColumnNumber index={index} />
           <Swatch project={summary} />
           <button type="button" className="crumb" aria-label={`${name} 대화 옆에 붙이기`} title="프로젝트 대화 옆에 붙이기" onClick={() => attach(project, tab.id)}>
@@ -564,6 +577,7 @@ function DetachedColumn({ index, project, tab }: { index?: number; project: stri
             {name}
           </button>
           <span className="crumb-sep">/</span>
+          {summary && <span className="pane-project-dot" aria-hidden="true" />}
           <span className="col-title">{tab.title}</span>
           <span className="spacer" />
           <button type="button" className="col-btn" aria-label="칸 닫기" title="칸 닫기" onClick={() => closeColumn({ project, tab: tab.id })}>
