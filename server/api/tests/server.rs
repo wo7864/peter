@@ -19,7 +19,7 @@ use domain::{
         CaptureOptions, Device, DeviceCatalog, DeviceError, DeviceInfo, EmulatorControl, Frame,
         Platform, Point,
     },
-    event::{AgentEvent, SessionEvent},
+    event::{AgentEvent, MessageFrom, SessionEvent},
     game::{GameStatus, GameStatusSource},
     ids::DeviceId,
 };
@@ -399,7 +399,7 @@ async fn a_thread_reports_to_its_project_coordinator() {
     let events = collect_turn(&mut socket).await;
     assert!(matches!(
         &events[0].event,
-        AgentEvent::UserMessage { text, .. } if text.starts_with("[스레드 업데이트] Fix login")
+        AgentEvent::UserMessage { text, from: Some(MessageFrom::Peter), .. } if text.starts_with("Fix login")
     ));
 
     let detail: api::ProjectDetailInfo = http

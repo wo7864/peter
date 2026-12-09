@@ -24,7 +24,7 @@ const ORDERED = /^\s*\d+[.)]\s+(.*)$/
 const QUOTE = /^\s*>\s?(.*)$/
 const TABLE_RULE = /^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)*\|?\s*$/
 const INLINE =
-  /`([^`\n]+)`|\*\*(.+?)\*\*|\*([^*\s](?:[^*\n]*[^*\s])?)\*|\[([^\]\n]+)\]\((https?:\/\/[^)\s]+)\)/
+  /`([^`\n]+)`|\*\*(.+?)\*\*|\*([^*\s](?:[^*\n]*[^*\s])?)\*|\[([^\]\n]+)\]\((https?:\/\/[^)\s]+|file:\/\/\/[^)\s]+|artifact:[\w-]+)\)/
 
 export function parseMarkdown(text: string): Block[] {
   const lines = text.replace(/\r\n?/g, '\n').split('\n')

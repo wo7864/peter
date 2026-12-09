@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import type { BrowserNavigation } from '../../shared/types/BrowserNavigation'
 import type { DeviceInfo } from '../../shared/types/DeviceInfo'
+import { Icon } from '../../shared/ui/icons'
 import { ScreenView } from './ScreenView'
 import { useBrowser } from './useBrowser'
 
@@ -131,26 +132,30 @@ function BrowserBar({ url, navigate }: { url: string; navigate: (to: BrowserNavi
 
   return (
     <form className="browser-bar" onSubmit={submit}>
-      <button type="button" title="뒤로" onClick={() => navigate({ type: 'back' })}>
-        ←
+      <button type="button" className="browser-nav" aria-label="뒤로" title="뒤로" onClick={() => navigate({ type: 'back' })}>
+        <Icon name="back" size={16} strokeWidth={2} />
       </button>
-      <button type="button" title="앞으로" onClick={() => navigate({ type: 'forward' })}>
-        →
+      <button type="button" className="browser-nav" aria-label="앞으로" title="앞으로" onClick={() => navigate({ type: 'forward' })}>
+        <Icon name="chevron" size={16} strokeWidth={2} />
       </button>
-      <button type="button" title="새로고침" onClick={() => navigate({ type: 'reload' })}>
-        ⟳
+      <button type="button" className="browser-nav" aria-label="새로고침" title="새로고침" onClick={() => navigate({ type: 'reload' })}>
+        <Icon name="rotate" size={15} strokeWidth={2} />
       </button>
-      <input
-        aria-label="주소"
-        value={draft ?? readable(url)}
-        spellCheck={false}
-        onChange={(event) => setDraft(event.target.value)}
-        onFocus={(event) => event.target.select()}
-        onBlur={() => setDraft(null)}
-        onKeyDown={(event) => {
-          if (event.key === 'Escape') setDraft(null)
-        }}
-      />
+      <label className="browser-address">
+        <Icon name="globe" size={14} strokeWidth={1.8} />
+        <input
+          aria-label="주소"
+          value={draft ?? readable(url)}
+          placeholder="주소 입력"
+          spellCheck={false}
+          onChange={(event) => setDraft(event.target.value)}
+          onFocus={(event) => event.target.select()}
+          onBlur={() => setDraft(null)}
+          onKeyDown={(event) => {
+            if (event.key === 'Escape') setDraft(null)
+          }}
+        />
+      </label>
     </form>
   )
 }

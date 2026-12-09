@@ -306,13 +306,60 @@
 
 .browser-bar {
   display: flex;
-  gap: 6px;
+  gap: 2px;
   align-items: center;
 }
 
-.browser-bar input {
+.browser-bar button.browser-nav {
+  width: 30px;
+  height: 30px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--muted);
+}
+
+.browser-bar button.browser-nav:hover {
+  background: var(--surface);
+  color: var(--text);
+}
+
+.browser-address {
   flex: 1;
   min-width: 0;
+  height: 32px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: 6px;
+  padding: 0 12px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--muted);
+  transition: border-color 120ms, background 120ms;
+}
+
+.browser-address:focus-within {
+  border-color: var(--accent);
+  background: var(--panel);
+}
+
+.browser-bar .browser-address input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
 }
 
 /* 휴대폰(더보기 > 화면): 화면을 폭·높이에 맞춰 크게, 조작 버튼은 44pt. */
@@ -332,15 +379,20 @@
   }
 
   .more-panel .screen-keys button,
-  .more-panel .browser-bar button,
+  .more-panel .browser-bar button:not(.browser-nav),
   .more-panel .launcher button {
     min-width: 56px;
     height: 44px;
     font-size: 18px;
   }
 
-  .more-panel .browser-bar input {
+  .more-panel .browser-bar button.browser-nav {
+    width: 44px;
     height: 44px;
+  }
+
+  .more-panel .browser-address {
+    height: 40px;
   }
 }
 

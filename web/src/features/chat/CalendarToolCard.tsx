@@ -86,7 +86,7 @@ export function CalendarToolCard({ name, summary }: { name: string; summary: str
   }
 
   return (
-    <div className="item tool calendar-tool" data-status="done">
+    <div className="item calendar-tool">
       <div className="calendar-tool-head">
         <span aria-hidden="true">⚙</span>
         <code>{name}</code>

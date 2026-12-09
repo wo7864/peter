@@ -183,7 +183,10 @@ impl Client {
             .await
             .unwrap();
         let response = http
-            .post(format!("{base}/api/projects/{}/threads", project["id"].as_str().unwrap()))
+            .post(format!(
+                "{base}/api/projects/{}/threads",
+                project["id"].as_str().unwrap()
+            ))
             .bearer_auth(TOKEN)
             .json(&json!({}))
             .send()
@@ -505,7 +508,6 @@ async fn the_router_moves_a_limited_model_to_the_other_one() {
     let first = client.turn("/think FAKE:limit opus-fake").await;
     assert_eq!(end(&first), TurnEndReason::Completed, "{first:?}");
     assert!(text(&first).contains("model=hydrogen-fake"));
-    assert!(thinking(&first).contains("opus-fake 실패로 대신"));
     assert!(
         !first
             .iter()
@@ -516,7 +518,6 @@ async fn the_router_moves_a_limited_model_to_the_other_one() {
     let second = client.turn("/think 다음 계획").await;
     assert_eq!(end(&second), TurnEndReason::Completed);
     assert!(text(&second).contains("model=hydrogen-fake"));
-    assert!(thinking(&second).contains("다른 모델 한도 초과"));
 }
 
 #[tokio::test]
@@ -538,6 +539,7 @@ async fn a_turn_cut_by_a_restart_resumes_in_the_same_cli_session() {
     session.log().emit(AgentEvent::UserMessage {
         text: "FAKE:write resumed.txt yes".into(),
         queued: false,
+        from: None,
     });
     session.log().emit(AgentEvent::TurnStarted);
     let state = store_state(&store, &id);

@@ -588,7 +588,7 @@ impl Conversation for RoutedConversation {
         }
         let model = &self.models[route.index()];
         tracing::info!(route = route.name(), %model, reason, "routed turn");
-        let collect = Collect::new(context.sink, Some(format!("→ {model} ({reason})\n")), true);
+        let collect = Collect::new(context.sink, true);
         let saver = self.saver(route, context.state);
         let mut end = self.inner[route.index()]
             .run_turn(
@@ -619,22 +619,14 @@ impl Conversation for RoutedConversation {
                     _ => None,
                 })
                 .unwrap_or("오류");
-            let model = &self.models[route.index()];
             tracing::warn!(
                 from = failed.name(),
                 to = route.name(),
                 why,
                 "router fallback"
             );
-            let collect = Collect::new(
-                context.sink,
-                Some(format!(
-                    "→ {model} ({} 실패로 대신: {why})\n",
-                    self.models[failed.index()]
-                )),
-                false,
-            );
-            // 턴 시작은 이미 알렸다. 생각 글로 넘긴 사실만 알린다.
+            let collect = Collect::new(context.sink, false);
+            // 턴 시작은 이미 알렸다.
             collect.started();
             let saver = self.saver(route, context.state);
             end = self.inner[route.index()]
@@ -677,13 +669,12 @@ impl Conversation for RoutedConversation {
     }
 }
 
-/// 이벤트를 그대로 넘기면서 답 글만 모아 둔다. 턴이 시작되면 고른 모델을 생각 글로 한 번 알린다.
+/// 이벤트를 그대로 넘기면서 답 글만 모아 둔다.
 /// `hold`면 오류와 턴 끝 이벤트를 붙잡아 둔다(다른 모델로 넘길지 정한 뒤 내보내거나 버린다).
 /// 넘겨받은 쪽은 턴 시작 이벤트를 다시 내지 않는다.
 struct Collect<'a> {
     inner: &'a dyn EventSink,
     text: Mutex<String>,
-    note: Mutex<Option<String>>,
     visible: AtomicBool,
     hold: bool,
     held: Mutex<Vec<AgentEvent>>,
@@ -692,11 +683,10 @@ struct Collect<'a> {
 }
 
 impl<'a> Collect<'a> {
-    fn new(inner: &'a dyn EventSink, note: Option<String>, hold: bool) -> Self {
+    fn new(inner: &'a dyn EventSink, hold: bool) -> Self {
         Self {
             inner,
             text: Mutex::default(),
-            note: Mutex::new(note),
             visible: AtomicBool::new(false),
             hold,
             held: Mutex::default(),
@@ -704,12 +694,9 @@ impl<'a> Collect<'a> {
         }
     }
 
-    /// 턴 시작을 이미 알린 것으로 치고 알림 글을 바로 낸다.
+    /// 턴 시작을 이미 알린 것으로 친다.
     fn started(&self) {
         self.started.store(true, Ordering::Relaxed);
-        if let Some(text) = lock(&self.note).take() {
-            self.inner.emit(AgentEvent::ThinkingDelta { text });
-        }
     }
 
     fn take_held(&self) -> Vec<AgentEvent> {
@@ -739,9 +726,6 @@ impl EventSink for Collect<'_> {
                 return;
             }
             self.inner.emit(event);
-            if let Some(text) = lock(&self.note).take() {
-                self.inner.emit(AgentEvent::ThinkingDelta { text });
-            }
             return;
         }
         self.inner.emit(event);
@@ -963,7 +947,7 @@ mod tests {
         let (end, events) = turn(&mut conversation, "/think 계획").await;
         assert_eq!(end, TurnEndReason::Completed);
         assert_eq!(count(&calls), [1, 1]);
-        // 턴 시작·끝은 한 번씩, 첫 모델의 오류는 생각 글로만 알린다.
+        // 턴 시작·끝은 한 번씩, 첫 모델의 오류는 내보내지 않는다.
         let starts = events
             .iter()
             .filter(|e| matches!(e, AgentEvent::TurnStarted))
@@ -980,7 +964,6 @@ mod tests {
             }]
         );
         assert!(!events.iter().any(|e| matches!(e, AgentEvent::Error { .. })));
-        assert!(events.iter().any(|e| matches!(e, AgentEvent::ThinkingDelta { text } if text.contains("c 실패로 대신: boom"))));
         assert_eq!(
             conversation.exchanges.last().map(|e| e.route),
             Some(Route::Code)

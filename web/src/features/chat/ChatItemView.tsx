@@ -6,21 +6,17 @@ import { AssistantContent, UserContent } from '../a2ui/ChatA2ui'
 import { CalendarToolCard } from './CalendarToolCard'
 import { DecisionCard } from './DecisionCard'
 import { decisionOf } from './decision'
-import { toolLabel, type ChatItem, type ToolStatus } from './model'
+import type { ChatItem } from './model'
 import { useChatStore } from './store'
 
-const TOOL_STATUS_LABEL = {
-  pending: '준비 중',
-  running: '실행 중',
-  done: '완료',
-  error: '오류',
-} as const
+const FROM_LABEL = { coordinator: '코디네이터', peter: 'Peter' } as const
 
 export function ChatItemView({ item, sessionId }: { item: ChatItem; sessionId?: string }) {
   switch (item.kind) {
     case 'user':
       return (
-        <div className="item user">
+        <div className="item user" data-from={item.from}>
+          {item.from && <span className="from">{FROM_LABEL[item.from]}</span>}
           <UserContent text={item.text} />
           {item.queued && <span className="tag">진행 중에 보냄</span>}
         </div>
@@ -32,34 +28,17 @@ export function ChatItemView({ item, sessionId }: { item: ChatItem; sessionId?: 
         </div>
       )
     case 'thinking':
-      return (
-        <details className="item thinking">
-          <summary>생각</summary>
-          <p>{item.text}</p>
-        </details>
-      )
+      return null
     case 'tool':
-      // 캘린더 도구는 성공하면 일반 도구 카드 대신 일정 카드로 보여 준다.
+      // 도구 호출은 보이지 않는다. 성공한 캘린더 도구만 일정 카드로, 결정 카드(`ask_user`)는 고를 수 있는 버튼으로 보여 준다.
       if (item.name.startsWith('calendar_') && item.status === 'done') {
         return <CalendarToolCard name={item.name} summary={item.summary} />
       }
-      // 코디네이터의 결정 카드(`ask_user`)는 고를 수 있는 버튼으로 보여 준다.
       if (item.name === 'ask_user' && sessionId) {
         const decision = decisionOf(item.input)
         if (decision) return <DecisionCard decision={decision} sessionId={sessionId} cardKey={item.key} />
       }
-      return (
-        <details className="item tool" data-status={item.status}>
-          <summary>
-            <ToolStatusIcon status={item.status} />
-            <span className="tool-label">{toolLabel(item.name, item.input) ?? item.name}</span>
-            {toolLabel(item.name, item.input) !== null && <code>{item.name}</code>}
-            <span className="tag">{TOOL_STATUS_LABEL[item.status]}</span>
-          </summary>
-          {item.input !== undefined && <pre>{JSON.stringify(item.input, null, 2)}</pre>}
-          {item.summary !== null && <pre className="result">{item.summary}</pre>}
-        </details>
-      )
+      return null
     case 'notice':
       return <p className={`item notice ${item.level}`}>{item.text}</p>
     case 'checkpoint':
@@ -101,14 +80,5 @@ function CheckpointView({
         ↺ {label}
       </button>
     </div>
-  )
-}
-
-export function ToolStatusIcon({ status }: { status: ToolStatus }) {
-  const path = { pending: 'M21 12a9 9 0 1 1-6.2-8.6', running: 'M21 12a9 9 0 1 1-6.2-8.6', done: 'M5 12l5 5 9-10', error: 'M6 6l12 12M18 6L6 18' }[status]
-  return (
-    <svg className="tool-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" aria-hidden="true">
-      <path d={path} />
-    </svg>
   )
 }

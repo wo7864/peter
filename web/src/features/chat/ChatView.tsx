@@ -4,9 +4,11 @@ import { Icon } from '../../shared/ui/icons'
 import { TodoPanel } from '../todos/TodoPanel'
 import { ChatHeader, type ChatHeaderProps } from './ChatHeader'
 import { ChatItemView } from './ChatItemView'
-import { groupTools, type ChatItem } from './model'
+import { answerOf, decisionOf } from './decision'
+import type { ChatItem } from './model'
 import { useChatStore } from './store'
-import { ToolGroup } from './ToolGroup'
+import { createArtifactTab, createBrowserTab } from '../panels/tabs'
+import { useLayout } from '../workspace/layout'
 import { useChatSession } from './useChatSession'
 import './chat.css'
 
@@ -122,7 +124,17 @@ export function ChatView({ sessionId, project, onSessionLost, placeholder, heade
         </div>
       )}
 
-      <div className="messages" ref={scroller} onScroll={narrow ? onScroll : undefined}>
+      <div
+        className="messages"
+        ref={scroller}
+        onScroll={narrow ? onScroll : undefined}
+        onClick={(event) => {
+          const link = (event.target as Element).closest<HTMLAnchorElement>('a[data-local]')
+          if (!link) return
+          event.preventDefault()
+          if (project) openLocalLink(project, link.getAttribute('href') ?? '', link.textContent ?? '')
+        }}
+      >
         <TodoPanel todos={todos} />
         {items.length === 0 && (
           <div className="welcome">
@@ -136,15 +148,10 @@ export function ChatView({ sessionId, project, onSessionLost, placeholder, heade
             </div>
           </div>
         )}
-        {narrow
-          ? groupTools(visible).map((entry) =>
-              entry.kind === 'tools' ? (
-                <ToolGroup key={entry.key} tools={entry.tools} />
-              ) : (
-                <ChatItemView key={entry.item.key} item={entry.item} sessionId={sessionId} />
-              ),
-            )
-          : visible.map((item) => <ChatItemView key={item.key} item={item} sessionId={sessionId} />)}
+        {visible.map((item) => (
+          <ChatItemView key={item.key} item={item} sessionId={sessionId} />
+        ))}
+        {running && visible.at(-1)?.kind !== 'assistant' && <p className="item working">작업 중</p>}
         <div ref={endRef} />
       </div>
 
@@ -165,14 +172,9 @@ export function ChatView({ sessionId, project, onSessionLost, placeholder, heade
           rows={1}
         />
         <div className="actions">
-          {running && narrow && (
-            <button type="button" className="stop round" aria-label="작업 중단" onClick={() => void cancel()}>
-              <Icon name="stop" size={16} strokeWidth={2.6} />
-            </button>
-          )}
-          {running && !narrow && (
-            <button type="button" className="stop" onClick={() => void cancel()}>
-              중단
+          {running && (
+            <button type="button" className="stop" aria-label="작업 중단" title="작업 중단" onClick={() => void cancel()}>
+              <Icon name="stop" size={14} strokeWidth={2.6} />
             </button>
           )}
           <button
@@ -180,7 +182,7 @@ export function ChatView({ sessionId, project, onSessionLost, placeholder, heade
             className="send"
             aria-label="보내기"
             disabled={!draft.trim()}
-            hidden={narrow && running && !draft.trim()}
+            hidden={running && !draft.trim()}
           >
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true">
               <path d="M12 19V5M5 12l7-7 7 7" />
@@ -193,6 +195,17 @@ export function ChatView({ sessionId, project, onSessionLost, placeholder, heade
 }
 
 /** 계획은 할 일 패널에 보이므로 `todo_write` 호출 카드는 오류일 때만 보인다. */
+/** `artifact:<id>`는 아티팩트 탭으로, `file:///…`은 PC의 브라우저 패널로 연다. */
+function openLocalLink(project: string, href: string, title: string) {
+  const artifact = href.startsWith('artifact:') ? href.slice('artifact:'.length) : null
+  useLayout.getState().openTab(project, artifact ? createArtifactTab(artifact, title) : createBrowserTab(href))
+}
+
+/** 대화에는 말과 카드만 보인다. 생각과 도구 호출(일정·결정 카드 제외)은 그리지 않는다. */
 function isVisible(item: ChatItem): boolean {
-  return !(item.kind === 'tool' && item.name === 'todo_write' && item.status !== 'error')
+  if (item.kind === 'thinking') return false
+  // 결정 카드의 답은 말풍선 대신 카드에 표시한다.
+  if (item.kind === 'user') return answerOf(item.text) === null
+  if (item.kind !== 'tool') return true
+  return (item.name.startsWith('calendar_') && item.status === 'done') || (item.name === 'ask_user' && decisionOf(item.input) !== null)
 }

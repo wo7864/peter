@@ -11,14 +11,29 @@ use crate::{
     todo::TodoItem,
 };
 
+/// 사용자 대신 메시지를 보낸 쪽.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum MessageFrom {
+    /// 프로젝트 코디네이터(스레드에 보내는 지시).
+    Coordinator,
+    /// Peter 자신(스레드 결과 전달, 재시작 알림 등).
+    Peter,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(tag = "type", rename_all = "snake_case")]
 #[ts(export)]
 pub enum AgentEvent {
     /// 사용자 메시지가 접수됨. 턴이 진행 중이면 `queued`가 참이다.
+    /// `from`이 있으면 사용자가 아니라 코디네이터나 Peter가 대신 보낸 메시지다.
     UserMessage {
         text: String,
         queued: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        from: Option<MessageFrom>,
     },
     TurnStarted,
     TextDelta {

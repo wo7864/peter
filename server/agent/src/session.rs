@@ -13,7 +13,7 @@ use std::{
 };
 
 use domain::{
-    event::{AgentEvent, EventSink, SessionEvent, TurnEndReason},
+    event::{AgentEvent, EventSink, MessageFrom, SessionEvent, TurnEndReason},
     ids::SessionId,
     session::{SessionMeta, SessionStore, StoreError},
 };
@@ -152,15 +152,18 @@ impl Session {
 
     /// 사용자 메시지를 보낸다. 턴이 진행 중이면 다음 모델 요청에 함께 들어간다.
     pub fn send(&self, text: String) {
-        self.send_as(text.clone(), text);
+        self.send_as(text.clone(), text, None);
     }
 
     /// 화면에는 `shown`을 보여 주고 모델에는 `text`를 보낸다(프로젝트 맥락을 덧붙일 때 등).
-    pub fn send_as(&self, shown: String, text: String) {
-        self.ensure_title(&shown);
+    pub fn send_as(&self, shown: String, text: String, from: Option<MessageFrom>) {
+        if from.is_none() {
+            self.ensure_title(&shown);
+        }
         self.log.emit(AgentEvent::UserMessage {
             text: shown,
             queued: self.is_running(),
+            from,
         });
         // 수신 쪽 액터는 세션이 살아 있는 동안 종료되지 않는다.
         let _ = self.inbox.send(text);
@@ -542,7 +545,11 @@ impl SessionManager {
                 continue;
             };
             tracing::info!(session = %meta.id, "resuming an interrupted turn");
-            session.send(resume_message(&texts));
+            session.send_as(
+                RESUME_SHOWN.to_owned(),
+                resume_message(&texts),
+                Some(MessageFrom::Peter),
+            );
             resumed.push(meta.id);
         }
         resumed
@@ -655,12 +662,15 @@ fn interrupted_request(events: &[SessionEvent], since: u64) -> Option<Vec<String
     let texts: Vec<String> = tail
         .iter()
         .filter_map(|entry| match &entry.event {
-            AgentEvent::UserMessage { text, .. } => Some(text.clone()),
+            AgentEvent::UserMessage { text, .. } if text != RESUME_SHOWN => Some(text.clone()),
             _ => None,
         })
         .collect();
     (!texts.is_empty()).then_some(texts)
 }
+
+/// 이어 하기 메시지가 대화에 보이는 글. 다시 끊겨도 원래 요청에 섞지 않는다.
+const RESUME_SHOWN: &str = "서버 재시작으로 끊긴 작업을 이어서 합니다.";
 
 fn resume_message(texts: &[String]) -> String {
     format!(

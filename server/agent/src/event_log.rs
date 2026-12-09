@@ -128,7 +128,11 @@ impl EventLog {
         }
         let text: String = parts.into_iter().rev().collect();
         text.lines()
-            .map(|line| line.trim().trim_start_matches(['#', '>', '-', '*', ' ']).trim())
+            .map(|line| {
+                line.trim()
+                    .trim_start_matches(['#', '>', '-', '*', ' '])
+                    .trim()
+            })
             .find(|line| !line.is_empty())
             .map(str::to_owned)
     }
@@ -185,7 +189,10 @@ fn tool_label(name: &str, input: &Value) -> String {
             return format!("{short} · {file}");
         }
     }
-    if let Some(pattern) = text("pattern").or_else(|| text("query")).filter(|it| !it.is_empty()) {
+    if let Some(pattern) = text("pattern")
+        .or_else(|| text("query"))
+        .filter(|it| !it.is_empty())
+    {
         return format!("{short} · {}", clip(pattern, 40));
     }
     short.to_owned()
@@ -231,9 +238,17 @@ mod tests {
         assert_eq!(log.activity(), None);
         log.emit(AgentEvent::TurnStarted);
         assert_eq!(log.activity().as_deref(), Some("시작하는 중"));
-        running(&log, "Bash", serde_json::json!({ "command": "cargo test -p agent\necho done" }));
+        running(
+            &log,
+            "Bash",
+            serde_json::json!({ "command": "cargo test -p agent\necho done" }),
+        );
         assert_eq!(log.activity().as_deref(), Some("cargo test -p agent"));
-        running(&log, "Edit", serde_json::json!({ "file_path": r"C:\repo\src\reminders.rs" }));
+        running(
+            &log,
+            "Edit",
+            serde_json::json!({ "file_path": r"C:\repo\src\reminders.rs" }),
+        );
         assert_eq!(log.activity().as_deref(), Some("Edit · reminders.rs"));
         log.emit(AgentEvent::TurnFinished {
             reason: domain::event::TurnEndReason::Completed,
@@ -244,14 +259,22 @@ mod tests {
     #[test]
     fn an_open_question_lasts_until_the_user_answers() {
         let log = EventLog::new();
-        log.emit(AgentEvent::UserMessage { text: "go".into(), queued: false });
+        log.emit(AgentEvent::UserMessage {
+            text: "go".into(),
+            queued: false,
+            from: None,
+        });
         running(
             &log,
             "mcp__peter__ask_user",
             serde_json::json!({ "question": "병합할까요?", "options": [] }),
         );
         assert_eq!(log.open_question().as_deref(), Some("병합할까요?"));
-        log.emit(AgentEvent::UserMessage { text: "[결정] 병합".into(), queued: false });
+        log.emit(AgentEvent::UserMessage {
+            text: "[결정] 병합".into(),
+            queued: false,
+            from: None,
+        });
         assert_eq!(log.open_question(), None);
     }
 
@@ -259,15 +282,31 @@ mod tests {
     fn last_reply_is_the_first_line_of_the_last_answer() {
         let log = EventLog::new();
         assert_eq!(log.last_reply(), None);
-        log.emit(AgentEvent::UserMessage { text: "hi".into(), queued: false });
-        log.emit(AgentEvent::TextDelta { text: "먼저 볼게요".into() });
+        log.emit(AgentEvent::UserMessage {
+            text: "hi".into(),
+            queued: false,
+            from: None,
+        });
+        log.emit(AgentEvent::TextDelta {
+            text: "먼저 볼게요".into(),
+        });
         running(&log, "Bash", serde_json::json!({ "command": "ls" }));
-        log.emit(AgentEvent::TextDelta { text: "
-## 정리".into() });
-        log.emit(AgentEvent::TextDelta { text: "했어요
-자세히는".into() });
+        log.emit(AgentEvent::TextDelta {
+            text: "
+## 정리"
+                .into(),
+        });
+        log.emit(AgentEvent::TextDelta {
+            text: "했어요
+자세히는"
+                .into(),
+        });
         assert_eq!(log.last_reply().as_deref(), Some("정리했어요"));
-        log.emit(AgentEvent::UserMessage { text: "또".into(), queued: false });
+        log.emit(AgentEvent::UserMessage {
+            text: "또".into(),
+            queued: false,
+            from: None,
+        });
         assert_eq!(log.last_reply(), None);
     }
 }

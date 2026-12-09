@@ -47,6 +47,14 @@ describe('parseInline', () => {
     ])
   })
 
+  it('keeps local file and artifact links', () => {
+    expect(parseInline('[게임](file:///C:/work/index.html) · [보고서](artifact:a1-b2)')).toEqual([
+      { type: 'link', href: 'file:///C:/work/index.html', children: [{ type: 'text', text: '게임' }] },
+      { type: 'text', text: ' · ' },
+      { type: 'link', href: 'artifact:a1-b2', children: [{ type: 'text', text: '보고서' }] },
+    ])
+  })
+
   it('leaves unclosed markers from a streaming answer as text', () => {
     expect(parseInline('**진행 중')).toEqual([{ type: 'text', text: '**진행 중' }])
   })

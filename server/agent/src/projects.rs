@@ -18,7 +18,7 @@ use std::{
 };
 
 use domain::{
-    event::{AgentEvent, EventSink, TurnEndReason},
+    event::{AgentEvent, EventSink, MessageFrom, TurnEndReason},
     ids::{ArtifactId, ProjectId, SessionId},
     panel::{WorkspaceTab, WorkspaceTabKind},
     project::{Artifact, Project, ProjectRole, ProjectSession, ProjectStore},
@@ -296,7 +296,9 @@ impl ProjectService {
     pub fn delete(&self, id: &ProjectId) -> Result<(), ProjectError> {
         let project = self.get(id)?;
         if project.is_default {
-            return Err(ProjectError::Invalid("기본 프로젝트는 지울 수 없습니다.".into()));
+            return Err(ProjectError::Invalid(
+                "기본 프로젝트는 지울 수 없습니다.".into(),
+            ));
         }
         let fallback = self.default_project()?;
         let links = self.store.project_sessions(id)?;
@@ -330,7 +332,8 @@ impl ProjectService {
     pub fn adopt_orphans(&self) -> Result<usize, ProjectError> {
         let sessions = self.sessions()?;
         let default = self.default_project()?;
-        let linked: HashSet<SessionId> = self.links().into_iter().map(|link| link.session).collect();
+        let linked: HashSet<SessionId> =
+            self.links().into_iter().map(|link| link.session).collect();
         let mut adopted = 0;
         for summary in sessions.list()? {
             if linked.contains(&summary.meta.id) {
@@ -366,7 +369,10 @@ impl ProjectService {
                     last_title: None,
                     last_at: None,
                 };
-                for link in links.iter().filter(|link| link.project == overview.project.id) {
+                for link in links
+                    .iter()
+                    .filter(|link| link.project == overview.project.id)
+                {
                     let Some(session) = sessions.get(&link.session) else {
                         continue;
                     };
@@ -516,7 +522,12 @@ impl ProjectService {
     /// 스레드에 브리프를 보내 턴을 시작시킨다.
     fn dispatch(&self, session: &Session, brief: String) {
         lock(&self.active).insert(session.id().clone());
-        self.deliver(session, brief.clone(), brief);
+        self.deliver(
+            session,
+            brief.clone(),
+            brief,
+            Some(MessageFrom::Coordinator),
+        );
     }
 
     /// 한도가 남는 만큼 대기열의 스레드를 먼저 들어온 순서로 시작시킨다.
@@ -552,13 +563,13 @@ impl ProjectService {
             let _ = self.store.set_pending(session.id(), None);
             self.dispatch(session, brief);
         }
-        self.deliver(session, text.clone(), text);
+        self.deliver(session, text.clone(), text, None);
     }
 
     /// 프로젝트 세션의 첫 메시지에는 역할·지침·메모리를 붙이고, 라우터면 코디네이터를 Claude로 보낸다.
-    fn deliver(&self, session: &Session, shown: String, text: String) {
+    fn deliver(&self, session: &Session, shown: String, text: String, from: Option<MessageFrom>) {
         let Some(link) = self.link(session.id()) else {
-            session.send_as(shown, text);
+            session.send_as(shown, text, from);
             return;
         };
         let mut text = text;
@@ -575,7 +586,7 @@ impl ProjectService {
         {
             text = format!("/claude {text}");
         }
-        session.send_as(shown, text);
+        session.send_as(shown, text, from);
     }
 
     /// 코디네이터가 스레드에 메시지를 보낸다. 다른 프로젝트의 세션이면 거절한다.
@@ -595,8 +606,9 @@ impl ProjectService {
         }
         self.deliver(
             &session,
-            format!("[코디네이터] {text}"),
+            text.to_owned(),
             format!("<coordinator-message>\n{text}\n</coordinator-message>"),
+            Some(MessageFrom::Coordinator),
         );
         Ok(())
     }
@@ -848,7 +860,9 @@ impl ProjectService {
     fn adopt(&self) {
         match self.adopt_orphans() {
             Ok(0) => {}
-            Ok(count) => tracing::info!(count, "moved loose conversations into the default project"),
+            Ok(count) => {
+                tracing::info!(count, "moved loose conversations into the default project")
+            }
             Err(error) => tracing::error!(%error, "failed to move loose conversations"),
         }
     }
@@ -926,13 +940,14 @@ impl ProjectService {
                 .collect();
             self.deliver(
                 &coordinator,
-                format!("[재시작] 서버 재시작으로 중단된 스레드 {}개", threads.len()),
+                format!("서버 재시작으로 중단된 스레드 {}개", threads.len()),
                 format!(
                     "<threads-interrupted>\n서버가 재시작되어 아래 스레드의 턴이 중간에 끊겼다. 워크트리의 작업은 남아 있다. \
                      `thread_read`로 어디까지 했는지 보고, 이어서 할 일은 `thread_message`로 다시 시켜라. \
                      사용자에게는 무엇이 끊겼고 어떻게 하는지 짧게 알린다.\n{}\n</threads-interrupted>",
                     list.join("\n")
                 ),
+                Some(MessageFrom::Peter),
             );
         }
     }
@@ -976,12 +991,13 @@ impl ProjectService {
         };
         self.deliver(
             &coordinator,
-            format!("[스레드 업데이트] {title} · {label}"),
+            format!("{title} · {label}"),
             format!(
                 "<thread-update thread=\"{}\" title=\"{}\" state=\"{state}\">\n{text}\n</thread-update>",
                 notice.session,
                 title.replace('"', "'")
             ),
+            Some(MessageFrom::Peter),
         );
     }
 
@@ -1202,7 +1218,9 @@ mod tests {
             .unwrap();
         tokio::spawn(Arc::clone(&projects).run_relay());
 
-        let first = projects.start_thread(&project.id, "first", "do a", None).unwrap();
+        let first = projects
+            .start_thread(&project.id, "first", "do a", None)
+            .unwrap();
         let second = projects
             .start_thread(&project.id, "second", "do b", None)
             .unwrap();
@@ -1230,7 +1248,9 @@ mod tests {
                 ..NewProject::default()
             })
             .unwrap();
-        let thread = before.start_thread(&project.id, "work", "do it", None).unwrap();
+        let thread = before
+            .start_thread(&project.id, "work", "do it", None)
+            .unwrap();
         eventually(|| thread.is_running()).await;
         store.flush();
 
@@ -1239,7 +1259,7 @@ mod tests {
         after.recover_interrupted();
         let texts = user_texts(&sessions, &project.coordinator.unwrap());
         assert_eq!(texts.len(), 1);
-        assert!(texts[0].starts_with("[재시작]"));
+        assert!(texts[0].starts_with("서버 재시작으로 중단된 스레드"));
     }
 
     #[test]
@@ -1248,6 +1268,7 @@ mod tests {
             AgentEvent::UserMessage {
                 text: "do it".into(),
                 queued: false,
+                from: None,
             },
             AgentEvent::TurnStarted,
             AgentEvent::TextDelta {

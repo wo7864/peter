@@ -68,8 +68,9 @@ function renderInline(node: Inline, key: number): ReactNode {
     case 'em':
       return <em key={key}>{node.children.map(renderInline)}</em>
     case 'link':
+      // `file:`·`artifact:` 링크는 대화 화면이 오른쪽 패널에 연다(`openLocalLink`).
       return (
-        <a key={key} href={node.href} target="_blank" rel="noreferrer noopener">
+        <a key={key} href={node.href} target="_blank" rel="noreferrer noopener" data-local={/^(file|artifact):/.test(node.href) || undefined}>
           {node.children.map(renderInline)}
         </a>
       )

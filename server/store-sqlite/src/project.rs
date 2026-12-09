@@ -2,7 +2,10 @@
 
 use domain::{
     ids::{ArtifactId, ProjectId, SessionId},
-    project::{Artifact, ArtifactVersion, ArtifactVersionInfo, Project, ProjectRole, ProjectSession, ProjectStore},
+    project::{
+        Artifact, ArtifactVersion, ArtifactVersionInfo, Project, ProjectRole, ProjectSession,
+        ProjectStore,
+    },
     session::StoreError,
 };
 use rusqlite::{Connection, OptionalExtension, params};
@@ -73,8 +76,9 @@ fn read_project(row: &rusqlite::Row<'_>) -> rusqlite::Result<Project> {
 }
 
 fn with_folders(connection: &Connection, mut project: Project) -> rusqlite::Result<Project> {
-    let mut query = connection
-        .prepare_cached("SELECT path FROM project_folders WHERE project_id = ?1 ORDER BY position")?;
+    let mut query = connection.prepare_cached(
+        "SELECT path FROM project_folders WHERE project_id = ?1 ORDER BY position",
+    )?;
     project.folders = query
         .query_map([project.id.as_str()], |row| row.get(0))?
         .collect::<rusqlite::Result<_>>()?;
@@ -82,12 +86,19 @@ fn with_folders(connection: &Connection, mut project: Project) -> rusqlite::Resu
 }
 
 fn write_folders(connection: &Connection, project: &Project) -> rusqlite::Result<()> {
-    connection.execute("DELETE FROM project_folders WHERE project_id = ?1", [project.id.as_str()])?;
+    connection.execute(
+        "DELETE FROM project_folders WHERE project_id = ?1",
+        [project.id.as_str()],
+    )?;
     let mut insert = connection.prepare_cached(
         "INSERT OR IGNORE INTO project_folders (project_id, position, path) VALUES (?1, ?2, ?3)",
     )?;
     for (position, path) in project.folders.iter().enumerate() {
-        insert.execute(params![project.id.as_str(), i64::try_from(position).unwrap_or(i64::MAX), path])?;
+        insert.execute(params![
+            project.id.as_str(),
+            i64::try_from(position).unwrap_or(i64::MAX),
+            path
+        ])?;
     }
     Ok(())
 }
@@ -150,7 +161,9 @@ impl ProjectStore for SqliteStore {
                     read_project,
                 )
                 .optional()?;
-            found.map(|project| with_folders(connection, project)).transpose()
+            found
+                .map(|project| with_folders(connection, project))
+                .transpose()
         })
     }
 
@@ -160,7 +173,9 @@ impl ProjectStore for SqliteStore {
                 let mut query = connection.prepare(&format!(
                     "SELECT {PROJECT_COLUMNS} FROM projects ORDER BY created_at DESC"
                 ))?;
-                query.query_map([], read_project)?.collect::<rusqlite::Result<_>>()?
+                query
+                    .query_map([], read_project)?
+                    .collect::<rusqlite::Result<_>>()?
             };
             projects
                 .into_iter()

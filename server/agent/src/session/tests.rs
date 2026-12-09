@@ -111,6 +111,7 @@ async fn restoring_closes_a_turn_cut_off_by_a_restart() {
         AgentEvent::UserMessage {
             text: "hi".into(),
             queued: false,
+            from: None,
         },
         AgentEvent::TurnStarted,
         AgentEvent::TextDelta { text: "he".into() },

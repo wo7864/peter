@@ -69,6 +69,7 @@ fn round_trips_sessions_events_and_state_across_reopen() {
             AgentEvent::UserMessage {
                 text: "hi".into(),
                 queued: false,
+                from: None,
             },
         ),
         event(2, AgentEvent::TurnStarted),
@@ -263,7 +264,10 @@ fn projects_keep_folders_in_order() {
         created_at: 1,
     };
     store.create_project(&project).unwrap();
-    assert_eq!(store.get_project(&project.id).unwrap().unwrap().folders, ["C:/a", "C:/b"]);
+    assert_eq!(
+        store.get_project(&project.id).unwrap().unwrap().folders,
+        ["C:/a", "C:/b"]
+    );
     project.folders = vec!["C:/b".into()];
     project.is_default = true;
     store.update_project(&project).unwrap();
@@ -321,8 +325,13 @@ fn lists_artifact_versions_newest_first_without_content() {
         updated_at: 1,
     };
     store.publish_artifact(&artifact, "# 1", None).unwrap();
-    store.publish_artifact(&artifact, "# 2", Some("표 추가")).unwrap();
+    store
+        .publish_artifact(&artifact, "# 2", Some("표 추가"))
+        .unwrap();
     let versions = store.artifact_versions(&artifact.id).unwrap();
-    assert_eq!(versions.iter().map(|item| item.version).collect::<Vec<_>>(), [2, 1]);
+    assert_eq!(
+        versions.iter().map(|item| item.version).collect::<Vec<_>>(),
+        [2, 1]
+    );
     assert_eq!(versions[0].note.as_deref(), Some("표 추가"));
 }

@@ -1,12 +1,13 @@
+import type { MessageFrom } from '../../shared/types/MessageFrom'
 import type { SessionEvent } from '../../shared/types/SessionEvent'
 import type { TodoItem } from '../../shared/types/TodoItem'
 import type { WorkspaceTab } from '../../shared/types/WorkspaceTab'
-import { decisionOf } from './decision'
 
 export type ToolStatus = 'pending' | 'running' | 'done' | 'error'
 
 export type ChatItem =
-  | { kind: 'user'; key: string; text: string; queued: boolean }
+  /** `from`이 있으면 사용자가 아니라 코디네이터나 Peter가 보낸 메시지. */
+  | { kind: 'user'; key: string; text: string; queued: boolean; from?: MessageFrom }
   | { kind: 'assistant'; key: string; text: string }
   | { kind: 'thinking'; key: string; text: string }
   | {
@@ -73,7 +74,7 @@ export function reduceChat(state: ChatState, { seq, event }: SessionEvent): Chat
 
   switch (event.type) {
     case 'user_message':
-      return { ...next, items: [...state.items, { kind: 'user', key, text: event.text, queued: event.queued }] }
+      return { ...next, items: [...state.items, { kind: 'user', key, text: event.text, queued: event.queued, from: event.from }] }
     case 'turn_started':
       return { ...next, running: true }
     case 'text_delta':
@@ -292,36 +293,4 @@ function fileName(path: string | null): string {
 
 function clip(value: string, max = 30): string {
   return value.length > max ? `${value.slice(0, max)}…` : value
-}
-
-/** 휴대폰 대화에서 한 줄로 보이는 단위: 일반 항목 하나, 또는 이어진 도구 호출 묶음. */
-export type ChatEntry = { kind: 'item'; item: ChatItem } | { kind: 'tools'; key: string; tools: ToolItem[] }
-
-/** 성공한 캘린더 도구는 일정 카드로 따로 보여 주므로 묶지 않는다. */
-function groupable(item: ChatItem): item is ToolItem {
-  if (item.kind !== 'tool') return false
-  // 일정 카드와 결정 카드는 묶지 않고 따로 보여 준다.
-  if (item.name.startsWith('calendar_') && item.status === 'done') return false
-  return !(item.name === 'ask_user' && decisionOf(item.input) !== null)
-}
-
-/** 이어진 도구 호출을 한 묶음으로 모은다(휴대폰에서 도구 카드가 화면을 덮지 않게). */
-export function groupTools(items: ChatItem[]): ChatEntry[] {
-  const entries: ChatEntry[] = []
-  for (const item of items) {
-    const last = entries.at(-1)
-    if (!groupable(item)) entries.push({ kind: 'item', item })
-    else if (last?.kind === 'tools') last.tools.push(item)
-    else entries.push({ kind: 'tools', key: item.key, tools: [item] })
-  }
-  return entries
-}
-
-/**
- * 묶음의 대표 상태: 진행 중이 있으면 실행 중, 마지막 호출이 실패했으면 오류, 아니면 완료.
- * 중간에 실패했다가 이어서 성공한 경우는 완료로 보고, 오류 수는 따로 표시한다.
- */
-export function groupStatus(tools: ToolItem[]): ToolStatus {
-  if (tools.some((tool) => tool.status === 'running' || tool.status === 'pending')) return 'running'
-  return tools.at(-1)?.status === 'error' ? 'error' : 'done'
 }

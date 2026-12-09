@@ -15,9 +15,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::parse_input;
-use crate::{
-    DeleteOutcome, NewProject, ProjectPatch, ProjectService, Publish, folders_text,
-};
+use crate::{DeleteOutcome, NewProject, ProjectPatch, ProjectService, Publish, folders_text};
 
 type Handler =
     dyn Fn(&ProjectService, Value, Option<&SessionId>, &dyn EventSink) -> ToolOutput + Send + Sync;
@@ -375,8 +373,8 @@ pub fn project_toolset(projects: &Arc<ProjectService>) -> Toolset {
             };
             match projects.publish(session, Some(sink), publish) {
                 Ok(artifact) => ToolOutput::text(format!(
-                    "아티팩트 `{}`({}) 버전 {}을 발행해 패널에 열었습니다. id: {}",
-                    artifact.title, artifact.kind, artifact.version, artifact.id
+                    "아티팩트 `{}`({}) 버전 {}을 발행해 패널에 열었습니다. id: {}. 사용자에게는 `[제목](artifact:{})`로 링크한다.",
+                    artifact.title, artifact.kind, artifact.version, artifact.id, artifact.id
                 )),
                 Err(error) => failed(error),
             }

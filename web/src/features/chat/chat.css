@@ -186,143 +186,34 @@
   color: var(--inverse-text);
 }
 
+.item.user[data-from] {
+  align-self: flex-start;
+  border-radius: 14px 14px 14px 4px;
+  background: var(--accent-soft);
+  color: var(--text);
+}
+
+.item.user[data-from='peter'] {
+  background: var(--surface);
+}
+
+.item.user .from {
+  display: block;
+  margin-bottom: 4px;
+  color: var(--accent-text);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.item.user[data-from='peter'] .from {
+  color: var(--muted);
+}
+
 .item.user .tag {
   display: block;
   margin-top: 4px;
   color: inherit;
   opacity: 0.7;
-}
-
-.item.thinking summary {
-  color: var(--muted);
-  font-size: 13px;
-}
-
-.item.thinking p {
-  margin-top: 6px;
-  padding-left: 12px;
-  border-left: 2px solid var(--border);
-  color: var(--muted);
-  font-size: 13px;
-}
-
-.item summary {
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  list-style: none;
-}
-
-.item summary::-webkit-details-marker {
-  display: none;
-}
-
-.item.thinking summary::before {
-  content: '›';
-  font-size: 15px;
-  transition: transform 150ms ease;
-}
-
-.item.thinking[open] summary::before {
-  transform: rotate(90deg);
-}
-
-/* 연속된 도구 호출은 하나의 카드처럼 붙여 보인다. */
-.item.tool {
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  background: var(--panel);
-  font-size: 13px;
-}
-
-.item.tool:has(+ .item.tool) {
-  border-bottom-left-radius: 0;
-  border-bottom-right-radius: 0;
-}
-
-.item.tool + .item.tool {
-  margin-top: -16px;
-  border-top-color: var(--surface);
-  border-top-left-radius: 0;
-  border-top-right-radius: 0;
-}
-
-.item.tool summary {
-  padding: 9px 12px;
-  min-width: 0;
-}
-
-.tool-label {
-  flex: 0 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.item.tool summary code {
-  /* 좁을 때는 문장보다 도구 이름이 먼저 줄어든다. */
-  flex: 0 1000 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 11.5px;
-  color: var(--muted);
-}
-
-.item.tool .tag {
-  margin-left: auto;
-  flex-shrink: 0;
-}
-
-.tool-icon {
-  flex: none;
-}
-
-.item.tool[data-status='done'] .tool-icon {
-  color: var(--ok);
-}
-
-.item.tool[data-status='done'] .tag {
-  color: var(--muted);
-}
-
-.item.tool[data-status='pending'],
-.item.tool[data-status='running'] {
-  background: var(--accent-soft);
-}
-
-.item.tool[data-status='pending'] .tool-icon,
-.item.tool[data-status='running'] .tool-icon {
-  color: var(--accent);
-  animation: spin 1s linear infinite;
-}
-
-.item.tool[data-status='running'] .tool-label {
-  font-weight: 500;
-}
-
-.item.tool[data-status='pending'] .tag,
-.item.tool[data-status='running'] .tag {
-  color: var(--accent-text);
-  font-weight: 500;
-}
-
-.item.tool[data-status='error'] .tool-icon,
-.item.tool[data-status='error'] .tag {
-  color: var(--error);
-}
-
-@keyframes spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
-
-.item.tool pre {
-  margin: 0 12px 10px 34px;
 }
 
 .item pre {
@@ -333,10 +224,6 @@
   overflow-x: auto;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-}
-
-.item.tool pre + pre {
-  margin-top: -4px;
 }
 
 .tag {
@@ -409,7 +296,20 @@
 }
 
 button.stop {
-  color: var(--error);
+  width: 32px;
+  height: 32px;
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--inverse);
+  color: var(--inverse-text);
+}
+
+button.stop .icon {
+  fill: currentColor;
 }
 
 button.send {
@@ -428,6 +328,10 @@ button.send {
 /* 캘린더 도구 결과 카드 */
 .calendar-tool {
   overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--panel);
+  font-size: 13px;
 }
 
 .calendar-tool-head {
@@ -558,79 +462,15 @@ button.send {
 
   /* 사용자 말풍선 */
   .item.user {
-    align-self: flex-end;
     max-width: 85%;
   }
 
   /* 코드는 줄바꿈 없이 가로로 스크롤한다. */
-  .markdown pre,
-  .item.tool pre {
+  .markdown pre {
     overflow-x: auto;
     white-space: pre;
     overflow-wrap: normal;
     -webkit-overflow-scrolling: touch;
-  }
-
-  .item.thinking summary {
-    min-height: 32px;
-  }
-
-  .item.thinking p {
-    font-size: 13px;
-  }
-
-  /* 도구 호출 묶음 한 줄 */
-  .tool-group {
-    width: 100%;
-    height: auto;
-    min-height: 44px;
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    padding: 8px 12px;
-    border: 1px solid var(--border);
-    border-radius: 12px;
-    background: var(--panel);
-    color: var(--muted);
-    font-size: 14px;
-    font-weight: 400;
-    text-align: left;
-  }
-
-  .tool-group-count {
-    flex-shrink: 0;
-    color: var(--text);
-    font-weight: 500;
-  }
-
-  .tool-group-label {
-    flex: 1;
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .tool-group[data-status='done'] .tool-icon {
-    color: var(--ok);
-  }
-
-  .tool-group[data-status='running'] .tool-icon {
-    color: var(--accent);
-    animation: spin 0.9s linear infinite;
-  }
-
-  .tool-group[data-status='error'] {
-    border-color: color-mix(in srgb, var(--error) 40%, var(--border));
-  }
-
-  .tool-group[data-status='error'] .tool-icon,
-  .tool-group .tag[data-strong='true'] {
-    color: var(--error);
-  }
-
-  .tool-group .tag {
-    color: var(--muted);
   }
 
   /* "새 메시지" 알약 */
@@ -686,21 +526,6 @@ button.send {
   }
 
   button.send,
-  button.stop.round {
-    width: 36px;
-    height: 36px;
-    border-radius: 50%;
-  }
-
-  button.stop.round {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    padding: 0;
-    border: none;
-    background: var(--error);
-    color: #fff;
-  }
 
   .composer-error {
     padding: 0 14px 6px;
@@ -803,20 +628,7 @@ button.send {
   color: var(--error);
 }
 
-.tool-sheet {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.tool-sheet .item.tool pre {
-  max-height: 40dvh;
-  overflow: auto;
-  white-space: pre;
-}
-
 @media (prefers-reduced-motion: reduce) {
-  .tool-group[data-status='running'] .tool-icon,
   .chat-working::before {
     animation: none;
   }
@@ -876,8 +688,29 @@ button.send {
   text-align: left;
 }
 
-.decision-options button[data-chosen='true'] {
-  outline: 2px solid var(--accent, currentColor);
+.decision-card[data-answered='true'] {
+  gap: 8px;
+  background: transparent;
+}
+
+.decision-chosen {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+
+.decision-chosen .decision-label {
+  font-weight: 500;
+}
+
+.decision-chosen .decision-desc {
+  flex-basis: 100%;
+  padding-left: 22px;
 }
 
 .decision-desc {
@@ -921,8 +754,27 @@ button.send {
   opacity: 0.35;
 }
 
-.decision-done {
+/* 진행 중 표시: 답 글이 나오기 전까지 흐린 한 줄 */
+.item.working {
+  display: flex;
+  align-items: center;
+  gap: 6px;
   margin: 0;
   color: var(--muted);
   font-size: 13px;
+}
+
+.item.working::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  animation: pulse 1.2s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .item.working::before {
+    animation: none;
+  }
 }
