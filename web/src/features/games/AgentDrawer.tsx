@@ -7,7 +7,7 @@ import { DevicePanel } from '../devices/DevicePanel'
 import { Icon } from './icons'
 import { PlaybookBody } from './PlaybookBody'
 import type { GamePanel } from './route'
-import { usePlaybook } from './useGuide'
+import { usePlaybook, useGameStatus } from './useGuide'
 
 const SECTIONS: { id: Exclude<GamePanel, 'screen'>; label: string }[] = [
   { id: 'guide', label: '가이드' },
@@ -30,9 +30,74 @@ function Drawer({ title, onClose, children }: { title: string; onClose: () => vo
   )
 }
 
-export function ScreenDrawer({ onClose }: { onClose: () => void }) {
+const count = (value: number | null) => (value === null ? '?' : value.toLocaleString('ko-KR'))
+
+/** `화면: 상점` 다음 줄 `화면 글: a / b` 요약에서 화면 글 줄만 꺼낸다. */
+function screenTexts(summary: string): string[] {
+  const marker = '화면 글: '
+  const at = summary.indexOf(marker)
+  if (at < 0) return []
+  return summary
+    .slice(at + marker.length)
+    .split(' / ')
+    .map((text) => text.trim())
+    .filter(Boolean)
+}
+
+/** 지금 판: 서버가 읽은 정보칸 값과 화면 글을 작게 보여 준다. */
+function BoardCard({ gameId }: { gameId: string }) {
+  const { status, error, loading, refresh } = useGameStatus(gameId)
+  const live = status?.hud_live ?? false
+  const hud = status?.hud_read_at != null ? status : null
+  const texts = status && !live ? screenTexts(status.summary) : []
+  const cells: [string, string][] = hud
+    ? [
+        ['LV', count(hud.level)],
+        ['BP', count(hud.battle_points)],
+        ['돈', hud.money === null ? '?' : `${count(hud.money)}G`],
+        ['적정', count(hud.area_level)],
+      ]
+    : []
+  return (
+    <section className="gz-board">
+      <div className="gz-board-head">
+        <strong>지금 판</strong>
+        {status && <span className="gz-badge">{status.screen}</span>}
+        <button type="button" className="gz-btn ghost" disabled={loading} onClick={refresh}>
+          {loading ? '읽는 중…' : '다시 읽기'}
+        </button>
+      </div>
+      {error && <p className="hint error">{error}</p>}
+      {cells.length > 0 && (
+        <p className="gz-board-cells" data-stale={!live}>
+          {cells.map(([label, value]) => (
+            <span key={label}>
+              {label} <b>{value}</b>
+            </span>
+          ))}
+        </p>
+      )}
+      {hud?.bonus && <p className="hint">지역 보너스: {hud.bonus}</p>}
+      {!hud && status && <p className="hint">아직 지도 화면을 읽지 못했습니다.</p>}
+      {hud && !live && <p className="hint">지도에서 읽은 값 · 지금은 {status?.screen} 화면</p>}
+      {texts.length > 0 && (
+        <details className="screen-texts">
+          <summary>화면 글 {texts.length}줄</summary>
+          <ul>
+            {texts.map((text, index) => (
+              <li key={index}>{text}</li>
+            ))}
+          </ul>
+        </details>
+      )}
+    </section>
+  )
+}
+
+export function ScreenDrawer({ gameId, onClose }: { gameId: string; onClose: () => void }) {
   return (
     <Drawer title="기기 화면" onClose={onClose}>
+      <BoardCard gameId={gameId} />
       <DevicePanel embedded />
     </Drawer>
   )

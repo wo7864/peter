@@ -85,7 +85,7 @@ export function GameZone({
         )}
       </div>
 
-      {game && screenOpen && <ScreenDrawer onClose={() => open(null)} />}
+      {game && screenOpen && <ScreenDrawer gameId={game.id} onClose={() => open(null)} />}
       {game && agentPanel && (
         <AgentDrawer
           game={game}

@@ -23,7 +23,7 @@ main의 코드(`e57ebc7`)를 기준으로 정리했다. 기능을 더하거나 �
 | 캘린더 | 월·주·목록(모바일은 월·목록·일), 반복 일정, 되돌리기, Google 양방향 동기화(인증값 있을 때), 예약 실행 겹쳐 보기 | 사이드바 "캘린더" | 더보기 → 캘린더 | `agent/calendar`, `google-calendar`, `api/calendar.rs` · `/api/calendar…`, `/ws/calendar` |
 | 알림 | 일정 알림(놓친 알림, 다시 알림), 턴 알림, Web Push·OS 알림 | 캘린더 설정, 알림 토스트 | 더보기 → 알림 | `agent/push.rs`, `web-push`, `api/push.rs` · `/api/push…` |
 | 예약 실행 | 간격 또는 매일 시각에 새 대화로 지시. Android 작업은 에뮬레이터 자동 기동 | 사이드바 "예약" | 더보기 → 예약 실행 | `agent/scheduler.rs`, `api/schedules.rs` · `/api/schedules…` |
-| 게임존 | Inflation RPG 현황·진행 기록·플레이북·도구, 자동 플레이 시작·정지, 셀프힐링 상태. 플레이(예약)·자가 수리는 라우터 설정과 무관하게 게임존 전용 Gemini(agy, `AGENT_GAME_MODEL`, 기본 `gemini-4-hydrogen-medium`) 세션으로만 돌고, 일반 대화·코디네이터·외부 MCP의 `irpg_*` 호출은 거절 | 사이드바 "게임존" | 더보기 → 게임존 | `api/guide.rs`, `inflation-rpg`, `playbooks` · `/api/games…`, `/api/toolsets`, `/api/playbooks…` |
+| 게임존 | 탭 없는 한 페이지: 헤더(상태 배지·화면·에이전트·세션 보기·진행 시작/일시정지 = 예약 켜기/끄기), 서킷 알림(원인·조치·다음 + 서킷 해제), 판별 성장 곡선(마커 클릭 → 해당 판 기록), 엔딩 진행 막대, 통계 타일 4개, 통합 타임라인(필터·예상 시각 `~`). 오른쪽 드로어: 화면(지금 판 카드 — 정보칸 값·화면 글·다시 읽기 + 기기 화면)과 에이전트(가이드·도구·지침, 읽기 전용); 휴대폰은 전체 화면 시트. 자동 플레이 시작·정지, 셀프힐링 상태, A2UI 컴포넌트(Stat·Badge·Progress·Table·Steps·Callout). 플레이(예약)·자가 수리는 라우터 설정과 무관하게 게임존 전용 Gemini(agy, `AGENT_GAME_MODEL`, 기본 `gemini-4-hydrogen-medium`) 세션으로만 돌고, 일반 대화·코디네이터·외부 MCP의 `irpg_*` 호출은 거절 | 사이드바 "게임존" | 더보기 → 게임존 | `api/guide.rs`, `inflation-rpg`, `playbooks` · `/api/games…`, `/api/toolsets`, `/api/playbooks…` |
 | 설정 | 테마(다크 모드), 계정 사용량, 역할별 모델 선택, 모델 상태 | 사이드바 "설정" | 더보기 하단 | `cli-agents` · `/api/usages`, `/api/router`, `/api/status` |
 
 ## 2. 화면 밖 기능

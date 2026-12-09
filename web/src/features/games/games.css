@@ -386,6 +386,7 @@
 
 /* ── 한 페이지 ── */
 .gz-page {
+  box-sizing: border-box;
   width: 100%;
   max-width: 880px;
   margin: 0 auto;
@@ -1101,6 +1102,7 @@
     gap: 8px;
     margin: 0 -16px;
     padding: 8px 16px;
+    min-width: 0;
     border-bottom: 1px solid var(--border);
     background: var(--pane);
     font-size: 12px;
@@ -1108,6 +1110,10 @@
 
   .gz-statusline-boss {
     margin-left: auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
     color: var(--muted);
     font-variant-numeric: tabular-nums;
   }
@@ -1151,4 +1157,39 @@
   .m-games .game-main {
     overflow: visible;
   }
+}
+
+.gz-board {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  font-size: 12.5px;
+}
+
+.gz-board-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.gz-board-head .gz-btn {
+  margin-left: auto;
+}
+
+.gz-board-cells {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin: 0;
+}
+
+.gz-board-cells[data-stale='true'] {
+  opacity: 0.6;
+}
+
+.gz-board .hint {
+  margin: 0;
 }
