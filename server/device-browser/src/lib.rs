@@ -4,6 +4,7 @@ mod browser;
 mod cdp;
 mod chrome;
 mod input;
+mod inspect;
 mod instance;
 mod keys;
 mod page_tree;

@@ -5,6 +5,10 @@
  */
 export type BrowserStatus = { running: boolean, 
 /**
+ * 데스크톱 앱 안의 브라우저를 쓰는지.
+ */
+embedded: boolean, 
+/**
  * 실제 Chrome 창으로 띄우는지(`false`면 화면 없는 헤드리스).
  */
 windowed: boolean, 

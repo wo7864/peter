@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import type { BrowserNavigation } from '../../shared/types/BrowserNavigation'
 import type { DeviceInfo } from '../../shared/types/DeviceInfo'
+import { isTauri } from '../../shared/platform/runtime'
 import { Icon } from '../../shared/ui/icons'
+import { EmbeddedBrowser } from './EmbeddedBrowser'
 import { ScreenView } from './ScreenView'
 import { useBrowser } from './useBrowser'
 
@@ -36,7 +38,7 @@ export function BrowserView({
 
   // 헤드리스 스트림 모드일 때만 패널 크기에 맞춰 CDP 뷰포트를 조절한다.
   useEffect(() => {
-    if (!status?.running || status.windowed) return
+    if (!status?.running || status.windowed || status.embedded) return
     const element = stageRef.current
     if (!element) return
 
@@ -63,7 +65,7 @@ export function BrowserView({
       window.clearTimeout(timer)
       observer.disconnect()
     }
-  }, [status?.running, status?.windowed, resize])
+  }, [status?.running, status?.windowed, status?.embedded, resize])
 
   if (status === null) {
     return (
@@ -85,6 +87,16 @@ export function BrowserView({
           {starting ? '실행 중…' : '브라우저 실행'}
         </button>
       </div>
+    )
+  }
+  // 데스크톱 앱에서는 앱 안의 웹뷰를 패널 자리에 그대로 놓는다. 다른 기기에서는 화면을 비춘다.
+  if (status.embedded && isTauri()) {
+    return (
+      <>
+        <BrowserBar url={status.url ?? ''} navigate={navigate} />
+        {error && <p className="hint error">{error}</p>}
+        <EmbeddedBrowser />
+      </>
     )
   }
   if (status.windowed) {

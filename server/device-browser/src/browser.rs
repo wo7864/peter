@@ -16,7 +16,7 @@ use domain::{
 use image::{DynamicImage, codecs::jpeg::JpegEncoder, imageops::FilterType};
 
 use crate::{
-    chrome::{BrowserConfig, VIEWPORT},
+    chrome::{self, BrowserConfig, VIEWPORT},
     instance::Instance,
     keys, screencast,
 };
@@ -52,16 +52,26 @@ impl Browser {
 
     /// 브라우저가 꺼져 있으면 띄운다.
     pub(crate) async fn ensure(&self) -> Result<Arc<Instance>, DeviceError> {
-        if let Some(instance) = self.running() {
+        if let Some(instance) = self.preferred().await {
             return Ok(instance);
         }
         let _launching = self.launching.lock().await;
-        if let Some(instance) = self.running() {
+        if let Some(instance) = self.preferred().await {
             return Ok(instance);
         }
         let instance = Instance::launch(&self.config).await?;
         *self.instance.lock().unwrap_or_else(PoisonError::into_inner) = Some(Arc::clone(&instance));
         Ok(instance)
+    }
+
+    /// 계속 쓸 수 있는 브라우저. Chrome을 쓰는 중에 데스크톱 앱이 켜졌으면 앱 안 브라우저로 옮겨 간다.
+    async fn preferred(&self) -> Option<Arc<Instance>> {
+        let instance = self.running()?;
+        if !instance.embedded() && chrome::webview_endpoint(&self.config).await.is_some() {
+            return None;
+        }
+        instance.refresh_viewport().await;
+        Some(instance)
     }
 
     /// 사람 조작용. 브라우저를 새로 띄우지 않는다.
@@ -160,10 +170,19 @@ impl Device for Browser {
 #[async_trait]
 impl BrowserControl for Browser {
     async fn status(&self) -> BrowserStatus {
-        let windowed = !self.config.headless;
-        let Some(instance) = self.running() else {
+        let running = match self.running() {
+            Some(_) => self.ensure().await.ok(),
+            None => None,
+        };
+        let embedded = match &running {
+            Some(instance) => instance.embedded(),
+            None => chrome::webview_endpoint(&self.config).await.is_some(),
+        };
+        let windowed = !self.config.headless && !embedded;
+        let Some(instance) = running else {
             return BrowserStatus {
                 running: false,
+                embedded,
                 windowed,
                 url: None,
                 title: None,
@@ -172,6 +191,7 @@ impl BrowserControl for Browser {
         let tab = instance.current_tab().await.ok();
         BrowserStatus {
             running: true,
+            embedded,
             windowed,
             url: tab.as_ref().map(|tab| tab.url.clone()),
             title: tab.map(|tab| tab.title),

@@ -2,6 +2,8 @@
 //! 데스크톱에서는 내장 서버·시스템 트레이·단일 인스턴스·자동 시작을 활성화하고,
 //! 모바일 타겟에서는 경량 클라이언트(원격 서버 + 네이티브 알림)로 빌드되도록 조건부 컴파일한다.
 
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+mod browser;
 mod notify;
 mod server_bridge;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -68,11 +70,18 @@ pub fn run() {
             get_server_connection,
             show_main_window,
             send_reminder_notification,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            browser::browser_bounds,
         ])
         .setup({
             let server_manager = Arc::clone(&server_manager);
             move |app| {
                 notify::ensure_registered(app.handle());
+
+                #[cfg(not(any(target_os = "android", target_os = "ios")))]
+                if let Err(error) = browser::create(app.handle()) {
+                    tracing::warn!(%error, "failed to create the embedded browser");
+                }
 
                 #[cfg(not(any(target_os = "android", target_os = "ios")))]
                 let tray_handles = tray::setup_tray(app.handle(), Arc::clone(&server_manager))?;

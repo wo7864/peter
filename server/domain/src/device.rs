@@ -159,6 +159,8 @@ pub trait EmulatorControl: Send + Sync {
 #[ts(export)]
 pub struct BrowserStatus {
     pub running: bool,
+    /// 데스크톱 앱 안의 브라우저를 쓰는지.
+    pub embedded: bool,
     /// 실제 Chrome 창으로 띄우는지(`false`면 화면 없는 헤드리스).
     pub windowed: bool,
     /// 현재 탭의 URL과 제목. 꺼져 있으면 `None`.

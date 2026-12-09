@@ -128,6 +128,31 @@ pub fn spec(action: Action) -> ToolSpec {
             }),
             &["accept"],
         ),
+        Action::Console => (
+            "browser_console",
+            "Read the page's console messages and uncaught errors, newest last.",
+            json!({
+                "tab": tab(),
+                "pattern": { "type": "string", "description": "Only messages containing this text (case-insensitive)." }
+            }),
+            &[],
+        ),
+        Action::Network => (
+            "browser_network",
+            "List the tab's recent network requests with status, or return one response body with `request_id`.",
+            json!({
+                "tab": tab(),
+                "pattern": { "type": "string", "description": "Only URLs containing this text (case-insensitive)." },
+                "request_id": { "type": "string", "description": "Id in brackets from a previous list. Returns that response body." }
+            }),
+            &[],
+        ),
+        Action::Evaluate => (
+            "browser_evaluate",
+            "Run JavaScript in the page and return the value of the last expression as JSON. Top-level `await` works.",
+            json!({ "tab": tab(), "expression": { "type": "string" } }),
+            &["expression"],
+        ),
     };
     ToolSpec {
         name: name.into(),
