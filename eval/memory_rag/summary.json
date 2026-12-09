@@ -1,0 +1,32 @@
+{
+  "rag": {
+    "mode": "rag",
+    "questions": 30,
+    "passed": 30,
+    "accuracy_pct": 100.0,
+    "input_tokens_mean": 18681.9,
+    "input_tokens_median": 18685.0,
+    "output_tokens_mean": 230.8,
+    "latency_s_mean": 11.392,
+    "latency_s_p50": 10.914,
+    "latency_s_p95": 15.11,
+    "search_ms_mean": 119.621,
+    "search_ms_p50": 8.207,
+    "search_ms_p95": 10.835
+  },
+  "full": {
+    "mode": "full",
+    "questions": 30,
+    "passed": 30,
+    "accuracy_pct": 100.0,
+    "input_tokens_mean": 28407.5,
+    "input_tokens_median": 28740.5,
+    "output_tokens_mean": 248.7,
+    "latency_s_mean": 10.068,
+    "latency_s_p50": 9.852,
+    "latency_s_p95": 11.111,
+    "search_ms_mean": 0.205,
+    "search_ms_p50": 0.201,
+    "search_ms_p95": 0.252
+  }
+}
