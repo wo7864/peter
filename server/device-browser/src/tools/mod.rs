@@ -16,7 +16,7 @@ use serde_json::Value;
 use crate::browser::Browser;
 
 const INSTRUCTIONS: &str = "\
-- The browser is a dedicated Chrome controlled by the server; it starts on the first browser tool call. Use it for web tasks instead of driving a desktop browser window.
+- When the Peter desktop app is open, the browser is the panel inside the app, which the user sees and may be signed in to; it has a single tab. Otherwise it is a dedicated Chrome controlled by the server; it starts on the first browser tool call. Use it for web tasks instead of driving a desktop browser window.
 - To open a known site, call `browser_navigate` directly; do not read the current page first.
 - Observe with `browser_get_page_tree` before acting on page elements. It lists page elements as `[id] role \"name\" ... @x,y` and costs far fewer tokens than a screenshot. `@outside` means the element is outside the viewport; clicking it by `element_id` scrolls it into view.
 - A long page is listed in parts. To read further, pass exactly the `start` that the tree's last line gives; this does not re-send the part you already read. Do not jump to a larger `start`: the elements in between are unread and may hold what you need, such as the first paragraph.
@@ -128,6 +128,7 @@ mod tests {
             headless: true,
             profile: "profile".into(),
             downloads: "downloads".into(),
+            webview: None,
         });
         let toolset = toolset(Arc::new(browser));
         device_kit::actions::check_toolset::<Action>(&toolset).unwrap();

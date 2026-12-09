@@ -29,6 +29,18 @@ pub struct BrowserConfig {
     pub profile: PathBuf,
     /// 다운로드 저장 폴더.
     pub downloads: PathBuf,
+    /// 데스크톱 앱 안 브라우저 웹뷰의 프로필 폴더. 앱이 켜져 있으면 Chrome 대신 여기에 붙는다.
+    pub webview: Option<PathBuf>,
+}
+
+/// 앱 안 브라우저의 디버깅 포트가 열려 있으면 그 웹소켓 주소.
+pub async fn webview_endpoint(config: &BrowserConfig) -> Option<String> {
+    let port_file = config
+        .webview
+        .as_ref()?
+        .join("EBWebView")
+        .join(ACTIVE_PORT_FILE);
+    running_instance(&port_file).await
 }
 
 /// 지정한 경로 → Chrome 기본 설치 경로 → Edge 순서로 실행 파일을 찾는다.
@@ -95,10 +107,20 @@ fn candidates() -> Vec<PathBuf> {
 pub struct Launched {
     pub child: Option<Child>,
     pub websocket: String,
+    /// 데스크톱 앱 안의 웹뷰에 붙었는지.
+    pub embedded: bool,
 }
 
 /// 전용 프로필로 Chrome을 띄우고 디버깅 포트가 열릴 때까지 기다린다.
 pub async fn launch(config: &BrowserConfig) -> Result<Launched, DeviceError> {
+    if let Some(websocket) = webview_endpoint(config).await {
+        tracing::info!("using the browser inside the desktop app");
+        return Ok(Launched {
+            child: None,
+            websocket,
+            embedded: true,
+        });
+    }
     let program = locate(config.program.as_deref())?;
     std::fs::create_dir_all(&config.profile).map_err(|error| {
         DeviceError::Failed(format!(
@@ -113,6 +135,7 @@ pub async fn launch(config: &BrowserConfig) -> Result<Launched, DeviceError> {
         return Ok(Launched {
             child: None,
             websocket,
+            embedded: false,
         });
     }
     // 이전 실행이 남긴 파일을 지워야 새 포트를 읽는다.
@@ -138,6 +161,7 @@ pub async fn launch(config: &BrowserConfig) -> Result<Launched, DeviceError> {
             return Ok(Launched {
                 child: Some(child),
                 websocket,
+                embedded: false,
             });
         }
         if let Ok(Some(status)) = child.try_wait() {
@@ -217,6 +241,7 @@ mod tests {
             headless: true,
             profile: PathBuf::from("profile"),
             downloads: PathBuf::from("downloads"),
+            webview: None,
         };
         let arguments = arguments(&config);
         assert!(arguments.contains(&"--headless".to_owned()));
@@ -231,6 +256,7 @@ mod tests {
             headless,
             profile: PathBuf::from("p"),
             downloads: PathBuf::from("d"),
+            webview: None,
         })
     }
 }

@@ -18,7 +18,7 @@ main의 코드(`e57ebc7`)를 기준으로 정리했다. 기능을 더하거나 �
 | 변경 사항·체크포인트 | 작업 폴더 diff, 커밋·버리기, 턴 체크포인트 복원 | 스레드 메뉴 "변경" → 패널 | 스레드의 ⋯ → 변경 사항 보기 | `agent/git.rs` · `/api/sessions/{id}/changes…`, `/checkpoints/{commit}/restore` |
 | 아티팩트(문서) | html·svg·markdown·pdf·text, 버전 기록 | "스레드" 메뉴의 문서 목록, 발행 시 패널 | 발행 때 열린 화면 패널(목록 없음) | `agent/projects.rs` · `/api/artifacts…` |
 | 칸·패널 배치 | 여러 프로젝트를 칸으로, 탭 붙이기·꺼내기, 뒤 칸 | 작업 공간 | 더보기의 "화면" 탭 줄 | `web/src/features/workspace`, `domain/panel.rs` |
-| **내장 브라우저** | 서버가 전용 Chrome(없으면 Edge)을 CDP로 띄운다. 화면을 함께 보고 직접 조작, 주소 이동. 에이전트는 `browser_*`로 조작 | 사이드바 "브라우저" | 더보기 → 브라우저, 대화 ⋯ → 브라우저 열기 | `device-browser`, `api/browser.rs`, `api/screen.rs` · `/api/browser…`, `/ws/screen` |
+| **내장 브라우저** | 데스크톱 앱이 켜져 있으면 앱 창 안의 웹뷰(화면 하나, 별도 프로필)를 패널에 띄워 직접 쓴다. 꺼져 있으면 서버가 전용 Chrome(없으면 Edge)을 창 없이 띄우고 화면을 비춰 준다. 에이전트는 어느 쪽이든 CDP로 `browser_*` 조작, 조작을 시작하면 패널이 열린다 | 사이드바 "브라우저" | 더보기 → 브라우저, 대화 ⋯ → 브라우저 열기 | `device-browser`, `tauri/src/browser.rs`, `api/browser.rs`, `api/screen.rs` · `/api/browser…`, `/ws/screen` |
 | 에뮬레이터 화면 | Android 화면 실시간(H.264/JPEG), 터치·키보드 입력, AVD 실행 | 사이드바 "에뮬레이터" | 더보기 → 에뮬레이터 화면, 대화 ⋯ | `device-android`, `api/devices.rs`, `api/screen.rs` · `/api/devices…`, `/api/emulators…`, `/ws/screen` |
 | 캘린더 | 월·주·목록(모바일은 월·목록·일), 반복 일정, 되돌리기, Google 양방향 동기화(인증값 있을 때), 예약 실행 겹쳐 보기 | 사이드바 "캘린더" | 더보기 → 캘린더 | `agent/calendar`, `google-calendar`, `api/calendar.rs` · `/api/calendar…`, `/ws/calendar` |
 | 알림 | 일정 알림(놓친 알림, 다시 알림), 턴 알림, Web Push·OS 알림 | 캘린더 설정, 알림 토스트 | 더보기 → 알림 | `agent/push.rs`, `web-push`, `api/push.rs` · `/api/push…` |
@@ -59,7 +59,7 @@ Peter 도구(아래 표)는 Claude·Gemini·Codex **모두** 같은 목록을 �
 | `agent` | 켬 | `todo_write`, `panel_open`, `panel_close` | ✕ | `agent/tools` |
 | `project` | 늘 | `project_info`, `thread_start`, `thread_message`, `thread_read`, `thread_resolve`, `project_memory_write`, `ask_user`, `artifact_publish`, `artifact_read` | ✕ | `agent/tools/project.rs` |
 | `peter` | 늘 | `peter_projects`, `peter_project_create`, `peter_project_update`, `peter_sessions`, `peter_session_message`, `peter_session_read`, `peter_session_delete` | ○ | `agent/tools/project.rs` |
-| `browser` | 켬 | `browser_list_tabs`, `browser_new_tab`, `browser_switch_tab`, `browser_close_tab`, `browser_navigate`, `browser_screenshot`, `browser_get_page_tree`, `browser_wait_for`, `browser_click`, `browser_type_text`, `browser_press_key`, `browser_scroll`, `browser_handle_dialog` | ○ | `device-browser` |
+| `browser` | 켬 | `browser_list_tabs`, `browser_new_tab`, `browser_switch_tab`, `browser_close_tab`, `browser_navigate`, `browser_screenshot`, `browser_get_page_tree`, `browser_wait_for`, `browser_click`, `browser_type_text`, `browser_press_key`, `browser_scroll`, `browser_handle_dialog`, `browser_console`, `browser_network`, `browser_evaluate` | ○ | `device-browser` |
 | `android` | 켬 | `android_list_devices`, `android_screenshot`, `android_get_ui_tree`, `android_wait_for`, `android_current_app`, `android_list_apps`, `android_launch_app`, `android_tap`, `android_long_press`, `android_swipe`, `android_type_text`, `android_press_key` | ○ | `device-android` |
 | `windows` | 켬 | `windows_list_windows`, `windows_screenshot`, `windows_get_ui_tree`, `windows_click`, `windows_type_text`, `windows_press_key`, `windows_scroll`, `windows_read_clipboard` | ○ | `device-windows` |
 | `calendar` | 켬 | `calendar_list_calendars`, `calendar_list_events`, `calendar_create_event`, `calendar_update_event`, `calendar_delete_event` | ○ | `calendar` |

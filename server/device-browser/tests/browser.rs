@@ -66,6 +66,7 @@ async fn drives_a_real_browser() {
         headless: true,
         profile: root.join("profile"),
         downloads: root.join("downloads"),
+        webview: None,
     }));
     let tools = device_browser::toolset(Arc::clone(&browser));
 

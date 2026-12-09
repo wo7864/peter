@@ -105,6 +105,8 @@ pub struct Instance {
     pub(crate) screencast: tokio::sync::Mutex<Option<crate::screencast::Hub>>,
     /// 화면 없이 띄웠는지. `false`면 사용자가 보는 실제 Chrome 창이다.
     headless: bool,
+    /// 데스크톱 앱 안의 웹뷰인지. 크기는 패널이 정하고 탭은 하나다.
+    embedded: bool,
 }
 
 impl Drop for Instance {
@@ -131,6 +133,7 @@ impl Instance {
             current: watch::Sender::new(None),
             screencast: tokio::sync::Mutex::new(None),
             headless: config.headless,
+            embedded: launched.embedded,
         });
         instance.setup(&config.downloads).await?;
         Ok(instance)
@@ -266,6 +269,19 @@ impl Instance {
     }
 
     pub async fn new_tab(&self, url: Option<&str>) -> Result<Tab, DeviceError> {
+        // 앱 안 브라우저는 화면이 하나라, 새 대상을 만들면 보이지 않는다. 지금 화면에서 연다.
+        if self.embedded {
+            let tabs = self.tabs().await?;
+            let tab = tabs
+                .first()
+                .ok_or_else(|| DeviceError::Failed("the app browser has no page".into()))?;
+            self.set_current(&tab.target);
+            if let Some(url) = url {
+                let session = self.session(&tab.target).await?;
+                self.goto(&session, &tab.target, url).await?;
+            }
+            return self.tab_by_target(&tab.target).await;
+        }
         let result = self
             .cdp
             .call(None, "Target.createTarget", json!({ "url": "about:blank" }))
@@ -346,18 +362,20 @@ impl Instance {
             let session = session.clone();
             async move { self.cdp.call(Some(&session), method, params).await }
         };
-        let (width, height) = self.viewport();
         call("Page.enable", json!({})).await?;
         // 요청 기록은 지난 것을 되돌려 받을 수 없어 붙을 때 켠다. 페이지는 이를 알 수 없다.
         call("Network.enable", json!({})).await?;
-        if !self.headless {
-            self.fit_window(target, &session, width, height).await;
+        if !self.embedded {
+            let (width, height) = self.viewport();
+            if !self.headless {
+                self.fit_window(target, &session, width, height).await;
+            }
+            call(
+                "Emulation.setDeviceMetricsOverride",
+                json!({ "width": width, "height": height, "deviceScaleFactor": 1, "mobile": false }),
+            )
+            .await?;
         }
-        call(
-            "Emulation.setDeviceMetricsOverride",
-            json!({ "width": width, "height": height, "deviceScaleFactor": 1, "mobile": false }),
-        )
-        .await?;
         call(
             "Emulation.setFocusEmulationEnabled",
             json!({ "enabled": true }),
@@ -366,7 +384,36 @@ impl Instance {
         self.state()
             .sessions
             .insert(target.to_owned(), session.clone());
+        if self.embedded {
+            self.measure(&session).await?;
+        }
         Ok(session)
+    }
+
+    pub fn embedded(&self) -> bool {
+        self.embedded
+    }
+
+    /// 앱 안 웹뷰의 현재 크기를 읽는다. 화면 배율(`1.5` 등)을 함께 돌려준다.
+    async fn measure(&self, session: &str) -> Result<Metrics, DeviceError> {
+        let result = self
+            .cdp
+            .call(Some(session), "Page.getLayoutMetrics", json!({}))
+            .await?;
+        let metrics = Metrics::from(&result);
+        if metrics.width >= 1.0 && metrics.height >= 1.0 {
+            self.state().viewport = Some((metrics.width as u32, metrics.height as u32));
+        }
+        Ok(metrics)
+    }
+
+    /// 패널 크기가 바뀌었을 수 있으니 조작 전에 다시 읽는다.
+    pub async fn refresh_viewport(&self) {
+        if self.embedded
+            && let Ok((_, session)) = self.current_session().await
+        {
+            let _ = self.measure(&session).await;
+        }
     }
 
     /// 현재 탭과 그 세션.
@@ -467,7 +514,7 @@ impl Instance {
 
     /// 패널 크기에 맞춰 브라우저 뷰포트를 조절한다. 실제 창 모드에서는 창 크기를 따르므로 하지 않는다.
     pub async fn resize(&self, width: u32, height: u32) -> Result<(), DeviceError> {
-        if !self.headless {
+        if !self.headless || self.embedded {
             return Ok(());
         }
         let width = width.clamp(360, 2560);
@@ -572,13 +619,21 @@ impl Instance {
     // ---- 관찰 ----
 
     pub async fn screenshot(&self, session: &str) -> Result<Screenshot, DeviceError> {
+        let mut params = json!({ "format": "jpeg", "quality": JPEG_QUALITY });
+        // 좌표가 CSS 픽셀이 되도록 화면 배율만큼 줄여서 찍는다.
+        if self.embedded {
+            let metrics = self.measure(session).await?;
+            if (metrics.scale - 1.0).abs() > 0.01 {
+                params["clip"] = json!({
+                    "x": metrics.x, "y": metrics.y,
+                    "width": metrics.width, "height": metrics.height,
+                    "scale": 1.0 / metrics.scale,
+                });
+            }
+        }
         let result = self
             .cdp
-            .call(
-                Some(session),
-                "Page.captureScreenshot",
-                json!({ "format": "jpeg", "quality": JPEG_QUALITY }),
-            )
+            .call(Some(session), "Page.captureScreenshot", params)
             .await?;
         let bytes = decode_image(&result["data"])?;
         let (width, height) = crate::screencast::dimensions(&bytes).unwrap_or(VIEWPORT);
@@ -762,6 +817,31 @@ impl Instance {
     /// 쌓인 알림을 꺼낸다.
     pub fn take_notices(&self) -> Vec<String> {
         std::mem::take(&mut self.state().notices)
+    }
+}
+
+/// `Page.getLayoutMetrics`에서 읽은 보이는 영역(CSS 픽셀)과 화면 배율.
+struct Metrics {
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+    scale: f64,
+}
+
+impl From<&Value> for Metrics {
+    fn from(result: &Value) -> Self {
+        let css = &result["cssVisualViewport"];
+        let number = |key: &str| css[key].as_f64().unwrap_or(0.0);
+        let width = number("clientWidth");
+        let device = result["visualViewport"]["clientWidth"].as_f64();
+        Self {
+            x: number("pageX"),
+            y: number("pageY"),
+            width,
+            height: number("clientHeight"),
+            scale: device.filter(|_| width > 0.0).map_or(1.0, |d| d / width),
+        }
     }
 }
 

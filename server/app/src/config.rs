@@ -169,7 +169,8 @@ impl Config {
     /// - `AGENT_WINDOWS_INPUT`: Windows 입력 방식 `auto` | `background` | `foreground` (기본 `auto`)
     /// - `AGENT_CHROME`: 내장 브라우저 실행 파일 (기본: Chrome 기본 설치 경로 → Edge)
     /// - `AGENT_BROWSER_PROFILE`: 내장 브라우저 프로필 폴더 (기본 `~/.agent/browser-profile`). 서버를 둘 띄울 때 나눈다.
-    /// - `AGENT_BROWSER_HEADLESS`: `true`면 창 없이(헤드리스) 띄운다 (기본 `false`: 실제 Chrome 창)
+    /// - `AGENT_BROWSER_HEADLESS`: 데스크톱 앱이 꺼져 있을 때 띄우는 Chrome을 창 없이 띄운다 (기본 `true`). `false`면 실제 Chrome 창
+    /// - `AGENT_BROWSER_WEBVIEW`: 데스크톱 앱 안 브라우저의 프로필 폴더 (기본 `~/.agent/browser-webview`)
     /// - `AGENT_BACKEND`: `router` | `claude` | `gemini` | `codex` (기본 `router`)
     ///   `claude`·`gemini`는 각 CLI가 루프를 돈다. `router`는 메시지마다 생각 역할과 코딩 역할 중 하나를 고른다
     ///   (생각·계획은 `think`, 코딩·가벼운 일은 `code`. 메시지 앞에 `/think`·`/code`로 직접 고를 수 있다).
@@ -587,10 +588,14 @@ fn browser_from_env() -> anyhow::Result<BrowserConfig> {
     let home = agent_home()?;
     Ok(BrowserConfig {
         program: env("AGENT_CHROME").map(PathBuf::from),
-        headless: parse_env("AGENT_BROWSER_HEADLESS", false)?,
+        headless: parse_env("AGENT_BROWSER_HEADLESS", true)?,
         profile: env("AGENT_BROWSER_PROFILE")
             .map_or_else(|| home.join("browser-profile"), PathBuf::from),
         downloads: home.join("downloads"),
+        webview: Some(
+            env("AGENT_BROWSER_WEBVIEW")
+                .map_or_else(|| home.join("browser-webview"), PathBuf::from),
+        ),
     })
 }
 
