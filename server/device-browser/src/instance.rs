@@ -26,8 +26,10 @@ use crate::{
 /// 이동 후 로드 완료를 기다리는 최대 시간.
 pub const LOAD_TIMEOUT: Duration = Duration::from_secs(10);
 const JPEG_QUALITY: u32 = 80;
-/// 앱 안 브라우저에서 에이전트의 마지막 조작 뒤 연결을 푸는 시간.
-const DRIVE_IDLE: Duration = Duration::from_secs(60);
+/// 앱 안 브라우저에서 에이전트의 마지막 조작 뒤 자동화 표시를 끄는 시간.
+const MARK_IDLE: Duration = Duration::from_secs(5);
+/// 같은 기준으로 연결까지 푸는 시간.
+const DETACH_IDLE: Duration = Duration::from_secs(60);
 
 /// 탭 하나. `number`는 모델과 사람이 부르는 짧은 번호다.
 #[derive(Debug, Clone)]
@@ -96,8 +98,12 @@ struct State {
     viewport: Option<(u32, u32)>,
     /// 실제 창 모드에서 창 크기를 뷰포트에 한 번 맞췄는지.
     fitted: bool,
-    /// 앱 안 브라우저를 에이전트가 조작 중이면 마지막 조작 시각.
+    /// 앱 안 브라우저의 자동화 표시가 켜져 있으면 마지막 조작 시각.
     driven: Option<tokio::time::Instant>,
+    /// 실행 중인 조작 수, 마지막으로 끝난 시각, 한가한지 지켜보는 작업이 도는지.
+    busy: u32,
+    last_driven: Option<tokio::time::Instant>,
+    watching: bool,
 }
 
 pub struct Instance {
@@ -419,35 +425,36 @@ impl Instance {
     // 사람이 쓰는 동안에는 페이지에 붙지 않는다. 에이전트가 조작을 시작하면 붙어서 자동화 표시를 켜고,
     // 한동안 조작이 없으면 표시를 끄고 떼어 낸다.
 
-    /// 에이전트 조작 시작. 패널 크기가 바뀌었을 수 있으니 뷰포트도 다시 읽는다.
-    pub async fn drive(self: &Arc<Self>) {
+    /// 에이전트 조작 시작. 돌려준 값이 버려질 때까지(취소 포함) 조작 중으로 본다.
+    /// 패널 크기가 바뀌었을 수 있으니 뷰포트도 다시 읽는다.
+    pub async fn drive(self: &Arc<Self>) -> Option<Driving> {
         if !self.embedded {
-            return;
+            return None;
         }
-        let (started, sessions) = {
+        let (started, watch, sessions) = {
             let mut state = self.state();
+            state.busy += 1;
             let started = state.driven.replace(tokio::time::Instant::now()).is_none();
+            let watch = !std::mem::replace(&mut state.watching, true);
             (
                 started,
+                watch,
                 state.sessions.values().cloned().collect::<Vec<_>>(),
             )
         };
+        let driving = Driving(Arc::clone(self));
+        if watch {
+            tokio::spawn(release_when_idle(Arc::downgrade(self)));
+        }
         if started {
             for session in &sessions {
                 self.mark_automation(session, true).await;
             }
-            tokio::spawn(release_when_idle(Arc::downgrade(self)));
         }
         if let Ok((_, session)) = self.current_session().await {
             let _ = self.measure(&session).await;
         }
-    }
-
-    /// 조작이 끝난 시각부터 다시 기다린다.
-    pub fn touch(&self) {
-        if let Some(driven) = self.state().driven.as_mut() {
-            *driven = tokio::time::Instant::now();
-        }
+        Some(driving)
     }
 
     /// 에이전트가 조작 중이 아니고 화면을 비추지도 않으면 페이지에서 떨어진다.
@@ -475,7 +482,8 @@ impl Instance {
         }
     }
 
-    async fn release(&self) {
+    /// 자동화 표시를 끈다. 콘솔·네트워크 기록을 이어 가도록 연결은 남긴다.
+    async fn unmark(&self) {
         let sessions: Vec<String> = {
             let mut state = self.state();
             state.driven = None;
@@ -483,8 +491,12 @@ impl Instance {
         };
         for session in &sessions {
             self.mark_automation(session, false).await;
+            // 켜져 있으면 페이지가 알아챌 수 있다. 콘솔은 다음에 읽을 때 다시 켠다.
+            let _ = self
+                .cdp
+                .call(Some(session), "Runtime.disable", json!({}))
+                .await;
         }
-        self.detach_if_idle().await;
     }
 
     async fn mark_automation(&self, session: &str, enabled: bool) {
@@ -940,17 +952,40 @@ fn number_for(state: &mut State, target: &str) -> u32 {
     number
 }
 
+/// 조작 중인 동안 살아 있는 표시.
+pub struct Driving(Arc<Instance>);
+
+impl Drop for Driving {
+    fn drop(&mut self) {
+        let mut state = self.0.state();
+        state.busy -= 1;
+        // 조작이 끝난 시각부터 다시 기다린다.
+        state.last_driven = Some(tokio::time::Instant::now());
+        if state.driven.is_some() {
+            state.driven = state.last_driven;
+        }
+    }
+}
+
+/// 조작이 없으면 먼저 자동화 표시를 끄고, 더 지나면 페이지에서 떨어진다.
 async fn release_when_idle(instance: Weak<Instance>) {
     loop {
-        tokio::time::sleep(Duration::from_secs(5)).await;
+        tokio::time::sleep(Duration::from_secs(1)).await;
         let Some(instance) = instance.upgrade() else {
             return;
         };
-        let driven = instance.state().driven;
-        match driven {
-            Some(at) if at.elapsed() >= DRIVE_IDLE => return instance.release().await,
-            Some(_) => {}
-            None => return,
+        let (busy, driven, last) = {
+            let state = instance.state();
+            (state.busy, state.driven, state.last_driven)
+        };
+        if busy > 0 {
+            continue;
+        }
+        if driven.is_some_and(|at| at.elapsed() >= MARK_IDLE) {
+            instance.unmark().await;
+        } else if driven.is_none() && last.is_none_or(|at| at.elapsed() >= DETACH_IDLE) {
+            instance.state().watching = false;
+            return instance.detach_if_idle().await;
         }
     }
 }
