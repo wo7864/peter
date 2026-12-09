@@ -521,6 +521,62 @@ async fn the_router_moves_a_limited_model_to_the_other_one() {
 }
 
 #[tokio::test]
+async fn the_router_skips_a_model_whose_login_is_gone() {
+    let scratch = Scratch::new();
+    let claude = fake_cli(&scratch.0, "opus-fake", fast_policy());
+    let gemini = fake_cli(&scratch.0, "hydrogen-fake", fast_policy());
+    let router = RouterBackend::new(
+        RouteSide {
+            usage: claude.usage_source(),
+            health: claude.health(),
+            factory: Arc::new(claude),
+        },
+        RouteSide {
+            usage: gemini.usage_source(),
+            health: gemini.health(),
+            factory: Arc::new(gemini),
+        },
+        Route::Code,
+    );
+    let base = serve(router, &scratch.0).await;
+    let (mut client, _) = Client::create(&base, json!({})).await;
+
+    // 인증 오류는 다시 해도 같으니 같은 요청을 바로 다른 모델이 받는다.
+    let first = client.turn("/think FAKE:auth opus-fake").await;
+    assert_eq!(end(&first), TurnEndReason::Completed, "{first:?}");
+    assert!(text(&first).contains("model=hydrogen-fake"));
+    assert!(
+        !first
+            .iter()
+            .any(|event| matches!(event, AgentEvent::Error { .. }))
+    );
+
+    // 다시 로그인할 때까지는 처음부터 다른 모델로 간다(매번 실패한 CLI를 띄우지 않는다).
+    let second = client.turn("/think 다음 계획").await;
+    assert_eq!(end(&second), TurnEndReason::Completed);
+    assert!(text(&second).contains("model=hydrogen-fake"), "{second:?}");
+}
+
+#[tokio::test]
+async fn a_saved_cli_session_that_is_gone_starts_fresh() {
+    let scratch = Scratch::new();
+    let base = serve(fake_cli(&scratch.0, "fake", fast_policy()), &scratch.0).await;
+    let (mut client, _) = Client::create(&base, json!({})).await;
+
+    let first = client.turn("안녕").await;
+    assert_eq!(end(&first), TurnEndReason::Completed);
+    // 두 번째 턴은 저장된 세션으로 이어 하려다 "No conversation found"를 만나 새 세션으로 다시 한다.
+    let second = client.turn("FAKE:missing-session").await;
+    assert_eq!(end(&second), TurnEndReason::Completed, "{second:?}");
+    assert!(thinking(&second).contains("새 세션"), "{second:?}");
+    assert!(
+        !second
+            .iter()
+            .any(|event| matches!(event, AgentEvent::Error { .. }))
+    );
+}
+
+#[tokio::test]
 async fn a_turn_cut_by_a_restart_resumes_in_the_same_cli_session() {
     let scratch = Scratch::new();
     let store = Arc::new(SqliteStore::open(&scratch.0.join("sessions.db")).unwrap());

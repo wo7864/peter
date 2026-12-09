@@ -590,8 +590,8 @@ impl Conversation for RoutedConversation {
         let images: Vec<AttachedImage> = messages.into_iter().flat_map(|m| m.images).collect();
         let (mut route, text, mut reason) = classify_texts(&texts, self.default);
         // 고른 모델이 한도에 걸려 있으면 처음부터 다른 모델로 보낸다.
-        if self.health[route.index()].is_limited()
-            && !self.health[route.other().index()].is_limited()
+        if self.health[route.index()].is_unavailable()
+            && !self.health[route.other().index()].is_unavailable()
         {
             route = route.other();
             reason = "다른 모델 한도 초과";
@@ -619,7 +619,7 @@ impl Conversation for RoutedConversation {
         let fallback = end == TurnEndReason::Error
             && !collect.visible.load(Ordering::Relaxed)
             && !context.cancel.is_cancelled()
-            && !self.health[route.other().index()].is_limited();
+            && !self.health[route.other().index()].is_unavailable();
         let mut assistant = std::mem::take(&mut *lock(&collect.text));
         if fallback {
             // 보인 출력 없이 실패했다(재시도까지 끝남). 같은 요청을 다른 모델로 넘긴다.
@@ -1026,6 +1026,23 @@ mod tests {
         let (end, _) = turn(&mut conversation, "/think 계획").await;
         assert_eq!(end, TurnEndReason::Completed);
         assert_eq!(count(&calls), [0, 1]);
+    }
+
+    #[tokio::test]
+    async fn a_model_with_an_auth_error_is_skipped_until_it_works_again() {
+        let (mut conversation, calls) = scripted(
+            (TurnEndReason::Completed, Some("c")),
+            (TurnEndReason::Completed, Some("g")),
+        );
+        conversation.health[0].record_failure(&crate::health::Failure::Fatal(
+            "Not logged in · Please run /login".into(),
+        ));
+        let (end, _) = turn(&mut conversation, "/think 계획").await;
+        assert_eq!(end, TurnEndReason::Completed);
+        assert_eq!(count(&calls), [0, 1]);
+        conversation.health[0].record_success();
+        turn(&mut conversation, "/think 계획").await;
+        assert_eq!(count(&calls), [1, 1]);
     }
 
     /// 만들 때마다 호출 수를 세는 공장.

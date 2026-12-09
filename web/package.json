@@ -8,6 +8,7 @@
     "build": "tsc -b && vite build",
     "lint": "oxlint",
     "test": "vitest run",
+    "e2e": "playwright test",
     "preview": "vite preview",
     "tauri:dev": "cd ../tauri && node ../web/node_modules/@tauri-apps/cli/tauri.js dev",
     "tauri:build": "cd ../tauri && node ../web/node_modules/@tauri-apps/cli/tauri.js build"
@@ -21,6 +22,7 @@
     "zustand": "^5.1.0"
   },
   "devDependencies": {
+    "@playwright/test": "^1.65.2",
     "@tauri-apps/cli": "^2.13.0",
     "@types/node": "^24.19.2",
     "@types/react": "^19.3.0",
