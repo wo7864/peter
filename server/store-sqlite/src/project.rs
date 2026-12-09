@@ -20,7 +20,9 @@ CREATE TABLE IF NOT EXISTS projects (
     memory TEXT NOT NULL,
     coordinator TEXT,
     is_default INTEGER NOT NULL DEFAULT 0,
-    created_at INTEGER NOT NULL
+    created_at INTEGER NOT NULL,
+    icon TEXT,
+    color TEXT
 );
 CREATE TABLE IF NOT EXISTS project_folders (
     project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
@@ -57,7 +59,8 @@ CREATE TABLE IF NOT EXISTS artifact_versions (
 ) WITHOUT ROWID;
 ";
 
-const PROJECT_COLUMNS: &str = "id, name, instructions, memory, coordinator, is_default, created_at";
+const PROJECT_COLUMNS: &str =
+    "id, name, instructions, memory, coordinator, is_default, created_at, icon, color";
 const ARTIFACT_COLUMNS: &str =
     "id, title, kind, project_id, session_id, version, created_at, updated_at";
 
@@ -72,6 +75,8 @@ fn read_project(row: &rusqlite::Row<'_>) -> rusqlite::Result<Project> {
         coordinator: row.get::<_, Option<String>>(4)?.map(SessionId::new),
         is_default: row.get::<_, i64>(5)? != 0,
         created_at: to_u64(row.get(6)?),
+        icon: row.get(7)?,
+        color: row.get(8)?,
     })
 }
 
@@ -134,7 +139,7 @@ impl ProjectStore for SqliteStore {
             let tx = connection.transaction()?;
             tx.execute(
                 &format!(
-                    "INSERT INTO projects ({PROJECT_COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)"
+                    "INSERT INTO projects ({PROJECT_COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)"
                 ),
                 params![
                     project.id.as_str(),
@@ -143,7 +148,9 @@ impl ProjectStore for SqliteStore {
                     project.memory,
                     project.coordinator.as_ref().map(SessionId::as_str),
                     i64::from(project.is_default),
-                    to_i64(project.created_at)
+                    to_i64(project.created_at),
+                    project.icon,
+                    project.color
                 ],
             )?;
             write_folders(&tx, &project)?;
@@ -189,7 +196,8 @@ impl ProjectStore for SqliteStore {
         self.call(move |connection| {
             let tx = connection.transaction()?;
             tx.execute(
-                "UPDATE projects SET name = ?2, instructions = ?3, memory = ?4, coordinator = ?5, is_default = ?6
+                "UPDATE projects SET name = ?2, instructions = ?3, memory = ?4, coordinator = ?5, is_default = ?6,
+                     icon = ?7, color = ?8
                  WHERE id = ?1",
                 params![
                     project.id.as_str(),
@@ -197,7 +205,9 @@ impl ProjectStore for SqliteStore {
                     project.instructions,
                     project.memory,
                     project.coordinator.as_ref().map(SessionId::as_str),
-                    i64::from(project.is_default)
+                    i64::from(project.is_default),
+                    project.icon,
+                    project.color
                 ],
             )?;
             write_folders(&tx, &project)?;

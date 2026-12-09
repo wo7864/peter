@@ -28,6 +28,12 @@ pub struct Project {
     pub coordinator: Option<SessionId>,
     /// 기본 프로젝트(하나뿐). 지울 수 없고, 따로 정하지 않은 대화가 들어간다.
     pub is_default: bool,
+    /// 사용자가 고른 아이콘 이름. 없으면 폴더 아이콘이다.
+    #[serde(default)]
+    pub icon: Option<String>,
+    /// 사용자가 고른 색(`#rrggbb`). 없으면 id로 정한 색이다.
+    #[serde(default)]
+    pub color: Option<String>,
     #[ts(type = "number")]
     pub created_at: u64,
 }

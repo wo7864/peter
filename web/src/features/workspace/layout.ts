@@ -33,6 +33,8 @@ interface LayoutState {
   detach: (project: string, tab: string) => void
   attach: (project: string, tab: string) => void
   closeColumn: (column: Column) => void
+  /** 칸을 `target` 칸의 앞이나 뒤로 옮긴다. */
+  place: (column: Column, target: Column, side: 'before' | 'after') => void
   focus: (column: Column) => void
 }
 
@@ -180,6 +182,15 @@ export const useLayout = create<LayoutState>()(
           // 프로젝트 칸을 닫으면 붙어 있던 탭도 닫는다. 꺼낸 칸은 남는다.
           const tabs = group.tabs.filter((item) => group.detached.includes(item.id))
           return { columns, groups: { ...state.groups, [column.project]: { ...group, tabs, active: null } } }
+        }),
+      place: (column, target, side) =>
+        set((state) => {
+          if (sameColumn(column, target)) return {}
+          const columns = state.columns.filter((item) => !sameColumn(item, column))
+          const at = columns.findIndex((item) => sameColumn(item, target))
+          if (at === -1) return {}
+          columns.splice(side === 'before' ? at : at + 1, 0, column)
+          return { columns, seen: touch(state.seen, column) }
         }),
       focus: (column) => set((state) => ({ seen: touch(state.seen, column) })),
     }),

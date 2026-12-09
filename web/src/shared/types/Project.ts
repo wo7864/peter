@@ -22,4 +22,12 @@ coordinator: SessionId | null,
 /**
  * 기본 프로젝트(하나뿐). 지울 수 없고, 따로 정하지 않은 대화가 들어간다.
  */
-is_default: boolean, created_at: number, };
+is_default: boolean, 
+/**
+ * 사용자가 고른 아이콘 이름. 없으면 폴더 아이콘이다.
+ */
+icon: string | null, 
+/**
+ * 사용자가 고른 색(`#rrggbb`). 없으면 id로 정한 색이다.
+ */
+color: string | null, created_at: number, };

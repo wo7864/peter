@@ -565,6 +565,8 @@ pub fn peter_toolset(projects: &Arc<ProjectService>) -> Toolset {
                 folders: input.folders,
                 instructions: input.instructions,
                 memory: input.memory,
+                icon: None,
+                color: None,
             };
             match projects.update(&ProjectId::new(input.project), patch) {
                 Ok(project) => ToolOutput::text(format!("프로젝트 `{}`를 고쳤습니다.", project.name)),

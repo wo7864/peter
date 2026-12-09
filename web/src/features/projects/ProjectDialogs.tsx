@@ -10,7 +10,9 @@ import { Modal } from '../../shared/ui/Modal'
 import { showToast } from '../../shared/ui/toastStore'
 import { folderName } from '../sessions/model'
 import { FolderPicker } from './FolderPicker'
-import { useProjects } from './useProjects'
+import { IconTile } from './ProjectIcon'
+import { PROJECT_COLORS, PROJECT_ICONS, type ProjectIconName } from './projectLook'
+import { projectColor, useProjects } from './useProjects'
 import './projects.css'
 
 /** 프로젝트가 쓰는 폴더 목록. 같은 폴더를 여러 프로젝트가 같이 써도 된다. */
@@ -143,6 +145,68 @@ export function NewProjectDialog({ onClose, onCreated }: { onClose: () => void; 
 }
 
 /** 프로젝트 이름·폴더·지침·메모리 고치기와 지우기(기본 프로젝트는 지울 수 없다). */
+/** 아이콘과 색 고르기. 위에 지금 모습을 크게 보여 준다. */
+function LookField({
+  project,
+  icon,
+  color,
+  onIcon,
+  onColor,
+}: {
+  project: Project
+  icon: string | null
+  color: string | null
+  onIcon: (icon: string) => void
+  onColor: (color: string | null) => void
+}) {
+  const tint = projectColor({ ...project, color })
+  return (
+    <div className="pd-field">
+      <span className="pd-label">아이콘과 색</span>
+      <div className="pd-look">
+        <IconTile icon={icon} color={tint} size={52} />
+        <div className="pd-look-picks">
+          <div className="pd-icons" role="radiogroup" aria-label="아이콘">
+            {(Object.keys(PROJECT_ICONS) as ProjectIconName[]).map((name) => (
+              <button
+                key={name}
+                type="button"
+                role="radio"
+                aria-checked={(icon ?? 'folder') === name}
+                aria-label={name}
+                className="pd-icon-pick"
+                style={{ ['--tint' as string]: tint }}
+                onClick={() => onIcon(name)}
+              >
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d={PROJECT_ICONS[name]} />
+                </svg>
+              </button>
+            ))}
+          </div>
+          <div className="pd-colors" role="radiogroup" aria-label="색">
+            {PROJECT_COLORS.map((value) => (
+              <button
+                key={value}
+                type="button"
+                role="radio"
+                aria-checked={color === value}
+                aria-label={value}
+                className="pd-color-pick"
+                style={{ background: value }}
+                onClick={() => onColor(value)}
+              />
+            ))}
+            <button type="button" role="radio" aria-checked={color === null} className="pd-color-auto" onClick={() => onColor(null)}>
+              자동
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  )
+}
+
 export function ProjectSettingsDialog({
   project,
   onClose,
@@ -156,11 +220,13 @@ export function ProjectSettingsDialog({
   const [folders, setFolders] = useState(project.folders)
   const [instructions, setInstructions] = useState(project.instructions)
   const [memory, setMemory] = useState(project.memory)
+  const [icon, setIcon] = useState(project.icon)
+  const [color, setColor] = useState(project.color)
   const [busy, setBusy] = useState(false)
 
   const save = async () => {
     setBusy(true)
-    const body: UpdateProjectRequest = { name, folders, instructions, memory }
+    const body: UpdateProjectRequest = { name, folders, instructions, memory, icon: icon ?? '', color: color ?? '' }
     try {
       useProjects.getState().put(await patchJson<Project>(`/api/projects/${project.id}`, body))
       onClose()
@@ -191,6 +257,7 @@ export function ProjectSettingsDialog({
         <span className="pd-label">이름</span>
         <input className="pd-input" value={name} onChange={(event) => setName(event.target.value)} />
       </label>
+      <LookField project={project} icon={icon} color={color} onIcon={setIcon} onColor={setColor} />
       <FoldersField value={folders} onChange={setFolders} />
       <label className="pd-field">
         <span className="pd-label">지침</span>

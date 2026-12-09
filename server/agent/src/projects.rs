@@ -131,6 +131,10 @@ pub struct ProjectPatch {
     pub folders: Option<Vec<String>>,
     pub instructions: Option<String>,
     pub memory: Option<String>,
+    /// 빈 문자열이면 지운다.
+    pub icon: Option<String>,
+    /// `#rrggbb`. 빈 문자열이면 지운다.
+    pub color: Option<String>,
 }
 
 /// 아티팩트 발행 입력.
@@ -253,6 +257,8 @@ impl ProjectService {
             memory: String::new(),
             coordinator: None,
             is_default,
+            icon: None,
+            color: None,
             created_at: now_millis(),
         };
         self.store.create_project(&project)?;
@@ -287,6 +293,25 @@ impl ProjectService {
         }
         if let Some(memory) = patch.memory {
             project.memory = memory;
+        }
+        if let Some(icon) = patch.icon {
+            let icon = icon.trim();
+            if icon.len() > 32 || !icon.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+                return Err(ProjectError::Invalid(
+                    "icon must be a short icon name".into(),
+                ));
+            }
+            project.icon = (!icon.is_empty()).then(|| icon.to_owned());
+        }
+        if let Some(color) = patch.color {
+            let color = color.trim();
+            let hex = color.len() == 7
+                && color.starts_with('#')
+                && color[1..].chars().all(|c| c.is_ascii_hexdigit());
+            if !color.is_empty() && !hex {
+                return Err(ProjectError::Invalid("color must be #rrggbb".into()));
+            }
+            project.color = (!color.is_empty()).then(|| color.to_ascii_lowercase());
         }
         self.store.update_project(&project)?;
         Ok(project)

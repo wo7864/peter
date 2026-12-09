@@ -291,11 +291,37 @@
 }
 
 .col {
+  position: relative;
   flex: 1 1 0;
   min-width: 0;
   display: flex;
   flex-direction: column;
   border-right: 1px solid var(--border);
+}
+
+/* 끌어 놓을 자리: 칸 앞이나 뒤에 세로 막대. */
+.col[data-drop]::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 3px;
+  border-radius: 2px;
+  background: var(--accent);
+  z-index: 5;
+  pointer-events: none;
+}
+
+.col[data-drop='before']::after {
+  left: 0;
+}
+
+.col[data-drop='after']::after {
+  right: 0;
+}
+
+.col-head[draggable='true'] {
+  cursor: grab;
 }
 
 .col[data-grouped='true'] {
@@ -492,8 +518,12 @@
   display: grid;
 }
 
+.pane-tab-close[data-split] {
+  right: 23px;
+}
+
 .pane-tab-item:hover .pane-tab {
-  padding-right: 24px;
+  padding-right: 44px;
 }
 
 .pane-tab-close:hover {

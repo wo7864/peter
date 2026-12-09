@@ -11,8 +11,10 @@ import { ChatView } from '../chat/ChatView'
 import { ChatStoreProvider } from '../chat/store'
 import { createArtifactTab, createDiffTab } from '../panels/tabs'
 import { ProjectSettingsDialog } from '../projects/ProjectDialogs'
+import { ProjectIcon } from '../projects/ProjectIcon'
 import { projectColor, projectStatus, useProject, useProjects } from '../projects/useProjects'
 import { folderName } from '../sessions/model'
+import { columnDragSource, columnDropTarget, tabDragSource, useColumnDrag } from './dragColumns'
 import { arrange, attachedTabs, columnKey, groupOf, tabKindLabel, useLayout, type Column, type PaneTab } from './layout'
 import { threadTab } from './openSession'
 import { TabBody } from './TabBody'
@@ -88,12 +90,21 @@ export function Columns({ onArranged }: { onArranged: (front: Column[], back: Co
   )
 }
 
+/** 끌어 놓을 자리 표시. 프로젝트 대화와 붙은 탭은 한 칸이라 앞은 대화 칸, 뒤는 탭 칸에 그린다. */
+function useDropSide(key: string, edges: 'before' | 'after' | 'both'): 'before' | 'after' | undefined {
+  return useColumnDrag((state) => {
+    const target = state.target
+    if (target?.key !== key) return undefined
+    return edges === 'both' || edges === target.side ? target.side : undefined
+  })
+}
+
 function ColumnNumber({ index }: { index: number }) {
   return <span className="col-number">{index}</span>
 }
 
 function Swatch({ project }: { project: ProjectSummary | null }) {
-  return <span className="swatch" style={{ background: project ? projectColor(project.project) : 'var(--border-strong)' }} aria-hidden="true" />
+  return project ? <ProjectIcon project={project.project} size={18} /> : null
 }
 
 /** 프로젝트 대화와, 그 옆에 붙은 탭 칸. 함께 움직인다. */
@@ -103,11 +114,12 @@ function ProjectGroup({ index, project }: { index: number; project: string }) {
   const attached = attachedTabs(group)
   const coordinator = summary?.project.coordinator ?? null
   const focus = useLayout((state) => state.focus)
+  const drop = useDropSide(project, attached.length > 0 ? 'before' : 'both')
 
   if (!summary) return null
   return (
     <ChatStoreProvider sessionId={coordinator ?? project}>
-      <section className="col" data-grouped={attached.length > 0} onPointerDown={() => focus({ project })}>
+      <section className="col" data-grouped={attached.length > 0} data-drop={drop} {...columnDropTarget({ project })} onPointerDown={() => focus({ project })}>
         <ProjectHeader index={index} summary={summary} />
         {coordinator ? (
           <ChatView
@@ -134,7 +146,7 @@ function ProjectHeader({ index, summary }: { index: number; summary: ProjectSumm
   const busy = summary.running > 0 || summary.coordinator_running
 
   return (
-    <header className="col-head">
+    <header className="col-head" {...columnDragSource({ project: project.id })}>
       <ColumnNumber index={index} />
       <Swatch project={summary} />
       <span className="col-title">{project.name}</span>
@@ -263,17 +275,18 @@ function AttachedPane({ index, project, tabs, active }: { index: number; project
   const closeTabs = useLayout((state) => state.closeTabs)
   const detach = useLayout((state) => state.detach)
   const shown = tabs.find((tab) => tab.id === active) ?? tabs[tabs.length - 1]
+  const drop = useDropSide(project, 'after')
 
   return (
-    <section className="col pane" data-attached="true">
+    <section className="col pane" data-attached="true" data-drop={drop} {...columnDropTarget({ project })}>
       <header className="col-head">
         <ColumnNumber index={index} />
         {tabs.length === 1 ? (
           <span className="col-title">{shown.title}</span>
         ) : (
-          <div className="pane-tabs" role="tablist">
+          <div className="pane-tabs" role="tablist" onDragOver={(event) => event.stopPropagation()}>
             {tabs.map((tab) => (
-              <span key={tab.id} className="pane-tab-item" data-selected={tab.id === shown.id}>
+              <span key={tab.id} className="pane-tab-item" data-selected={tab.id === shown.id} {...tabDragSource(project, tab.id)}>
                 <button
                   type="button"
                   role="tab"
@@ -285,6 +298,9 @@ function AttachedPane({ index, project, tabs, active }: { index: number; project
                   <span className="pane-kind">{tabKindLabel(tab)}</span>
                   <span className="pane-tab-title">{tab.title}</span>
                 </button>
+                <button type="button" className="pane-tab-close" data-split aria-label={`${tab.title} 옆 칸에 띄우기`} title="옆 칸에 나란히 띄우기" onClick={() => detach(project, tab.id)}>
+                  <Icon name="split" size={11} strokeWidth={2.2} />
+                </button>
                 <button type="button" className="pane-tab-close" aria-label={`${tab.title} 닫기`} title="닫기" onClick={() => closeTabs(project, tab.id)}>
                   <Icon name="close" size={11} strokeWidth={2.2} />
                 </button>
@@ -293,10 +309,8 @@ function AttachedPane({ index, project, tabs, active }: { index: number; project
           </div>
         )}
         <span className="spacer" />
-        <button type="button" className="col-btn" title="따로 한 칸으로 꺼내기" aria-label="따로 꺼내기" onClick={() => detach(project, shown.id)}>
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-            <path d="M14 4h6v6M20 4l-8 8M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" />
-          </svg>
+        <button type="button" className="col-btn" title="옆 칸에 나란히 띄우기" aria-label="옆 칸에 나란히 띄우기" onClick={() => detach(project, shown.id)}>
+          <Icon name="split" size={15} strokeWidth={1.9} />
         </button>
         <button type="button" className="col-btn" aria-label={`${shown.title} 닫기`} title="닫기" onClick={() => closeTabs(project, shown.id)}>
           <Icon name="close" size={14} />
@@ -316,10 +330,11 @@ function DetachedColumn({ index, project, tab }: { index: number; project: strin
   const closeColumn = useLayout((state) => state.closeColumn)
   const focus = useLayout((state) => state.focus)
   const name = summary?.project.name ?? '프로젝트'
+  const drop = useDropSide(`${project}/${tab.id}`, 'both')
 
   return (
-    <section className="col pane" data-detached="true" onPointerDown={() => focus({ project, tab: tab.id })}>
-      <header className="col-head" style={{ boxShadow: `inset 0 2px 0 ${summary ? projectColor(summary.project) : 'transparent'}` }}>
+    <section className="col pane" data-detached="true" data-drop={drop} {...columnDropTarget({ project, tab: tab.id })} onPointerDown={() => focus({ project, tab: tab.id })}>
+      <header className="col-head" {...columnDragSource({ project, tab: tab.id })} style={{ boxShadow: `inset 0 2px 0 ${summary ? projectColor(summary.project) : 'transparent'}` }}>
         <ColumnNumber index={index} />
         <Swatch project={summary} />
         <button type="button" className="crumb" aria-label={`${name} 대화 옆에 붙이기`} title="프로젝트 대화 옆에 붙이기" onClick={() => attach(project, tab.id)}>

@@ -3,4 +3,12 @@
 /**
  * 준 것만 바꾼다. `folders`는 목록 전체를 바꾼다.
  */
-export type UpdateProjectRequest = { name?: string, folders?: Array<string>, instructions?: string, memory?: string, };
+export type UpdateProjectRequest = { name?: string, folders?: Array<string>, instructions?: string, memory?: string, 
+/**
+ * 아이콘 이름. 빈 문자열이면 지운다.
+ */
+icon?: string, 
+/**
+ * `#rrggbb`. 빈 문자열이면 지운다.
+ */
+color?: string, };
