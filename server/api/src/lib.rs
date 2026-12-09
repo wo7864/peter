@@ -205,6 +205,12 @@ pub fn router(guard: GuardConfig, services: Services) -> Router {
         .route("/api/games/{id}/status", get(guide::game_status))
         .route("/api/games/{id}/journal", get(guide::game_journal))
         .route("/api/games/{id}/sessions", get(guide::game_sessions))
+        .route(
+            "/api/games/{id}/strategy",
+            get(guide::game_strategy).put(guide::set_game_strategy),
+        )
+        .route("/api/games/{id}/talk", post(guide::game_talk))
+        .route("/api/games/{id}/restart", post(guide::game_restart))
         .route("/api/toolsets", get(guide::toolsets))
         .route("/api/playbooks", get(guide::playbooks))
         .route("/api/playbooks/{name}", get(guide::playbook))

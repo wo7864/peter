@@ -133,6 +133,36 @@ pub trait GameStatusSource: Send + Sync {
     async fn status(&self) -> Result<GameStatus, String>;
 }
 
+/// 감독관의 지금 방향(전략 메모)을 누가 마지막으로 고쳤는지.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum StrategySource {
+    /// 감독관(플레이 세션·자기개선)이 스스로 고쳤다.
+    Supervisor,
+    /// 사용자가 감독관과 대화해서 확정했다.
+    User,
+}
+
+/// 전략 메모 옆에 두는 정보(`<메모>.json`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct StrategyMeta {
+    pub source: StrategySource,
+    #[ts(type = "number")]
+    pub updated_at: u64,
+}
+
+/// 진행 기록 파일 옆의 전략 메모(감독관의 지금 방향) 경로.
+pub fn strategy_path(journal: &std::path::Path) -> std::path::PathBuf {
+    journal.with_file_name("inflation-rpg-strategy.md")
+}
+
+/// 전략 메모 정보 파일 경로.
+pub fn strategy_meta_path(strategy: &std::path::Path) -> std::path::PathBuf {
+    strategy.with_extension("json")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -9,6 +9,10 @@ description = "가짜 CLI로 서버 전체를 돌리는 시나리오 테스트. 
 name = "fake-claude"
 path = "src/bin/fake_claude.rs"
 
+[[bin]]
+name = "fake-agy"
+path = "src/bin/fake_agy.rs"
+
 [dependencies]
 serde_json.workspace = true
 

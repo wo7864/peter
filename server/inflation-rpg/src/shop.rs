@@ -16,6 +16,10 @@ const TITLE_CONFIRM_OK: (u32, u32) = (540, 939);
 const START_GAME: (u32, u32) = (741, 1314);
 /// `다시 하기 / 계속 하기` 화면의 계속 하기.
 const CONTINUE_RUN: (u32, u32) = (774, 1560);
+/// `다시 하기 / 계속 하기` 화면의 다시 하기(지금 판을 버린다).
+const RESTART_RUN: (u32, u32) = (774, 1305);
+/// 메인 메뉴의 타이틀.
+const MENU_TITLE: (u32, u32) = (540, 1206);
 const CHARACTER_X: [u32; 4] = [236, 441, 641, 846];
 const CHARACTER_Y: [u32; 4] = [829, 1031, 1236, 1440];
 const EQUIPMENT_BACK: (u32, u32) = (540, 1500);
@@ -153,6 +157,25 @@ fn btn_continue_run() -> (u32, u32) {
         .buttons
         .continue_run
         .unwrap_or(CONTINUE_RUN)
+}
+fn btn_restart_run() -> (u32, u32) {
+    crate::rules::current()
+        .buttons
+        .restart_run
+        .unwrap_or(RESTART_RUN)
+}
+fn btn_menu_title() -> (u32, u32) {
+    crate::rules::current()
+        .buttons
+        .menu_title
+        .unwrap_or(MENU_TITLE)
+}
+/// 화면에서 `예`/`OK` 글자를 찾아 누를 자리. 못 찾으면 `fallback`.
+fn yes_point(view: &View, fallback: (u32, u32)) -> (u32, u32) {
+    view.placed()
+        .into_iter()
+        .find(|(text, _, _)| matches!(parse::key(text).as_str(), "예" | "ok"))
+        .map_or(fallback, |(_, _, y)| (540, y as u32 + 25))
 }
 fn btn_character_point(character: usize) -> (u32, u32) {
     let rules = crate::rules::current();
@@ -722,16 +745,20 @@ pub async fn use_bonus(game: &Game<'_>, action: &str) -> Result<String, String> 
 }
 
 /// 게임오버·타이틀·캐릭터 선택·난이도 선택 어디서든 새 판을 시작해 지도까지 간다.
+/// `abandon`이면 끝나지 않은 판을 버린다: 지도에서 메뉴 → 타이틀로 가고, `다시 하기`를 누른다.
 pub async fn new_run(
     game: &Game<'_>,
     character: usize,
     difficulty: Difficulty,
+    abandon: bool,
 ) -> Result<View, String> {
     let mut view = game.look().await?;
     let mut unknowns = 0;
     let mut char_attempts = 0u32;
-    for _ in 0..16 {
-        if view.screen == Screen::Map {
+    // 버리는 경우 처음 보는 지도는 버릴 판이다. 새 판 지도에 닿아야 끝난다.
+    let mut left_old_run = !abandon;
+    for _ in 0..24 {
+        if view.screen == Screen::Map && left_old_run {
             return Ok(view);
         }
         // 외부 규칙의 `new_run_actions`가 현재 화면과 키워드에 맞으면 우선 수행한다.
@@ -758,7 +785,44 @@ pub async fn new_run(
             }
         }
         match view.screen {
-            Screen::Map => return Ok(view),
+            Screen::Map if left_old_run => return Ok(view),
+            Screen::Map => {
+                game.press(game::menu_point()).await?;
+                view = game.wait_for(&[Screen::Menu], WAIT).await?;
+            }
+            Screen::Menu if !left_old_run => {
+                game.press(btn_menu_title()).await?;
+                sleep(1500).await;
+                view = game.look().await?;
+                if !matches!(view.screen, Screen::Title | Screen::Unknown) {
+                    // "타이틀 화면으로 돌아가시겠습니까?" 확인창.
+                    game.press(yes_point(&view, btn_title_confirm_ok())).await?;
+                    view = game.wait_for(&[Screen::Title], WAIT).await?;
+                }
+            }
+            // 버릴 판이 전투 중이면 끝날 때까지 기다리고, 결과·알림은 닫는다.
+            Screen::Encounter | Screen::Battle if !left_old_run => {
+                sleep(3000).await;
+                view = game.look().await?;
+            }
+            Screen::Paused if !left_old_run => {
+                game.press(game::reopen_point()).await?;
+                sleep(1500).await;
+                view = game.look().await?;
+            }
+            Screen::Result if !left_old_run => {
+                game.press(game::text_box_point()).await?;
+                sleep(1200).await;
+                view = game.look().await?;
+            }
+            Screen::Notice | Screen::Bonus | Screen::Stats if !left_old_run => {
+                view = close_equipment(game).await?;
+                if matches!(view.screen, Screen::Notice | Screen::Bonus | Screen::Stats) {
+                    game.press(yes_point(&view, game::menu_close_point())).await?;
+                    sleep(900).await;
+                    view = game.look().await?;
+                }
+            }
             // 타이틀로 갈 때 전면 광고가 뜬다. 몇 초 지나야 닫히므로 기다렸다 다시 본다.
             Screen::Unknown if unknowns < 6 => {
                 unknowns += 1;
@@ -774,6 +838,7 @@ pub async fn new_run(
                 continue;
             }
             Screen::GameOver => {
+                left_old_run = true;
                 game.press(btn_game_over_title()).await?;
                 sleep(1500).await;
                 view = game.look().await?;
@@ -794,6 +859,22 @@ pub async fn new_run(
                     .wait_for(&[Screen::CharacterSelect, Screen::RunChoice], WAIT)
                     .await?;
             }
+            Screen::RunChoice if abandon => {
+                // 사용자가 지금 판을 버리라고 했다. 그 판에서 새로 얻은 장비도 사라진다.
+                left_old_run = true;
+                game.press(btn_restart_run()).await?;
+                sleep(1500).await;
+                view = game.look().await?;
+                if !matches!(
+                    view.screen,
+                    Screen::CharacterSelect | Screen::DifficultySelect | Screen::Map | Screen::Unknown
+                ) {
+                    game.press(yes_point(&view, btn_confirm_yes())).await?;
+                    view = game
+                        .wait_for(&[Screen::CharacterSelect, Screen::DifficultySelect, Screen::Map], WAIT)
+                        .await?;
+                }
+            }
             Screen::RunChoice => {
                 // 끝나지 않은 판이 있다. 다시 하기는 그 판의 새 장비를 버리므로 계속 하기를 누른다.
                 game.press(btn_continue_run()).await?;
@@ -802,6 +883,7 @@ pub async fn new_run(
                     .await?;
             }
             Screen::CharacterSelect => {
+                left_old_run = true;
                 if char_attempts >= 3 {
                     break;
                 }
@@ -827,6 +909,7 @@ pub async fn new_run(
                 }
             }
             Screen::DifficultySelect => {
+                left_old_run = true;
                 let target_pt = match difficulty {
                     Difficulty::Normal => view
                         .placed()

@@ -32,6 +32,9 @@ const PATHS: Record<string, ReactNode> = {
   flag: <path d="M5 21V4M5 4h12l-2 4 2 4H5" />,
   wrench: <path d="M14.7 6.3a4 4 0 0 0-5 5L3 18l3 3 6.7-6.7a4 4 0 0 0 5-5l-2.5 2.5-2.5-.5-.5-2.5z" />,
   x: <path d="M6 6l12 12M18 6 6 18" />,
+  chat: <path d="M4 5h16v11H9l-5 4z" />,
+  send: <path d="M12 19V5M6 11l6-6 6 6" />,
+  plus: <path d="M12 5v14M5 12h14" />,
   session: (
     <>
       <circle cx="12" cy="12" r="9" />

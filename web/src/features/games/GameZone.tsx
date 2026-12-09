@@ -1,9 +1,11 @@
 import { useEffect } from 'react'
 import type { useSchedules } from '../schedules/useSchedules'
 import { AgentDrawer, ScreenDrawer } from './AgentDrawer'
+import { gameSchedules } from './gameSchedules'
 import { GameOverview } from './GameOverview'
 import type { GamePanel, Route } from './route'
-import { useGuide } from './useGuide'
+import { SupervisorTalk } from './SupervisorTalk'
+import { useGameStrategy, useGuide } from './useGuide'
 import './games.css'
 
 type GamesRoute = Extract<Route, { page: 'games' }>
@@ -28,6 +30,8 @@ export function GameZone({
   const game = guide.games.find((item) => item.id === route.game) ?? guide.games[0] ?? null
   const toolset = game ? guide.toolsets.find((item) => item.id === game.toolset) : undefined
   const panel = route.panel
+  const strategy = useGameStrategy(game?.id ?? null)
+  const schedule = gameSchedules(schedules.list, toolset)[0] ?? null
   const open = (next: GamePanel | null, doc: string | null = null) =>
     onNavigate({ page: 'games', game: game?.id ?? null, panel: next, doc })
 
@@ -77,6 +81,7 @@ export function GameZone({
             game={game}
             toolset={toolset}
             schedules={schedules}
+            strategy={strategy}
             panel={panel}
             onPanel={(next) => open(next)}
             onOpenScreen={onOpenScreen}
@@ -86,6 +91,15 @@ export function GameZone({
       </div>
 
       {game && screenOpen && <ScreenDrawer gameId={game.id} onClose={() => open(null)} />}
+      {game && panel === 'talk' && (
+        <SupervisorTalk
+          game={game}
+          schedule={schedule}
+          strategy={strategy}
+          onRestarted={() => void schedules.refresh()}
+          onClose={() => open(null)}
+        />
+      )}
       {game && agentPanel && (
         <AgentDrawer
           game={game}

@@ -4,6 +4,7 @@ import { type Polled, usePolled } from '../../shared/api/usePolled'
 import type { GameInfo } from '../../shared/types/GameInfo'
 import type { GameJournal } from '../../shared/types/GameJournal'
 import type { GameStatus } from '../../shared/types/GameStatus'
+import type { GameStrategy } from '../../shared/types/GameStrategy'
 import type { Playbook } from '../../shared/types/Playbook'
 import type { PlaybookSummary } from '../../shared/types/PlaybookSummary'
 import type { PlaySession } from '../../shared/types/PlaySession'
@@ -144,4 +145,9 @@ export function useGameJournal(game: string): Polled<GameJournal> {
 /** 이 게임 도구를 부른 최근 세션. */
 export function useGameSessions(game: string): Polled<PlaySession[]> {
   return usePolled<PlaySession[]>(`/api/games/${encodeURIComponent(game)}/sessions`, { intervalMs: 30_000, errorLabel: '최근 세션을 읽을 수 없습니다' })
+}
+
+/** 감독관의 지금 방향. 대화로 확정하거나 감독관이 판마다 고친다. */
+export function useGameStrategy(game: string | null): Polled<GameStrategy> {
+  return usePolled<GameStrategy>(game ? `/api/games/${encodeURIComponent(game)}/strategy` : null, { intervalMs: 30_000, errorLabel: '지금 방향을 읽을 수 없습니다' })
 }
