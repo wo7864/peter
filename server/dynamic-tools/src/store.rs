@@ -3,13 +3,14 @@
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
-    sync::{Arc, RwLock},
+    sync::{Arc, OnceLock, RwLock},
     time::{SystemTime, UNIX_EPOCH},
 };
 
 use async_trait::async_trait;
 use device_android::AndroidCatalog;
 use domain::{
+    game::{GameGate, game_only},
     provider::ToolSpec,
     tool::{DynamicToolSource, Tool, ToolContext, ToolInfo, ToolKind, ToolOutput, ToolsetInfo},
 };
@@ -86,6 +87,7 @@ pub struct DynamicToolRegistry {
     root: PathBuf,
     catalog: Arc<AndroidCatalog>,
     cache: RwLock<Cache>,
+    game_gate: OnceLock<GameGate>,
 }
 
 impl DynamicToolRegistry {
@@ -94,7 +96,13 @@ impl DynamicToolRegistry {
             root,
             catalog,
             cache: RwLock::new(Cache::default()),
+            game_gate: OnceLock::new(),
         }
+    }
+
+    /// `inflation_rpg` 네임스페이스 도구를 게임존 세션에서만 실행하게 한다.
+    pub fn set_game_gate(&self, gate: GameGate) {
+        let _ = self.game_gate.set(gate);
     }
 
     pub fn root(&self) -> &Path {
@@ -286,12 +294,16 @@ impl DynamicToolRegistry {
     }
 
     fn make_tool(&self, record: &DynamicToolRecord) -> Arc<dyn Tool> {
-        Arc::new(ScriptTool {
+        let tool: Arc<dyn Tool> = Arc::new(ScriptTool {
             root: self.root.clone(),
             tool_file: record.dir.join("tool.mjs"),
             manifest: record.manifest.clone(),
             catalog: Arc::clone(&self.catalog),
-        })
+        });
+        match self.game_gate.get() {
+            Some(gate) if record.namespace == "inflation_rpg" => game_only(tool, Arc::clone(gate)),
+            _ => tool,
+        }
     }
 }
 

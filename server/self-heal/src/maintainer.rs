@@ -10,7 +10,7 @@ use std::{
     time::Duration,
 };
 
-use agent::{ConversationOptions, Scheduler, SessionManager};
+use agent::{Scheduler, SessionManager};
 use domain::{event::AgentEvent, ids::ScheduleId, schedule::ScheduleUpdate};
 use dynamic_tools::DynamicToolRegistry;
 use tokio::process::Command;
@@ -126,7 +126,7 @@ pub async fn run_tier12_maintainer_session(
 
     let prompt = build_maintainer_prompt(bundle);
     let session = sessions
-        .create(ConversationOptions::default())
+        .create_game()
         .map_err(|error| format!("Maintainer 세션 생성 실패: {error}"))?;
     let sid = session.id().clone();
     tracing::info!(

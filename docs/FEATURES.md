@@ -23,14 +23,14 @@ main의 코드(`e57ebc7`)를 기준으로 정리했다. 기능을 더하거나 �
 | 캘린더 | 월·주·목록(모바일은 월·목록·일), 반복 일정, 되돌리기, Google 양방향 동기화(인증값 있을 때), 예약 실행 겹쳐 보기 | 사이드바 "캘린더" | 더보기 → 캘린더 | `agent/calendar`, `google-calendar`, `api/calendar.rs` · `/api/calendar…`, `/ws/calendar` |
 | 알림 | 일정 알림(놓친 알림, 다시 알림), 턴 알림, Web Push·OS 알림 | 캘린더 설정, 알림 토스트 | 더보기 → 알림 | `agent/push.rs`, `web-push`, `api/push.rs` · `/api/push…` |
 | 예약 실행 | 간격 또는 매일 시각에 새 대화로 지시. Android 작업은 에뮬레이터 자동 기동 | 사이드바 "예약" | 더보기 → 예약 실행 | `agent/scheduler.rs`, `api/schedules.rs` · `/api/schedules…` |
-| 게임존 | Inflation RPG 현황·진행 기록·플레이북·도구, 자동 플레이 시작·정지, 셀프힐링 상태 | 사이드바 "게임존" | 더보기 → 게임존 | `api/guide.rs`, `inflation-rpg`, `playbooks` · `/api/games…`, `/api/toolsets`, `/api/playbooks…` |
+| 게임존 | Inflation RPG 현황·진행 기록·플레이북·도구, 자동 플레이 시작·정지, 셀프힐링 상태. 플레이(예약)·자가 수리는 라우터 설정과 무관하게 게임존 전용 Gemini(agy, `AGENT_GAME_MODEL`, 기본 `gemini-4-hydrogen-medium`) 세션으로만 돌고, 일반 대화·코디네이터·외부 MCP의 `irpg_*` 호출은 거절 | 사이드바 "게임존" | 더보기 → 게임존 | `api/guide.rs`, `inflation-rpg`, `playbooks` · `/api/games…`, `/api/toolsets`, `/api/playbooks…` |
 | 설정 | 테마(다크 모드), 계정 사용량, 역할별 모델 선택, 모델 상태 | 사이드바 "설정" | 더보기 하단 | `cli-agents` · `/api/usages`, `/api/router`, `/api/status` |
 
 ## 2. 화면 밖 기능
 
 | 기능 | 설명 | 위치 |
 |---|---|---|
-| CLI 백엔드·라우터 | `AGENT_BACKEND`=`router`(기본)·`claude`·`gemini`·`codex`. 라우터는 생각→Claude, 코딩·가벼운 일→Gemini(agy). `/think`·`/code` 등으로 지정, 한도·오류 시 처리, 시작 때 CLI 점검 | `cli-agents` |
+| CLI 백엔드·라우터 | `AGENT_BACKEND`=`router`(기본)·`claude`·`gemini`·`codex`. 라우터는 생각→Claude, 코딩·가벼운 일→Gemini(agy). `/think`·`/code` 등으로 지정, 한도·오류 시 처리, 시작 때 CLI 점검. 게임존 세션은 라우터를 거치지 않는다 | `cli-agents` |
 | 도구 다리(MCP) | CLI에 Peter 도구를 `peter` MCP 서버로 턴마다 빌려준다 | `cli-agents/bridge.rs` |
 | 외부 MCP | `agent`·`project`를 뺀 도구를 외부 MCP 클라이언트에 노출 | `api/mcp.rs` · `/mcp` |
 | 셀프힐링 | 오류·정체 감지 → 규칙·동적 도구·전략·Rust 패치, 검증·롤백 | `self-heal`, `api/self_heal.rs` · `/api/self-heal…`, `/api/admin/drain-restart` |
@@ -66,6 +66,6 @@ Peter 도구(아래 표)는 Claude·Gemini·Codex **모두** 같은 목록을 �
 | `gmail` | 인증값 있을 때 | `gmail_search`, `gmail_read`, `gmail_labels`, `gmail_modify` (보내기·삭제 없음) | ○ | `gmail` |
 | `playbook` | 켬 | `playbook_read` | ○ | `playbooks` |
 | `rankingdak` | 켬 | `rankingdak_ranking`, `rankingdak_buy` | ○ | `rankingdak` |
-| `inflation_rpg` | 켬 | `irpg_status`, `irpg_observe`, `irpg_input`, `irpg_goto`, `irpg_move`, `irpg_fight`, `irpg_boss`, `irpg_allocate`, `irpg_shop`, `irpg_preset`, `irpg_bonus`, `irpg_new_run`, `irpg_journal`, `irpg_strategy_update`, `irpg_request_self_improve`, `irpg_rules_get`, `irpg_rules_patch`, `irpg_rules_rollback` | ○ | `inflation-rpg` |
+| `inflation_rpg` | 켬 | `irpg_status`, `irpg_observe`, `irpg_input`, `irpg_goto`, `irpg_move`, `irpg_fight`, `irpg_boss`, `irpg_allocate`, `irpg_shop`, `irpg_preset`, `irpg_bonus`, `irpg_new_run`, `irpg_journal`, `irpg_strategy_update`, `irpg_request_self_improve`, `irpg_rules_get`, `irpg_rules_patch`, `irpg_rules_rollback` (게임존 세션에서만 실행) | ○ | `inflation-rpg` |
 | `dynamic_tools` | 켬 | `dyn_tool_list`, `dyn_tool_upsert`, `dyn_tool_test`, `dyn_tool_run`, `dyn_tool_rollback`, `dyn_tool_delete` + 만들어 둔 스크립트 도구 | ○ | `dynamic-tools` |
 | `debug` | 끔 | `echo`, `sleep` | 켜면 ○ | `agent/tools` |

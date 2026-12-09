@@ -8,7 +8,7 @@ mod tailscale;
 use std::{
     future::Future,
     net::{Ipv4Addr, SocketAddr},
-    sync::Arc,
+    sync::{Arc, OnceLock, Weak},
     time::Duration,
 };
 
@@ -28,6 +28,7 @@ use device_windows::WindowsDesktop;
 use domain::{
     calendar::CalendarRemote,
     device::EmulatorControl,
+    game::{GameGate, game_only},
     session::SessionStore,
     tool::{DynamicToolSource, Toolset},
     usage::UsageSource,
@@ -148,7 +149,15 @@ pub async fn start(config: Config) -> anyhow::Result<RunningServer> {
             idle_ms: config.thread_idle_minutes.saturating_mul(60_000),
         }),
     );
-    let (tools, dynamic_registry) = build_tools(&config, &android, &browser, &calendar, &projects)?;
+    // 세션 관리자는 도구보다 나중에 만들어지므로 비워 두었다가 채운다. 순환 참조를 피해 약하게 잡는다.
+    let game_sessions: Arc<OnceLock<Weak<SessionManager>>> = Arc::default();
+    let cell = Arc::clone(&game_sessions);
+    let game_gate: GameGate = Arc::new(move |session| {
+        let sessions = cell.get().and_then(Weak::upgrade);
+        matches!((sessions, session), (Some(sessions), Some(id)) if sessions.is_game(id))
+    });
+    let (tools, dynamic_registry) =
+        build_tools(&config, &android, &browser, &calendar, &projects, game_gate)?;
     let toolsets: Vec<_> = tools.toolsets().iter().map(Toolset::info).collect();
     let guide = Arc::new(api::Guide {
         playbooks: config.playbooks.clone(),
@@ -190,31 +199,16 @@ pub async fn start(config: Config) -> anyhow::Result<RunningServer> {
     let repo_root = config.repo_root.clone();
     let journal_path = config.db.with_file_name("inflation-rpg-journal.md");
     let rules_path = config.db.with_file_name("inflation-rpg-rules.json");
-    let (tier3_runner, codex_home) = match &config.backend {
-        Backend::Gemini(gemini) => (
-            Some(agy_runner(gemini)),
-            config.db.with_file_name("codex-home"),
-        ),
-        // 라우터는 Gemini 역할(코딩 먼저)의 agy로 자가 수정을 한다.
-        Backend::Router { think, code, .. } => (
-            [code, think].into_iter().find_map(|role| match role {
-                Role::Gemini(gemini) => Some(agy_runner(gemini)),
-                Role::Claude(_) => None,
-            }),
-            config.db.with_file_name("codex-home"),
-        ),
-        Backend::Codex(codex) => (
-            Some(Tier3Runner::Codex {
-                bin: codex.program.clone(),
-                home: codex.home.clone(),
-            }),
-            codex.home.clone(),
-        ),
-        _ => (None, config.db.with_file_name("codex-home")),
+    // 자가 수정(Tier 3)은 Inflation RPG 코드를 고치므로 늘 게임존의 agy로 한다.
+    let tier3_runner = Some(agy_runner(&config.game));
+    let codex_home = match &config.backend {
+        Backend::Codex(codex) => codex.home.clone(),
+        _ => config.db.with_file_name("codex-home"),
     };
 
     let (sessions, usage, router) = build_sessions(config, tools, Arc::clone(&store)).await?;
     let sessions = Arc::new(sessions);
+    let _ = game_sessions.set(Arc::downgrade(&sessions));
     projects.attach(Arc::clone(&sessions));
     let relay_loop = tokio::spawn(Arc::clone(&projects).run_relay());
     resume_interrupted(&sessions);
@@ -386,6 +380,11 @@ async fn build_sessions(
     let clock: Clock = Arc::new(move || current_time_line(zone, chrono::Utc::now()));
     let worktrees_dir = config.db.parent().map(|dir| dir.join("worktrees"));
     let roles_file = config.db.with_file_name("router-roles.json");
+    let game = CliBackend::new(
+        gemini_cli(config.game, &instructions)?,
+        Arc::new(ToolBridge::new(tools.clone())),
+    );
+    game.spawn_check();
     let mut router_control = None;
     let (sessions, usage) = match config.backend {
         Backend::Codex(codex) => {
@@ -453,7 +452,11 @@ async fn build_sessions(
         Some(dir) => sessions.with_worktrees(dir),
         None => sessions,
     };
-    Ok((sessions.with_clock(clock), usage, router_control))
+    Ok((
+        sessions.with_game_factory(game).with_clock(clock),
+        usage,
+        router_control,
+    ))
 }
 
 /// 서버가 꺼지며 끊긴 최근 턴을 이어서 한다. `AGENT_RESUME_INTERRUPTED=0`이면 끊긴 표시만 남긴다.
@@ -567,6 +570,16 @@ fn mcp_tools(tools: &ToolRegistry) -> anyhow::Result<ToolRegistry> {
     Ok(registry)
 }
 
+/// 툴셋의 모든 도구를 게임존 세션에서만 실행하게 한다.
+fn game_zone_only(mut toolset: Toolset, gate: &GameGate) -> Toolset {
+    toolset.tools = toolset
+        .tools
+        .into_iter()
+        .map(|tool| game_only(tool, Arc::clone(gate)))
+        .collect();
+    toolset
+}
+
 /// 설정에서 켠 툴셋만 등록한다.
 fn build_tools(
     config: &Config,
@@ -574,6 +587,7 @@ fn build_tools(
     browser: &Arc<Browser>,
     calendar: &Arc<CalendarService>,
     projects: &Arc<ProjectService>,
+    game_gate: GameGate,
 ) -> anyhow::Result<(ToolRegistry, Arc<DynamicToolRegistry>)> {
     let playbooks = playbooks::load(&config.playbooks)
         .with_context(|| format!("failed to read playbooks in {}", config.playbooks.display()))?;
@@ -582,6 +596,7 @@ fn build_tools(
         config.tools_dir.clone(),
         Arc::clone(android),
     ));
+    dynamic_registry.set_game_gate(Arc::clone(&game_gate));
     tracing::info!(
         dir = %config.tools_dir.display(),
         count = dynamic_registry.list_records().len(),
@@ -595,9 +610,12 @@ fn build_tools(
         device_browser::toolset(Arc::clone(browser)),
         playbooks::toolset(config.playbooks.clone(), &playbooks),
         rankingdak::toolset(Arc::clone(android)),
-        inflation_rpg::toolset(
-            Arc::clone(android),
-            config.db.with_file_name("inflation-rpg-journal.md"),
+        game_zone_only(
+            inflation_rpg::toolset(
+                Arc::clone(android),
+                config.db.with_file_name("inflation-rpg-journal.md"),
+            ),
+            &game_gate,
         ),
         dynamic_tools::toolset(Arc::clone(&dynamic_registry)),
         tools::debug_toolset(),
