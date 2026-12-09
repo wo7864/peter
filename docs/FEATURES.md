@@ -32,7 +32,7 @@ main의 코드(`e57ebc7`)를 기준으로 정리했다. 기능을 더하거나 �
 |---|---|---|
 | CLI 백엔드·라우터 | `AGENT_BACKEND`=`router`(기본)·`claude`·`gemini`·`codex`. 라우터는 생각→Claude, 코딩·가벼운 일→Gemini(agy). `/think`·`/code` 등으로 지정, 한도·오류 시 처리, 시작 때 CLI 점검 | `cli-agents` |
 | 도구 다리(MCP) | CLI에 Peter 도구를 `peter` MCP 서버로 턴마다 빌려준다 | `cli-agents/bridge.rs` |
-| 외부 MCP | `agent`·`project`를 뺀 도구를 외부 MCP 클라이언트에 노출 | `api/mcp.rs` · `/mcp` |
+| 외부 MCP | `agent`·`project`·`shell`을 뺀 도구를 외부 MCP 클라이언트에 노출 | `api/mcp.rs` · `/mcp` |
 | 셀프힐링 | 오류·정체 감지 → 규칙·동적 도구·전략·Rust 패치, 검증·롤백 | `self-heal`, `api/self_heal.rs` · `/api/self-heal…`, `/api/admin/drain-restart` |
 | 원격 접속·인증 | 토큰, Host/Origin 검사, `tailscale serve` + Tailnet 신원, 웹 빌드 서빙 | `api/guard.rs`, `api/web.rs`, `app/tailscale.rs` |
 | 데스크톱 앱 | 내장 서버, 트레이, 자동 시작, 단일 인스턴스, Windows 토스트, F11 전체화면 | `tauri/` |
@@ -52,13 +52,14 @@ Peter 도구(아래 표)는 Claude·Gemini·Codex **모두** 같은 목록을 �
 
 ### 툴셋
 
-기본값은 `app/config.rs`의 `DEFAULT_TOOLSETS`이고 `AGENT_TOOLSETS`로 바꾼다. `project`·`peter`는 늘 켠다.
+기본값은 `app/config.rs`의 `DEFAULT_TOOLSETS`이고 `AGENT_TOOLSETS`로 바꾼다. `project`·`peter`·`shell`은 늘 켠다.
 
 | 툴셋 | 기본 | 도구 | `/mcp` | 모듈 |
 |---|---|---|---|---|
 | `agent` | 켬 | `todo_write`, `panel_open`, `panel_close` | ✕ | `agent/tools` |
 | `project` | 늘 | `project_info`, `thread_start`, `thread_message`, `thread_read`, `thread_resolve`, `project_memory_write`, `ask_user`, `artifact_publish`, `artifact_read` | ✕ | `agent/tools/project.rs` |
 | `peter` | 늘 | `peter_projects`, `peter_project_create`, `peter_project_update`, `peter_sessions`, `peter_session_message`, `peter_session_read`, `peter_session_delete` | ○ | `agent/tools/project.rs` |
+| `shell` | 늘 | `shell` (Windows는 PowerShell, 그 외 `sh`. `cwd`·시간 제한, 폴더 제한 없음 — 작업 폴더 밖은 대화에서 허락받으라는 지침뿐) | ✕ | `agent/tools/shell.rs` |
 | `browser` | 켬 | `browser_list_tabs`, `browser_new_tab`, `browser_switch_tab`, `browser_close_tab`, `browser_navigate`, `browser_screenshot`, `browser_get_page_tree`, `browser_wait_for`, `browser_click`, `browser_type_text`, `browser_press_key`, `browser_scroll`, `browser_handle_dialog`, `browser_console`, `browser_network`, `browser_evaluate` | ○ | `device-browser` |
 | `android` | 켬 | `android_list_devices`, `android_screenshot`, `android_get_ui_tree`, `android_wait_for`, `android_current_app`, `android_list_apps`, `android_launch_app`, `android_tap`, `android_long_press`, `android_swipe`, `android_type_text`, `android_press_key` | ○ | `device-android` |
 | `windows` | 켬 | `windows_list_windows`, `windows_screenshot`, `windows_get_ui_tree`, `windows_click`, `windows_type_text`, `windows_press_key`, `windows_scroll`, `windows_read_clipboard` | ○ | `device-windows` |
