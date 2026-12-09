@@ -126,6 +126,11 @@ impl Cli for GeminiCli {
         let config_dir = home.join(".gemini").join("config");
         std::fs::create_dir_all(&config_dir)
             .map_err(|error| format!("agy 홈 폴더를 만들지 못했습니다: {error}"))?;
+        // 대화마다 홈이 새로라 마지막 업데이트 확인 기록이 없다. 비워 두면 agy가 매번 `--bg-updater`를 띄우고,
+        // 그 프로세스가 콘솔 없이 실행하는 `agy --version`이 보이는 콘솔 창을 연다. 15분 안의 기록을 남겨 건너뛰게 한다.
+        let app_dir = home.join(".gemini").join("antigravity-cli");
+        let _ = std::fs::create_dir_all(&app_dir)
+            .and_then(|()| std::fs::write(app_dir.join("last_check.timestamp"), b""));
         let mcp = json!({ "mcpServers": { SERVER_NAME: { "serverUrl": input.url } } });
         std::fs::write(config_dir.join("mcp_config.json"), mcp.to_string())
             .map_err(|error| format!("agy MCP 설정을 쓰지 못했습니다: {error}"))?;
