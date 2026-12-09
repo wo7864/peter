@@ -62,6 +62,8 @@ pub struct Config {
     pub gmail: Option<GmailConfig>,
     /// Google 캘린더 동기화 OAuth 설정. `GOOGLE_*` 세 값이 모두 있을 때만 있다(없으면 로컬 캘린더만).
     pub google: Option<GoogleCalendarConfig>,
+    /// 게임존 세션(Inflation RPG)을 돌리는 agy. `AGENT_BACKEND`·라우터 역할 설정과 상관없다.
+    pub game: GeminiConfig,
     /// 사용자의 시간대. 현재 시각 줄과 캘린더 계산에 쓴다.
     pub time_zone: chrono_tz::Tz,
     /// 내장 브라우저(`browser` 툴셋) 실행 설정.
@@ -180,6 +182,7 @@ impl Config {
     /// - `AGENT_CLAUDE_MODEL`, `AGENT_CLAUDE_EFFORT`: Claude CLI 모델·추론 강도 (기본 `claude-opus-5-5`, `high`)
     /// - `AGENT_GEMINI_BIN`: Antigravity CLI(`agy`) 실행 파일 (기본: PATH, `%LOCALAPPDATA%\agy\bin` 순서로 찾음)
     /// - `AGENT_GEMINI_MODEL`: Gemini 모델 (기본 `gemini-4-hydrogen-medium`, 목록은 `agy models`)
+    /// - `AGENT_GAME_MODEL`: 게임존 세션의 Gemini 모델 (기본 `gemini-4-hydrogen-medium`)
     /// - `AGENT_ROUTER_DEFAULT`: 라우터가 규칙에 걸리지 않은 메시지를 보낼 역할 `code` | `think` (기본 `code`)
     /// - `AGENT_RESUME_INTERRUPTED`: 서버가 꺼지며 끊긴 30분 안의 턴을 시작할 때 이어서 할지 (기본 켜짐, `0`이면 끔)
     /// - `AGENT_CLI_IDLE_TIMEOUT_SECS`, `AGENT_CLI_RETRIES`: CLI가 출력 없이 멈춘 것으로 볼 초(기본 900), 일시적 실패 뒤 재시도 횟수(기본 2)
@@ -256,6 +259,9 @@ impl Config {
             time_zone: time_zone_from_env()?,
             browser: browser_from_env()?,
             backend: backend_from_env()?,
+            game: gemini_from_env(Some(
+                env("AGENT_GAME_MODEL").unwrap_or_else(|| GeminiConfig::DEFAULT_MODEL.to_owned()),
+            ))?,
             remote: remote_from_env()?,
             windows_input: match env("AGENT_WINDOWS_INPUT") {
                 Some(value) => value

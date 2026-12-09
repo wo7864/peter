@@ -82,7 +82,8 @@ const INSTRUCTIONS: &str = "\
 - `irpg_journal`: 판과 세션을 넘는 진행 기록. 시작할 때 읽고, 판이 끝날 때(결과, 산 것, 보스, 배운 점) 짧게 남긴다. 보스를 이기면 그 항목에 `보스 N 격파`(N은 보스 번호, 예: `보스 0 격파`)를 꼭 적는다. 게임존 엔딩 체크리스트가 이 글로 진행을 표시한다.
 - `irpg_strategy_update`: 자율 전략 메모(`inflation-rpg-strategy.md`)를 갱신한다. `irpg_journal` 조회 시 자동으로 함께 표시되므로, 주로 Self-Evolution Maintainer가 성장 정체 돌파 전략을 반영할 때 쓴다.
 - `irpg_request_self_improve`: 여러 판 연속 성장이 멈췄거나 이동/전투 도구에 반복 병목이 보일 때 Peter의 자기개선(Self-Evolution) 루프에 진단·개선을 요청한다(정상 성장 중에는 호출 금지).
-- 규칙·지도·전략은 inflation-rpg 플레이북을 따른다.";
+- 규칙·지도·전략은 inflation-rpg 플레이북을 따른다.
+- 이 도구들은 게임존 세션에서만 실행된다. 다른 대화에서는 시도하지 말고 게임존에서 시작하라고 안내한다.";
 
 /// `journal`: 판과 세션을 넘어 남길 진행 기록 파일. 규칙 파일은 같은 폴더의 `inflation-rpg-rules.json`을 쓴다.
 pub fn toolset(catalog: Arc<AndroidCatalog>, journal: PathBuf) -> Toolset {

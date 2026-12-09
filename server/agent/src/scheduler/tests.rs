@@ -219,3 +219,90 @@ async fn preflight_skips_due_schedule_without_creating_session() {
     assert_eq!(updated.last_session_id, None);
     assert!(updated.next_run_at > 0);
 }
+
+#[tokio::test]
+async fn inflation_rpg_schedules_run_only_on_the_game_backend() {
+    let store = Arc::new(SqliteStore::open_in_memory().unwrap());
+    let router = ScriptedFactory::always("router");
+    let game = ScriptedFactory::always("game");
+    let sessions = Arc::new(
+        SessionManager::new(router.clone(), Arc::clone(&store) as Arc<dyn SessionStore>)
+            .with_game_factory(game.clone()),
+    );
+    let scheduler = Scheduler::new(Arc::clone(&sessions), Arc::clone(&store) as _);
+    let mut play = draft(true);
+    play.prompt = "irpg_status로 확인하고 이어서 해".into();
+    let id = scheduler.create(play).unwrap().schedule.id;
+
+    let ran = scheduler.run_now(&id).unwrap().schedule;
+    let session = ran.last_session_id.unwrap();
+    assert!(sessions.is_game(&session));
+    while sessions.is_running(&session) || game.received.lock().unwrap().is_empty() {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    assert!(router.received.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn inflation_rpg_schedules_never_fall_back_to_the_default_backend() {
+    let (scheduler, store) = scheduler();
+    let mut play = draft(true);
+    play.name = "인플레이션 RPG 진행".into();
+    let id = scheduler.create(play).unwrap().schedule.id;
+
+    assert!(scheduler.run_now(&id).is_err());
+    assert!(SessionStore::list(store.as_ref()).unwrap().is_empty());
+}
+
+use domain::{
+    event::EventSink,
+    game::game_only,
+    ids::SessionId,
+    provider::ToolSpec,
+    tool::{Tool, ToolContext, ToolKind, ToolOutput},
+};
+use serde_json::Value;
+
+struct Quiet;
+impl EventSink for Quiet {
+    fn emit(&self, _event: AgentEvent) {}
+}
+
+struct Play;
+
+#[async_trait::async_trait]
+impl Tool for Play {
+    fn spec(&self) -> ToolSpec {
+        ToolSpec {
+            name: "irpg_status".into(),
+            description: String::new(),
+            input_schema: Value::Null,
+        }
+    }
+
+    fn kind(&self) -> ToolKind {
+        ToolKind::Observe
+    }
+
+    async fn call(&self, _input: Value, _ctx: &ToolContext<'_>) -> ToolOutput {
+        ToolOutput::text("played")
+    }
+}
+
+#[tokio::test]
+async fn game_tools_refuse_calls_from_outside_the_game_zone() {
+    let game = SessionId::new("game");
+    let allowed = game.clone();
+    let tool = game_only(
+        Arc::new(Play),
+        Arc::new(move |session| session == Some(&allowed)),
+    );
+    let other = SessionId::new("default-thread");
+    for (session, refused) in [(None, true), (Some(&other), true), (Some(&game), false)] {
+        let ctx = ToolContext {
+            sink: &Quiet,
+            session_id: session,
+        };
+        assert_eq!(tool.call(Value::Null, &ctx).await.is_error, refused);
+    }
+}

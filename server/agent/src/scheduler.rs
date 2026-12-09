@@ -14,6 +14,7 @@ use std::{
 
 use chrono::{Local, NaiveTime, TimeZone};
 use domain::{
+    game::is_inflation_rpg_work,
     ids::ScheduleId,
     schedule::{MINUTES_PER_DAY, Schedule, ScheduleDraft, ScheduleStore, ScheduleUpdate},
     session::StoreError,
@@ -299,7 +300,12 @@ impl Scheduler {
     }
 
     fn start(&self, mut schedule: Schedule, now: u64) -> Result<Schedule, ScheduleError> {
-        let session = self.sessions.create(ConversationOptions::default())?;
+        // Inflation RPG 예약은 게임존 세션(Gemini)으로만 돌린다.
+        let session = if is_inflation_rpg_work(&format!("{}\n{}", schedule.name, schedule.prompt)) {
+            self.sessions.create_game()?
+        } else {
+            self.sessions.create(ConversationOptions::default())?
+        };
         session.send(schedule.prompt.clone());
         schedule.last_run_at = Some(now);
         schedule.last_session_id = Some(session.id().clone());

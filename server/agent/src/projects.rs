@@ -521,6 +521,12 @@ impl ProjectService {
         Ok(session)
     }
 
+    fn is_game(&self, session: &SessionId) -> bool {
+        self.sessions
+            .get()
+            .is_some_and(|sessions| sessions.is_game(session))
+    }
+
     /// 스레드가 대기열에 있는지.
     pub fn is_queued(&self, session: &SessionId) -> bool {
         self.link(session)
@@ -622,6 +628,11 @@ impl ProjectService {
         text: &str,
     ) -> Result<(), ProjectError> {
         let session = self.thread_of(from, thread)?;
+        if self.is_game(thread) {
+            return Err(ProjectError::Invalid(
+                "게임존 세션에는 코디네이터가 일을 시킬 수 없습니다.".into(),
+            ));
+        }
         let _ = self.store.set_resolved(thread, false);
         // 대기열에 있으면 시작할 때 함께 가도록 브리프에 덧붙인다.
         if let Some(brief) = self.link(thread).and_then(|link| link.pending) {
@@ -930,7 +941,11 @@ impl ProjectService {
         };
         let mut by_project: HashMap<ProjectId, Vec<(SessionId, String)>> = HashMap::new();
         for link in self.links() {
-            if link.role != ProjectRole::Thread || link.resolved || link.pending.is_some() {
+            if link.role != ProjectRole::Thread
+                || link.resolved
+                || link.pending.is_some()
+                || self.is_game(&link.session)
+            {
                 continue;
             }
             let interrupted = sessions
@@ -986,6 +1001,10 @@ impl ProjectService {
         }
         lock(&self.active).remove(&notice.session);
         let stalled = lock(&self.stalled).remove(&notice.session);
+        // 게임존 세션은 목록에만 두고, 라우터로 도는 코디네이터에게는 알리지 않는다.
+        if self.is_game(&notice.session) {
+            return;
+        }
         let Some(coordinator) = self
             .get(&link.project)
             .ok()

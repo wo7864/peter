@@ -1,8 +1,70 @@
 //! 에이전트가 플레이하는 게임의 정보. 웹 UI 게임존이 쓴다.
 
+use std::sync::Arc;
+
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use ts_rs::TS;
+
+use crate::{
+    ids::SessionId,
+    provider::ToolSpec,
+    tool::{Tool, ToolContext, ToolKind, ToolOutput},
+};
+
+/// 게임존 세션의 백엔드 이름(`SessionMeta::backend`). 라우터 설정과 상관없이 늘 Gemini(agy)로 돈다.
+pub const GAME_BACKEND: &str = "game";
+
+/// 지시문이 Inflation RPG 일을 시키는지. 이런 예약은 게임존 세션으로만 돌린다.
+pub fn is_inflation_rpg_work(text: &str) -> bool {
+    let text = text.to_lowercase();
+    [
+        "irpg_",
+        "inflation-rpg",
+        "inflation_rpg",
+        "inflation rpg",
+        "inflationrpg",
+        "인플레이션 rpg",
+        "인플레이션rpg",
+        "air.infurerpgkuesuto",
+    ]
+    .iter()
+    .any(|needle| text.contains(needle))
+}
+
+/// 부른 대화가 게임존 세션인지 확인한다.
+pub type GameGate = Arc<dyn Fn(Option<&SessionId>) -> bool + Send + Sync>;
+
+/// 게임존 세션이 아니면 실행을 거절하는 도구로 감싼다.
+pub fn game_only(tool: Arc<dyn Tool>, gate: GameGate) -> Arc<dyn Tool> {
+    Arc::new(GameOnly { tool, gate })
+}
+
+struct GameOnly {
+    tool: Arc<dyn Tool>,
+    gate: GameGate,
+}
+
+#[async_trait]
+impl Tool for GameOnly {
+    fn spec(&self) -> ToolSpec {
+        self.tool.spec()
+    }
+
+    fn kind(&self) -> ToolKind {
+        self.tool.kind()
+    }
+
+    async fn call(&self, input: Value, ctx: &ToolContext<'_>) -> ToolOutput {
+        if !(self.gate)(ctx.session_id) {
+            return ToolOutput::error(
+                "Inflation RPG는 게임존 세션에서만 실행할 수 있습니다. 여기서는 실행하지 말고, 다른 스레드에 맡기지도 말고, 사용자에게 게임존에서 시작하라고 알리세요.",
+            );
+        }
+        self.tool.call(input, ctx).await
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
@@ -69,4 +131,16 @@ pub struct GameStatus {
 pub trait GameStatusSource: Send + Sync {
     /// 실패하면 사람이 읽을 이유.
     async fn status(&self) -> Result<GameStatus, String>;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn recognizes_inflation_rpg_work() {
+        assert!(is_inflation_rpg_work("인플레이션 RPG 진행"));
+        assert!(is_inflation_rpg_work("`irpg_journal`부터 읽어"));
+        assert!(!is_inflation_rpg_work("추노 키우기 보상 받아줘"));
+    }
 }
