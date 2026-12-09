@@ -304,39 +304,148 @@
   position: relative;
   flex: 1 1 0;
   min-width: 0;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   border-right: 1px solid var(--border);
 }
 
-/* 끌어 놓을 자리: 칸 앞이나 뒤에 세로 막대. */
-.col[data-drop]::after {
+/* 드래그 분할·배치 미리보기 오버레이 (Windows Snap / VS Code 스타일) */
+.drop-preview {
+  position: absolute;
+  z-index: 12;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 2px solid color-mix(in srgb, var(--accent) 72%, transparent);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  backdrop-filter: blur(2px);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--panel) 35%, transparent);
+  pointer-events: none;
+  transition: inset 110ms ease, opacity 110ms ease;
+}
+
+.drop-preview[data-zone='top'] {
+  inset: 6px 6px 50% 6px;
+}
+
+.drop-preview[data-zone='bottom'],
+.drop-preview[data-zone='below'] {
+  inset: 50% 6px 6px 6px;
+}
+
+.drop-preview[data-zone='left'] {
+  inset: 6px 50% 6px 6px;
+}
+
+.drop-preview[data-zone='right'] {
+  inset: 6px 6px 6px 50%;
+}
+
+.drop-preview[data-zone='center'] {
+  inset: 6px;
+}
+
+.drop-preview[data-zone='before'] {
+  inset: 6px 72% 6px 6px;
+}
+
+.drop-preview[data-zone='after'] {
+  inset: 6px 6px 6px 72%;
+}
+
+.drop-preview-label {
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--panel) 88%, transparent);
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
+  color: var(--accent-text);
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  box-shadow: 0 2px 8px rgb(0 0 0 / 0.14);
+}
+
+/* 붙은 패널 분할 트리 */
+.col-pane-root {
+  background: var(--pane);
+  overflow: hidden;
+}
+
+.pane-split {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+}
+
+.pane-split[data-direction='vertical'] {
+  flex-direction: column;
+}
+
+.pane-split[data-direction='horizontal'] {
+  flex-direction: row;
+}
+
+.pane-slot {
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.pane-leaf {
+  position: relative;
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--pane);
+  overflow: hidden;
+}
+
+.pane-resizer {
+  position: relative;
+  flex: none;
+  background: var(--border);
+  transition: background 120ms ease;
+  z-index: 3;
+}
+
+.pane-resizer::after {
   content: '';
   position: absolute;
+}
+
+.pane-resizer[data-direction='vertical'] {
+  height: 1px;
+  cursor: row-resize;
+}
+
+.pane-resizer[data-direction='vertical']::after {
+  left: 0;
+  right: 0;
+  top: -3px;
+  bottom: -3px;
+}
+
+.pane-resizer[data-direction='horizontal'] {
+  width: 1px;
+  cursor: col-resize;
+}
+
+.pane-resizer[data-direction='horizontal']::after {
   top: 0;
   bottom: 0;
-  width: 3px;
-  border-radius: 2px;
+  left: -3px;
+  right: -3px;
+}
+
+.pane-resizer:hover,
+.pane-resizer:active {
   background: var(--accent);
-  z-index: 5;
-  pointer-events: none;
-}
-
-.col[data-drop='before']::after {
-  left: 0;
-}
-
-.col[data-drop='after']::after {
-  right: 0;
-}
-
-.col[data-drop='below']::after {
-  top: auto;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  width: auto;
-  height: 3px;
 }
 
 /* 위아래로 나눈 칸: 맨 위 칸 아래에 붙은 칸들이 높이를 나눠 갖는다. */
@@ -403,12 +512,27 @@
 }
 
 .col .messages {
+  min-height: 0;
   padding-top: 14px;
   padding-bottom: 14px;
 }
 
 .col .composer {
   margin-bottom: 12px;
+}
+
+/* 분할된 작은 영역에서도 스크롤과 입력창이 여유 있게 동작하도록 여백을 줄인다. */
+.pane-split .col-head {
+  height: 34px;
+}
+
+.pane-split .messages {
+  padding-top: 10px;
+  padding-bottom: 10px;
+}
+
+.pane-split .composer {
+  margin-bottom: 8px;
 }
 
 .col-head {
@@ -523,8 +647,38 @@
   border-radius: 6px;
 }
 
+.pane-tab-item[draggable='true'] {
+  cursor: grab;
+}
+
+.pane-tab-item[draggable='true']:active {
+  cursor: grabbing;
+}
+
+.pane-tab-item[data-dragging='true'] {
+  opacity: 0.45;
+}
+
 .pane-tab-item[data-selected='true'] {
   background: var(--surface);
+}
+
+.pane-tab-single {
+  background: transparent !important;
+}
+
+.pane-tab-single .pane-tab {
+  color: var(--text);
+  font-weight: 500;
+  padding-left: 4px;
+}
+
+.pane-tab-single:hover {
+  background: var(--surface) !important;
+}
+
+.pane-tab-single:hover .pane-tab {
+  padding-right: 8px;
 }
 
 .pane-tab {

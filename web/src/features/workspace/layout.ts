@@ -5,12 +5,40 @@ import type { WorkspaceTab } from '../../shared/types/WorkspaceTab'
 /** 칸에 띄울 수 있는 것: 에이전트·사용자가 연 패널 탭과 스레드 대화. */
 export type PaneTab = WorkspaceTab | { id: string; title: string; kind: { type: 'thread'; session: string } }
 
+/** 분할 방향: vertical은 위아래, horizontal은 좌우. */
+export type SplitDirection = 'vertical' | 'horizontal'
+
+/** 패널 위에 탭을 끌어 놓을 위치. */
+export type DropZone = 'top' | 'bottom' | 'left' | 'right' | 'center'
+
+/** 분할 트리의 잎(실제 탭 목록과 활성 탭을 표시하는 영역). */
+export interface PaneLeaf {
+  type: 'leaf'
+  id: string
+  tabs: string[]
+  active: string | null
+}
+
+/** 분할 트리의 분기(자식 영역을 위아래 또는 좌우로 나눠 배치). */
+export interface PaneSplit {
+  type: 'split'
+  id: string
+  direction: SplitDirection
+  /** 각 자식 영역의 비율(flex-grow). */
+  sizes: number[]
+  children: PaneNode[]
+}
+
+export type PaneNode = PaneLeaf | PaneSplit
+
 /** 프로젝트 하나의 탭들. `detached`인 탭은 따로 꺼낸 칸으로, 나머지는 프로젝트 대화 옆에 붙어 보인다. */
 export interface Group {
   tabs: PaneTab[]
-  /** 붙어 있는 탭 중 보이는 것. */
+  /** 붙어 있는 탭 중 보이는 것(단일 팬·모바일·하위 호환용). */
   active: string | null
   detached: string[]
+  /** 프로젝트 옆에 붙은 탭 칸의 분할 트리. 없으면 붙은 탭 전체를 단일 영역으로 본다. */
+  pane?: PaneNode | null
 }
 
 /**
@@ -31,12 +59,16 @@ interface LayoutState {
   /** 칸마다 마지막으로 본 시각. */
   seen: Record<string, number>
   openProject: (project: string) => void
-  openTab: (project: string, tab: PaneTab) => void
-  selectTab: (project: string, tab: string) => void
+  openTab: (project: string, tab: PaneTab, leafId?: string) => void
+  selectTab: (project: string, tab: string, leafId?: string) => void
   /** `tab`이 `null`이면 스레드를 뺀 패널 탭을 모두 닫는다(에이전트가 모두 닫을 때). */
   closeTabs: (project: string, tab: string | null) => void
   detach: (project: string, tab: string) => void
-  attach: (project: string, tab: string) => void
+  attach: (project: string, tab: string, leafId?: string) => void
+  /** 같은 프로젝트의 탭(붙은 탭 또는 꺼낸 탭)을 대상 분할 영역의 상/하/좌/우로 분할하거나 중앙에 합친다. */
+  splitPane: (project: string, tab: string, targetLeafId: string, zone: DropZone) => void
+  /** 분할 컨테이너의 자식 비율을 조정한다. */
+  resizeSplit: (project: string, splitId: string, sizes: number[]) => void
   closeColumn: (column: Column) => void
   /** 칸을 `target` 칸의 앞이나 뒤로 옮긴다. */
   place: (column: Column, target: Column, side: 'before' | 'after') => void
@@ -50,6 +82,8 @@ export function columnKey(column: Column): string {
 }
 
 const EMPTY_GROUP: Group = { tabs: [], active: null, detached: [] }
+const DEFAULT_LEAF_ID = 'pane-main'
+const MIN_SPLIT_SIZE = 0.1
 
 export function groupOf(groups: Record<string, Group>, project: string): Group {
   return groups[project] ?? EMPTY_GROUP
@@ -63,6 +97,208 @@ export function attachedTabs(group: Group): PaneTab[] {
 /** 프로젝트에 붙은 탭 칸을 가리키는 `under` 값. */
 export function paneHost(project: string): string {
   return `${project}#pane`
+}
+
+/** 분할 트리에서 모든 잎 노드를 순서대로 모은다. */
+export function collectLeaves(node: PaneNode | null | undefined): PaneLeaf[] {
+  if (!node) return []
+  if (node.type === 'leaf') return [node]
+  return node.children.flatMap(collectLeaves)
+}
+
+/** 분할 트리에서 사용 중인 모든 노드 ID를 모은다. */
+function collectIds(node: PaneNode | null | undefined, out = new Set<string>()): Set<string> {
+  if (!node) return out
+  out.add(node.id)
+  if (node.type === 'split') {
+    for (const child of node.children) collectIds(child, out)
+  }
+  return out
+}
+
+function nextNodeId(node: PaneNode | null | undefined, prefix: 'pane' | 'split'): string {
+  const used = collectIds(node)
+  let n = 1
+  while (used.has(`${prefix}-${n}`)) n++
+  return `${prefix}-${n}`
+}
+
+/** 분할 트리에서 특정 탭이 들어 있는 잎을 찾는다. */
+export function findLeafWithTab(node: PaneNode | null | undefined, tabId: string): PaneLeaf | null {
+  if (!node) return null
+  if (node.type === 'leaf') return node.tabs.includes(tabId) ? node : null
+  for (const child of node.children) {
+    const found = findLeafWithTab(child, tabId)
+    if (found) return found
+  }
+  return null
+}
+
+/** 분할 트리에서 ID로 잎을 찾는다. */
+export function findLeafById(node: PaneNode | null | undefined, leafId: string): PaneLeaf | null {
+  if (!node) return null
+  if (node.type === 'leaf') return node.id === leafId ? node : null
+  for (const child of node.children) {
+    const found = findLeafById(child, leafId)
+    if (found) return found
+  }
+  return null
+}
+
+/** 빈 잎을 제거하고 자식이 하나뿐인 분할 노드를 자동으로 합친다. */
+export function prunePane(node: PaneNode | null | undefined): PaneNode | null {
+  if (!node) return null
+  if (node.type === 'leaf') {
+    if (node.tabs.length === 0) return null
+    const active = node.active && node.tabs.includes(node.active) ? node.active : node.tabs[node.tabs.length - 1]
+    return { ...node, active }
+  }
+  const nextChildren: PaneNode[] = []
+  const nextSizes: number[] = []
+  for (let i = 0; i < node.children.length; i++) {
+    const pruned = prunePane(node.children[i])
+    if (pruned) {
+      nextChildren.push(pruned)
+      nextSizes.push(node.sizes[i] ?? 1)
+    }
+  }
+  if (nextChildren.length === 0) return null
+  if (nextChildren.length === 1) return nextChildren[0]
+  return { ...node, children: nextChildren, sizes: nextSizes }
+}
+
+function mapLeaves(node: PaneNode, fn: (leaf: PaneLeaf) => PaneLeaf): PaneNode {
+  if (node.type === 'leaf') return fn(node)
+  return { ...node, children: node.children.map((child) => mapLeaves(child, fn)) }
+}
+
+/**
+ * 그룹의 `attachedTabs`와 `pane`을 일관된 트리로 정규화한다.
+ * 기존 localStorage(pane 없음)도 하위 호환되어 단일 잎으로 변환된다.
+ */
+export function resolvePane(group: Group): PaneNode | null {
+  const attached = attachedTabs(group)
+  if (attached.length === 0) return null
+  const attachedIds = attached.map((tab) => tab.id)
+  const validSet = new Set(attachedIds)
+  const fallbackActive = group.active && validSet.has(group.active) ? group.active : attachedIds[attachedIds.length - 1]
+
+  if (!group.pane) {
+    return { type: 'leaf', id: DEFAULT_LEAF_ID, tabs: attachedIds, active: fallbackActive }
+  }
+
+  // 트리에 있는 탭 중 유효한 것만 중복 없이 유지
+  const seen = new Set<string>()
+  const filtered = mapLeaves(group.pane, (leaf) => {
+    const tabs = leaf.tabs.filter((id) => {
+      if (!validSet.has(id) || seen.has(id)) return false
+      seen.add(id)
+      return true
+    })
+    const active = leaf.active && tabs.includes(leaf.active) ? leaf.active : (tabs[tabs.length - 1] ?? null)
+    return { ...leaf, tabs, active }
+  })
+
+  const pruned = prunePane(filtered)
+  const missing = attachedIds.filter((id) => !seen.has(id))
+
+  if (!pruned) {
+    return { type: 'leaf', id: DEFAULT_LEAF_ID, tabs: attachedIds, active: fallbackActive }
+  }
+  if (missing.length === 0) return pruned
+
+  // 트리에 빠진 붙은 탭은 활성 잎(또는 첫 번째 잎)에 추가
+  const targetLeaf = (group.active ? findLeafWithTab(pruned, group.active) : null) ?? collectLeaves(pruned)[0]
+  return mapLeaves(pruned, (leaf) => {
+    if (leaf.id !== targetLeaf.id) return leaf
+    const tabs = [...leaf.tabs, ...missing]
+    const active = group.active && tabs.includes(group.active) ? group.active : leaf.active ?? tabs[tabs.length - 1]
+    return { ...leaf, tabs, active }
+  })
+}
+
+function insertTabIntoPane(
+  pane: PaneNode | null,
+  tabId: string,
+  preferredLeafId?: string,
+  fallbackActive?: string | null,
+): PaneNode {
+  if (!pane) {
+    return { type: 'leaf', id: DEFAULT_LEAF_ID, tabs: [tabId], active: tabId }
+  }
+  const existing = findLeafWithTab(pane, tabId)
+  if (existing) {
+    return mapLeaves(pane, (leaf) => (leaf.id === existing.id ? { ...leaf, active: tabId } : leaf))
+  }
+  const target =
+    (preferredLeafId ? findLeafById(pane, preferredLeafId) : null) ??
+    (fallbackActive ? findLeafWithTab(pane, fallbackActive) : null) ??
+    collectLeaves(pane)[0]
+  if (!target) {
+    return { type: 'leaf', id: DEFAULT_LEAF_ID, tabs: [tabId], active: tabId }
+  }
+  return mapLeaves(pane, (leaf) =>
+    leaf.id === target.id ? { ...leaf, tabs: [...leaf.tabs, tabId], active: tabId } : leaf,
+  )
+}
+
+function removeTabFromPane(pane: PaneNode | null, tabId: string): PaneNode | null {
+  if (!pane) return null
+  const updated = mapLeaves(pane, (leaf) => {
+    if (!leaf.tabs.includes(tabId)) return leaf
+    const tabs = leaf.tabs.filter((id) => id !== tabId)
+    const active = leaf.active === tabId ? (tabs[tabs.length - 1] ?? null) : leaf.active
+    return { ...leaf, tabs, active }
+  })
+  return prunePane(updated)
+}
+
+function splitTargetLeaf(
+  node: PaneNode,
+  targetLeafId: string,
+  newLeaf: PaneLeaf,
+  direction: SplitDirection,
+  before: boolean,
+  newSplitId: string,
+): PaneNode {
+  if (node.type === 'leaf') {
+    if (node.id !== targetLeafId) return node
+    return {
+      type: 'split',
+      id: newSplitId,
+      direction,
+      sizes: [1, 1],
+      children: before ? [newLeaf, node] : [node, newLeaf],
+    }
+  }
+
+  // 부모 분할과 같은 방향이면 같은 레벨에 자식으로 끼워 넣어 3단 이상 분할도 균등하게 만든다.
+  const directIndex = node.children.findIndex((child) => child.type === 'leaf' && child.id === targetLeafId)
+  if (directIndex !== -1 && node.direction === direction) {
+    const children = [...node.children]
+    const sizes = node.sizes.length === node.children.length ? [...node.sizes] : node.children.map(() => 1)
+    const baseSize = sizes[directIndex] ?? 1
+    const half = baseSize / 2
+    sizes[directIndex] = half
+    const insertAt = before ? directIndex : directIndex + 1
+    children.splice(insertAt, 0, newLeaf)
+    sizes.splice(insertAt, 0, half)
+    return { ...node, children, sizes }
+  }
+
+  return {
+    ...node,
+    children: node.children.map((child) => splitTargetLeaf(child, targetLeafId, newLeaf, direction, before, newSplitId)),
+  }
+}
+
+function updateSplitSizes(node: PaneNode, splitId: string, sizes: number[]): PaneNode {
+  if (node.type === 'leaf') return node
+  if (node.id === splitId && sizes.length === node.children.length) {
+    const safe = sizes.map((value) => (Number.isFinite(value) && value > MIN_SPLIT_SIZE ? value : MIN_SPLIT_SIZE))
+    return { ...node, sizes: safe }
+  }
+  return { ...node, children: node.children.map((child) => updateSplitSizes(child, splitId, sizes)) }
 }
 
 /** `under` 값이 가리키는 칸이 지금 있는지. */
@@ -159,36 +395,63 @@ export const useLayout = create<LayoutState>()(
           const column = { project }
           return { columns: withColumn(state.columns, column), seen: touch(state.seen, column) }
         }),
-      openTab: (project, tab) =>
+      openTab: (project, tab, leafId) =>
         set((state) => {
           const group = groupOf(state.groups, project)
           const exists = group.tabs.some((item) => item.id === tab.id)
           const tabs = exists ? group.tabs.map((item) => (item.id === tab.id ? tab : item)) : [...group.tabs, tab]
           const detached = group.detached.includes(tab.id)
           const column = detached ? { project, tab: tab.id } : { project }
+          const currentPane = resolvePane(group)
+          const pane = detached ? currentPane : insertTabIntoPane(currentPane, tab.id, leafId, group.active)
           return {
-            groups: { ...state.groups, [project]: { ...group, tabs, active: detached ? group.active : tab.id } },
+            groups: {
+              ...state.groups,
+              [project]: { ...group, tabs, active: detached ? group.active : tab.id, pane },
+            },
             columns: withColumn(state.columns, column),
             seen: touch(state.seen, column),
           }
         }),
-      selectTab: (project, tab) =>
+      selectTab: (project, tab, leafId) =>
         set((state) => {
           const group = groupOf(state.groups, project)
-          return { groups: { ...state.groups, [project]: { ...group, active: tab } } }
+          const currentPane = resolvePane(group)
+          const pane = currentPane
+            ? mapLeaves(currentPane, (leaf) => {
+                if (leafId ? leaf.id === leafId && leaf.tabs.includes(tab) : leaf.tabs.includes(tab)) {
+                  return { ...leaf, active: tab }
+                }
+                return leaf
+              })
+            : null
+          return { groups: { ...state.groups, [project]: { ...group, active: tab, pane } } }
         }),
       closeTabs: (project, tab) =>
         set((state) => {
           const group = groupOf(state.groups, project)
           const closing = (item: PaneTab) => (tab === null ? item.kind.type !== 'thread' : item.id === tab)
+          const closedIds = group.tabs.filter(closing).map((item) => item.id)
           const tabs = group.tabs.filter((item) => !closing(item))
           const ids = new Set(tabs.map((item) => item.id))
           const detached = group.detached.filter((id) => ids.has(id))
           const attached = tabs.filter((item) => !detached.includes(item.id))
-          const active = group.active && ids.has(group.active) && !detached.includes(group.active) ? group.active : (attached.at(-1)?.id ?? null)
+          const active =
+            group.active && ids.has(group.active) && !detached.includes(group.active)
+              ? group.active
+              : (attached.at(-1)?.id ?? null)
+          const nextGroup: Group = { tabs, active, detached, pane: group.pane }
+          const pane = resolvePane(nextGroup)
+          let columns = state.columns.filter((column) => column.project !== project || !column.tab || ids.has(column.tab))
+          for (const closedId of closedIds) {
+            columns = unstack(columns, `${project}/${closedId}`)
+          }
+          if (attached.length === 0) {
+            columns = unstack(columns, paneHost(project))
+          }
           return {
-            groups: { ...state.groups, [project]: { tabs, active, detached } },
-            columns: state.columns.filter((column) => column.project !== project || !column.tab || ids.has(column.tab)),
+            groups: { ...state.groups, [project]: { tabs, active, detached, pane } },
+            columns,
           }
         }),
       detach: (project, tab) =>
@@ -197,6 +460,7 @@ export const useLayout = create<LayoutState>()(
           if (group.detached.includes(tab)) return {}
           const detached = [...group.detached, tab]
           const attached = group.tabs.filter((item) => !detached.includes(item.id))
+          const pane = removeTabFromPane(resolvePane(group), tab)
           const column = { project, tab }
           // 꺼낸 칸은 프로젝트 칸 바로 오른쪽에 둔다.
           const at = state.columns.findIndex((item) => item.project === project && !item.tab)
@@ -205,22 +469,114 @@ export const useLayout = create<LayoutState>()(
           return {
             groups: {
               ...state.groups,
-              [project]: { ...group, detached, active: group.active === tab ? (attached.at(-1)?.id ?? null) : group.active },
+              [project]: {
+                ...group,
+                detached,
+                active: group.active === tab ? (attached.at(-1)?.id ?? null) : group.active,
+                pane,
+              },
             },
-            columns,
+            columns: attached.length === 0 ? unstack(columns, paneHost(project)) : columns,
             seen: touch(state.seen, column),
           }
         }),
-      attach: (project, tab) =>
+      attach: (project, tab, leafId) =>
         set((state) => {
           const group = groupOf(state.groups, project)
           const column = { project }
-          const columns = state.columns.filter((item) => !(item.project === project && item.tab === tab))
+          const detachedKey = `${project}/${tab}`
+          const columns = unstack(
+            state.columns.filter((item) => !(item.project === project && item.tab === tab)),
+            detachedKey,
+          )
+          const pane = insertTabIntoPane(resolvePane(group), tab, leafId, group.active)
           return {
-            groups: { ...state.groups, [project]: { ...group, detached: group.detached.filter((id) => id !== tab), active: tab } },
+            groups: {
+              ...state.groups,
+              [project]: {
+                ...group,
+                detached: group.detached.filter((id) => id !== tab),
+                active: tab,
+                pane,
+              },
+            },
             columns: withColumn(columns, column),
             seen: touch(state.seen, column),
           }
+        }),
+      splitPane: (project, tab, targetLeafId, zone) =>
+        set((state) => {
+          const group = groupOf(state.groups, project)
+          if (!group.tabs.some((item) => item.id === tab)) return {}
+          const currentPane = resolvePane(group)
+          if (!currentPane) return {}
+          const targetLeaf = findLeafById(currentPane, targetLeafId)
+          if (!targetLeaf) return {}
+
+          const wasDetached = group.detached.includes(tab)
+          const sourceLeaf = wasDetached ? null : findLeafWithTab(currentPane, tab)
+
+          // 같은 잎에서 탭이 하나뿐이면 자기 자신과 분할할 수 없다.
+          if (sourceLeaf?.id === targetLeafId) {
+            if (zone === 'center') {
+              const pane = mapLeaves(currentPane, (leaf) => (leaf.id === targetLeafId ? { ...leaf, active: tab } : leaf))
+              return { groups: { ...state.groups, [project]: { ...group, active: tab, pane } } }
+            }
+            if (targetLeaf.tabs.length <= 1) return {}
+          }
+
+          // 먼저 원래 잎에서 탭을 뺀다(아직 prune하지 않아 targetLeaf가 유지된다).
+          const withoutTab = mapLeaves(currentPane, (leaf) => {
+            if (!leaf.tabs.includes(tab)) return leaf
+            const tabs = leaf.tabs.filter((id) => id !== tab)
+            const active = leaf.active === tab ? (tabs[tabs.length - 1] ?? null) : leaf.active
+            return { ...leaf, tabs, active }
+          })
+
+          let updated: PaneNode
+          if (zone === 'center') {
+            updated = mapLeaves(withoutTab, (leaf) => {
+              if (leaf.id !== targetLeafId) return leaf
+              const tabs = leaf.tabs.includes(tab) ? leaf.tabs : [...leaf.tabs, tab]
+              return { ...leaf, tabs, active: tab }
+            })
+          } else {
+            const direction: SplitDirection = zone === 'top' || zone === 'bottom' ? 'vertical' : 'horizontal'
+            const before = zone === 'top' || zone === 'left'
+            const newLeaf: PaneLeaf = { type: 'leaf', id: nextNodeId(currentPane, 'pane'), tabs: [tab], active: tab }
+            const newSplitId = nextNodeId(currentPane, 'split')
+            updated = splitTargetLeaf(withoutTab, targetLeafId, newLeaf, direction, before, newSplitId)
+          }
+
+          const pane = prunePane(updated)
+          const detached = wasDetached ? group.detached.filter((id) => id !== tab) : group.detached
+          const projectCol = { project }
+          let columns = state.columns
+          if (wasDetached) {
+            const detachedKey = `${project}/${tab}`
+            columns = unstack(
+              columns.filter((item) => !(item.project === project && item.tab === tab)),
+              detachedKey,
+            )
+          }
+          columns = withColumn(columns, projectCol)
+
+          return {
+            groups: {
+              ...state.groups,
+              [project]: { ...group, detached, active: tab, pane },
+            },
+            columns,
+            seen: touch(state.seen, projectCol),
+          }
+        }),
+      resizeSplit: (project, splitId, sizes) =>
+        set((state) => {
+          const group = groupOf(state.groups, project)
+          const currentPane = resolvePane(group)
+          if (!currentPane) return {}
+          const pane = updateSplitSizes(currentPane, splitId, sizes)
+          return { groups: { ...state.groups, [project]: { ...group, pane } } }
         }),
       closeColumn: (column) =>
         set((state) => {
@@ -229,13 +585,16 @@ export const useLayout = create<LayoutState>()(
           if (column.tab) {
             const tabs = group.tabs.filter((item) => item.id !== column.tab)
             const detached = group.detached.filter((id) => id !== column.tab)
-            return { columns: unstack(columns, columnKey(column)), groups: { ...state.groups, [column.project]: { ...group, tabs, detached } } }
+            return {
+              columns: unstack(columns, columnKey(column)),
+              groups: { ...state.groups, [column.project]: { ...group, tabs, detached } },
+            }
           }
           // 프로젝트 칸을 닫으면 붙어 있던 탭도 닫는다. 꺼낸 칸은 남는다.
           const tabs = group.tabs.filter((item) => group.detached.includes(item.id))
           return {
             columns: unstack(unstack(columns, column.project), paneHost(column.project)),
-            groups: { ...state.groups, [column.project]: { ...group, tabs, active: null } },
+            groups: { ...state.groups, [column.project]: { ...group, tabs, active: null, pane: null } },
           }
         }),
       place: (column, target, side) =>
