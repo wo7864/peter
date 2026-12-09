@@ -3,7 +3,7 @@
 use std::{
     collections::HashMap,
     path::Path,
-    sync::{Arc, Mutex, PoisonError},
+    sync::{Arc, Mutex, PoisonError, Weak},
     time::Duration,
 };
 
@@ -26,6 +26,8 @@ use crate::{
 /// 이동 후 로드 완료를 기다리는 최대 시간.
 pub const LOAD_TIMEOUT: Duration = Duration::from_secs(10);
 const JPEG_QUALITY: u32 = 80;
+/// 앱 안 브라우저에서 에이전트의 마지막 조작 뒤 연결을 푸는 시간.
+const DRIVE_IDLE: Duration = Duration::from_secs(60);
 
 /// 탭 하나. `number`는 모델과 사람이 부르는 짧은 번호다.
 #[derive(Debug, Clone)]
@@ -94,6 +96,8 @@ struct State {
     viewport: Option<(u32, u32)>,
     /// 실제 창 모드에서 창 크기를 뷰포트에 한 번 맞췄는지.
     fitted: bool,
+    /// 앱 안 브라우저를 에이전트가 조작 중이면 마지막 조작 시각.
+    driven: Option<tokio::time::Instant>,
 }
 
 pub struct Instance {
@@ -385,6 +389,9 @@ impl Instance {
             .sessions
             .insert(target.to_owned(), session.clone());
         if self.embedded {
+            if self.state().driven.is_some() {
+                self.mark_automation(&session, true).await;
+            }
             self.measure(&session).await?;
         }
         Ok(session)
@@ -407,12 +414,90 @@ impl Instance {
         Ok(metrics)
     }
 
-    /// 패널 크기가 바뀌었을 수 있으니 조작 전에 다시 읽는다.
-    pub async fn refresh_viewport(&self) {
-        if self.embedded
-            && let Ok((_, session)) = self.current_session().await
-        {
+    // ---- 앱 안 브라우저의 조작 연결 ----
+    //
+    // 사람이 쓰는 동안에는 페이지에 붙지 않는다. 에이전트가 조작을 시작하면 붙어서 자동화 표시를 켜고,
+    // 한동안 조작이 없으면 표시를 끄고 떼어 낸다.
+
+    /// 에이전트 조작 시작. 패널 크기가 바뀌었을 수 있으니 뷰포트도 다시 읽는다.
+    pub async fn drive(self: &Arc<Self>) {
+        if !self.embedded {
+            return;
+        }
+        let (started, sessions) = {
+            let mut state = self.state();
+            let started = state.driven.replace(tokio::time::Instant::now()).is_none();
+            (
+                started,
+                state.sessions.values().cloned().collect::<Vec<_>>(),
+            )
+        };
+        if started {
+            for session in &sessions {
+                self.mark_automation(session, true).await;
+            }
+            tokio::spawn(release_when_idle(Arc::downgrade(self)));
+        }
+        if let Ok((_, session)) = self.current_session().await {
             let _ = self.measure(&session).await;
+        }
+    }
+
+    /// 조작이 끝난 시각부터 다시 기다린다.
+    pub fn touch(&self) {
+        if let Some(driven) = self.state().driven.as_mut() {
+            *driven = tokio::time::Instant::now();
+        }
+    }
+
+    /// 에이전트가 조작 중이 아니고 화면을 비추지도 않으면 페이지에서 떨어진다.
+    pub async fn detach_if_idle(&self) {
+        if !self.embedded || self.screencast.lock().await.is_some() {
+            return;
+        }
+        let sessions: Vec<String> = {
+            let mut state = self.state();
+            if state.driven.is_some() {
+                return;
+            }
+            state.logs.clear();
+            state.sessions.drain().map(|(_, session)| session).collect()
+        };
+        for session in sessions {
+            let _ = self
+                .cdp
+                .call(
+                    None,
+                    "Target.detachFromTarget",
+                    json!({ "sessionId": session }),
+                )
+                .await;
+        }
+    }
+
+    async fn release(&self) {
+        let sessions: Vec<String> = {
+            let mut state = self.state();
+            state.driven = None;
+            state.sessions.values().cloned().collect()
+        };
+        for session in &sessions {
+            self.mark_automation(session, false).await;
+        }
+        self.detach_if_idle().await;
+    }
+
+    async fn mark_automation(&self, session: &str, enabled: bool) {
+        let result = self
+            .cdp
+            .call(
+                Some(session),
+                "Emulation.setAutomationOverride",
+                json!({ "enabled": enabled }),
+            )
+            .await;
+        if let Err(error) = result {
+            tracing::warn!(%error, "failed to change the automation flag");
         }
     }
 
@@ -853,6 +938,21 @@ fn number_for(state: &mut State, target: &str) -> u32 {
     state.next_number += 1;
     state.numbers.insert(target.to_owned(), number);
     number
+}
+
+async fn release_when_idle(instance: Weak<Instance>) {
+    loop {
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        let Some(instance) = instance.upgrade() else {
+            return;
+        };
+        let driven = instance.state().driven;
+        match driven {
+            Some(at) if at.elapsed() >= DRIVE_IDLE => return instance.release().await,
+            Some(_) => {}
+            None => return,
+        }
+    }
 }
 
 /// 대화상자, 새 탭, 다운로드, 닫힌 탭을 상태에 반영한다.

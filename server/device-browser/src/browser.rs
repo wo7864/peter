@@ -70,7 +70,6 @@ impl Browser {
         if !instance.embedded() && chrome::webview_endpoint(&self.config).await.is_some() {
             return None;
         }
-        instance.refresh_viewport().await;
         Some(instance)
     }
 
@@ -205,13 +204,15 @@ impl BrowserControl for Browser {
     async fn navigate(&self, to: BrowserNavigation) -> Result<(), DeviceError> {
         let instance = self.require()?;
         let (tab, session) = instance.current_session().await?;
-        match to {
+        let result = match to {
             BrowserNavigation::Url { url } => instance.goto(&session, &tab.target, &url).await,
             BrowserNavigation::Back => instance.history(&session, &tab.target, -1).await,
             BrowserNavigation::Forward => instance.history(&session, &tab.target, 1).await,
             BrowserNavigation::Reload => instance.reload(&session, &tab.target).await,
-        }
-        .map(drop)
+        };
+        // 사람이 누른 이동이면 바로 떨어진다.
+        instance.detach_if_idle().await;
+        result.map(drop)
     }
 
     async fn resize(&self, width: u32, height: u32) -> Result<(), DeviceError> {

@@ -38,10 +38,12 @@ pub async fn run(browser: &Browser, action: Action, input: Value) -> ToolOutput 
         Ok(instance) => instance,
         Err(error) => return failed(error),
     };
+    instance.drive().await;
     let outcome = match blocking_dialog(&instance, action) {
         Some(error) => Err(error),
         None => dispatch(&instance, action, input).await,
     };
+    instance.touch();
     with_notices(&instance, outcome.unwrap_or_else(|error| error))
 }
 
