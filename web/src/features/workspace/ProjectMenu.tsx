@@ -6,7 +6,7 @@ import { confirmDialog } from '../../shared/ui/confirmStore'
 import { showToast } from '../../shared/ui/toastStore'
 import { ProjectSettingsDialog } from '../projects/ProjectDialogs'
 import { ContextMenu, type MenuItem } from './ContextMenu'
-import { useProjects } from '../projects/useProjects'
+import { clearCoordinator, useProjects } from '../projects/useProjects'
 import { useLayout } from './layout'
 import { threadTab } from './openSession'
 
@@ -52,6 +52,7 @@ export function useProjectMenu(project: Project, onOpen?: () => void) {
   const items: MenuItem[] = [
     ...(onOpen ? [{ icon: 'folder' as const, label: '열기', run: onOpen }] : []),
     { icon: 'plus', label: '새 스레드', run: () => void startThread(project.id) },
+    { icon: 'rotate', label: '대화 비우기…', run: () => void clearCoordinator(project) },
     { icon: 'gear', label: '프로젝트 설정…', run: () => setSettings(true) },
     ...(open ? [{ icon: 'close' as const, label: '칸 닫기', run: () => closeColumn({ project: project.id }) }] : []),
     ...(project.is_default ? [] : [{ icon: 'alert' as const, label: '프로젝트 지우기…', danger: true, run: () => void remove() }]),

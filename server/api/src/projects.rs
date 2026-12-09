@@ -246,6 +246,18 @@ pub async fn delete(State(state): State<AppState>, Path(id): Path<String>) -> Re
     }
 }
 
+/// 코디네이터 대화를 비우고 새 코디네이터 세션으로 교체한다. 지침·메모리·스레드·아티팩트는 유지한다.
+pub async fn clear_coordinator(State(state): State<AppState>, Path(id): Path<String>) -> Response {
+    let projects = state.projects.clone();
+    let cleared =
+        tokio::task::spawn_blocking(move || projects.clear_coordinator(&ProjectId::new(id))).await;
+    match cleared {
+        Ok(Ok(project)) => Json(project).into_response(),
+        Ok(Err(error)) => failed(&error),
+        Err(error) => (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()).into_response(),
+    }
+}
+
 /// 사용자가 코디네이터를 거치지 않고 스레드를 직접 띄운다.
 pub async fn start_thread(
     State(state): State<AppState>,

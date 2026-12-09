@@ -8,7 +8,7 @@ import { GameZone } from '../../features/games/GameZone'
 import { routeHash, useRoute, type Route } from '../../features/games/route'
 import { createBrowserTab, createDiffTab, createEmulatorTab } from '../../features/panels/tabs'
 import { NewProjectDialog } from '../../features/projects/ProjectDialogs'
-import { projectColor, projectStatus, useProject, useProjects } from '../../features/projects/useProjects'
+import { clearCoordinator, projectColor, projectStatus, useProject, useProjects } from '../../features/projects/useProjects'
 import type { useSchedules } from '../../features/schedules/useSchedules'
 import { useLayout } from '../../features/workspace/layout'
 import { findSession, useSessionLinks } from '../../features/workspace/openSession'
@@ -276,6 +276,20 @@ function MobileChat({
   const name = summary?.project.name ?? '프로젝트'
   const coordinator = summary?.project.coordinator ?? null
 
+  // 다른 탭·기기에서 코디네이터 대화를 비웠을 때도 새 코디네이터 세션으로 맞춘다.
+  useEffect(() => {
+    if (!chat.thread && coordinator && coordinator !== chat.session) {
+      onOpen({ project: chat.project, session: coordinator, thread: null })
+    }
+  }, [chat.thread, chat.project, chat.session, coordinator, onOpen])
+
+  const handleClear = !chat.thread && summary
+    ? async () => {
+        const updated = await clearCoordinator(summary.project)
+        if (updated?.coordinator) onOpen({ project: chat.project, session: updated.coordinator, thread: null })
+      }
+    : undefined
+
   return (
     <>
       <ChatView
@@ -284,6 +298,7 @@ function MobileChat({
         project={chat.project}
         placeholder={chat.thread ? '이 스레드에 지시하기' : `${name}에 지시하기`}
         onSessionLost={() => switchHash('#sessions')}
+        onClear={handleClear ? () => void handleClear() : undefined}
         strip={
           status && status.tone !== 'idle' ? (
             <button type="button" className="m-status-strip" data-tone={status.tone} onClick={() => setThreads(true)}>
@@ -309,6 +324,7 @@ function MobileChat({
                 pushHash('#more/panel')
               }
             : undefined,
+          onClear: handleClear ? () => void handleClear() : undefined,
         }}
       />
       {threads && (

@@ -129,6 +129,10 @@ pub fn router(guard: GuardConfig, services: Services) -> Router {
                 .patch(projects::update)
                 .delete(projects::delete),
         )
+        .route(
+            "/api/projects/{id}/coordinator/clear",
+            post(projects::clear_coordinator),
+        )
         .route("/api/projects/{id}/threads", post(projects::start_thread))
         .route("/api/artifacts", get(projects::artifacts))
         .route(

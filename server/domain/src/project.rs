@@ -133,6 +133,7 @@ pub trait ProjectStore: Send + Sync {
     fn delete_project(&self, id: &ProjectId) -> Result<(), StoreError>;
 
     fn link_session(&self, link: &ProjectSession) -> Result<(), StoreError>;
+    fn unlink_session(&self, session: &SessionId) -> Result<(), StoreError>;
     fn session_link(&self, session: &SessionId) -> Result<Option<ProjectSession>, StoreError>;
     /// 프로젝트의 모든 세션 연결(만든 순서).
     fn project_sessions(&self, project: &ProjectId) -> Result<Vec<ProjectSession>, StoreError>;

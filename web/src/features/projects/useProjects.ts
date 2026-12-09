@@ -1,8 +1,10 @@
 import { useEffect } from 'react'
 import { create } from 'zustand'
-import { getJson } from '../../shared/api/http'
+import { getJson, postJson } from '../../shared/api/http'
 import type { Project } from '../../shared/types/Project'
 import type { ProjectSummary } from '../../shared/types/ProjectSummary'
+import { confirmDialog } from '../../shared/ui/confirmStore'
+import { showToast } from '../../shared/ui/toastStore'
 
 /** 프로젝트 상태를 다시 읽는 간격. */
 const POLL_MS = 4_000
@@ -30,7 +32,13 @@ export const useProjects = create<ProjectsState>((set) => ({
     set((state) => {
       const exists = state.list.some((item) => item.project.id === project.id)
       const list = exists
-        ? state.list.map((item) => (item.project.id === project.id ? { ...item, project } : item))
+        ? state.list.map((item) =>
+            item.project.id === project.id
+              ? item.project.coordinator !== project.coordinator
+                ? { ...item, project, coordinator_running: false, question: null }
+                : { ...item, project }
+              : item,
+          )
         : [{ project, running: 0, queued: 0, coordinator_running: false, activity: null, question: null, last_title: null, last_at: null }, ...state.list]
       return { list }
     }),
@@ -74,4 +82,24 @@ export function projectStatus(summary: ProjectSummary): { tone: StatusTone; text
   if (summary.coordinator_running) return { tone: 'run', text: '답 쓰는 중' }
   if (summary.queued > 0) return { tone: 'idle', text: `대기 ${summary.queued}` }
   return { tone: 'idle', text: summary.last_title ?? (summary.last_at ? '' : '아직 대화 없음') }
+}
+
+/** 확인 후 코디네이터 대화만 비우고 새 코디네이터 세션으로 교체한다. */
+export async function clearCoordinator(project: Pick<Project, 'id' | 'name'>): Promise<Project | null> {
+  const confirmed = await confirmDialog(
+    `"${project.name}"의 코디네이터 대화를 비울까요? 대화 내용만 지워지고 프로젝트 지침·메모리·스레드·아티팩트는 그대로 남습니다.`,
+    '대화 비우기',
+  )
+  if (!confirmed) return null
+  try {
+    const updated = await postJson<Project>(`/api/projects/${project.id}/coordinator/clear`)
+    if (!updated) return null
+    useProjects.getState().put(updated)
+    void useProjects.getState().refresh()
+    showToast('코디네이터 대화를 비웠습니다.')
+    return updated
+  } catch (cause) {
+    showToast(`대화를 비우지 못했습니다: ${String(cause)}`, 'error')
+    return null
+  }
 }

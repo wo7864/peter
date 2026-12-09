@@ -247,6 +247,17 @@ impl ProjectStore for SqliteStore {
         })
     }
 
+    fn unlink_session(&self, session: &SessionId) -> Result<(), StoreError> {
+        let session = session.as_str().to_owned();
+        self.call(move |connection| {
+            connection.execute(
+                "DELETE FROM project_sessions WHERE session_id = ?1",
+                [session],
+            )?;
+            Ok(())
+        })
+    }
+
     fn session_link(&self, session: &SessionId) -> Result<Option<ProjectSession>, StoreError> {
         let session = session.as_str().to_owned();
         self.call(move |connection| {

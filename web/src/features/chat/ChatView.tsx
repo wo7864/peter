@@ -37,9 +37,11 @@ interface Props {
   header?: ChatHeaderProps
   /** 상단 바 바로 아래에 놓을 줄(휴대폰 상태 줄). */
   strip?: ReactNode
+  /** 있으면 `/clear` 입력으로 대화를 비운다(코디네이터 대화). */
+  onClear?: () => void
 }
 
-export function ChatView({ sessionId, project, onSessionLost, placeholder, header, strip }: Props) {
+export function ChatView({ sessionId, project, onSessionLost, placeholder, header, strip, onClear }: Props) {
   const narrow = useNarrowScreen()
   const { send, cancel } = useChatSession(sessionId, project, onSessionLost)
   const items = useChatStore((state) => state.items)
@@ -97,7 +99,13 @@ export function ChatView({ sessionId, project, onSessionLost, placeholder, heade
   const submit = async (event?: FormEvent) => {
     event?.preventDefault()
     const text = draft.trim()
-    if (text) await sendText(text)
+    if (!text) return
+    if (text === '/clear' && onClear) {
+      setDraft('')
+      onClear()
+      return
+    }
+    await sendText(text)
   }
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
