@@ -1,10 +1,13 @@
 import { useMemo, useState } from 'react'
+import type { Polled } from '../../shared/api/usePolled'
 import type { GameInfo } from '../../shared/types/GameInfo'
+import type { GameStrategy } from '../../shared/types/GameStrategy'
 import type { ScheduleInfo } from '../../shared/types/ScheduleInfo'
 import type { ToolsetInfo } from '../../shared/types/ToolsetInfo'
 import { repeatLabel, scheduleStatus } from '../schedules/model'
 import type { useSchedules } from '../schedules/useSchedules'
 import { sessionTime } from '../sessions/model'
+import { parseDirection } from './direction'
 import { gamePlayState, gameSchedules } from './gameSchedules'
 import { EndingProgress, GrowthChart } from './GrowthChart'
 import { Icon } from './icons'
@@ -24,11 +27,12 @@ import { useGameJournal, useGameSessions, useGameStatus } from './useGuide'
 
 const num = (value: number) => Math.round(value).toLocaleString('ko-KR')
 
-/** 게임 한 페이지: 머리글 → (멈췄을 때만) 알림 → 성장 곡선·엔딩 진행 → 수치 → 기록. */
+/** 게임 한 페이지: 머리글 → (멈췄을 때만) 알림 → 감독관의 지금 방향 → 성장 곡선·엔딩 진행 → 수치 → 기록. */
 export function GameOverview({
   game,
   toolset,
   schedules,
+  strategy,
   panel,
   onPanel,
   onOpenScreen,
@@ -37,6 +41,7 @@ export function GameOverview({
   game: GameInfo
   toolset: ToolsetInfo | undefined
   schedules: ReturnType<typeof useSchedules>
+  strategy: Polled<GameStrategy>
   panel: GamePanel | null
   onPanel: (panel: GamePanel | null) => void
   /** 휴대폰: 화면 서랍 대신 전체 화면 뷰어를 연다. */
@@ -150,6 +155,8 @@ export function GameOverview({
         />
       ))}
 
+      <DirectionCard strategy={strategy} talking={panel === 'talk'} onTalk={() => onPanel(panel === 'talk' ? null : 'talk')} />
+
       <section className="gz-card">
         <div className="gz-card-head">
           <h3>
@@ -208,6 +215,52 @@ export function GameOverview({
         error={sessions.error}
       />
     </div>
+  )
+}
+
+/** 감독관의 지금 방향. 대화로 고치면 바로 바뀐다. */
+function DirectionCard({
+  strategy,
+  talking,
+  onTalk,
+}: {
+  strategy: Polled<GameStrategy>
+  talking: boolean
+  onTalk: () => void
+}) {
+  const data = strategy.data
+  const direction = data ? parseDirection(data.text) : null
+  const when = data?.updated_at != null ? sessionTime(data.updated_at) : null
+  const by = data?.source === 'user' ? '대화로 정함' : data?.source === 'supervisor' ? '감독관이 고침' : null
+  return (
+    <section className="gz-card gz-direction">
+      <div className="gz-card-head">
+        <h3>감독관의 지금 방향</h3>
+        {(by || when) && <span className="gz-direction-meta">{[by, when].filter(Boolean).join(' · ')}</span>}
+      </div>
+      {strategy.error && <p className="gz-error">{strategy.error}</p>}
+      {direction ? (
+        <>
+          <p className="gz-direction-focus">{direction.focus}</p>
+          {direction.why && <p className="gz-direction-why">{direction.why}</p>}
+          {direction.items.length > 0 && (
+            <ul className="gz-direction-items">
+              {direction.items.map((item, index) => (
+                <li key={index}>{item}</li>
+              ))}
+            </ul>
+          )}
+        </>
+      ) : (
+        data && <p className="gz-empty">아직 정한 방향이 없어요. 감독관과 대화해서 정해 보세요.</p>
+      )}
+      <div className="gz-direction-acts">
+        <button type="button" className="gz-btn" aria-pressed={talking} onClick={onTalk}>
+          <Icon name="chat" />
+          감독관과 대화
+        </button>
+      </div>
+    </section>
   )
 }
 

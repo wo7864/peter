@@ -174,6 +174,24 @@ impl Scheduler {
         }
     }
 
+    /// 진행 중인 실행을 멈추고 `note`를 앞에 붙인 지시문으로 지금 다시 실행한다.
+    /// 게임존의 "지금 판 버리고 새로 시작"이 쓴다. 다음 실행 시각은 `run_now`와 같다.
+    pub fn restart(&self, id: &ScheduleId, note: &str) -> Result<ScheduleStatus, ScheduleError> {
+        let _gate = lock(&self.gate);
+        let schedule = self
+            .store
+            .get_schedule(id)?
+            .ok_or(ScheduleError::NotFound)?;
+        if let Some(last) = schedule.last_session_id.as_ref()
+            && let Some(session) = self.sessions.get(last)
+        {
+            session.cancel();
+        }
+        let prompt = format!("{}\n\n{}", note.trim(), schedule.prompt);
+        let schedule = self.start_with(schedule, now_millis(), prompt)?;
+        Ok(self.status(schedule))
+    }
+
     /// 꺼져 있어도 지금 실행한다. 다음 실행은 지금부터 한 간격 뒤(매일 예약이면 다음 그 시각)다.
     pub fn run_now(&self, id: &ScheduleId) -> Result<ScheduleStatus, ScheduleError> {
         let _gate = lock(&self.gate);
@@ -299,14 +317,19 @@ impl Scheduler {
         }
     }
 
-    fn start(&self, mut schedule: Schedule, now: u64) -> Result<Schedule, ScheduleError> {
+    fn start(&self, schedule: Schedule, now: u64) -> Result<Schedule, ScheduleError> {
+        let prompt = schedule.prompt.clone();
+        self.start_with(schedule, now, prompt)
+    }
+
+    fn start_with(&self, mut schedule: Schedule, now: u64, prompt: String) -> Result<Schedule, ScheduleError> {
         // Inflation RPG 예약은 게임존 세션(Gemini)으로만 돌린다.
         let session = if is_inflation_rpg_work(&format!("{}\n{}", schedule.name, schedule.prompt)) {
             self.sessions.create_game()?
         } else {
             self.sessions.create(ConversationOptions::default())?
         };
-        session.send(schedule.prompt.clone());
+        session.send(prompt);
         schedule.last_run_at = Some(now);
         schedule.last_session_id = Some(session.id().clone());
         schedule.next_run_at = next_run(schedule.interval_minutes, schedule.daily_at, now);

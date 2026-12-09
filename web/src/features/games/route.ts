@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react'
 
-/** 게임 페이지 오른쪽 서랍. `screen`은 기기 화면, 나머지는 에이전트 서랍의 구역(가이드·도구·지침). */
-export type GamePanel = 'screen' | 'guide' | 'tools' | 'rules'
+/** 게임 페이지 오른쪽 서랍. `screen`은 기기 화면, `talk`는 감독관과 대화, 나머지는 에이전트 서랍의 구역(가이드·도구·지침). */
+export type GamePanel = 'screen' | 'talk' | 'guide' | 'tools' | 'rules'
 
-const PANELS: GamePanel[] = ['screen', 'guide', 'tools', 'rules']
+const PANELS: GamePanel[] = ['screen', 'talk', 'guide', 'tools', 'rules']
 
 export type Route =
   | { page: 'work' }

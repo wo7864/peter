@@ -23,7 +23,7 @@ use std::{
 use async_trait::async_trait;
 use device_android::{AndroidCatalog, AndroidDevice};
 use domain::{
-    game::{GameInfo, GameStatus, GameStatusSource, Milestone},
+    game::{GameInfo, GameStatus, GameStatusSource, Milestone, StrategyMeta, StrategySource},
     provider::ToolSpec,
     tool::{Tool, ToolContext, ToolKind, ToolOutput, Toolset},
 };
@@ -77,10 +77,10 @@ const INSTRUCTIONS: &str = "\
 - `irpg_move`: 한 방향으로 걸어 다른 지역으로 가고 새 적정 LV을 알려 준다. 걷다가 전투가 시작되면 `irpg_fight`로 끝낸다.
 - `irpg_allocate`: Half/All 버튼을 순서대로 눌러 스테이터스 포인트를 배분하고 결과 능력치를 돌려준다. ATK 2 : DEF 1 : HP 1은 [half atk, half def, all hp].
 - `irpg_shop`: 지도나 게임 오버 화면에서 쓴다. slot 없이 부르면 장비 상태, slot만 주면 그 칸의 아이템 목록(행 번호 `No`, OCR 이름, 가격, 가진 개수. 행 번호는 아이템 표의 ID와 다를 수 있다. 예: Play Gem은 ID 44지만 31번 행), slot과 number를 주면 그 아이템 대화창을 열고 `buy`번 사거나 `equip`으로 장비한다. 잠긴 액세서리 슬롯을 열려면 `slot`과 `unlock: true`를 준다(액세서리 1~3은 왼쪽 열 위부터, 4~6은 오른쪽 열 위부터, 7~10은 아래 작은 칸. 예: 3번째 칸 `accessory3`은 30,000G). 목록의 OCR 이름은 첫 글자가 자주 빠지고 대화창 이름은 정확하므로, `expect`에 아이템 이름을 넣어 맞는 행인지 확인하고 산다.
-- `irpg_new_run`: 게임 오버(또는 타이틀·캐릭터 선택)에서 고른 캐릭터로 새 판 지도까지 간다. 끝나지 않은 판이 있으면 '계속 하기'로 그 판을 이어 간다.
+- `irpg_new_run`: 게임 오버(또는 타이틀·캐릭터 선택)에서 고른 캐릭터로 새 판 지도까지 간다. 끝나지 않은 판이 있으면 '계속 하기'로 그 판을 이어 간다. `abandon: true`는 사용자가 새 판을 시킨 경우에만 쓴다(지금 판을 버림).
 - `irpg_rules_get` / `irpg_rules_patch` / `irpg_rules_rollback`: 도구가 모르는 화면·새 팝업·확인창·좌표 변화로 막히면 스크린샷으로 확인한 뒤 재컴파일 없이 외부 규칙(`inflation-rpg-rules.json`)에 화면 판별(`screen_rules`), 팝업 자동 닫기(`auto_dismiss`), 새 판 조작(`new_run_actions`), 버튼 좌표(`buttons`), 확장 맵·보스(`extra_maps`/`extra_bosses`)를 패치하고 즉시 반영한다. 잘못된 패치는 저장 전 거부되며 언제든 롤백할 수 있다.
 - `irpg_journal`: 판과 세션을 넘는 진행 기록. 시작할 때 읽고, 판이 끝날 때(결과, 산 것, 보스, 배운 점) 짧게 남긴다. 보스를 이기면 그 항목에 `보스 N 격파`(N은 보스 번호, 예: `보스 0 격파`)를 꼭 적는다. 게임존 엔딩 체크리스트가 이 글로 진행을 표시한다.
-- `irpg_strategy_update`: 자율 전략 메모(`inflation-rpg-strategy.md`)를 갱신한다. `irpg_journal` 조회 시 자동으로 함께 표시되므로, 주로 Self-Evolution Maintainer가 성장 정체 돌파 전략을 반영할 때 쓴다.
+- `irpg_strategy_update`: 감독관의 지금 방향(전략 메모)을 바꾼다. 게임존 첫 화면에 그대로 보인다. 판이 끝나 방향이 바뀌었을 때 고친다. `irpg_journal`의 `[지금 방향 — 사용자와 대화해서 확정함]`은 사용자가 정한 것이므로 그대로 따르고 스스로 뒤집지 않는다.
 - `irpg_request_self_improve`: 여러 판 연속 성장이 멈췄거나 이동/전투 도구에 반복 병목이 보일 때 Peter의 자기개선(Self-Evolution) 루프에 진단·개선을 요청한다(정상 성장 중에는 호출 금지).
 - 자기개선·진행 결과를 사용자에게 보고할 때는 긴 글 대신 ```a2ui 화면으로 낸다: Callout(tone) 안에 `원인` `조치` `다음`을 한 줄씩, 숫자는 Stat(평균 레벨, 골드), 엔딩 진행은 Progress(segmented)·Steps, 시도 내역은 Table. 한 칸에는 한 문장만 쓴다.
 - 규칙·지도·전략은 inflation-rpg 플레이북을 따른다.
@@ -98,7 +98,7 @@ pub fn toolset_with_rules(
     rules_path: PathBuf,
 ) -> Toolset {
     rules::configure_path(rules_path.clone());
-    let strategy_path = journal.with_file_name("inflation-rpg-strategy.md");
+    let strategy_path = domain::game::strategy_path(&journal);
     let requests_path = journal.with_file_name("self-heal").join("requests.json");
     Toolset::new(
         "inflation_rpg",
@@ -1957,6 +1957,8 @@ struct NewRunInput {
     #[serde(default)]
     character: usize,
     difficulty: Option<String>,
+    #[serde(default)]
+    abandon: bool,
 }
 
 #[async_trait]
@@ -1964,13 +1966,14 @@ impl Tool for NewRunTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: "irpg_new_run".into(),
-            description: "새 판을 시작한다: 게임 오버 화면에서 타이틀로 가서 게임 스타트를 누르고 캐릭터와 난이도(`normal` 또는 `hard`)를 고른 뒤 새 지도 정보를 돌려준다. 끝나지 않은 판이 있으면 계속 하기로 이어 간다.".into(),
+            description: "새 판을 시작한다: 게임 오버 화면에서 타이틀로 가서 게임 스타트를 누르고 캐릭터와 난이도(`normal` 또는 `hard`)를 고른 뒤 새 지도 정보를 돌려준다. 끝나지 않은 판이 있으면 계속 하기로 이어 간다. `abandon: true`면 지금 판을 버린다(지도에서 메뉴 → 타이틀 → 다시 하기). 사용자가 새 판을 시키는 경우에만 쓴다.".into(),
             input_schema: json!({
                 "type": "object",
                 "properties": {
                     "device": { "type": "string", "description": DEVICE_PROPERTY },
                     "character": { "type": "integer", "minimum": 0, "maximum": 15, "description": "캐릭터 선택 칸 번호. 0 = 왼쪽 위, 가로로 센다. 기본 0." },
-                    "difficulty": { "type": "string", "enum": ["normal", "hard"], "description": "난이도 선택(베이스 레벨 해금 후 등장). normal(일반, 기본) 또는 hard(하드 모드, 최고 Lv 100,000+ 해금)." }
+                    "difficulty": { "type": "string", "enum": ["normal", "hard"], "description": "난이도 선택(베이스 레벨 해금 후 등장). normal(일반, 기본) 또는 hard(하드 모드, 최고 Lv 100,000+ 해금)." },
+                    "abandon": { "type": "boolean", "description": "true면 끝나지 않은 판을 이어 가지 않고 버린다(그 판의 레벨·골드·새 장비가 사라진다). 사용자가 새 판을 지시했을 때만. 기본 false." }
                 },
                 "additionalProperties": false
             }),
@@ -1997,7 +2000,7 @@ impl Tool for NewRunTool {
             };
             let device = device(&self.catalog, input.device.as_deref()).await?;
             let game = Game { device: &device };
-            shop::new_run(&game, input.character, difficulty)
+            shop::new_run(&game, input.character, difficulty, input.abandon)
                 .await
                 .inspect(|view| {
                     // 새 판(Lv 1)은 맵 1 가운데에서 시작한다. 이어 간 판은 위치를 모른다.
@@ -2227,7 +2230,14 @@ impl Tool for JournalTool {
                 if let Ok(strategy) = tokio::fs::read_to_string(&self.strategy_path).await {
                     let trimmed = strategy.trim();
                     if !trimmed.is_empty() {
-                        body.push_str("\n\n[자율 전략 메모 (self-evolution)]\n");
+                        let by_user = read_strategy_meta(&self.strategy_path)
+                            .await
+                            .is_some_and(|meta| meta.source == StrategySource::User);
+                        body.push_str(if by_user {
+                            "\n\n[지금 방향 — 사용자와 대화해서 확정함. 이대로 따른다]\n"
+                        } else {
+                            "\n\n[지금 방향 (전략 메모)]\n"
+                        });
                         body.push_str(trimmed);
                     }
                 }
@@ -2254,6 +2264,13 @@ impl Tool for JournalTool {
 
 // ---------- irpg_strategy_update / irpg_request_self_improve ----------
 
+async fn read_strategy_meta(strategy: &std::path::Path) -> Option<StrategyMeta> {
+    let raw = tokio::fs::read_to_string(domain::game::strategy_meta_path(strategy))
+        .await
+        .ok()?;
+    serde_json::from_str(&raw).ok()
+}
+
 struct StrategyUpdateTool {
     path: PathBuf,
 }
@@ -2270,7 +2287,7 @@ impl Tool for StrategyUpdateTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: "irpg_strategy_update".into(),
-            description: "인플레이션 RPG 자율 전략 메모(`inflation-rpg-strategy.md`)를 갱신한다. 다음 판부터 `irpg_journal` 조회 시 자동으로 함께 로드되어 플레이 전략(돈벌이 세팅, 캐릭터 선택, 루트, 상점 우선순위)을 즉시 반영한다.".into(),
+            description: "감독관의 지금 방향(전략 메모 `inflation-rpg-strategy.md`)을 통째로 바꾼다. 게임존 첫 화면에 그대로 보이고, 다음 `irpg_journal` 조회부터 함께 로드된다. 형식: 첫 줄은 지금 목표 한 문장, 다음 줄은 그 이유 한 문장, 이어서 `- `로 시작하는 실행 항목 몇 줄(능력치 비율, 사냥터, 상점 우선순위 등). 사용자가 대화로 확정한 방향은 사용자에게 묻지 않고 뒤집지 않는다.".into(),
             input_schema: json!({
                 "type": "object",
                 "properties": {
@@ -2302,6 +2319,16 @@ impl Tool for StrategyUpdateTool {
             tokio::fs::write(&self.path, format!("{trimmed}\n"))
                 .await
                 .map_err(|e| ToolOutput::error(format!("전략 메모 저장 실패: {e}")))?;
+            let meta = StrategyMeta {
+                source: StrategySource::Supervisor,
+                updated_at: now_millis(),
+            };
+            if let Ok(body) = serde_json::to_string(&meta)
+                && let Err(error) =
+                    tokio::fs::write(domain::game::strategy_meta_path(&self.path), body).await
+            {
+                tracing::warn!(%error, "failed to save the strategy meta");
+            }
             let suffix = input
                 .note
                 .as_deref()
