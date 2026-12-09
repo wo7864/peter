@@ -18,8 +18,9 @@ pub struct ReminderClickPayload {
 }
 
 /// 트레이 숨김·최소화 상태의 메인 창을 복원하고 포커스한다.
+/// 메인 창에는 앱 안 브라우저 웹뷰가 함께 붙어 있어 `get_webview_window`로는 찾지 못한다. 창으로 찾는다.
 pub fn show_and_focus_main_window(app: &AppHandle) {
-    if let Some(window) = app.get_webview_window("main") {
+    if let Some(window) = app.get_window("main") {
         let _ = window.show();
         let _ = window.unminimize();
         let _ = window.set_focus();
