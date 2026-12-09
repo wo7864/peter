@@ -94,9 +94,9 @@ fn object(properties: Value, required: &[&str]) -> Value {
 }
 
 const PROJECT_INSTRUCTIONS: &str = "- 프로젝트에 속한 대화라면 `project_info`로 프로젝트 지침·메모리·스레드·아티팩트를 볼 수 있다.
-- 코디네이터는 일을 `thread_start`로 스레드에 맡기고, `thread_message`·`thread_read`·`thread_resolve`로 관리한다.
+- 코디네이터는 코딩뿐 아니라 긴 아티팩트(기획서·설계서·보고서·HTML 시안) 작성·수정과 여러 단계의 웹·코드 조사도 `thread_start`로 스레드에 맡기고(라우터 환경에서는 기본 `route: \"gemini\"`), `thread_message`·`thread_read`·`thread_resolve`로 관리한다.
 - 사용자에게 고를 것을 물을 때는 `ask_user`로 결정 카드를 띄운다. 답은 다음 사용자 메시지로 온다.
-- 보여 줄 결과물(보고서, 설계 문서, HTML 화면, A2UI 화면)은 `artifact_publish`로 발행한다. 같은 결과물을 고칠 때는 `artifact_id`를 넘겨 새 버전으로 쌓는다.";
+- 보여 줄 결과물(보고서, 설계 문서, HTML 화면, A2UI 화면)은 `artifact_publish`로 발행한다. 같은 결과물을 고칠 때는 `artifact_id`를 넘겨 새 버전으로 쌓고, 긴 문서는 파일을 수정해 `path`로 넘긴다.";
 
 #[derive(Deserialize)]
 struct ThreadStart {
@@ -106,6 +106,8 @@ struct ThreadStart {
     project: Option<String>,
     #[serde(default)]
     folder: Option<String>,
+    #[serde(default)]
+    route: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -115,6 +117,33 @@ struct ThreadRef {
     text: Option<String>,
     #[serde(default)]
     resolved: Option<bool>,
+    #[serde(default)]
+    route: Option<String>,
+}
+
+/// 라우터 백엔드에서 스레드 메시지 앞에 모델 라우팅 명령을 붙인다.
+fn apply_thread_route(
+    is_router: bool,
+    route: Option<&str>,
+    text: &str,
+) -> Result<String, ToolOutput> {
+    let chosen = match route.map(|r| r.trim().to_ascii_lowercase()).as_deref() {
+        None | Some("") | Some("gemini") => Some("/gemini"),
+        Some("claude") => Some("/claude"),
+        Some("auto") => None,
+        Some(other) => {
+            return Err(ToolOutput::error(format!(
+                "지원하지 않는 route입니다: {other} (`gemini`, `claude`, `auto` 중 하나)"
+            )));
+        }
+    };
+    if !is_router || text.trim_start().starts_with('/') {
+        return Ok(text.to_owned());
+    }
+    Ok(match chosen {
+        Some(cmd) => format!("{cmd} {text}"),
+        None => text.to_owned(),
+    })
 }
 
 #[derive(Deserialize)]
@@ -181,7 +210,8 @@ pub fn project_toolset(projects: &Arc<ProjectService>) -> Toolset {
                 "title": {"type": "string", "description": "스레드 이름(3~6단어, 목표를 동사로)."},
                 "brief": {"type": "string", "description": "목표, 관련 파일·영역, 완료 기준, 하지 말 것."},
                 "project": {"type": "string", "description": "다른 프로젝트에 띄울 때 그 id. 생략하면 이 대화의 프로젝트."},
-                "folder": {"type": "string", "description": "스레드가 일할 폴더(절대 경로). 프로젝트 폴더 중 하나를 고른다. 프로젝트에 없던 폴더면 프로젝트에 더한다. 생략하면 첫 폴더."}
+                "folder": {"type": "string", "description": "스레드가 일할 폴더(절대 경로). 프로젝트 폴더 중 하나를 고른다. 프로젝트에 없던 폴더면 프로젝트에 더한다. 생략하면 첫 폴더."},
+                "route": {"type": "string", "enum": ["gemini", "claude", "auto"], "description": "라우터 백엔드에서 스레드가 쓸 모델 경로. 기본은 `gemini`(문서·아티팩트 작성·조사·코딩 절약용). 깊은 추론이 꼭 필요할 때만 `claude`."}
             }),
             &["title", "brief"],
         ),
@@ -190,6 +220,11 @@ pub fn project_toolset(projects: &Arc<ProjectService>) -> Toolset {
             if input.brief.trim().is_empty() {
                 return ToolOutput::error("brief가 비었습니다.");
             }
+            let brief = try_out!(apply_thread_route(
+                projects.is_router(),
+                input.route.as_deref(),
+                &input.brief,
+            ));
             let project = match input.project {
                 Some(id) => ProjectId::new(id),
                 None => match projects.project_of(try_out!(caller(session))) {
@@ -197,7 +232,7 @@ pub fn project_toolset(projects: &Arc<ProjectService>) -> Toolset {
                     Err(error) => return failed(error),
                 },
             };
-            match projects.start_thread(&project, &input.title, &input.brief, input.folder.as_deref()) {
+            match projects.start_thread(&project, &input.title, &brief, input.folder.as_deref()) {
                 Ok(thread) => ToolOutput::text(format!(
                     "스레드를 {}: {} (브랜치 {}).",
                     if projects.is_queued(thread.id()) {
@@ -220,7 +255,8 @@ pub fn project_toolset(projects: &Arc<ProjectService>) -> Toolset {
         object(
             json!({
                 "thread": {"type": "string", "description": "스레드 id."},
-                "text": {"type": "string"}
+                "text": {"type": "string"},
+                "route": {"type": "string", "enum": ["gemini", "claude", "auto"], "description": "라우터 백엔드에서 이 턴에 쓸 모델 경로. 기본 `gemini`."}
             }),
             &["thread", "text"],
         ),
@@ -230,6 +266,11 @@ pub fn project_toolset(projects: &Arc<ProjectService>) -> Toolset {
             if text.trim().is_empty() {
                 return ToolOutput::error("text가 비었습니다.");
             }
+            let text = try_out!(apply_thread_route(
+                projects.is_router(),
+                input.route.as_deref(),
+                &text,
+            ));
             match projects.message_thread(try_out!(caller(session)), &SessionId::new(input.thread), &text) {
                 Ok(()) => ToolOutput::text("보냈습니다."),
                 Err(error) => failed(error),
@@ -703,5 +744,30 @@ mod tests {
         assert!(read_pdf(&pdf).expect("pdf").starts_with(PDF_BASE64_HEAD));
         assert!(read_pdf(&text).is_err());
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn apply_thread_route_defaults_to_gemini_on_router_and_respects_overrides() {
+        assert_eq!(
+            apply_thread_route(true, None, "기획서 작성").unwrap(),
+            "/gemini 기획서 작성"
+        );
+        assert_eq!(
+            apply_thread_route(true, Some("claude"), "깊은 분석").unwrap(),
+            "/claude 깊은 분석"
+        );
+        assert_eq!(
+            apply_thread_route(true, Some("auto"), "그냥 보내기").unwrap(),
+            "그냥 보내기"
+        );
+        assert_eq!(
+            apply_thread_route(true, None, "/claude 이미 지정됨").unwrap(),
+            "/claude 이미 지정됨"
+        );
+        assert_eq!(
+            apply_thread_route(false, None, "라우터 아님").unwrap(),
+            "라우터 아님"
+        );
+        assert!(apply_thread_route(true, Some("invalid"), "x").is_err());
     }
 }
