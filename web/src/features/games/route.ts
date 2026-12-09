@@ -1,13 +1,13 @@
 import { useEffect, useState } from 'react'
 
-/** 게임존 탭. */
-export type GameTab = 'overview' | 'journal' | 'sessions' | 'guide' | 'tools'
+/** 게임 페이지 오른쪽 서랍. `screen`은 기기 화면, 나머지는 에이전트 서랍의 구역(가이드·도구·지침). */
+export type GamePanel = 'screen' | 'guide' | 'tools' | 'rules'
 
-const TABS: GameTab[] = ['overview', 'journal', 'sessions', 'guide', 'tools']
+const PANELS: GamePanel[] = ['screen', 'guide', 'tools', 'rules']
 
 export type Route =
   | { page: 'work' }
-  | { page: 'games'; game: string | null; tab: GameTab; doc: string | null }
+  | { page: 'games'; game: string | null; panel: GamePanel | null; doc: string | null }
   /** 캘린더 페이지. 보기·날짜는 캘린더 기능이 `#calendar/...` 해시에서 직접 읽는다. */
   | { page: 'calendar' }
   /** 휴대폰의 대화 목록 화면. 넓은 화면은 작업 공간으로 보여 준다. */
@@ -25,7 +25,7 @@ const CALENDAR_PREFIX = '#calendar'
 const SESSIONS_HASH = '#sessions'
 const MORE_PREFIX = '#more'
 
-/** `#games/<게임>/<탭>/<문서>` 해시를 읽는다. 다른 해시(`#token=` 등)는 작업 공간이다. */
+/** `#games/<게임>/<서랍>/<문서>` 해시를 읽는다. 다른 해시(`#token=` 등)는 작업 공간이다. */
 export function parseRoute(hash: string): Route {
   if (hash.startsWith(CALENDAR_PREFIX)) return { page: 'calendar' }
   if (hash === SESSIONS_HASH) return { page: 'sessions' }
@@ -34,7 +34,7 @@ export function parseRoute(hash: string): Route {
     return { page: 'more', section: MORE_SECTIONS.find((name) => name === section) ?? null }
   }
   if (!hash.startsWith(GAMES_PREFIX)) return { page: 'work' }
-  const [game, tab, doc] = hash
+  const [game, panel, doc] = hash
     .slice(GAMES_PREFIX.length)
     .split('/')
     .filter(Boolean)
@@ -42,8 +42,8 @@ export function parseRoute(hash: string): Route {
   return {
     page: 'games',
     game: game ?? null,
-    tab: TABS.find((name) => name === tab) ?? 'overview',
-    doc: doc ?? null,
+    panel: PANELS.find((name) => name === panel) ?? null,
+    doc: PANELS.some((name) => name === panel) ? (doc ?? null) : null,
   }
 }
 
@@ -52,7 +52,8 @@ export function routeHash(route: Route): string {
   if (route.page === 'calendar') return CALENDAR_PREFIX
   if (route.page === 'sessions') return SESSIONS_HASH
   if (route.page === 'more') return route.section ? `${MORE_PREFIX}/${route.section}` : MORE_PREFIX
-  const parts = [route.game, route.game ? route.tab : null, route.game ? route.doc : null]
+  const panel = route.game ? route.panel : null
+  const parts = [route.game, panel, panel ? route.doc : null]
   const path = parts
     .filter((part): part is string => Boolean(part))
     .map(encodeURIComponent)

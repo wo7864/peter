@@ -631,6 +631,8 @@ fn build_maintainer_prompt(bundle: &DiagnosticBundle) -> String {
                 (필요하면 `irpg_strategy_update`와 `dyn_tool_upsert`를 함께 적용할 수 있으며, 검증 실패 시 모두 자동 롤백된다.)\n\
              3. **Rust 시스템 코드 버그가 근본 원인일 때**:\n\
                 - 전략/동적 도구 수정으로 해결 불가능한 `server/inflation-rpg` 코어 문제(예: `nav.rs` 경계 반복 타임아웃, `shop.rs` 파싱 오류)라면 파일 수정 없이 응답 끝에 정확히 `[ESCALATE_RUST]`와 구체적 코드 원인을 남겨 Tier 3 자동 Rust 패치로 에스컬레이션하라.\n\n\
+             ## 최종 응답 형식\n\
+             응답은 게임존이 구조화해 보여 주므로 `원인: …` `조치: …` `다음: …` 세 줄(각 한 문장)로 시작하라. 설명은 그 뒤에 덧붙인다.\n\n\
              ## 절대 금지\n\
              - 앱 재설치·제거·재패키징·`pm clear`·DB 초기화·저널 삭제/덮어쓰기 금지.",
             bundle.incident.category.label(),
@@ -662,6 +664,8 @@ fn build_maintainer_prompt(bundle: &DiagnosticBundle) -> String {
          1. **1단계 규칙 패치 (`irpg_rules_get` → `irpg_rules_patch`)**: 화면 판별(`screen_rules`), 팝업 자동 닫기(`auto_dismiss`), 새 판 전이(`new_run_actions`), 버튼 좌표(`buttons`), 확장 맵·보스(`extra_maps`/`extra_bosses`)로 해결 가능하면 이것으로 해결하고 실제로 해당 도구를 한 번 호출해 검증한다.\n\
          2. **2단계 동적 스크립트 (`dyn_tool_upsert`) / 전략 메모 (`irpg_strategy_update`)**: 1단계 규칙으로 풀 수 없는 다단계 흐름이면 단위 테스트(`test.mjs`)를 포함한 동적 도구를 작성·활성화한다.\n\
          3. **3단계 에스컬레이션**: 1·2단계로 구조적으로 해결 불가능한 Rust 코어 버그일 때만 응답 끝에 정확히 `[ESCALATE_RUST]`와 원인을 남긴다.\n\n\
+         ## 최종 응답 형식\n\
+         응답은 게임존이 구조화해 보여 주므로 `원인: …` `조치: …` `다음: …` 세 줄(각 한 문장)로 시작하라. 설명은 그 뒤에 덧붙인다.\n\n\
          ## 절대 금지\n\
          - 앱 재설치·제거·재패키징·저장 데이터 삭제(`pm clear`)·DB 초기화·저널 삭제 금지.\n\
          - 불필요한 반복 호출 금지. 원인이 불명확하면 `irpg_observe(include_screenshot: true)`로 화면을 확인하라.",

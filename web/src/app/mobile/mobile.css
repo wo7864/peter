@@ -244,11 +244,6 @@
   min-height: 100%;
 }
 
-.game-screen-btn {
-  height: 40px;
-  margin-top: 10px;
-  border-radius: 10px;
-}
 
 /* 가로로 돌리면(화면·브라우저 보기) 상단 바와 탭 바를 숨기고 화면만 크게 본다. */
 @media (orientation: landscape) and (max-height: 500px) {
