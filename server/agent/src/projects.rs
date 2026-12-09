@@ -317,6 +317,37 @@ impl ProjectService {
         Ok(project)
     }
 
+    /// 코디네이터 대화만 비운다. 지침·메모리·스레드·아티팩트는 유지하고 새 코디네이터 세션으로 교체한다.
+    /// 기존 코디네이터가 실행 중이면 중단한 뒤 정리한다.
+    pub fn clear_coordinator(&self, id: &ProjectId) -> Result<Project, ProjectError> {
+        let mut project = self.get(id)?;
+        let sessions = self.sessions()?;
+        let old_coordinator = project.coordinator.clone();
+
+        let coordinator = sessions.create(ConversationOptions::default())?;
+        coordinator.set_title(&format!("{} · 코디네이터", project.name));
+        self.store.link_session(&ProjectSession {
+            session: coordinator.id().clone(),
+            project: project.id.clone(),
+            role: ProjectRole::Coordinator,
+            resolved: false,
+            pending: None,
+        })?;
+        project.coordinator = Some(coordinator.id().clone());
+        self.store.update_project(&project)?;
+
+        if let Some(old_id) = old_coordinator {
+            if let Err(error) = self.store.unlink_session(&old_id) {
+                tracing::warn!(%error, session = %old_id, "failed to unlink the previous coordinator");
+            }
+            // 코디네이터 세션은 전용 워크트리가 없으므로 `force: false`로 안전하게 중단·정리한다.
+            if let Err(error) = sessions.delete(&old_id, false) {
+                tracing::warn!(%error, session = %old_id, "failed to delete the previous coordinator");
+            }
+        }
+        Ok(project)
+    }
+
     /// 프로젝트를 지운다. 대화(코디네이터·스레드)는 기본 프로젝트로 옮기고 아티팩트는 남긴다. 기본 프로젝트는 지울 수 없다.
     pub fn delete(&self, id: &ProjectId) -> Result<(), ProjectError> {
         let project = self.get(id)?;
@@ -1347,6 +1378,77 @@ mod tests {
     fn context_goes_after_a_leading_route_command() {
         assert_eq!(with_context("/think do it", "CTX"), "/think CTX\n\ndo it");
         assert_eq!(with_context("do it", "CTX"), "CTX\n\ndo it");
+    }
+
+    #[tokio::test]
+    async fn clear_coordinator_replaces_session_and_keeps_project_data() {
+        let store = Arc::new(SqliteStore::open_in_memory().unwrap());
+        let (projects, sessions) = service(&store, ThreadLimits::default());
+        let project = projects
+            .create(NewProject {
+                name: "alpha".into(),
+                instructions: "keep instructions".into(),
+                ..NewProject::default()
+            })
+            .unwrap();
+        let old_id = project.coordinator.clone().unwrap();
+        projects
+            .write_memory(&old_id, "keep memory", true)
+            .unwrap();
+        let thread = projects
+            .start_thread(&project.id, "worker", "", None)
+            .unwrap();
+        let artifact = store
+            .publish_artifact(
+                &Artifact {
+                    id: ArtifactId::new("art-1"),
+                    title: "Spec".into(),
+                    kind: "markdown".into(),
+                    project: Some(project.id.clone()),
+                    session: Some(old_id.clone()),
+                    version: 1,
+                    created_at: now_millis(),
+                    updated_at: now_millis(),
+                },
+                "# spec",
+                None,
+            )
+            .unwrap();
+
+        // 기존 코디네이터가 턴을 실행 중인 상태에서 비우기를 호출한다.
+        let old_session = sessions.get(&old_id).unwrap();
+        projects.send(&old_session, "hello".into());
+        eventually(|| old_session.is_running()).await;
+
+        let cleared = projects.clear_coordinator(&project.id).unwrap();
+        let new_id = cleared.coordinator.clone().unwrap();
+        assert_ne!(new_id, old_id);
+        assert_eq!(cleared.instructions, "keep instructions");
+        assert_eq!(cleared.memory, "keep memory");
+
+        // 기존 코디네이터는 중단·삭제되고 연결도 제거된다.
+        eventually(|| !old_session.is_running()).await;
+        assert!(sessions.get(&old_id).is_none());
+        assert!(projects.link(&old_id).is_none());
+
+        // 새 코디네이터는 빈 대화로 프로젝트에 연결된다.
+        let new_link = projects.link(&new_id).unwrap();
+        assert_eq!(new_link.project, project.id);
+        assert_eq!(new_link.role, ProjectRole::Coordinator);
+        assert!(user_texts(&sessions, &new_id).is_empty());
+
+        // 기존 스레드와 아티팩트는 그대로 남는다.
+        let detail = projects.detail(&project.id).unwrap();
+        assert_eq!(detail.threads.len(), 1);
+        assert_eq!(detail.threads[0].session, *thread.id());
+        assert_eq!(detail.artifacts.len(), 1);
+        assert_eq!(detail.artifacts[0].id, artifact.id);
+
+        // 없는 프로젝트는 NotFound.
+        assert!(matches!(
+            projects.clear_coordinator(&ProjectId::new("missing")),
+            Err(ProjectError::NotFound)
+        ));
     }
 
     #[test]

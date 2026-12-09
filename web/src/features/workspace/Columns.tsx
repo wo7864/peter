@@ -8,7 +8,7 @@ import { ChatView } from '../chat/ChatView'
 import { ChatStoreProvider } from '../chat/store'
 import { createArtifactTab, createDiffTab } from '../panels/tabs'
 import { ProjectIcon } from '../projects/ProjectIcon'
-import { projectColor, projectStatus, useProject, useProjects } from '../projects/useProjects'
+import { clearCoordinator, projectColor, projectStatus, useProject, useProjects } from '../projects/useProjects'
 import { folderName } from '../sessions/model'
 import { columnDragSource, columnDropTarget, tabDragSource, useColumnDrag } from './dragColumns'
 import { arrange, attachedTabs, columnKey, groupOf, paneHost, tabKindLabel, useLayout, type Column, type PaneTab } from './layout'
@@ -147,10 +147,12 @@ function ProjectGroup({ index, project }: { index: number; project: string }) {
           <ProjectHeader index={index} summary={summary} />
           {coordinator ? (
             <ChatView
+              key={coordinator}
               sessionId={coordinator}
               project={project}
               placeholder={`${summary.project.name}에 지시하기`}
               onSessionLost={() => void useProjects.getState().refresh()}
+              onClear={() => void clearCoordinator(summary.project)}
             />
           ) : (
             <p className="columns-empty">코디네이터 대화가 없습니다.</p>
@@ -197,6 +199,9 @@ function ProjectHeader({ index, summary }: { index: number; summary: ProjectSumm
         </button>
         {menu && <ThreadsMenu summary={summary} onClose={() => setMenu(false)} />}
       </span>
+      <button type="button" className="col-btn" aria-label="대화 비우기" title="대화 비우기" onClick={() => void clearCoordinator(project)}>
+        <Icon name="rotate" size={14} />
+      </button>
       <button type="button" className="col-btn" aria-label="프로젝트 설정" title="프로젝트 설정" onClick={projectMenu.openSettings}>
         <Icon name="gear" size={15} />
       </button>

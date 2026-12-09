@@ -1183,3 +1183,105 @@ async fn tailnet_identity_gets_a_token_and_manages_push_subscriptions() {
         .unwrap();
     assert_eq!(tested["sent"], 0);
 }
+
+#[tokio::test]
+async fn clearing_a_project_coordinator_replaces_its_session_and_keeps_project_state() {
+    let address = spawn_server().await;
+    let base = format!("http://{address}");
+    let client = reqwest::Client::new();
+    let authed = |request: reqwest::RequestBuilder| request.bearer_auth(TOKEN);
+
+    let created: domain::project::Project = authed(client.post(format!("{base}/api/projects")))
+        .json(&serde_json::json!({
+            "name": "Clearable",
+            "instructions": "always test",
+        }))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let old_coordinator = created.coordinator.clone().unwrap();
+
+    // 메모리를 저장하고 스레드 하나를 만든다.
+    let updated: domain::project::Project =
+        authed(client.patch(format!("{base}/api/projects/{}", created.id)))
+            .json(&serde_json::json!({ "memory": "important fact" }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+    assert_eq!(updated.memory, "important fact");
+
+    let thread: serde_json::Value =
+        authed(client.post(format!("{base}/api/projects/{}/threads", created.id)))
+            .json(&serde_json::json!({ "title": "keep-me" }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+    let thread_id = thread["id"].as_str().unwrap().to_owned();
+
+    // 기존 코디네이터에 메시지를 보낸다.
+    let sent = authed(client.post(format!("{base}/api/sessions/{old_coordinator}/messages")))
+        .json(&serde_json::json!({ "text": "hello" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(sent.status(), 202);
+
+    // 코디네이터 대화를 비운다.
+    let cleared_res = authed(client.post(format!(
+        "{base}/api/projects/{}/coordinator/clear",
+        created.id
+    )))
+    .send()
+    .await
+    .unwrap();
+    assert_eq!(cleared_res.status(), 200);
+    let cleared: domain::project::Project = cleared_res.json().await.unwrap();
+    let new_coordinator = cleared.coordinator.clone().unwrap();
+    assert_ne!(new_coordinator, old_coordinator);
+    assert_eq!(cleared.instructions, "always test");
+    assert_eq!(cleared.memory, "important fact");
+
+    // 기존 코디네이터 세션은 삭제되어 메시지를 보낼 수 없다.
+    let gone = authed(client.post(format!("{base}/api/sessions/{old_coordinator}/messages")))
+        .json(&serde_json::json!({ "text": "still there?" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(gone.status(), 404);
+
+    // 새 코디네이터 세션으로 메시지를 보낼 수 있고, 기존 스레드는 유지된다.
+    let ok = authed(client.post(format!("{base}/api/sessions/{new_coordinator}/messages")))
+        .json(&serde_json::json!({ "text": "fresh start" }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(ok.status(), 202);
+
+    let detail: api::ProjectDetailInfo =
+        authed(client.get(format!("{base}/api/projects/{}", created.id)))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+    assert_eq!(detail.project.coordinator, Some(new_coordinator));
+    assert_eq!(detail.threads.len(), 1);
+    assert_eq!(detail.threads[0].id.as_str(), thread_id);
+
+    // 없는 프로젝트는 404.
+    let missing = authed(client.post(format!("{base}/api/projects/no-such/coordinator/clear")))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(missing.status(), 404);
+}
