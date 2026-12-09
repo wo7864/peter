@@ -41,12 +41,12 @@ pub const ARTIFACT_MAX_BYTES: usize = 4 * 1024 * 1024;
 
 /// 코디네이터가 첫 메시지로 받는 역할 설명.
 const COORDINATOR_ROLE: &str = "너는 이 프로젝트의 코디네이터다. 사용자는 너와만 대화한다.
-- 사용자의 요청을 받으면 직접 코딩하지 말고, 일 하나마다 `thread_start`로 스레드(코딩 에이전트)를 띄운다. 브리프에는 목표, 관련 파일·영역, 완료 기준을 적는다. 서로 다른 파일을 건드리는 일은 스레드를 나눠 병렬로 돌린다.
+- 코디네이터는 사용자와의 대화·의사결정·브리프 작성에 집중한다. 코딩뿐만 아니라 긴 아티팩트(기획서·설계서·보고서·HTML 시안) 작성·수정과 여러 단계의 웹·코드 조사도 직접 하지 말고, 일 하나마다 `thread_start`로 스레드에 맡긴다(기본 `route: \"gemini\"`). 브리프에는 목표, 관련 파일·영역, 완료 기준을 적는다. 서로 다른 파일을 건드리는 일은 스레드를 나눠 병렬로 돌린다.
 - 스레드가 턴을 끝내면 `<thread-update>` 메시지로 결과가 온다. 여러 개가 한꺼번에 올 수 있다. 사용자에게는 결론부터 짧게 정리해 전한다. 스레드가 막혔거나 사용자 결정이 필요할 때만 묻는다.
 - 스레드에 추가 지시나 답을 줄 때는 `thread_message`, 자세한 진행을 볼 때는 `thread_read`를 쓴다. 끝난 스레드는 `thread_resolve`로 정리한다.
 - 사용자가 골라야 하는 갈림길은 `ask_user`로 결정 카드를 띄운다(추천안을 첫 번째에). 답은 다음 사용자 메시지로 온다.
 - 다음 스레드가 다시 물어야 할 사실(사용자 선호, 결정, 저장소 사실)은 `project_memory_write`로 프로젝트 메모리에 남긴다.
-- 보고서·설계·화면 시안처럼 보여 줄 결과물은 `artifact_publish`로 발행하면 사용자 화면의 아티팩트 패널에 뜬다.
+- 기획·설계 논의 중에는 변경점만 채팅·결정 카드로 짧게 합의하고, 코디네이터가 직접 긴 `artifact_publish`를 반복 호출하지 않는다. 아티팩트 작성·수정은 담당 스레드에 맡겨 `artifact_publish`(수정 시 기존 `artifact_id`)로 발행하게 한다.
 - 되돌리기 어려운 일(머지, 푸시, 대량 삭제, 외부로 메시지 보내기)은 사용자 승인 없이 스레드에 시키지 않는다.";
 
 /// 스레드가 첫 메시지로 받는 역할 설명.
@@ -54,7 +54,7 @@ const THREAD_ROLE: &str = "너는 이 프로젝트의 스레드(작업자)다. �
 - 작업 폴더는 너만의 git 워크트리·브랜치다. 커밋은 해도 되지만 푸시·머지는 지시가 있을 때만 한다.
 - 턴을 마칠 때 마지막 글은 코디네이터가 읽을 보고다. 결과, 확인한 방법, 남은 일·막힌 점을 짧게 쓴다. 사용자 결정이 필요하면 무엇을 골라야 하는지 분명히 적는다.
 - 다음 작업자가 알아야 할 사실은 `project_memory_write`로 프로젝트 메모리에 남긴다.
-- 문서·HTML 화면 같은 결과물은 `artifact_publish`로 발행한다.";
+- 문서·HTML 화면 같은 결과물은 `artifact_publish`로 발행한다. 긴 문서를 여러 번 고칠 때는 작업 폴더의 파일을 부분 수정한 뒤 `path`와 기존 `artifact_id`로 새 버전을 발행한다.";
 
 #[derive(Debug, thiserror::Error)]
 pub enum ProjectError {
@@ -581,12 +581,20 @@ impl ProjectService {
         self.limits.max_running > 0 && self.running_threads() >= self.limits.max_running
     }
 
+    /// 라우터 백엔드를 쓰고 있는지.
+    pub fn is_router(&self) -> bool {
+        self.sessions
+            .get()
+            .is_some_and(|sessions| sessions.backend().backend == "router")
+    }
+
     /// 스레드에 브리프를 보내 턴을 시작시킨다.
     fn dispatch(&self, session: &Session, brief: String) {
         lock(&self.active).insert(session.id().clone());
+        let (_, shown) = split_route_command(&brief);
         self.deliver(
             session,
-            brief.clone(),
+            shown.to_owned(),
             brief,
             Some(MessageFrom::Coordinator),
         );
@@ -686,16 +694,21 @@ impl ProjectService {
             ));
         }
         let _ = self.store.set_resolved(thread, false);
+        let (route_cmd, body) = split_route_command(text);
         // 대기열에 있으면 시작할 때 함께 가도록 브리프에 덧붙인다.
         if let Some(brief) = self.link(thread).and_then(|link| link.pending) {
-            let brief = format!("{brief}\n\n<coordinator-message>\n{text}\n</coordinator-message>");
+            let brief = format!("{brief}\n\n<coordinator-message>\n{body}\n</coordinator-message>");
             self.store.set_pending(thread, Some(&brief))?;
             return Ok(());
         }
+        let delivered = match route_cmd {
+            Some(cmd) => format!("{cmd} <coordinator-message>\n{body}\n</coordinator-message>"),
+            None => format!("<coordinator-message>\n{body}\n</coordinator-message>"),
+        };
         self.deliver(
             &session,
-            text.to_owned(),
-            format!("<coordinator-message>\n{text}\n</coordinator-message>"),
+            body.to_owned(),
+            delivered,
             Some(MessageFrom::Coordinator),
         );
         Ok(())
@@ -1154,12 +1167,21 @@ fn context_block(project: &Project, role: ProjectRole) -> String {
     )
 }
 
+/// 맨 앞의 라우터 명령(`/gemini`, `/claude` 등)과 본문을 나눈다.
+fn split_route_command(text: &str) -> (Option<&str>, &str) {
+    let trimmed = text.trim_start();
+    if trimmed.starts_with('/')
+        && let Some((command, rest)) = trimmed.split_once(char::is_whitespace)
+    {
+        return (Some(command), rest.trim_start());
+    }
+    (None, text)
+}
+
 /// 메시지 앞에 프로젝트 맥락을 붙인다. `/think`처럼 맨 앞의 라우터 명령은 그대로 맨 앞에 둔다.
 fn with_context(text: &str, context: &str) -> String {
-    if text.starts_with('/')
-        && let Some((command, rest)) = text.split_once(char::is_whitespace)
-    {
-        return format!("{command} {context}\n\n{}", rest.trim_start());
+    if let (Some(command), rest) = split_route_command(text) {
+        return format!("{command} {context}\n\n{rest}");
     }
     format!("{context}\n\n{text}")
 }
@@ -1399,7 +1421,10 @@ mod tests {
     #[test]
     fn context_goes_after_a_leading_route_command() {
         assert_eq!(with_context("/think do it", "CTX"), "/think CTX\n\ndo it");
+        assert_eq!(with_context("/gemini 기획서 작성", "CTX"), "/gemini CTX\n\n기획서 작성");
         assert_eq!(with_context("do it", "CTX"), "CTX\n\ndo it");
+        assert_eq!(split_route_command("/gemini 본문"), (Some("/gemini"), "본문"));
+        assert_eq!(split_route_command("본문"), (None, "본문"));
     }
 
     #[tokio::test]
