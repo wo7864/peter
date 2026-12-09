@@ -95,7 +95,7 @@ impl Cli for ClaudeCli {
             "--model",
             &self.config.model,
             "--effort",
-            &self.config.effort,
+            input.effort.unwrap_or(&self.config.effort),
             "--strict-mcp-config",
             "--allowedTools",
             &format!("mcp__{SERVER_NAME}"),
@@ -224,6 +224,8 @@ pub(crate) struct ClaudeParser {
     text_blocks: u32,
     /// 실행 이벤트를 이미 낸 내장 도구 호출 id.
     running: HashSet<String>,
+    /// 마지막 모델 호출이 읽은 맥락 크기(토큰).
+    context_tokens: u64,
 }
 
 impl StreamParser for ClaudeParser {
@@ -233,7 +235,12 @@ impl StreamParser for ClaudeParser {
                 self.result.session_id = line["session_id"].as_str().map(str::to_owned);
             }
             Some("stream_event") => self.stream_event(&line["event"], sink),
-            Some("assistant") => self.tool_uses(&line["message"], sink),
+            Some("assistant") => {
+                if let Some(tokens) = context_tokens(&line["message"]["usage"]) {
+                    self.context_tokens = tokens;
+                }
+                self.tool_uses(&line["message"], sink);
+            }
             Some("user") => self.tool_results(&line["message"], sink),
             Some("rate_limit_event") => {
                 if let Some(quota) = quota(&line["rate_limit_info"]) {
@@ -245,6 +252,7 @@ impl StreamParser for ClaudeParser {
                     self.result.session_id = Some(session.to_owned());
                 }
                 self.result.usage = usage(line);
+                self.result.usage.context_tokens = self.context_tokens;
                 if let Some(names) = denied_tools(line) {
                     sink.emit(AgentEvent::Error {
                         message: format!(
@@ -392,6 +400,15 @@ impl CliParser for ClaudeParser {
     }
 }
 
+/// 모델 호출 한 번이 읽은 맥락(새 입력 + 캐시 쓰기 + 캐시 읽기). 사용량이 없으면 `None`.
+fn context_tokens(usage: &Value) -> Option<u64> {
+    let n = |key: &str| usage[key].as_u64();
+    let total = n("input_tokens")?
+        + n("cache_creation_input_tokens").unwrap_or(0)
+        + n("cache_read_input_tokens").unwrap_or(0);
+    Some(total)
+}
+
 fn usage(result: &Value) -> TurnUsage {
     let usage = &result["usage"];
     let n = |value: &Value| value.as_u64().unwrap_or(0);
@@ -400,6 +417,7 @@ fn usage(result: &Value) -> TurnUsage {
         output_tokens: n(&usage["output_tokens"]),
         cache_read_tokens: n(&usage["cache_read_input_tokens"]),
         cost_usd: result["total_cost_usd"].as_f64(),
+        context_tokens: 0,
     }
 }
 
@@ -525,7 +543,8 @@ mod tests {
                 input_tokens: 13,
                 output_tokens: 7,
                 cache_read_tokens: 100,
-                cost_usd: Some(0.25)
+                cost_usd: Some(0.25),
+                context_tokens: 0,
             }
         );
         let quota = result.quota.unwrap_or_default();
@@ -555,6 +574,7 @@ mod tests {
                 work_dir,
                 prompt: "hi".into(),
                 images: &[],
+                effort: None,
             })
             .unwrap();
         let _ = std::fs::remove_dir_all(dir);
@@ -678,6 +698,7 @@ mod tests {
                 work_dir: None,
                 prompt: "이 이미지 설명해줘".into(),
                 images: &images,
+                effort: None,
             })
             .unwrap();
         assert_eq!(after(&launch, "--input-format"), Some("stream-json"));
@@ -689,7 +710,12 @@ mod tests {
         assert_eq!(content[0]["source"]["media_type"], "image/png");
         assert_eq!(content[0]["source"]["data"], "iVBORw0KGgo=");
         assert_eq!(content[1]["type"], "text");
-        assert!(content[1]["text"].as_str().unwrap().contains("이 이미지 설명해줘"));
+        assert!(
+            content[1]["text"]
+                .as_str()
+                .unwrap()
+                .contains("이 이미지 설명해줘")
+        );
         let _ = std::fs::remove_dir_all(dir);
     }
 }

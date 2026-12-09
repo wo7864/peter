@@ -27,7 +27,8 @@ use domain::{
 use tokio::{sync::broadcast::error::RecvError, time::MissedTickBehavior};
 
 use crate::{
-    ConversationOptions, Session, SessionManager, TurnNotice, session::has_unfinished_turn,
+    ConversationOptions, Refresh, Session, SessionManager, TurnNotice, TurnOptions,
+    session::has_unfinished_turn,
 };
 
 /// 코디네이터에게 넘길 스레드 결과의 최대 글자 수.
@@ -38,16 +39,41 @@ const READ_CHARS: usize = 12000;
 const WATCH_PERIOD: Duration = Duration::from_secs(30);
 /// 아티팩트 내용의 최대 크기(바이트).
 pub const ARTIFACT_MAX_BYTES: usize = 4 * 1024 * 1024;
+/// 코디네이터의 추론 강도. 대화·브리프 작성만 하므로 낮춰 출력 토큰을 줄인다.
+const COORDINATOR_EFFORT: &str = "medium";
+/// 코디네이터가 이만큼 쉬면(밀리초) 이어 하던 CLI 세션 대신 요약으로 새로 시작한다. 캐시 수명(1시간)과 같다.
+const COORDINATOR_IDLE_MS: u64 = 60 * 60 * 1000;
+/// 코디네이터의 마지막 모델 호출 맥락이 이 토큰 수를 넘으면 요약으로 새로 시작한다.
+const COORDINATOR_MAX_CONTEXT: u64 = 80_000;
+/// 새로 시작할 때 붙일 최근 대화의 최대 글자 수.
+const COORDINATOR_RECAP_CHARS: usize = 8000;
+/// 코디네이터에게 보여 줄 도구. 일(브라우저, 셸, 아티팩트 발행, 기기 조작 등)은 스레드가 한다.
+const COORDINATOR_TOOLS: &[&str] = &[
+    "project_info",
+    "thread_start",
+    "thread_message",
+    "thread_read",
+    "thread_resolve",
+    "project_memory_write",
+    "ask_user",
+    "artifact_read",
+    "peter_projects",
+    "peter_project_create",
+    "peter_project_update",
+    "peter_sessions",
+    "peter_session_read",
+];
 
 /// 코디네이터가 첫 메시지로 받는 역할 설명.
 const COORDINATOR_ROLE: &str = "너는 이 프로젝트의 코디네이터다. 사용자는 너와만 대화한다.
-- 코디네이터는 사용자와의 대화·의사결정·브리프 작성에 집중한다. 코딩뿐만 아니라 긴 아티팩트(기획서·설계서·보고서·HTML 시안) 작성·수정과 여러 단계의 웹·코드 조사도 직접 하지 말고, 일 하나마다 `thread_start`로 스레드에 맡긴다(기본 `route: \"gemini\"`). 브리프에는 목표, 관련 파일·영역, 완료 기준을 적는다. 서로 다른 파일을 건드리는 일은 스레드를 나눠 병렬로 돌린다.
+- 코디네이터는 사용자와의 대화·의사결정·브리프 작성만 한다. 이미 아는 것으로 바로 답할 수 있는 단순 응답이 아니면 모든 일(코딩, 조사, 확인, 아티팩트 작성·수정, 기기·브라우저 조작, 셸 명령)은 일 하나마다 `thread_start`로 스레드에 맡긴다(기본 `route: \"gemini\"`). 코디네이터에게는 그런 일을 할 도구가 없다. 브리프에는 목표, 관련 파일·영역, 완료 기준을 적는다. 서로 다른 파일을 건드리는 일은 스레드를 나눠 병렬로 돌린다.
 - 스레드가 턴을 끝내면 `<thread-update>` 메시지로 결과가 온다. 여러 개가 한꺼번에 올 수 있다. 사용자에게는 결론부터 짧게 정리해 전한다. 스레드가 막혔거나 사용자 결정이 필요할 때만 묻는다.
 - 스레드에 추가 지시나 답을 줄 때는 `thread_message`, 자세한 진행을 볼 때는 `thread_read`를 쓴다. 끝난 스레드는 `thread_resolve`로 정리한다.
 - 사용자가 골라야 하는 갈림길은 `ask_user`로 결정 카드를 띄운다(추천안을 첫 번째에). 답은 다음 사용자 메시지로 온다.
 - 다음 스레드가 다시 물어야 할 사실(사용자 선호, 결정, 저장소 사실)은 `project_memory_write`로 프로젝트 메모리에 남긴다.
 - 기획·설계 논의 중에는 변경점만 채팅·결정 카드로 짧게 합의하고, 코디네이터가 직접 긴 `artifact_publish`를 반복 호출하지 않는다. 아티팩트 작성·수정은 담당 스레드에 맡겨 `artifact_publish`(수정 시 기존 `artifact_id`)로 발행하게 한다.
-- 되돌리기 어려운 일(머지, 푸시, 대량 삭제, 외부로 메시지 보내기)은 사용자 승인 없이 스레드에 시키지 않는다.";
+- 되돌리기 어려운 일(머지, 푸시, 대량 삭제, 외부로 메시지 보내기)은 사용자 승인 없이 스레드에 시키지 않는다.
+- Peter 서버를 다시 시작하거나 업그레이드하는 일은 스레드가 `self_upgrade` 도구로만 하게 한다. 셸로 서버·슈퍼바이저 프로세스를 끄거나 실행 파일을 바꿔 넣게 하지 않는다.";
 
 /// 스레드가 첫 메시지로 받는 역할 설명.
 const THREAD_ROLE: &str = "너는 이 프로젝트의 스레드(작업자)다. 코디네이터가 맡긴 일을 끝까지 한다.
@@ -664,20 +690,24 @@ impl ProjectService {
             return;
         };
         let mut text = text;
+        let project = self.get(&link.project).ok();
         if is_first_message(session)
-            && let Ok(project) = self.get(&link.project)
+            && let Some(project) = &project
         {
-            text = with_context(&text, &context_block(&project, link.role));
+            text = with_context(&text, &context_block(project, link.role));
         }
-        if link.role == ProjectRole::Coordinator
-            && self
+        let mut options = TurnOptions::default();
+        if link.role == ProjectRole::Coordinator {
+            if self
                 .sessions
                 .get()
                 .is_some_and(|sessions| sessions.backend().backend == "router")
-        {
-            text = format!("/claude {text}");
+            {
+                text = format!("/claude {text}");
+            }
+            options = coordinator_options(session, project.as_ref());
         }
-        session.send_as_with_attachments(shown, text, from, attachments);
+        session.send_with_options(shown, text, from, attachments, options);
     }
 
     /// 코디네이터가 스레드에 메시지를 보낸다. 다른 프로젝트의 세션이면 거절한다.
@@ -1167,6 +1197,32 @@ fn context_block(project: &Project, role: ProjectRole) -> String {
     )
 }
 
+/// 코디네이터 입력의 실행 설정: 낮은 추론 강도, 대화용 도구만, 오래 쉬었거나 길어지면 요약으로 새로 시작.
+fn coordinator_options(session: &Session, project: Option<&Project>) -> TurnOptions {
+    let (events, _) = session.log().subscribe(0);
+    let recent = tail_chars(&transcript(&events), COORDINATOR_RECAP_CHARS);
+    let context = project.map_or_else(String::new, |project| {
+        context_block(project, ProjectRole::Coordinator)
+    });
+    let preface = format!(
+        "{context}\n\n<recent-conversation>\n이전 대화가 길어졌거나 오래 쉬어 새 대화로 이어 간다. 아래는 지금까지의 최근 대화다(도구 결과는 생략). 스레드 진행은 `project_info`·`thread_read`로 확인한다.\n\n{recent}</recent-conversation>"
+    );
+    TurnOptions {
+        effort: Some(COORDINATOR_EFFORT.to_owned()),
+        tools: Some(
+            COORDINATOR_TOOLS
+                .iter()
+                .map(|&name| name.to_owned())
+                .collect(),
+        ),
+        refresh: Some(Refresh {
+            idle_ms: COORDINATOR_IDLE_MS,
+            max_context_tokens: COORDINATOR_MAX_CONTEXT,
+            preface,
+        }),
+    }
+}
+
 /// 맨 앞의 라우터 명령(`/gemini`, `/claude` 등)과 본문을 나눈다.
 fn split_route_command(text: &str) -> (Option<&str>, &str) {
     let trimmed = text.trim_start();
@@ -1421,9 +1477,15 @@ mod tests {
     #[test]
     fn context_goes_after_a_leading_route_command() {
         assert_eq!(with_context("/think do it", "CTX"), "/think CTX\n\ndo it");
-        assert_eq!(with_context("/gemini 기획서 작성", "CTX"), "/gemini CTX\n\n기획서 작성");
+        assert_eq!(
+            with_context("/gemini 기획서 작성", "CTX"),
+            "/gemini CTX\n\n기획서 작성"
+        );
         assert_eq!(with_context("do it", "CTX"), "CTX\n\ndo it");
-        assert_eq!(split_route_command("/gemini 본문"), (Some("/gemini"), "본문"));
+        assert_eq!(
+            split_route_command("/gemini 본문"),
+            (Some("/gemini"), "본문")
+        );
         assert_eq!(split_route_command("본문"), (None, "본문"));
     }
 
@@ -1439,9 +1501,7 @@ mod tests {
             })
             .unwrap();
         let old_id = project.coordinator.clone().unwrap();
-        projects
-            .write_memory(&old_id, "keep memory", true)
-            .unwrap();
+        projects.write_memory(&old_id, "keep memory", true).unwrap();
         let thread = projects
             .start_thread(&project.id, "worker", "", None)
             .unwrap();

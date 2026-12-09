@@ -10,8 +10,8 @@ use std::{
 };
 
 use agent::{
-    AttachedImage, BackendInfo, Conversation, ConversationFactory, ConversationOptions, StateSaver,
-    ToolRegistry, TurnContext, TurnMessage,
+    AttachedImage, BackendInfo, Conversation, ConversationFactory, ConversationOptions, Refresh,
+    StateSaver, ToolRegistry, TurnContext, TurnMessage, TurnOptions,
 };
 use async_trait::async_trait;
 use domain::{
@@ -44,6 +44,8 @@ pub struct LaunchInput<'a> {
     pub prompt: String,
     /// 사용자가 첨부한 로컬 이미지 파일 목록.
     pub images: &'a [AttachedImage],
+    /// 이번 실행의 추론 강도. 없으면 CLI 설정값.
+    pub effort: Option<&'a str>,
 }
 
 /// CLI 실행 한 번의 결과.
@@ -159,6 +161,8 @@ impl<C: Cli> CliBackend<C> {
             work_dir: options.work_dir.clone(),
             last_usage: TurnUsage::default(),
             denied: None,
+            last_run_ms: None,
+            context_tokens: 0,
         }
     }
 }
@@ -175,7 +179,10 @@ impl<C: Cli> ConversationFactory for CliBackend<C> {
     ) -> Result<Box<dyn Conversation>, String> {
         let key = state["key"].as_str().map_or_else(new_key, str::to_owned);
         let session = state["session"].as_str().map(str::to_owned);
-        Ok(Box::new(self.conversation(key, session, options)))
+        let mut conversation = self.conversation(key, session, options);
+        conversation.last_run_ms = state["last_run_ms"].as_u64();
+        conversation.context_tokens = state["context_tokens"].as_u64().unwrap_or(0);
+        Ok(Box::new(conversation))
     }
 
     fn supports_work_dir(&self) -> bool {
@@ -229,6 +236,10 @@ pub struct CliConversation<C> {
     last_usage: TurnUsage,
     /// 마지막 실행에서 거부된 내장 기능.
     denied: Option<String>,
+    /// 마지막 실행이 끝난 시각(Unix 밀리초). 오래 쉬었는지 볼 때 쓴다.
+    last_run_ms: Option<u64>,
+    /// 마지막 모델 호출이 읽은 맥락 크기(토큰).
+    context_tokens: u64,
 }
 
 /// 거부로 끊긴 턴을 한 요청 안에서 이어 주는 최대 횟수.
@@ -251,15 +262,27 @@ impl<C: Cli> CliConversation<C> {
     ) -> TurnEndReason {
         let mut input = messages;
         let mut follow_ups = 0;
+        let mut options = TurnOptions::merged(&input);
         loop {
-            let prompt = input
+            let mut prompt = input
                 .iter()
                 .map(|m| m.text.as_str())
                 .filter(|t| !t.is_empty())
                 .collect::<Vec<_>>()
                 .join("\n\n");
+            if let Some(refresh) = options.refresh.take()
+                && let Some(why) = self.stale(&refresh)
+            {
+                tracing::info!(key = %self.key, why, "starting a fresh cli session with a recap");
+                self.session = None;
+                context.state.save(&self.state());
+                context.sink.emit(AgentEvent::ThinkingDelta {
+                    text: format!("{why} 요약을 붙여 새 세션으로 시작합니다.\n"),
+                });
+                prompt = format!("{}\n\n{prompt}", refresh.preface);
+            }
             let images: Vec<AttachedImage> = input.into_iter().flat_map(|m| m.images).collect();
-            let reason = match self.attempts(&prompt, &images, context).await {
+            let reason = match self.attempts(&prompt, &images, &options, context).await {
                 Ok(reason) => reason,
                 Err(failure) => {
                     context.sink.emit(AgentEvent::Error {
@@ -273,6 +296,13 @@ impl<C: Cli> CliConversation<C> {
             }
             // CLI 한 번이 도는 동안 도착한 메시지는 이어서 보낸다.
             input = context.inbox.drain();
+            let more = TurnOptions::merged(&input);
+            if more.effort.is_some() {
+                options.effort = more.effort;
+            }
+            if more.tools.is_some() {
+                options.tools = more.tools;
+            }
             if let Some(names) = self.denied.take() {
                 if follow_ups < DENIED_FOLLOW_UPS && !context.cancel.is_cancelled() {
                     follow_ups += 1;
@@ -295,12 +325,25 @@ impl<C: Cli> CliConversation<C> {
         }
     }
 
+    /// 이어 하던 CLI 세션을 버려야 하면 그 이유. 세션이 없으면 버릴 것도 없다.
+    fn stale(&self, refresh: &Refresh) -> Option<&'static str> {
+        self.session.as_ref()?;
+        if refresh.max_context_tokens > 0 && self.context_tokens > refresh.max_context_tokens {
+            return Some("대화 맥락이 커져");
+        }
+        let idle = self
+            .last_run_ms
+            .map(|last| now_millis().saturating_sub(last))?;
+        (refresh.idle_ms > 0 && idle > refresh.idle_ms).then_some("오래 쉬어")
+    }
+
     /// 일시적 실패면 몇 번 다시 해 본다. 사용자에게 보인 출력(글, 도구 호출)이 있으면
     /// 같은 일을 두 번 하게 될 수 있으니 다시 하지 않는다.
     async fn attempts(
         &mut self,
         prompt: &str,
         images: &[AttachedImage],
+        options: &TurnOptions,
         context: &mut TurnContext<'_>,
     ) -> Result<TurnEndReason, Failure> {
         let shared = Arc::clone(&self.shared);
@@ -322,7 +365,9 @@ impl<C: Cli> CliConversation<C> {
             let started = now_millis();
             let clock = std::time::Instant::now();
             self.last_usage = TurnUsage::default();
-            let outcome = self.once(prompt.to_owned(), images, &mut attempt).await;
+            let outcome = self
+                .once(prompt.to_owned(), images, options, &mut attempt)
+                .await;
             let visible = track.visible.load(Ordering::Relaxed);
             let mut call = CliCall {
                 at_ms: started,
@@ -364,7 +409,7 @@ impl<C: Cli> CliConversation<C> {
                     "saved cli session not found; starting a fresh one"
                 );
                 self.session = None;
-                context.state.save(&cli_state(&self.key, None));
+                context.state.save(&self.state());
                 context.sink.emit(AgentEvent::ThinkingDelta {
                     text: format!(
                         "{} CLI가 이어 하던 세션을 찾지 못해 새 세션으로 시작합니다.\n",
@@ -396,9 +441,7 @@ impl<C: Cli> CliConversation<C> {
             tries += 1;
             // 실패한 시도의 세션은 이번 요청이 반쯤 들어 있을 수 있어 버리고 원래 세션에서 다시 한다.
             self.session = session;
-            context
-                .state
-                .save(&cli_state(&self.key, self.session.as_deref()));
+            context.state.save(&self.state());
             context.sink.emit(AgentEvent::ThinkingDelta {
                 text: format!(
                     "{} CLI 실패({}), 다시 시도합니다({tries}/{}).\n",
@@ -418,12 +461,13 @@ impl<C: Cli> CliConversation<C> {
         &mut self,
         prompt: String,
         images: &[AttachedImage],
+        options: &TurnOptions,
         context: &mut TurnContext<'_>,
     ) -> Result<TurnEndReason, Failure> {
         let shared = Arc::clone(&self.shared);
         let mut bridge = shared
             .bridge
-            .open(&self.key)
+            .open(&self.key, options.tools.clone())
             .await
             .map_err(Failure::Fatal)?;
         let launch = shared
@@ -435,6 +479,7 @@ impl<C: Cli> CliConversation<C> {
                 work_dir: self.work_dir.as_deref(),
                 prompt,
                 images,
+                effort: options.effort.as_deref(),
             })
             .map_err(Failure::Fatal)?;
         let mut parser = shared.cli.parser(&self.key);
@@ -466,6 +511,10 @@ impl<C: Cli> CliConversation<C> {
             shared.meter.set_quota(quota);
         }
         shared.meter.record(&result.usage);
+        self.last_run_ms = Some(now_millis());
+        if result.usage.context_tokens > 0 {
+            self.context_tokens = result.usage.context_tokens;
+        }
         self.last_usage = result.usage.clone();
         context.sink.emit(AgentEvent::ResponseFinished {
             stop: StopReason::Other(shared.cli.provider().into()),
@@ -582,7 +631,10 @@ impl<C: Cli> Conversation for CliConversation<C> {
     }
 
     fn state(&self) -> Value {
-        cli_state(&self.key, self.session.as_deref())
+        let mut state = cli_state(&self.key, self.session.as_deref());
+        state["last_run_ms"] = json!(self.last_run_ms);
+        state["context_tokens"] = json!(self.context_tokens);
+        state
     }
 }
 
@@ -760,5 +812,57 @@ mod tests {
         let (sent, errors) = turn(10).await;
         assert_eq!(sent.len(), 1 + DENIED_FOLLOW_UPS as usize);
         assert_eq!(errors, 1);
+    }
+
+    fn refresh_options() -> TurnOptions {
+        TurnOptions {
+            refresh: Some(Refresh {
+                idle_ms: 60_000,
+                max_context_tokens: 1000,
+                preface: "RECAP".into(),
+            }),
+            ..TurnOptions::default()
+        }
+    }
+
+    async fn refreshed_prompt(context_tokens: u64, idle_ms: u64) -> String {
+        let prompts: Arc<Mutex<Vec<String>>> = Arc::default();
+        let backend = CliBackend::new(
+            Denying {
+                denials: 0,
+                runs: AtomicUsize::new(0),
+                prompts: Arc::clone(&prompts),
+            },
+            Arc::new(ToolBridge::new(ToolRegistry::new())),
+        );
+        let mut conversation = backend.conversation(
+            "k".into(),
+            Some("old".into()),
+            &ConversationOptions::default(),
+        );
+        conversation.context_tokens = context_tokens;
+        conversation.last_run_ms = Some(now_millis().saturating_sub(idle_ms));
+        let mut message = TurnMessage::text("다음 질문");
+        message.options = refresh_options();
+        conversation
+            .run_turn(
+                vec![message],
+                TurnContext {
+                    inbox: &mut NoInbox,
+                    sink: &Events::default(),
+                    cancel: &tokio_util::sync::CancellationToken::new(),
+                    session_id: &domain::ids::SessionId::new("s"),
+                    state: &agent::testing::DiscardState,
+                },
+            )
+            .await;
+        prompts.lock().map(|p| p[0].clone()).unwrap_or_default()
+    }
+
+    #[tokio::test]
+    async fn a_large_or_idle_session_starts_fresh_with_the_preface() {
+        assert_eq!(refreshed_prompt(5000, 0).await, "RECAP\n\n다음 질문");
+        assert_eq!(refreshed_prompt(10, 120_000).await, "RECAP\n\n다음 질문");
+        assert_eq!(refreshed_prompt(10, 0).await, "다음 질문");
     }
 }

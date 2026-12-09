@@ -12,6 +12,8 @@ pub struct TurnUsage {
     pub output_tokens: u64,
     pub cache_read_tokens: u64,
     pub cost_usd: Option<f64>,
+    /// 마지막 모델 호출이 읽은 맥락 크기(토큰). 알 수 없으면 0.
+    pub context_tokens: u64,
 }
 
 pub struct Meter {

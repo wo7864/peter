@@ -19,7 +19,7 @@ pub mod testing;
 
 pub use conversation::{
     AttachedImage, BackendInfo, Conversation, ConversationFactory, ConversationOptions, Inbox,
-    StateSaver, TurnContext, TurnMessage,
+    Refresh, StateSaver, TurnContext, TurnMessage, TurnOptions,
 };
 pub use event_log::EventLog;
 pub use projects::{

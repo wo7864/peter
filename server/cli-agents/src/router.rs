@@ -15,7 +15,7 @@ use std::{
 
 use agent::{
     AttachedImage, BackendInfo, Conversation, ConversationFactory, ConversationOptions, RoleOption,
-    RouterControl, RouterRoles, StateSaver, TurnContext, TurnMessage,
+    RouterControl, RouterRoles, StateSaver, TurnContext, TurnMessage, TurnOptions,
 };
 use async_trait::async_trait;
 use domain::{
@@ -587,6 +587,7 @@ impl Conversation for RoutedConversation {
             .map(|m| m.text.clone())
             .filter(|t| !t.is_empty())
             .collect();
+        let options = TurnOptions::merged(&messages);
         let images: Vec<AttachedImage> = messages.into_iter().flat_map(|m| m.images).collect();
         let (mut route, text, mut reason) = classify_texts(&texts, self.default);
         // 고른 모델이 한도에 걸려 있으면 처음부터 다른 모델로 보낸다.
@@ -605,6 +606,7 @@ impl Conversation for RoutedConversation {
                 vec![TurnMessage {
                     text: self.with_recap(route, text.clone()),
                     images: images.clone(),
+                    options: options.clone(),
                 }],
                 TurnContext {
                     inbox: &mut *context.inbox,
@@ -647,6 +649,7 @@ impl Conversation for RoutedConversation {
                     vec![TurnMessage {
                         text: self.with_recap(route, text.clone()),
                         images: images.clone(),
+                        options: options.clone(),
                     }],
                     TurnContext {
                         inbox: context.inbox,

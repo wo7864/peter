@@ -152,12 +152,21 @@ pub async fn start(config: Config) -> anyhow::Result<RunningServer> {
     // 세션 관리자는 도구보다 나중에 만들어지므로 비워 두었다가 채운다. 순환 참조를 피해 약하게 잡는다.
     let game_sessions: Arc<OnceLock<Weak<SessionManager>>> = Arc::default();
     let cell = Arc::clone(&game_sessions);
+    // 서버 재시작 요청(`self_upgrade` 도구)은 드레인 제어기를 만든 뒤에 채운다.
+    let restart_slot: tools::RestartSlot = Arc::default();
     let game_gate: GameGate = Arc::new(move |session| {
         let sessions = cell.get().and_then(Weak::upgrade);
         matches!((sessions, session), (Some(sessions), Some(id)) if sessions.is_game(id))
     });
-    let (tools, dynamic_registry) =
-        build_tools(&config, &android, &browser, &calendar, &projects, game_gate)?;
+    let (tools, dynamic_registry) = build_tools(
+        &config,
+        &android,
+        &browser,
+        &calendar,
+        &projects,
+        game_gate,
+        Arc::clone(&restart_slot),
+    )?;
     let toolsets: Vec<_> = tools.toolsets().iter().map(Toolset::info).collect();
     let guide = Arc::new(api::Guide {
         playbooks: config.playbooks.clone(),
@@ -223,6 +232,24 @@ pub async fn start(config: Config) -> anyhow::Result<RunningServer> {
     let schedule_loop = tokio::spawn(Arc::clone(&schedules).run(SCHEDULE_CHECK_PERIOD));
 
     let drain = Arc::new(DrainController::new());
+    {
+        let drain = Arc::clone(&drain);
+        let schedules = Arc::clone(&schedules);
+        let hook: tools::RestartHook = Arc::new(move |code, reason: String| {
+            // 슈퍼바이저 없이 돌면(데스크톱 앱 내장 서버 등) 종료하면 다시 뜨지 않는다.
+            if std::env::var("AGENT_SUPERVISED").as_deref() != Ok("1") {
+                return Err("이 서버는 슈퍼바이저 없이 실행 중이라 스스로 재시작할 수 없습니다. 사용자에게 재시작을 부탁하세요.".into());
+            }
+            schedules.set_draining(true);
+            if drain.request_restart(code, reason.clone()) {
+                tracing::info!(code, reason, "self_upgrade accepted");
+                Ok("요청을 받았습니다. 진행 중인 턴이 모두 끝나면 서버가 종료되고, 슈퍼바이저가 빌드·교체한 뒤 다시 띄웁니다(빌드 실패나 기동 실패면 이전 빌드로 복귀). 이 턴을 바로 마치세요. 재시작 뒤 결과는 슈퍼바이저 로그(~/.agent/self-heal/supervisor.log)와 `~/.agent/bin/active-slot.json`으로 확인합니다.".into())
+            } else {
+                Err("이미 재시작(드레인)이 진행 중입니다.".into())
+            }
+        });
+        let _ = restart_slot.set(hook);
+    }
     let tier3 = tier3_runner.map(|runner| Tier3Config {
         repo_root,
         runner,
@@ -561,11 +588,11 @@ fn build_calendar(
 }
 
 /// 외부 MCP 클라이언트(`/mcp`)에 노출할 도구. `agent`·`project` 툴셋(할 일, 프로젝트 협업)은 에이전트 세션 안에서만 의미가 있어 뺀다.
-/// `shell`은 외부에 임의 명령 실행을 열지 않으려고 뺀다(CLI 백엔드는 도구 다리로 받는다).
+/// `shell`·`upgrade`는 외부에 임의 명령 실행·서버 재시작을 열지 않으려고 뺀다(CLI 백엔드는 도구 다리로 받는다).
 fn mcp_tools(tools: &ToolRegistry) -> anyhow::Result<ToolRegistry> {
     let mut registry = ToolRegistry::new();
     for toolset in tools.toolsets() {
-        if !["agent", "project", "shell"].contains(&toolset.id.as_str()) {
+        if !["agent", "project", "shell", "upgrade"].contains(&toolset.id.as_str()) {
             registry = registry.with_toolset(toolset.clone())?;
         }
     }
@@ -593,6 +620,7 @@ fn build_tools(
     calendar: &Arc<CalendarService>,
     projects: &Arc<ProjectService>,
     game_gate: GameGate,
+    restart: tools::RestartSlot,
 ) -> anyhow::Result<(ToolRegistry, Arc<DynamicToolRegistry>)> {
     let playbooks = playbooks::load(&config.playbooks)
         .with_context(|| format!("failed to read playbooks in {}", config.playbooks.display()))?;
@@ -658,6 +686,7 @@ fn build_tools(
         tools::project_toolset(projects),
         tools::peter_toolset(projects),
         tools::shell_toolset(),
+        tools::upgrade_toolset(restart),
     ] {
         if !config.toolsets.iter().any(|id| id == &toolset.id) {
             registry = registry.with_toolset(toolset)?;

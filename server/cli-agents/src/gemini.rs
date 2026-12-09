@@ -344,6 +344,7 @@ impl GeminiParser {
             output_tokens: n(&usage["output_tokens"]),
             cache_read_tokens: n(&usage["cache_read_tokens"]),
             cost_usd: None,
+            context_tokens: 0,
         };
         if let Some(denied) = result["denied_actions"]
             .as_array()
@@ -547,6 +548,7 @@ mod tests {
                 work_dir,
                 prompt: "hi".into(),
                 images: &[],
+                effort: None,
             })
             .unwrap()
         };
@@ -611,6 +613,7 @@ mod tests {
                 work_dir: None,
                 prompt: "확인해줘".into(),
                 images: &images,
+                effort: None,
             })
             .unwrap();
         let parsed: Value = serde_json::from_str(launch.stdin.trim()).unwrap();

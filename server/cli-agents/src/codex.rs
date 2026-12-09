@@ -152,7 +152,7 @@ impl Cli for CodexCli {
         let mut overrides = vec![
             (
                 "model_reasoning_effort".to_owned(),
-                toml_string(&config.effort),
+                toml_string(input.effort.unwrap_or(&config.effort)),
             ),
             (
                 format!("mcp_servers.{SERVER_NAME}.url"),
@@ -315,6 +315,7 @@ impl CodexParser {
             output_tokens: now.2 - base.2,
             cache_read_tokens: cached,
             cost_usd: None,
+            context_tokens: 0,
         }
     }
 
@@ -558,6 +559,7 @@ mod tests {
                 work_dir: None,
                 prompt: "hello".into(),
                 images: &[],
+                effort: None,
             })
             .unwrap()
         };
@@ -608,6 +610,7 @@ mod tests {
                 work_dir: None,
                 prompt: String::new(),
                 images: &images,
+                effort: None,
             })
             .unwrap();
         let args: Vec<String> = launch

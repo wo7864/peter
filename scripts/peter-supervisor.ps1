@@ -342,6 +342,10 @@ if ((-not $NoInitialBuild) -or (-not (Test-Path $activeExe))) {
 $justUpgraded = $false
 $crashBackoffSec = 3
 $cycles = 0
+# 시작 헬스체크 연속 실패 수와, 그 때문에 이전 슬롯으로 돌아간 적이 있는지(되돌린 쪽도 실패하면 오가지 않게 한 번만).
+$StartFailuresBeforeFallback = 3
+$startFailures = 0
+$startFallbackDone = $false
 
 while ($true) {
     $cycles++
@@ -387,6 +391,22 @@ while ($true) {
                 continue
             }
         }
+        # 업그레이드 경로를 거치지 않고 바뀐 실행 파일(직접 복사 등)이 계속 뜨지 않으면, 이전 슬롯으로 한 번 돌아간다.
+        $startFailures++
+        if ($startFailures -ge $StartFailuresBeforeFallback -and -not $startFallbackDone) {
+            $prevSlot = $slotState.previous
+            $prevExe = Get-SlotExe $prevSlot
+            if ($prevSlot -ne $activeSlot -and (Test-Path $prevExe)) {
+                Write-SupLog "AUTO-ROLLBACK: slot '$activeSlot' failed health check $startFailures times; reverting to slot '$prevSlot'"
+                $slotState.previous = $activeSlot
+                $slotState.active = $prevSlot
+                Save-SlotState $slotState
+                $startFallbackDone = $true
+                $startFailures = 0
+                $crashBackoffSec = 3
+                continue
+            }
+        }
         Write-SupLog "Server failed health check; retrying in ${crashBackoffSec}s..."
         Start-Sleep -Seconds $crashBackoffSec
         $crashBackoffSec = [Math]::Min($crashBackoffSec * 2, 30)
@@ -395,6 +415,7 @@ while ($true) {
 
     Write-SupLog "Slot '$activeSlot' (PID $($proc.Id)) is healthy."
     $crashBackoffSec = 3
+    $startFailures = 0
     $adbExe = Resolve-AndroidTool "adb"
     $emuExe = Resolve-AndroidTool "emulator"
     $nextEmuCheck = (Get-Date).AddMinutes(2)

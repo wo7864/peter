@@ -10,7 +10,7 @@ main의 코드(`e57ebc7`)를 기준으로 정리했다. 기능을 더하거나 �
 |---|---|---|---|---|
 | 프로젝트 | 이름·아이콘·색·폴더·지침·메모리. 기본 프로젝트가 늘 하나 있다 | 왼쪽 사이드바, 칸 머리의 프로젝트 설정, 프로젝트·칸 머리 우클릭 메뉴 | 프로젝트 탭(목록, 새 프로젝트). 설정 편집 화면은 없다 | `agent/projects.rs`, `api/projects.rs` · `/api/projects[/{id}]` |
 | 폴더 고르기 | 서버 PC의 폴더 탐색, 새 폴더(+git). 데스크톱 앱은 윈도우 선택 창 | 프로젝트 대화상자 | 새 프로젝트 | `api/fs.rs` · `/api/fs/dirs` |
-| 코디네이터·스레드 | 코디네이터가 일을 스레드(전용 워크트리)에 맡긴다. 동시 3개, 20분 멈추면 취소. 코디네이터 대화 비우기(지침·메모리·스레드·아티팩트는 유지, 새 코디네이터 세션으로 교체) | 프로젝트 칸, 칸 머리·우클릭 메뉴 "대화 비우기"(`/clear`), "스레드" 메뉴(새 스레드) | 대화 화면의 스레드 시트, 대화 ⋯ → "대화 비우기"(`/clear`) | `agent/projects.rs` · `/api/projects/{id}/coordinator/clear`, `/api/projects/{id}/threads`, `/api/sessions/{id}/resolved` |
+| 코디네이터·스레드 | 코디네이터가 일을 스레드(전용 워크트리)에 맡긴다. 코디네이터는 단순 응답만 하고, 대화용 도구(`project_info`·`thread_*`·`project_memory_write`·`ask_user`·`artifact_read`·`peter_projects`·`peter_project_create/update`·`peter_sessions`·`peter_session_read`)만 보이며 effort `medium`으로 돈다. 1시간 넘게 쉬었거나 마지막 호출 맥락이 8만 토큰을 넘으면 CLI 세션을 이어 하지 않고 역할·메모리·최근 대화 요약을 붙여 새로 시작한다. 동시 3개, 20분 멈추면 취소. 코디네이터 대화 비우기(지침·메모리·스레드·아티팩트는 유지, 새 코디네이터 세션으로 교체) | 프로젝트 칸, 칸 머리·우클릭 메뉴 "대화 비우기"(`/clear`), "스레드" 메뉴(새 스레드) | 대화 화면의 스레드 시트, 대화 ⋯ → "대화 비우기"(`/clear`) | `agent/projects.rs` · `/api/projects/{id}/coordinator/clear`, `/api/projects/{id}/threads`, `/api/sessions/{id}/resolved` |
 | 대화 | 스트리밍, 진행 중 추가 지시, 중단, 마크다운·표, 코드 블록 복사 버튼, 클립보드 이미지 붙여넣기·드래그 첨부(미리보기·확대), 긴 코디네이터·Peter 글 "더보기", 도구 호출 카드. 재시작 때 30분 안에 끊긴 턴 이어 하기 | 칸 | 대화 화면 | `agent/session.rs`, `api/sessions.rs`, `store-sqlite` · `/api/sessions…`, `/api/sessions/{id}/attachments/{id}`, `/ws/events` |
 | 할 일 패널 | `todo_write` 계획 표시 | 대화 위 | 대화 위 | `agent/tools/todo.rs` |
 | 결정 카드 | `ask_user` 질문을 버튼으로. 프로젝트에 "답 필요" 표시 | 대화 | 대화 | `agent/tools/project.rs`, `agent/event_log.rs` |
@@ -32,11 +32,11 @@ main의 코드(`e57ebc7`)를 기준으로 정리했다. 기능을 더하거나 �
 |---|---|---|
 | CLI 백엔드·라우터 | `AGENT_BACKEND`=`router`(기본)·`claude`·`gemini`·`codex`. 라우터는 생각→Claude, 코딩·가벼운 일→Gemini(agy). `/think`·`/code` 등으로 지정, 시작 때 CLI 점검. 자동 페일오버: 한도·인증(로그인 풀림) 오류·재시도 소진 시 같은 요청을 다른 모델로 넘기고 그 모델은 한도 해제·2~10분 동안 처음부터 건너뜀, 이어 하던 세션이 없으면(`No conversation found` 등) 새 CLI 세션으로 다시 시작. 게임존 세션은 라우터를 거치지 않는다 | `cli-agents` |
 | 도구 다리(MCP) | CLI에 Peter 도구를 `peter` MCP 서버로 턴마다 빌려준다 | `cli-agents/bridge.rs` |
-| 외부 MCP | `agent`·`project`·`shell`을 뺀 도구를 외부 MCP 클라이언트에 노출 | `api/mcp.rs` · `/mcp` |
+| 외부 MCP | `agent`·`project`·`shell`·`upgrade`를 뺀 도구를 외부 MCP 클라이언트에 노출 | `api/mcp.rs` · `/mcp` |
 | 셀프힐링 | 오류·정체 감지 → 규칙·동적 도구·전략·Rust 패치, 검증·롤백 | `self-heal`, `api/self_heal.rs` · `/api/self-heal…`, `/api/admin/drain-restart` |
 | 원격 접속·인증 | 토큰, Host/Origin 검사, `tailscale serve` + Tailnet 신원, 웹 빌드 서빙 | `api/guard.rs`, `api/web.rs`, `app/tailscale.rs` |
 | 데스크톱 앱 | 내장 서버, 트레이, 자동 시작, 단일 인스턴스, Windows 토스트, F11 전체화면 | `tauri/` |
-| 실행 스크립트 | 시작 메뉴 실행, Blue-Green 슈퍼바이저(에뮬레이터 감시 포함), 게임 스택 복구 | `scripts/` |
+| 실행 스크립트 | 시작 메뉴 실행, Blue-Green 슈퍼바이저(에뮬레이터 감시 포함, 업그레이드 뒤 기동 실패나 시작 헬스체크 3번 연속 실패면 이전 슬롯으로 복귀), 게임 스택 복구 | `scripts/` |
 
 ## 3. 에이전트 도구
 
@@ -52,7 +52,7 @@ Peter 도구(아래 표)는 Claude·Gemini·Codex **모두** 같은 목록을 �
 
 ### 툴셋
 
-기본값은 `app/config.rs`의 `DEFAULT_TOOLSETS`이고 `AGENT_TOOLSETS`로 바꾼다. `project`·`peter`·`shell`은 늘 켠다.
+기본값은 `app/config.rs`의 `DEFAULT_TOOLSETS`이고 `AGENT_TOOLSETS`로 바꾼다. `project`·`peter`·`shell`·`upgrade`는 늘 켠다.
 
 | 툴셋 | 기본 | 도구 | `/mcp` | 모듈 |
 |---|---|---|---|---|
@@ -60,6 +60,7 @@ Peter 도구(아래 표)는 Claude·Gemini·Codex **모두** 같은 목록을 �
 | `project` | 늘 | `project_info`, `thread_start`, `thread_message`, `thread_read`, `thread_resolve`, `project_memory_write`, `ask_user`, `artifact_publish`, `artifact_read` | ✕ | `agent/tools/project.rs` |
 | `peter` | 늘 | `peter_projects`, `peter_project_create`, `peter_project_update`, `peter_sessions`, `peter_session_message`, `peter_session_read`, `peter_session_delete` | ○ | `agent/tools/project.rs` |
 | `shell` | 늘 | `shell` (Windows는 PowerShell, 그 외 `sh`. `cwd`·시간 제한, 폴더 제한 없음 — 작업 폴더 밖은 대화에서 허락받으라는 지침뿐) | ✕ | `agent/tools/shell.rs` |
+| `upgrade` | 늘 | `self_upgrade` (`upgrade`·`restart`. 턴이 끝나면 슈퍼바이저 경로로 종료 42·44 → 빌드·교체·실패 시 복귀. 슈퍼바이저 없이 돌면 거절. 셸로 서버를 끄거나 실행 파일을 바꾸지 말라는 지침) | ✕ | `agent/tools/upgrade.rs` |
 | `browser` | 켬 | `browser_list_tabs`, `browser_new_tab`, `browser_switch_tab`, `browser_close_tab`, `browser_navigate`, `browser_screenshot`, `browser_get_page_tree`, `browser_wait_for`, `browser_click`, `browser_type_text`, `browser_press_key`, `browser_scroll`, `browser_handle_dialog`, `browser_console`, `browser_network`, `browser_evaluate` | ○ | `device-browser` |
 | `android` | 켬 | `android_list_devices`, `android_screenshot`, `android_get_ui_tree`, `android_wait_for`, `android_current_app`, `android_list_apps`, `android_launch_app`, `android_tap`, `android_long_press`, `android_swipe`, `android_type_text`, `android_press_key` | ○ | `device-android` |
 | `windows` | 켬 | `windows_list_windows`, `windows_screenshot`, `windows_get_ui_tree`, `windows_click`, `windows_type_text`, `windows_press_key`, `windows_scroll`, `windows_read_clipboard` | ○ | `device-windows` |

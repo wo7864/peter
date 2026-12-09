@@ -24,6 +24,8 @@ pub struct AttachedImage {
 pub struct TurnMessage {
     pub text: String,
     pub images: Vec<AttachedImage>,
+    /// 이 입력을 처리할 때의 실행 설정. 프로젝트 코디네이터처럼 역할별로 다르게 돌릴 때 쓴다.
+    pub options: TurnOptions,
 }
 
 impl TurnMessage {
@@ -31,7 +33,50 @@ impl TurnMessage {
         Self {
             text: text.into(),
             images: Vec::new(),
+            options: TurnOptions::default(),
         }
+    }
+}
+
+/// 입력 하나에 딸린 실행 설정. 지원하지 않는 백엔드는 무시한다.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TurnOptions {
+    /// 추론 강도(예: `medium`). 없으면 백엔드 기본값.
+    pub effort: Option<String>,
+    /// 모델에 보여 줄 우리 도구 이름. 없으면 전부.
+    pub tools: Option<Vec<String>>,
+    /// 오래 쉬었거나 맥락이 커졌으면 이어 하던 CLI 세션을 버리고 요약으로 새로 시작한다.
+    pub refresh: Option<Refresh>,
+}
+
+/// 이어 하던 대화를 새로 시작하는 조건과 새 대화에 붙일 머리말.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Refresh {
+    /// 마지막 실행 뒤 이만큼(밀리초) 지났으면 새로 시작한다. 캐시가 이미 식은 때다.
+    pub idle_ms: u64,
+    /// 마지막 모델 호출의 맥락이 이 토큰 수를 넘었으면 새로 시작한다.
+    pub max_context_tokens: u64,
+    /// 새 대화의 첫 입력 앞에 붙일 글(역할·메모리·최근 대화 요약).
+    pub preface: String,
+}
+
+impl TurnOptions {
+    /// 한 번에 처리하는 입력들의 설정을 합친다. 뒤의 값이 앞의 값을 덮는다.
+    pub fn merged<'a>(messages: impl IntoIterator<Item = &'a TurnMessage>) -> Self {
+        let mut out = Self::default();
+        for message in messages {
+            let options = &message.options;
+            if options.effort.is_some() {
+                out.effort.clone_from(&options.effort);
+            }
+            if options.tools.is_some() {
+                out.tools.clone_from(&options.tools);
+            }
+            if options.refresh.is_some() {
+                out.refresh.clone_from(&options.refresh);
+            }
+        }
+        out
     }
 }
 

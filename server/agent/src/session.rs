@@ -24,7 +24,7 @@ use tokio_util::sync::CancellationToken;
 use crate::{
     conversation::{
         AttachedImage, BackendInfo, Conversation, ConversationFactory, ConversationOptions, Inbox,
-        StateSaver, TurnContext, TurnMessage,
+        StateSaver, TurnContext, TurnMessage, TurnOptions,
     },
     event_log::EventLog,
     git::{self, RemoveError, Worktree},
@@ -179,6 +179,18 @@ impl Session {
         from: Option<MessageFrom>,
         attachments: Vec<StoredAttachment>,
     ) {
+        self.send_with_options(shown, text, from, attachments, TurnOptions::default());
+    }
+
+    /// [`Self::send_as_with_attachments`]에 실행 설정(추론 강도, 도구 제한, 새 세션 조건)을 더한다.
+    pub fn send_with_options(
+        &self,
+        shown: String,
+        text: String,
+        from: Option<MessageFrom>,
+        attachments: Vec<StoredAttachment>,
+        options: TurnOptions,
+    ) {
         if from.is_none() {
             if shown.trim().is_empty() && !attachments.is_empty() {
                 let fallback = if attachments.len() == 1 {
@@ -210,6 +222,7 @@ impl Session {
         let _ = self.inbox.send(TurnMessage {
             text,
             images: turn_images,
+            options,
         });
     }
 

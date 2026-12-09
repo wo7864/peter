@@ -41,10 +41,27 @@ pub struct ToolRequest {
     pub reply: oneshot::Sender<ToolOutput>,
 }
 
+/// 열린 턴 하나: 도구 요청을 넘길 곳과, 보여 줄 도구 이름(없으면 전부).
+#[derive(Clone)]
+struct OpenTurn {
+    sender: mpsc::UnboundedSender<ToolRequest>,
+    allow: Option<Arc<Vec<String>>>,
+}
+
+impl OpenTurn {
+    fn allows(&self, name: &str) -> bool {
+        self.allow
+            .as_ref()
+            .is_none_or(|allow| allow.iter().any(|allowed| allowed == name))
+    }
+}
+
+type Turns = Arc<Mutex<HashMap<String, OpenTurn>>>;
+
 /// 모든 CLI 대화가 공유하는 다리. 서버는 처음 쓸 때 띄운다.
 pub struct ToolBridge {
     tools: Arc<ToolRegistry>,
-    turns: Arc<Mutex<HashMap<String, mpsc::UnboundedSender<ToolRequest>>>>,
+    turns: Turns,
     address: OnceCell<std::net::SocketAddr>,
 }
 
@@ -53,7 +70,7 @@ pub struct BridgeTurn {
     pub url: String,
     pub requests: mpsc::UnboundedReceiver<ToolRequest>,
     key: String,
-    turns: Arc<Mutex<HashMap<String, mpsc::UnboundedSender<ToolRequest>>>>,
+    turns: Turns,
 }
 
 impl Drop for BridgeTurn {
@@ -76,7 +93,8 @@ impl ToolBridge {
     }
 
     /// `key` 주소를 턴 동안 연다. 서버가 아직 없으면 띄운다.
-    pub async fn open(&self, key: &str) -> Result<BridgeTurn, String> {
+    /// `allow`가 있으면 그 이름의 도구만 보여 주고 실행한다.
+    pub async fn open(&self, key: &str, allow: Option<Vec<String>>) -> Result<BridgeTurn, String> {
         let address = self
             .address
             .get_or_try_init(|| self.serve())
@@ -84,7 +102,13 @@ impl ToolBridge {
             .copied()?;
         let key = key.to_owned();
         let (sender, requests) = mpsc::unbounded_channel();
-        lock(&self.turns).insert(key.clone(), sender);
+        lock(&self.turns).insert(
+            key.clone(),
+            OpenTurn {
+                sender,
+                allow: allow.map(Arc::new),
+            },
+        );
         Ok(BridgeTurn {
             url: format!("http://{address}/mcp/{key}"),
             requests,
@@ -125,15 +149,12 @@ impl ToolBridge {
 #[derive(Clone)]
 struct BridgeServer {
     tools: Arc<ToolRegistry>,
-    turns: Arc<Mutex<HashMap<String, mpsc::UnboundedSender<ToolRequest>>>>,
+    turns: Turns,
 }
 
 impl BridgeServer {
     /// 요청 주소의 키로 열린 턴을 찾는다.
-    fn turn(
-        &self,
-        context: &RequestContext<RoleServer>,
-    ) -> Result<mpsc::UnboundedSender<ToolRequest>, ErrorData> {
+    fn turn(&self, context: &RequestContext<RoleServer>) -> Result<OpenTurn, ErrorData> {
         let key = context
             .extensions
             .get::<http::request::Parts>()
@@ -167,11 +188,12 @@ impl ServerHandler for BridgeServer {
         _request: Option<PaginatedRequestParams>,
         context: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, ErrorData> {
-        self.turn(&context)?;
+        let turn = self.turn(&context)?;
         let tools = self
             .tools
             .all_tools()
             .into_iter()
+            .filter(|tool| turn.allows(&tool.spec().name))
             .map(|tool| {
                 let spec = tool.spec();
                 let schema = match spec.input_schema {
@@ -192,13 +214,21 @@ impl ServerHandler for BridgeServer {
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
         let turn = self.turn(&context)?;
+        if !turn.allows(&request.name) {
+            return Ok(to_result(ToolOutput::error(format!(
+                "`{}` 도구는 이 대화에서 쓸 수 없습니다.",
+                request.name
+            )))
+            .into());
+        }
         let (reply, result) = oneshot::channel();
-        turn.send(ToolRequest {
-            name: request.name.to_string(),
-            input: Value::Object(request.arguments.unwrap_or_default()),
-            reply,
-        })
-        .map_err(|_| ErrorData::invalid_request("this tool session is closed", None))?;
+        turn.sender
+            .send(ToolRequest {
+                name: request.name.to_string(),
+                input: Value::Object(request.arguments.unwrap_or_default()),
+                reply,
+            })
+            .map_err(|_| ErrorData::invalid_request("this tool session is closed", None))?;
         let output = result
             .await
             .unwrap_or_else(|_| ToolOutput::error("The turn ended before the tool finished."));
