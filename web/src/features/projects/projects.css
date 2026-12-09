@@ -354,3 +354,98 @@
   align-items: center;
   gap: 6px;
 }
+
+/* 프로젝트 아이콘: 어두운 둥근 타일 위에 프로젝트 색으로 빛나는 선 아이콘. */
+.project-icon {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  border-radius: 28%;
+  background: #17171b;
+  color: var(--tint);
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--tint) 30%, transparent),
+    0 0 10px -3px color-mix(in srgb, var(--tint) 55%, transparent);
+}
+
+.project-icon svg {
+  filter: drop-shadow(0 0 2.5px color-mix(in srgb, var(--tint) 80%, transparent));
+}
+
+.pd-look {
+  display: flex;
+  gap: 16px;
+  align-items: flex-start;
+}
+
+.pd-look-picks {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.pd-icons {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, 30px);
+  gap: 4px;
+}
+
+.pd-icon-pick {
+  width: 30px;
+  height: 30px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: none;
+  color: var(--muted);
+}
+
+.pd-icon-pick:hover {
+  background: var(--surface);
+  color: var(--text);
+}
+
+.pd-icon-pick[aria-checked='true'] {
+  border-color: var(--tint);
+  color: var(--tint);
+  background: var(--surface);
+}
+
+.pd-colors {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.pd-color-pick {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 2px solid var(--panel);
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px var(--border);
+}
+
+.pd-color-pick[aria-checked='true'] {
+  box-shadow: 0 0 0 2px var(--text);
+}
+
+.pd-color-auto {
+  height: 22px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: none;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.pd-color-auto[aria-checked='true'] {
+  border-color: var(--text);
+  color: var(--text);
+}

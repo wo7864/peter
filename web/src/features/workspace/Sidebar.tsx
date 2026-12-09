@@ -5,7 +5,8 @@ import { Modal } from '../../shared/ui/Modal'
 import type { AccountUsage } from '../../shared/types/AccountUsage'
 import { createBrowserTab, createEmulatorTab } from '../panels/tabs'
 import { NewProjectDialog } from '../projects/ProjectDialogs'
-import { projectColor, projectStatus, useProjects } from '../projects/useProjects'
+import { ProjectIcon } from '../projects/ProjectIcon'
+import { projectStatus, useProjects } from '../projects/useProjects'
 import { SchedulePanel } from '../schedules/SchedulePanel'
 import type { useSchedules } from '../schedules/useSchedules'
 import { hasTrouble } from '../status/model'
@@ -144,7 +145,7 @@ function ProjectRow({ summary, number, behind, onPick }: { summary: ProjectSumma
   return (
     <button type="button" className="side-project" data-open={number !== undefined} onClick={() => onPick(summary.project.id)}>
       <span className="side-project-line">
-        <span className="swatch" style={{ background: projectColor(summary.project) }} aria-hidden="true" />
+        <ProjectIcon project={summary.project} size={20} />
         <span className="side-project-name">{summary.project.name}</span>
         {number && <span className="side-place">{number}</span>}
         {!number && behind && <span className="side-place">뒤</span>}
@@ -169,9 +170,8 @@ function RailProject({ summary, number, behind, onPick }: { summary: ProjectSumm
       aria-label={`${summary.project.name}${status.text ? `, ${status.text}` : ''}`}
       title={summary.project.name}
       onClick={() => onPick(summary.project.id)}
-      style={{ color: number !== undefined ? projectColor(summary.project) : undefined }}
     >
-      <Icon name="folder" size={18} />
+      <ProjectIcon project={summary.project} size={28} />
       {status.tone !== 'idle' && <span className="dot rail-dot" data-tone={status.tone} aria-hidden="true" />}
       {(number || behind) && <span className="rail-place">{number ?? '뒤'}</span>}
     </button>

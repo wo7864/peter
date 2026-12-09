@@ -261,6 +261,8 @@ fn projects_keep_folders_in_order() {
         memory: String::new(),
         coordinator: None,
         is_default: false,
+        icon: Some("rocket".into()),
+        color: Some("#ff6b3d".into()),
         created_at: 1,
     };
     store.create_project(&project).unwrap();
@@ -274,6 +276,8 @@ fn projects_keep_folders_in_order() {
     let listed = store.list_projects().unwrap();
     assert_eq!(listed[0].folders, ["C:/b"]);
     assert!(listed[0].is_default);
+    assert_eq!(listed[0].icon.as_deref(), Some("rocket"));
+    assert_eq!(listed[0].color.as_deref(), Some("#ff6b3d"));
 }
 
 #[test]

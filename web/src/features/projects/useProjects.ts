@@ -53,8 +53,9 @@ export function useProject(id: string): ProjectSummary | null {
 
 const COLORS = ['#9db4ff', '#c7a6ff', '#8fd6a8', '#e8a3a3', '#7fd1d9', '#d9c27f']
 
-/** 프로젝트를 구분하는 작은 사각 표시의 색. 기본 프로젝트는 회색. */
-export function projectColor(project: Pick<Project, 'id' | 'is_default'>): string {
+/** 프로젝트 색. 사용자가 고른 색, 없으면 id로 정한 색(기본 프로젝트는 회색). */
+export function projectColor(project: Pick<Project, 'id' | 'is_default' | 'color'>): string {
+  if (project.color) return project.color
   if (project.is_default) return 'var(--muted)'
   let hash = 0
   for (const char of project.id) hash = (hash * 31 + char.charCodeAt(0)) >>> 0

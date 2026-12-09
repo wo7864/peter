@@ -127,6 +127,14 @@ pub struct UpdateProjectRequest {
     #[serde(default)]
     #[ts(optional)]
     pub memory: Option<String>,
+    /// 아이콘 이름. 빈 문자열이면 지운다.
+    #[serde(default)]
+    #[ts(optional)]
+    pub icon: Option<String>,
+    /// `#rrggbb`. 빈 문자열이면 지운다.
+    #[serde(default)]
+    #[ts(optional)]
+    pub color: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize, TS)]
@@ -222,6 +230,8 @@ pub async fn update(
         folders: request.folders,
         instructions: request.instructions,
         memory: request.memory,
+        icon: request.icon,
+        color: request.color,
     };
     match state.projects.update(&ProjectId::new(id), patch) {
         Ok(project) => Json(project).into_response(),
