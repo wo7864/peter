@@ -172,7 +172,7 @@ function RailProject({ summary, number, behind, onPick }: { summary: ProjectSumm
     <>
     <button
       type="button"
-      className="rail-btn"
+      className="rail-btn rail-project"
       data-open={number !== undefined}
       aria-label={`${summary.project.name}${status.text ? `, ${status.text}` : ''}`}
       title={summary.project.name}

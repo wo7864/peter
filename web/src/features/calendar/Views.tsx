@@ -12,6 +12,7 @@ import {
   viewRange,
 } from './dates'
 import { hiddenPerDay, layoutDay, layoutWeek } from './layout'
+import type { ScheduleRun } from '../../shared/types/ScheduleRun'
 import { itemKey, itemSpan, itemsByDay, type CalendarItem } from './model'
 
 /** 월 보기에서 하루 칸에 보이는 최대 줄 수. */
@@ -29,6 +30,13 @@ interface ViewProps {
   onOpenDay: (day: string) => void
 }
 
+/** 회차 시각. 여러 번이면 첫·마지막 시각과 횟수. */
+function runTimes(runs: ScheduleRun[]): string {
+  const first = formatTime(new Date(runs[0].at))
+  if (runs.length === 1) return first
+  return `${first}–${formatTime(new Date(runs[runs.length - 1].at))} · ${runs.length}번`
+}
+
 function itemColor(item: CalendarItem): CSSProperties {
   return item.kind === 'event' ? ({ '--c': item.event.color } as CSSProperties) : {}
 }
@@ -38,6 +46,7 @@ function ItemLabel({ item, withTime }: { item: CalendarItem; withTime: boolean }
     return (
       <>
         {withTime && <span className="ev-time">{shortTime(new Date(item.run.at))}</span>}
+        {item.runs.length > 1 && <span className="ev-count">×{item.runs.length}</span>}
         {item.run.name}
       </>
     )
@@ -59,14 +68,14 @@ function ItemLabel({ item, withTime }: { item: CalendarItem; withTime: boolean }
 function chipClass(item: CalendarItem, selected: string | null, filled: boolean): string {
   const classes = ['ev']
   if (item.kind === 'run') classes.push('sch')
-  if (item.kind === 'run' && item.run.past) classes.push('past')
+  if (item.kind === 'run' && item.runs.every((run) => run.past)) classes.push('past')
   if (filled) classes.push('filled')
   if (item.kind === 'event' && item.event.id === selected) classes.push('sel')
   return classes.join(' ')
 }
 
 function chipTitle(item: CalendarItem): string {
-  if (item.kind === 'run') return `예약 실행 · ${item.run.name} · ${formatTime(new Date(item.run.at))}`
+  if (item.kind === 'run') return `예약 실행 · ${item.run.name} · ${runTimes(item.runs)}`
   return item.event.title
 }
 
@@ -289,7 +298,7 @@ export function ListRow({ item, selected, onSelect }: { item: CalendarItem; sele
 }
 
 function listTime(item: CalendarItem): string {
-  if (item.kind === 'run') return formatTime(new Date(item.run.at))
+  if (item.kind === 'run') return runTimes(item.runs)
   if (item.event.all_day) return '종일'
   return formatTime(new Date(item.event.start))
 }

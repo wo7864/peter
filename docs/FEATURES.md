@@ -17,10 +17,10 @@ main의 코드(`e57ebc7`)를 기준으로 정리했다. 기능을 더하거나 �
 | A2UI | 답변의 ```` ```a2ui ```` 블록을 양식·카드·차트로 그리고 조작을 되돌려 보낸다 | 대화 | 대화 | `agent/prompt.rs`, `web/src/features/a2ui` |
 | 변경 사항·체크포인트 | 작업 폴더 diff, 커밋·버리기, 턴 체크포인트 복원 | 스레드 메뉴 "변경" → 패널 | 스레드의 ⋯ → 변경 사항 보기 | `agent/git.rs` · `/api/sessions/{id}/changes…`, `/checkpoints/{commit}/restore` |
 | 아티팩트(문서) | html·svg·markdown·pdf·text, 버전 기록 | "스레드" 메뉴의 문서 목록, 발행 시 패널 | 발행 때 열린 화면 패널(목록 없음) | `agent/projects.rs` · `/api/artifacts…` |
-| 칸·패널 배치 | 여러 프로젝트를 칸으로, 탭 붙이기·꺼내기(◫ 버튼, 탭 끌어 놓기), 칸 제목 끌어 순서 바꾸기, 뒤 칸 | 작업 공간 | 더보기의 "화면" 탭 줄 | `web/src/features/workspace`, `domain/panel.rs` |
+| 칸·패널 배치 | 여러 프로젝트를 칸으로, 탭 붙이기·꺼내기(◫ 버튼, 탭 끌어 놓기), 칸 제목 끌어 순서 바꾸기, 칸 아래쪽에 놓아 위아래로 나누기, 뒤 칸 | 작업 공간 | 더보기의 "화면" 탭 줄 | `web/src/features/workspace`, `domain/panel.rs` |
 | **내장 브라우저** | 데스크톱 앱이 켜져 있으면 앱 창 안의 웹뷰(화면 하나, 별도 프로필)를 패널에 띄워 직접 쓴다. 꺼져 있으면 서버가 전용 Chrome(없으면 Edge)을 창 없이 띄우고 화면을 비춰 준다. 에이전트는 어느 쪽이든 CDP로 `browser_*` 조작, 조작을 시작하면 패널이 열린다. 앱 안 웹뷰는 에이전트가 조작하는 동안에만 자동화 표시(`navigator.webdriver`)가 켜지고, 마지막 조작 5초 뒤 표시를 끄고 1분 뒤 연결을 푼다 | 사이드바 "브라우저" | 더보기 → 브라우저, 대화 ⋯ → 브라우저 열기 | `device-browser`, `tauri/src/browser.rs`, `api/browser.rs`, `api/screen.rs` · `/api/browser…`, `/ws/screen` |
 | 에뮬레이터 화면 | Android 화면 실시간(H.264/JPEG), 터치·키보드 입력, AVD 실행 | 사이드바 "에뮬레이터" | 더보기 → 에뮬레이터 화면, 대화 ⋯ | `device-android`, `api/devices.rs`, `api/screen.rs` · `/api/devices…`, `/api/emulators…`, `/ws/screen` |
-| 캘린더 | 월·주·목록(모바일은 월·목록·일), 반복 일정, 되돌리기, Google 양방향 동기화(인증값 있을 때), 예약 실행 겹쳐 보기 | 사이드바 "캘린더" | 더보기 → 캘린더 | `agent/calendar`, `google-calendar`, `api/calendar.rs` · `/api/calendar…`, `/ws/calendar` |
+| 캘린더 | 월·주·목록(모바일은 월·목록·일), 반복 일정, 되돌리기, Google 양방향 동기화(인증값 있을 때), 예약 실행 겹쳐 보기(같은 예약은 하루 한 칸으로 묶음) | 사이드바 "캘린더" | 더보기 → 캘린더 | `agent/calendar`, `google-calendar`, `api/calendar.rs` · `/api/calendar…`, `/ws/calendar` |
 | 알림 | 일정 알림(놓친 알림, 다시 알림), 턴 알림, Web Push·OS 알림 | 캘린더 설정, 알림 토스트 | 더보기 → 알림 | `agent/push.rs`, `web-push`, `api/push.rs` · `/api/push…` |
 | 예약 실행 | 간격 또는 매일 시각에 새 대화로 지시. Android 작업은 에뮬레이터 자동 기동 | 사이드바 "예약" | 더보기 → 예약 실행 | `agent/scheduler.rs`, `api/schedules.rs` · `/api/schedules…` |
 | 게임존 | Inflation RPG 현황·진행 기록·플레이북·도구, 자동 플레이 시작·정지, 셀프힐링 상태. 플레이(예약)·자가 수리는 라우터 설정과 무관하게 게임존 전용 Gemini(agy, `AGENT_GAME_MODEL`, 기본 `gemini-4-hydrogen-medium`) 세션으로만 돌고, 일반 대화·코디네이터·외부 MCP의 `irpg_*` 호출은 거절 | 사이드바 "게임존" | 더보기 → 게임존 | `api/guide.rs`, `inflation-rpg`, `playbooks` · `/api/games…`, `/api/toolsets`, `/api/playbooks…` |

@@ -335,6 +335,11 @@ button.link {
   color: var(--muted);
 }
 
+.ev-count {
+  margin-right: 4px;
+  color: var(--muted);
+}
+
 .calendar-page button.ev.sel {
   outline: 2px solid var(--c);
   outline-offset: -1px;

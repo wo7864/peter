@@ -114,8 +114,11 @@ function Origin({ event, onOpenSession }: { event: EventView; onOpenSession: (id
   )
 }
 
-/** 예약 실행 회차 상세(읽기 전용). */
-export function RunDetail({ run, onClose }: { run: ScheduleRun; onClose: () => void }) {
+/** 예약 실행 회차 상세(읽기 전용). 하루에 여러 번 돈 예약은 첫·마지막 시각과 횟수를 보인다. */
+export function RunDetail({ runs, onClose }: { runs: ScheduleRun[]; onClose: () => void }) {
+  const run = runs[0]
+  const last = runs[runs.length - 1]
+  const done = runs.filter((item) => item.past).length
   return (
     <aside className="cal-det" aria-label="예약 실행">
       <div className="det-head">
@@ -126,8 +129,15 @@ export function RunDetail({ run, onClose }: { run: ScheduleRun; onClose: () => v
       </div>
       <Row label="시각">
         {formatDay(new Date(run.at))} {formatTime(new Date(run.at))}
+        {runs.length > 1 && ` – ${formatTime(new Date(last.at))}`}
       </Row>
-      <Row label="상태">{run.past ? '실행함' : '실행 예정'}</Row>
+      {runs.length > 1 ? (
+        <Row label="횟수">
+          {runs.length}번 (실행함 {done}, 실행 예정 {runs.length - done})
+        </Row>
+      ) : (
+        <Row label="상태">{run.past ? '실행함' : '실행 예정'}</Row>
+      )}
       <p className="cal-note">예약 실행은 캘린더에 겹쳐 보이기만 합니다. 바꾸려면 작업 공간의 예약 패널을 쓰세요.</p>
     </aside>
   )

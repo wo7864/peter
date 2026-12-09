@@ -4,16 +4,19 @@ import type { ScheduleRun } from '../../shared/types/ScheduleRun'
 import { WEEKDAYS, eventDays, eventEnd, eventStart, fromKey, toKey } from './dates'
 import type { Span } from './layout'
 
-/** 화면에 놓는 항목: 일정, 또는 겹쳐 보는 예약 실행(읽기 전용). */
-export type CalendarItem = { kind: 'event'; event: EventView } | { kind: 'run'; run: ScheduleRun }
+/**
+ * 화면에 놓는 항목: 일정, 또는 겹쳐 보는 예약 실행(읽기 전용).
+ * 같은 예약이 하루에 여러 번 돌면 한 항목으로 묶는다. `run`은 그날 첫 회차, `runs`는 그날 모든 회차(시각 순)다.
+ */
+export type CalendarItem = { kind: 'event'; event: EventView } | { kind: 'run'; run: ScheduleRun; runs: ScheduleRun[] }
 
 /** 예약 실행은 짧은 표시로 그린다. */
 const RUN_MINUTES = 20
 
 export function itemSpan(item: CalendarItem): Span {
   if (item.kind === 'run') {
-    const start = new Date(item.run.at)
-    return { start, end: new Date(item.run.at + RUN_MINUTES * 60_000), allDay: false }
+    const last = item.runs[item.runs.length - 1]
+    return { start: new Date(item.run.at), end: new Date(last.at + RUN_MINUTES * 60_000), allDay: false }
   }
   return { start: eventStart(item.event), end: eventEnd(item.event), allDay: item.event.all_day }
 }
@@ -39,8 +42,18 @@ export function itemsByDay(items: CalendarItem[], from: string, to: string): Map
 export function itemsOf(events: EventView[], runs: ScheduleRun[], hidden: Set<string>): CalendarItem[] {
   return [
     ...events.filter((event) => !hidden.has(event.calendar_id)).map((event) => ({ kind: 'event' as const, event })),
-    ...runs.map((run) => ({ kind: 'run' as const, run })),
+    ...groupRuns(runs),
   ]
+}
+
+/** 같은 예약의 같은 날 회차를 한 항목으로 묶는다. 1분마다 도는 예약이 날짜 칸을 덮지 않게 한다. */
+export function groupRuns(runs: ScheduleRun[]): CalendarItem[] {
+  const groups = new Map<string, ScheduleRun[]>()
+  for (const run of [...runs].sort((a, b) => a.at - b.at)) {
+    const key = `${run.schedule_id}:${toKey(new Date(run.at))}`
+    groups.set(key, [...(groups.get(key) ?? []), run])
+  }
+  return [...groups.values()].map((list) => ({ kind: 'run' as const, run: list[0], runs: list }))
 }
 
 export const ACCESS_LABEL: Record<CalendarAccess, string> = {

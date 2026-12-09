@@ -10,6 +10,9 @@
   flex: 1;
   min-width: 0;
   overflow: auto;
+  /* 캘린더처럼 flex: 1인 페이지가 남은 높이를 다 채우게 한다. */
+  display: flex;
+  flex-direction: column;
 }
 
 /* 사이드바 */
@@ -204,11 +207,18 @@
   right: 7px;
 }
 
+/* 프로젝트 아이콘 아래에 칸 번호를 따로 한 줄로 둔다. */
+.rail-project {
+  height: auto !important;
+  min-height: 40px;
+  flex-direction: column;
+  gap: 3px;
+  padding: 6px 0;
+}
+
 .rail-place {
-  position: absolute;
-  bottom: 1px;
   color: var(--muted);
-  font-size: 9px;
+  font-size: 10px;
   line-height: 1;
 }
 
@@ -318,6 +328,43 @@
 
 .col[data-drop='after']::after {
   right: 0;
+}
+
+.col[data-drop='below']::after {
+  top: auto;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  width: auto;
+  height: 3px;
+}
+
+/* 위아래로 나눈 칸: 맨 위 칸 아래에 붙은 칸들이 높이를 나눠 갖는다. */
+.col-stack {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  border-right: 1px solid var(--border);
+}
+
+.col-stack > .col {
+  flex: 1 1 0;
+  min-height: 0;
+  border-right: 0;
+}
+
+.col-stack > .col + .col,
+.col-stack > .col + .col-stack,
+.col-stack > .col-stack + .col,
+.col-stack > .col-stack + .col-stack {
+  border-top: 1px solid var(--border);
+}
+
+.col-stack > .col-stack {
+  flex: 1 1 0;
+  min-height: 0;
+  border-right: 0;
 }
 
 .col-head[draggable='true'] {

@@ -44,7 +44,7 @@ export function CalendarPage({ onOpenSession }: Props) {
   const [editor, setEditor] = useState<Editor | null>(null)
   const [pending, setPending] = useState<PendingScope | null>(null)
   const [settingsOpen, setSettingsOpen] = useState(false)
-  const [selectedRun, setSelectedRun] = useState<ScheduleRun | null>(null)
+  const [selectedRun, setSelectedRun] = useState<ScheduleRun[] | null>(null)
   const [fetched, setFetched] = useState<EventView | null>(null)
 
   // 처음 열 때 알림 권한이 미결정이면 요청한다(백그라운드/트레이 비서 알림용).
@@ -80,7 +80,7 @@ export function CalendarPage({ onOpenSession }: Props) {
   const go = (patch: Partial<typeof route>) => navigate({ ...route, ...patch })
   const select = (item: CalendarItem) => {
     if (item.kind === 'run') {
-      setSelectedRun(item.run)
+      setSelectedRun(item.runs)
       go({ event: null })
     } else {
       setSelectedRun(null)
@@ -227,7 +227,7 @@ export function CalendarPage({ onOpenSession }: Props) {
         </DetailScreen>
       ) : selectedRun ? (
         <DetailScreen narrow={narrow} title="예약 실행" onClose={() => setSelectedRun(null)}>
-          <RunDetail run={selectedRun} onClose={() => setSelectedRun(null)} />
+          <RunDetail runs={selectedRun} onClose={() => setSelectedRun(null)} />
         </DetailScreen>
       ) : (
         <aside className="cal-det empty">
