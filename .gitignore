@@ -17,3 +17,7 @@ secrets/
 *.db
 *.db-shm
 *.db-wal
+
+# Playwright
+web/test-results/
+web/playwright-report/

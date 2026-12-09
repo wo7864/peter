@@ -16,6 +16,10 @@ const RECENT_CALLS: usize = 30;
 
 /// 초기화 시각을 모를 때 한도에 걸린 모델을 피하는 시간.
 const DEFAULT_LIMIT_PAUSE: Duration = Duration::from_secs(30 * 60);
+/// 로그인·인증 오류가 난 모델을 피하는 시간. 사용자가 다시 로그인할 때까지 매번 실패하지 않게 한다.
+const AUTH_PAUSE: Duration = Duration::from_secs(10 * 60);
+/// 재시도까지 다 실패한 모델을 피하는 시간(크래시·응답 없음이 이어질 때).
+const BROKEN_PAUSE: Duration = Duration::from_secs(2 * 60);
 
 /// 턴 실행 정책. 환경 변수로 바꾼다.
 #[derive(Debug, Clone)]
@@ -143,6 +147,24 @@ const TRANSIENT_WORDS: &[&str] = &[
     "unavailable",
 ];
 
+/// 로그인·인증 문제를 뜻하는 말(소문자).
+const AUTH_WORDS: &[&str] = &[
+    "not logged in",
+    "please run /login",
+    "please log in",
+    "login required",
+    "invalid api key",
+    "authentication",
+    "unauthenticated",
+    "unauthorized",
+    "401",
+    "oauth token",
+    "token has expired",
+    "credentials",
+    "executable not found",
+    "program not found",
+];
+
 /// `Claude AI usage limit reached|1767225600`처럼 `|` 뒤에 붙은 초기화 시각.
 fn reset_in_text(message: &str) -> Option<u64> {
     let (_, rest) = message.rsplit_once('|')?;
@@ -171,6 +193,11 @@ fn quota_reset(quota: &Quota) -> Option<u64> {
         })
 }
 
+fn is_auth_text(message: &str) -> bool {
+    let lower = message.to_lowercase();
+    AUTH_WORDS.iter().any(|word| lower.contains(word))
+}
+
 /// 공급자 하나의 최근 상태.
 #[derive(Debug, Default)]
 pub struct Health {
@@ -181,6 +208,8 @@ pub struct Health {
 struct HealthState {
     /// 이 시각(Unix 초)까지 한도에 걸려 있다.
     limited_until: Option<u64>,
+    /// 한도는 아니지만 이 시각까지 실패가 이어질 것 같아 피한다(인증 오류, 재시도 끝난 크래시).
+    benched_until: Option<u64>,
     calls: u32,
     failures: u32,
     /// 끝까지 간 실행의 응답 시간 합과 수.
@@ -202,6 +231,15 @@ impl Health {
 
     pub fn is_limited(&self) -> bool {
         self.limited_until().is_some()
+    }
+
+    /// 한도에 걸렸거나 실패가 이어져 잠시 피하는 중이면 참. 라우터가 다른 모델로 먼저 보낼 때 쓴다.
+    pub fn is_unavailable(&self) -> bool {
+        let state = lock(&self.state);
+        [state.limited_until, state.benched_until]
+            .into_iter()
+            .flatten()
+            .any(|until| until > now_secs())
     }
 
     /// CLI 실행 한 번을 기록한다.
@@ -256,7 +294,9 @@ impl Health {
     }
 
     pub(crate) fn record_success(&self) {
-        lock(&self.state).limited_until = None;
+        let mut state = lock(&self.state);
+        state.limited_until = None;
+        state.benched_until = None;
     }
 
     pub(crate) fn record_failure(&self, failure: &Failure) {
@@ -264,7 +304,14 @@ impl Health {
             let fallback = now_secs() + DEFAULT_LIMIT_PAUSE.as_secs();
             let until = resets_at.filter(|at| *at > now_secs()).unwrap_or(fallback);
             lock(&self.state).limited_until = Some(until);
+            return;
         }
+        let pause = match failure {
+            Failure::Fatal(message) if is_auth_text(message) => AUTH_PAUSE,
+            Failure::Transient(_) => BROKEN_PAUSE,
+            _ => return,
+        };
+        lock(&self.state).benched_until = Some(now_secs() + pause.as_secs());
     }
 }
 
@@ -325,5 +372,19 @@ mod tests {
 
         health.record_failure(&Failure::Transient("x".into()));
         assert!(!health.is_limited());
+    }
+
+    #[test]
+    fn auth_and_exhausted_retries_bench_the_model_until_it_succeeds() {
+        let health = Health::default();
+        health.record_failure(&Failure::Fatal("bad request".into()));
+        assert!(!health.is_unavailable());
+        health.record_failure(&Failure::Fatal("Not logged in · Please run /login".into()));
+        assert!(health.is_unavailable());
+        assert!(!health.is_limited());
+        health.record_success();
+        assert!(!health.is_unavailable());
+        health.record_failure(&Failure::Transient("CLI가 결과 없이 끝났습니다".into()));
+        assert!(health.is_unavailable());
     }
 }

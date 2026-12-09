@@ -6,6 +6,8 @@
 //! - `FAKE:fail-first <상태 파일>`: 상태 파일이 없으면 만들고 결과 없이 죽는다(다음 시도는 지나간다).
 //! - `FAKE:crash`: 결과 없이 죽는다.
 //! - `FAKE:limit [모델]`: 사용량 한도에 걸린 것처럼 끝난다. 모델을 주면 그 모델일 때만.
+//! - `FAKE:auth [모델]`: 로그인이 풀린 것처럼 끝난다. 모델을 주면 그 모델일 때만.
+//! - `FAKE:missing-session`: `--resume`으로 이어 하려 하면 세션이 없다며 끝난다(새로 시작하면 지나간다).
 //! - `FAKE:garble`: 모르는 모양의 JSON 줄만 내고 끝난다(출력 형식이 바뀐 CLI).
 //!
 //! `--version`·`--help`는 진짜 CLI처럼 답한다. `FAKE_CLI_HELP`가 있으면 도움말을 그 글로 바꾼다.
@@ -94,6 +96,21 @@ fn main() {
                 emit(
                     &json!({"type":"result","subtype":"success","is_error":true,"session_id":session,
                     "result":format!("Claude AI usage limit reached|{resets}")}),
+                );
+                std::process::exit(1);
+            }
+            (Some("auth"), only, _) if only.is_none_or(|only| only == model) => {
+                emit(
+                    &json!({"type":"result","subtype":"success","is_error":true,"session_id":session,
+                    "result":"Invalid API key · Please run /login"}),
+                );
+                std::process::exit(1);
+            }
+            (Some("missing-session"), _, _) if after("--resume").is_some() => {
+                emit(
+                    &json!({"type":"result","subtype":"error_during_execution","is_error":true,
+                    "session_id":session,
+                    "result":format!("No conversation found with session ID: {session}")}),
                 );
                 std::process::exit(1);
             }
