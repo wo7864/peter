@@ -35,7 +35,7 @@ main의 코드(`e57ebc7`)를 기준으로 정리했다. 기능을 더하거나 �
 | 외부 MCP | `agent`·`project`를 뺀 도구를 외부 MCP 클라이언트에 노출 | `api/mcp.rs` · `/mcp` |
 | 셀프힐링 | 오류·정체 감지 → 규칙·동적 도구·전략·Rust 패치, 검증·롤백 | `self-heal`, `api/self_heal.rs` · `/api/self-heal…`, `/api/admin/drain-restart` |
 | 원격 접속·인증 | 토큰, Host/Origin 검사, `tailscale serve` + Tailnet 신원, 웹 빌드 서빙 | `api/guard.rs`, `api/web.rs`, `app/tailscale.rs` |
-| 데스크톱 앱 | 내장 서버, 트레이, 자동 시작, 단일 인스턴스, Windows 토스트 | `tauri/` |
+| 데스크톱 앱 | 내장 서버, 트레이, 자동 시작, 단일 인스턴스, Windows 토스트, F11 전체화면 | `tauri/` |
 | 실행 스크립트 | 시작 메뉴 실행, Blue-Green 슈퍼바이저(에뮬레이터 감시 포함), 게임 스택 복구 | `scripts/` |
 
 ## 3. 에이전트 도구

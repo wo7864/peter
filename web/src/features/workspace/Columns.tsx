@@ -273,18 +273,22 @@ function AttachedPane({ index, project, tabs, active }: { index: number; project
         ) : (
           <div className="pane-tabs" role="tablist">
             {tabs.map((tab) => (
-              <button
-                key={tab.id}
-                type="button"
-                role="tab"
-                className="pane-tab"
-                aria-selected={tab.id === shown.id}
-                title={tab.title}
-                onClick={() => selectTab(project, tab.id)}
-              >
-                <span className="pane-kind">{tabKindLabel(tab)}</span>
-                <span className="pane-tab-title">{tab.title}</span>
-              </button>
+              <span key={tab.id} className="pane-tab-item" data-selected={tab.id === shown.id}>
+                <button
+                  type="button"
+                  role="tab"
+                  className="pane-tab"
+                  aria-selected={tab.id === shown.id}
+                  title={tab.title}
+                  onClick={() => selectTab(project, tab.id)}
+                >
+                  <span className="pane-kind">{tabKindLabel(tab)}</span>
+                  <span className="pane-tab-title">{tab.title}</span>
+                </button>
+                <button type="button" className="pane-tab-close" aria-label={`${tab.title} 닫기`} title="닫기" onClick={() => closeTabs(project, tab.id)}>
+                  <Icon name="close" size={11} strokeWidth={2.2} />
+                </button>
+              </span>
             ))}
           </div>
         )}

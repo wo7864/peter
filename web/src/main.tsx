@@ -6,6 +6,7 @@ import { trackAppBadge } from './shared/platform/badge'
 import { registerServiceWorker } from './shared/platform/push'
 import { initTheme } from './shared/platform/theme'
 import { trackVisualViewport } from './shared/platform/viewport'
+import { bindFullscreenKey } from './shared/platform/window'
 
 initTheme()
 
@@ -16,6 +17,7 @@ if (!root) throw new Error('#root element not found')
 registerServiceWorker()
 trackVisualViewport()
 trackAppBadge()
+bindFullscreenKey()
 
 createRoot(root).render(
   <StrictMode>

@@ -442,6 +442,18 @@
   overflow-x: auto;
 }
 
+.pane-tab-item {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex: none;
+  border-radius: 6px;
+}
+
+.pane-tab-item[data-selected='true'] {
+  background: var(--surface);
+}
+
 .pane-tab {
   display: flex;
   align-items: center;
@@ -457,11 +469,41 @@
 }
 
 .pane-tab[aria-selected='true'] {
+  color: var(--text);
+}
+
+/* 탭에 마우스를 올리면 오른쪽 끝에 닫기 버튼이 뜬다. */
+.pane-tab-close {
+  position: absolute;
+  right: 3px;
+  width: 18px;
+  height: 18px;
+  display: none;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
   background: var(--surface);
+  color: var(--muted);
+}
+
+.pane-tab-item:hover .pane-tab-close,
+.pane-tab-close:focus-visible {
+  display: grid;
+}
+
+.pane-tab-item:hover .pane-tab {
+  padding-right: 24px;
+}
+
+.pane-tab-close:hover {
+  background: var(--border);
   color: var(--text);
 }
 
 .pane-kind {
+  flex: none;
+  white-space: nowrap;
   color: var(--muted);
   font-size: 10.5px;
 }

@@ -38,3 +38,14 @@ export async function focusAppWindow(): Promise<void> {
     await win.setFocus()
   }
 }
+
+/** 데스크톱 앱에서 F11로 전체화면(제목 표시줄 없음)을 켜고 끈다. */
+export function bindFullscreenKey(): void {
+  if (!isTauri()) return
+  window.addEventListener('keydown', (event) => {
+    if (event.key !== 'F11' || event.repeat) return
+    event.preventDefault()
+    const win = getCurrentWindow()
+    void win.isFullscreen().then((on) => win.setFullscreen(!on))
+  })
+}
