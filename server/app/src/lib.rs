@@ -379,6 +379,7 @@ async fn build_sessions(
     let zone = config.time_zone;
     let clock: Clock = Arc::new(move || current_time_line(zone, chrono::Utc::now()));
     let worktrees_dir = config.db.parent().map(|dir| dir.join("worktrees"));
+    let attachments_dir = config.db.with_file_name("attachments");
     let roles_file = config.db.with_file_name("router-roles.json");
     let game = CliBackend::new(
         gemini_cli(config.game, &instructions)?,
@@ -453,7 +454,10 @@ async fn build_sessions(
         None => sessions,
     };
     Ok((
-        sessions.with_game_factory(game).with_clock(clock),
+        sessions
+            .with_attachments_dir(attachments_dir)
+            .with_game_factory(game)
+            .with_clock(clock),
         usage,
         router_control,
     ))

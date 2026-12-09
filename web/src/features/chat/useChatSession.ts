@@ -3,6 +3,7 @@ import { EventSocket } from '../../shared/api/events'
 import { postJson } from '../../shared/api/http'
 import { sendDesktopNotification } from '../../shared/platform/notify'
 import { isAppFocused } from '../../shared/platform/window'
+import type { ImageUpload } from '../../shared/types/ImageUpload'
 import type { SendMessageRequest } from '../../shared/types/SendMessageRequest'
 import { createBrowserTab } from '../panels/tabs'
 import { groupOf, useLayout } from '../workspace/layout'
@@ -65,8 +66,8 @@ export function useChatSession(sessionId: string, project: string | null, onSess
   }, [api, sessionId, project])
 
   const send = useCallback(
-    async (text: string) => {
-      const body: SendMessageRequest = { text }
+    async (text: string, images?: ImageUpload[]) => {
+      const body: SendMessageRequest = images && images.length > 0 ? { text, images } : { text }
       try {
         await postJson(`/api/sessions/${sessionId}/messages`, body)
       } catch (error) {

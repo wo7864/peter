@@ -70,6 +70,7 @@ fn round_trips_sessions_events_and_state_across_reopen() {
                 text: "hi".into(),
                 queued: false,
                 from: None,
+                attachments: Vec::new(),
             },
         ),
         event(2, AgentEvent::TurnStarted),
@@ -338,4 +339,53 @@ fn lists_artifact_versions_newest_first_without_content() {
         [2, 1]
     );
     assert_eq!(versions[0].note.as_deref(), Some("표 추가"));
+}
+
+#[test]
+fn saves_reads_and_cascades_attachments() {
+    use domain::event::ImageAttachment;
+    use domain::session::StoredAttachment;
+
+    let store = SqliteStore::open_in_memory().unwrap();
+    let session = SessionId::new("s-attach");
+    store.create(&meta("s-attach", 1)).unwrap();
+
+    let record = StoredAttachment {
+        attachment: ImageAttachment {
+            id: "att-1".into(),
+            media_type: "image/png".into(),
+            name: Some("clip.png".into()),
+            size: 128,
+        },
+        session_id: session.clone(),
+        path: "/tmp/att-1.png".into(),
+        created_at: 42,
+    };
+    store.save_attachment(&record).unwrap();
+    assert_eq!(store.get_attachment(&session, "att-1").unwrap(), Some(record));
+    assert_eq!(
+        store
+            .get_attachment(&SessionId::new("other"), "att-1")
+            .unwrap(),
+        None
+    );
+
+    // 세션을 삭제하면 첨부 메타데이터도 함께 지워진다.
+    store.delete(&session).unwrap();
+    assert_eq!(store.get_attachment(&session, "att-1").unwrap(), None);
+}
+
+#[test]
+fn reads_legacy_user_message_event_without_attachments() {
+    let raw = r#"{"type":"user_message","text":"legacy","queued":false}"#;
+    let parsed: AgentEvent = serde_json::from_str(raw).unwrap();
+    assert_eq!(
+        parsed,
+        AgentEvent::UserMessage {
+            text: "legacy".into(),
+            queued: false,
+            from: None,
+            attachments: Vec::new(),
+        }
+    );
 }

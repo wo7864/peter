@@ -112,6 +112,7 @@ async fn restoring_closes_a_turn_cut_off_by_a_restart() {
             text: "hi".into(),
             queued: false,
             from: None,
+            attachments: Vec::new(),
         },
         AgentEvent::TurnStarted,
         AgentEvent::TextDelta { text: "he".into() },

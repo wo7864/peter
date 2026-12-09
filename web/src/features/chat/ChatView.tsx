@@ -1,7 +1,23 @@
-import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react'
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ClipboardEvent,
+  type DragEvent,
+  type FormEvent,
+  type KeyboardEvent,
+  type ReactNode,
+} from 'react'
 import { useNarrowScreen } from '../../shared/platform/viewport'
 import { Icon } from '../../shared/ui/icons'
 import { TodoPanel } from '../todos/TodoPanel'
+import {
+  encodeDraftAttachments,
+  extractImageFiles,
+  prepareDraftAttachments,
+  type DraftAttachment,
+} from './attachments'
 import { ChatHeader, type ChatHeaderProps } from './ChatHeader'
 import { ChatItemView } from './ChatItemView'
 import { answerOf, decisionOf } from './decision'
@@ -49,13 +65,28 @@ export function ChatView({ sessionId, project, onSessionLost, placeholder, heade
   const socket = useChatStore((state) => state.socket)
   const todos = useChatStore((state) => state.todos)
   const [draft, setDraft] = useState('')
+  const [attachments, setAttachments] = useState<DraftAttachment[]>([])
+  const [sending, setSending] = useState(false)
+  const [dragging, setDragging] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const endRef = useRef<HTMLDivElement>(null)
   const scroller = useRef<HTMLDivElement>(null)
   const textarea = useRef<HTMLTextAreaElement>(null)
+  const dragDepth = useRef(0)
+  const attachmentsRef = useRef<DraftAttachment[]>([])
   // 휴대폰: 사용자가 위쪽을 읽는 중이면 끌어내리지 않고 "새 메시지" 알약을 띄운다.
   const atBottom = useRef(true)
   const [unseen, setUnseen] = useState(false)
+
+  useEffect(() => {
+    attachmentsRef.current = attachments
+  }, [attachments])
+
+  useEffect(() => {
+    return () => {
+      for (const att of attachmentsRef.current) URL.revokeObjectURL(att.previewUrl)
+    }
+  }, [])
 
   useEffect(() => {
     if (!narrow || atBottom.current) endRef.current?.scrollIntoView({ block: 'end' })
@@ -84,28 +115,95 @@ export function ChatView({ sessionId, project, onSessionLost, placeholder, heade
     element.style.height = `${Math.min(element.scrollHeight, line * MAX_COMPOSER_LINES + 4)}px`
   }, [draft])
 
-  const sendText = async (text: string) => {
-    atBottom.current = true
-    setDraft('')
-    setError(null)
-    try {
-      await send(text)
-    } catch (cause) {
-      setDraft(text)
-      setError(`보내지 못했습니다: ${String(cause)}`)
+  const addImageFiles = (files: File[]) => {
+    if (files.length === 0) return
+    const { drafts, error: validationError } = prepareDraftAttachments(files, attachments.length)
+    if (drafts.length > 0) setAttachments((prev) => [...prev, ...drafts])
+    setError(validationError)
+  }
+
+  const removeAttachment = (id: string) => {
+    setAttachments((prev) => {
+      const target = prev.find((item) => item.id === id)
+      if (target) URL.revokeObjectURL(target.previewUrl)
+      return prev.filter((item) => item.id !== id)
+    })
+  }
+
+  const onPaste = (event: ClipboardEvent<HTMLTextAreaElement>) => {
+    const files = extractImageFiles(event.clipboardData)
+    if (files.length === 0) return
+    // 텍스트가 함께 없으면 기본 붙여넣기를 막아 빈 공백이 들어가는 것을 피한다.
+    if (!event.clipboardData.getData('text/plain')) {
+      event.preventDefault()
+    }
+    addImageFiles(files)
+  }
+
+  const onDragEnter = (event: DragEvent<HTMLElement>) => {
+    if (!event.dataTransfer.types.includes('Files')) return
+    event.preventDefault()
+    dragDepth.current += 1
+    setDragging(true)
+  }
+
+  const onDragOver = (event: DragEvent<HTMLElement>) => {
+    if (!event.dataTransfer.types.includes('Files')) return
+    event.preventDefault()
+    event.dataTransfer.dropEffect = 'copy'
+  }
+
+  const onDragLeave = (event: DragEvent<HTMLElement>) => {
+    if (!event.dataTransfer.types.includes('Files')) return
+    dragDepth.current = Math.max(0, dragDepth.current - 1)
+    if (dragDepth.current === 0) setDragging(false)
+  }
+
+  const onDrop = (event: DragEvent<HTMLElement>) => {
+    if (!event.dataTransfer.types.includes('Files')) return
+    event.preventDefault()
+    dragDepth.current = 0
+    setDragging(false)
+    const files = extractImageFiles(event.dataTransfer)
+    if (files.length > 0) {
+      addImageFiles(files)
+    } else if (event.dataTransfer.files.length > 0) {
+      setError('이미지 파일(PNG·JPEG·WebP·GIF)만 첨부할 수 있습니다.')
     }
   }
+
+  const sendMessage = async (text: string, pending: DraftAttachment[] = []) => {
+    if (sending) return
+    atBottom.current = true
+    setSending(true)
+    setError(null)
+    try {
+      const uploads = pending.length > 0 ? await encodeDraftAttachments(pending) : undefined
+      setDraft('')
+      setAttachments([])
+      await send(text, uploads)
+      for (const att of pending) URL.revokeObjectURL(att.previewUrl)
+    } catch (cause) {
+      setDraft(text)
+      setAttachments(pending)
+      setError(`보내지 못했습니다: ${String(cause)}`)
+    } finally {
+      setSending(false)
+    }
+  }
+
+  const canSend = !sending && (Boolean(draft.trim()) || attachments.length > 0)
 
   const submit = async (event?: FormEvent) => {
     event?.preventDefault()
     const text = draft.trim()
-    if (!text) return
-    if (text === '/clear' && onClear) {
+    if (!text && attachments.length === 0) return
+    if (text === '/clear' && attachments.length === 0 && onClear) {
       setDraft('')
       onClear()
       return
     }
-    await sendText(text)
+    await sendMessage(text, attachments)
   }
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -121,7 +219,14 @@ export function ChatView({ sessionId, project, onSessionLost, placeholder, heade
   const visible = items.filter(isVisible)
 
   return (
-    <section className="chat">
+    <section
+      className="chat"
+      data-dragging={dragging || undefined}
+      onDragEnter={onDragEnter}
+      onDragOver={onDragOver}
+      onDragLeave={onDragLeave}
+      onDrop={onDrop}
+    >
       {header && <ChatHeader {...header} onCancel={() => void cancel()} />}
       {strip}
       {!header && socket !== 'open' && (
@@ -149,7 +254,7 @@ export function ChatView({ sessionId, project, onSessionLost, placeholder, heade
             <p>Peter입니다. 무엇을 도와드릴까요?</p>
             <div className="quick-actions">
               {QUICK_ACTIONS.map((action) => (
-                <button key={action.label} type="button" onClick={() => void sendText(action.prompt)}>
+                <button key={action.label} type="button" onClick={() => void sendMessage(action.prompt)}>
                   {action.label}
                 </button>
               ))}
@@ -164,6 +269,24 @@ export function ChatView({ sessionId, project, onSessionLost, placeholder, heade
       </div>
 
       {error && <p className="hint error composer-error">{error}</p>}
+      {attachments.length > 0 && (
+        <div className="composer-attachments" aria-label="첨부 이미지 미리보기">
+          {attachments.map((att) => (
+            <div key={att.id} className="composer-thumb">
+              <img src={att.previewUrl} alt={att.name ?? '첨부 이미지'} />
+              <button
+                type="button"
+                className="composer-thumb-remove"
+                aria-label="첨부 이미지 삭제"
+                title="첨부 이미지 삭제"
+                onClick={() => removeAttachment(att.id)}
+              >
+                ×
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
       <form className="composer" onSubmit={(event) => void submit(event)}>
         {narrow && unseen && (
           <button type="button" className="new-messages" onClick={scrollToEnd}>
@@ -175,7 +298,8 @@ export function ChatView({ sessionId, project, onSessionLost, placeholder, heade
           value={draft}
           onChange={(event) => setDraft(event.target.value)}
           onKeyDown={onKeyDown}
-          placeholder={running ? '진행 중에도 이어서 지시할 수 있어요' : (placeholder ?? '무엇을 할까요?')}
+          onPaste={onPaste}
+          placeholder={running ? '진행 중에도 이어서 지시할 수 있어요' : (placeholder ?? '무엇을 할까요? (Ctrl+V로 이미지 첨부 가능)')}
           aria-label="메시지"
           rows={1}
         />
@@ -189,8 +313,8 @@ export function ChatView({ sessionId, project, onSessionLost, placeholder, heade
             type="submit"
             className="send"
             aria-label="보내기"
-            disabled={!draft.trim()}
-            hidden={running && !draft.trim()}
+            disabled={!canSend}
+            hidden={running && !canSend}
           >
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true">
               <path d="M12 19V5M5 12l7-7 7 7" />

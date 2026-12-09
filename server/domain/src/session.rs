@@ -3,7 +3,10 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::{event::SessionEvent, ids::SessionId};
+use crate::{
+    event::{ImageAttachment, SessionEvent},
+    ids::SessionId,
+};
 
 /// 세션 메타데이터.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -27,6 +30,17 @@ pub struct SessionMeta {
     pub branch: Option<String>,
 }
 
+/// 디스크에 저장된 첨부 이미지 기록.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoredAttachment {
+    pub attachment: ImageAttachment,
+    pub session_id: SessionId,
+    /// 로컬 파일 절대 경로.
+    pub path: String,
+    /// 저장 시각(Unix 밀리초).
+    pub created_at: u64,
+}
+
 #[derive(Debug, thiserror::Error)]
 #[error("session store error: {0}")]
 pub struct StoreError(pub String);
@@ -47,6 +61,18 @@ pub trait SessionStore: Send + Sync {
     fn load_state(&self, id: &SessionId) -> Result<Option<Value>, StoreError>;
     /// 세션과 그 이벤트·상태를 지운다. 없는 세션이면 아무 일도 하지 않는다.
     fn delete(&self, id: &SessionId) -> Result<(), StoreError>;
+    /// 세션의 첨부 이미지 메타데이터를 저장한다.
+    fn save_attachment(&self, _record: &StoredAttachment) -> Result<(), StoreError> {
+        Ok(())
+    }
+    /// 세션의 첨부 이미지 메타데이터를 읽는다.
+    fn get_attachment(
+        &self,
+        _session: &SessionId,
+        _id: &str,
+    ) -> Result<Option<StoredAttachment>, StoreError> {
+        Ok(None)
+    }
     /// 모아 둔 쓰기를 모두 반영할 때까지 기다린다.
     fn flush(&self);
 }

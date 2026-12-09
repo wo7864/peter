@@ -22,6 +22,22 @@ pub enum MessageFrom {
     Peter,
 }
 
+/// 사용자 메시지에 첨부한 이미지 메타데이터.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ImageAttachment {
+    pub id: String,
+    /// MIME 타입(`image/png`, `image/jpeg`, `image/webp`, `image/gif`).
+    pub media_type: String,
+    /// 원본 파일명(선택).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub name: Option<String>,
+    /// 파일 크기(바이트).
+    #[ts(type = "number")]
+    pub size: u64,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(tag = "type", rename_all = "snake_case")]
 #[ts(export)]
@@ -34,6 +50,9 @@ pub enum AgentEvent {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         from: Option<MessageFrom>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        #[ts(as = "Option<Vec<ImageAttachment>>", optional)]
+        attachments: Vec<ImageAttachment>,
     },
     TurnStarted,
     TextDelta {

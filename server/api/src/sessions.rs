@@ -2,13 +2,16 @@
 
 use std::path::PathBuf;
 
-use agent::{DeleteOutcome, SessionSummary, git};
+use agent::{
+    DeleteOutcome, MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS_PER_MESSAGE, SessionSummary, git,
+};
 use axum::{
     Json,
     extract::{Path, Query, State},
-    http::StatusCode,
+    http::{HeaderValue, StatusCode, header},
     response::{IntoResponse, Response},
 };
+use base64::Engine as _;
 use domain::{
     event::{AgentEvent, EventSink},
     ids::{ProjectId, SessionId},
@@ -70,10 +73,28 @@ pub struct DeleteQuery {
     pub force: bool,
 }
 
+/// 클라이언트가 메시지와 함께 올리는 이미지 페이로드.
+#[derive(Debug, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ImageUpload {
+    /// MIME 타입(`image/png`, `image/jpeg`, `image/webp`, `image/gif`).
+    pub media_type: String,
+    /// base64로 인코딩된 이미지 바이트.
+    pub data: String,
+    /// 원본 파일명(선택).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub name: Option<String>,
+}
+
 #[derive(Debug, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct SendMessageRequest {
+    #[serde(default)]
     pub text: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<ImageUpload>>", optional)]
+    pub images: Vec<ImageUpload>,
 }
 
 pub async fn list(State(state): State<AppState>) -> Response {
@@ -119,16 +140,112 @@ pub async fn send_message(
     Path(id): Path<String>,
     Json(request): Json<SendMessageRequest>,
 ) -> Response {
-    if request.text.trim().is_empty() {
-        return (StatusCode::BAD_REQUEST, "text must not be empty").into_response();
+    if request.text.trim().is_empty() && request.images.is_empty() {
+        return (StatusCode::BAD_REQUEST, "text or images must not be empty").into_response();
     }
-    match state.sessions.get(&SessionId::new(id)) {
-        Some(session) => {
-            state.projects.send(&session, request.text);
-            StatusCode::ACCEPTED.into_response()
+    if request.images.len() > MAX_ATTACHMENTS_PER_MESSAGE {
+        return (
+            StatusCode::BAD_REQUEST,
+            format!("이미지는 한 번에 최대 {MAX_ATTACHMENTS_PER_MESSAGE}장까지 첨부할 수 있습니다."),
+        )
+            .into_response();
+    }
+    let session_id = SessionId::new(id);
+    let Some(session) = state.sessions.get(&session_id) else {
+        return not_found();
+    };
+    let mut saved = Vec::with_capacity(request.images.len());
+    for image in request.images {
+        let raw = image
+            .data
+            .split_once(";base64,")
+            .map_or(image.data.as_str(), |(_, rest)| rest);
+        // base64 길이를 먼저 확인해 과도한 디코딩 메모리 할당을 막는다.
+        if raw.len() > (MAX_ATTACHMENT_BYTES / 3 + 4) * 4 {
+            cleanup_files(&saved);
+            return (
+                StatusCode::PAYLOAD_TOO_LARGE,
+                format!(
+                    "이미지 크기는 최대 {}MB까지 지원합니다.",
+                    MAX_ATTACHMENT_BYTES / (1024 * 1024)
+                ),
+            )
+                .into_response();
         }
-        None => not_found(),
+        let bytes = match base64::engine::general_purpose::STANDARD.decode(raw.trim()) {
+            Ok(bytes) => bytes,
+            Err(_) => {
+                cleanup_files(&saved);
+                return (StatusCode::BAD_REQUEST, "잘못된 base64 이미지 데이터입니다.")
+                    .into_response();
+            }
+        };
+        match state
+            .sessions
+            .save_attachment(&session_id, &image.media_type, image.name, &bytes)
+        {
+            Ok(record) => saved.push(record),
+            Err(message) => {
+                cleanup_files(&saved);
+                return (StatusCode::BAD_REQUEST, message).into_response();
+            }
+        }
     }
+    state
+        .projects
+        .send_with_attachments(&session, request.text, saved);
+    StatusCode::ACCEPTED.into_response()
+}
+
+fn cleanup_files(records: &[domain::session::StoredAttachment]) {
+    for record in records {
+        let _ = std::fs::remove_file(&record.path);
+    }
+}
+
+pub async fn attachment(
+    State(state): State<AppState>,
+    Path((id, attachment_id)): Path<(String, String)>,
+) -> Response {
+    let record = match state
+        .sessions
+        .get_attachment(&SessionId::new(id), &attachment_id)
+    {
+        Ok(Some(record)) => record,
+        Ok(None) => return (StatusCode::NOT_FOUND, "attachment not found").into_response(),
+        Err(error) => return failed(&error),
+    };
+    let bytes = match tokio::fs::read(&record.path).await {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return (StatusCode::NOT_FOUND, "attachment file not found").into_response();
+        }
+        Err(error) => {
+            tracing::error!(%error, path = %record.path, "failed to read attachment file");
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "failed to read attachment",
+            )
+                .into_response();
+        }
+    };
+    let content_type = HeaderValue::from_str(&record.attachment.media_type)
+        .unwrap_or_else(|_| HeaderValue::from_static("application/octet-stream"));
+    (
+        [
+            (header::CONTENT_TYPE, content_type),
+            (
+                header::CACHE_CONTROL,
+                HeaderValue::from_static("private, max-age=31536000, immutable"),
+            ),
+            (
+                header::X_CONTENT_TYPE_OPTIONS,
+                HeaderValue::from_static("nosniff"),
+            ),
+        ],
+        bytes,
+    )
+        .into_response()
 }
 
 pub async fn cancel(State(state): State<AppState>, Path(id): Path<String>) -> Response {

@@ -46,7 +46,7 @@ pub use guide::{GameJournal, Guide, PlaySession, Playbook, PlaybookSummary};
 pub use projects::{ProjectDetailInfo, ProjectSummary, ThreadInfo};
 pub use schedules::ScheduleInfo;
 pub use screen::ScreenMessage;
-pub use sessions::{SendMessageRequest, SessionInfo};
+pub use sessions::{ImageUpload, SendMessageRequest, SessionInfo};
 pub use ws::{ClientMessage, ServerMessage, WS_PROTOCOL};
 
 /// 서버가 쓰는 유스케이스와 포트. 핸들러가 공유하는 상태이기도 하다.
@@ -105,7 +105,15 @@ pub fn router(guard: GuardConfig, services: Services) -> Router {
             "/api/sessions/{id}",
             axum::routing::delete(sessions::delete),
         )
-        .route("/api/sessions/{id}/messages", post(sessions::send_message))
+        .route(
+            "/api/sessions/{id}/messages",
+            post(sessions::send_message)
+                .layer(axum::extract::DefaultBodyLimit::max(32 * 1024 * 1024)),
+        )
+        .route(
+            "/api/sessions/{id}/attachments/{attachment_id}",
+            get(sessions::attachment),
+        )
         .route("/api/sessions/{id}/cancel", post(sessions::cancel))
         .route("/api/sessions/{id}/changes", get(sessions::changes))
         .route(

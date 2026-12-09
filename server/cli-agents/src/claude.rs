@@ -14,6 +14,7 @@ use std::{
 
 use std::collections::HashSet;
 
+use base64::Engine as _;
 use domain::{
     event::{AgentEvent, EventSink},
     ids::ToolCallId,
@@ -127,6 +128,50 @@ impl Cli for ClaudeCli {
             args.push("--resume".into());
             args.push(session.into());
         }
+        let stdin = if input.images.is_empty() {
+            input.prompt
+        } else {
+            args.push("--input-format".into());
+            args.push("stream-json".into());
+            let mut content = Vec::with_capacity(input.images.len() + 1);
+            let mut path_lines = Vec::with_capacity(input.images.len());
+            for image in input.images {
+                let bytes = std::fs::read(&image.path).map_err(|error| {
+                    format!(
+                        "첨부 이미지({})를 읽지 못했습니다: {error}",
+                        image.path.display()
+                    )
+                })?;
+                let encoded = base64::engine::general_purpose::STANDARD.encode(&bytes);
+                content.push(json!({
+                    "type": "image",
+                    "source": {
+                        "type": "base64",
+                        "media_type": image.media_type,
+                        "data": encoded,
+                    }
+                }));
+                path_lines.push(format!("- {}", image.path.display()));
+            }
+            let base_text = if input.prompt.trim().is_empty() {
+                "첨부한 이미지를 확인해 주세요.".to_owned()
+            } else {
+                input.prompt
+            };
+            let text_with_paths = format!(
+                "{base_text}\n\n[첨부 이미지 경로]\n{}",
+                path_lines.join("\n")
+            );
+            content.push(json!({ "type": "text", "text": text_with_paths }));
+            let message = json!({
+                "type": "user",
+                "message": {
+                    "role": "user",
+                    "content": content,
+                }
+            });
+            format!("{message}\n")
+        };
         Ok(Launch {
             program: self.config.program.clone(),
             args,
@@ -134,7 +179,7 @@ impl Cli for ClaudeCli {
             cwd: input
                 .work_dir
                 .map_or_else(|| self.config.work_dir.clone(), Path::to_path_buf),
-            stdin: input.prompt,
+            stdin,
         })
     }
 
@@ -509,6 +554,7 @@ mod tests {
                 session: None,
                 work_dir,
                 prompt: "hi".into(),
+                images: &[],
             })
             .unwrap();
         let _ = std::fs::remove_dir_all(dir);
@@ -600,5 +646,50 @@ mod tests {
         ]);
         assert!(!result.completed);
         assert_eq!(result.error.as_deref(), Some("boom"));
+    }
+
+    #[test]
+    fn launch_with_images_uses_stream_json_base64_blocks() {
+        let dir = std::env::temp_dir().join(format!("claude-img-test-{}", crate::cli::new_key()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let img_path = dir.join("sample.png");
+        std::fs::write(&img_path, b"\x89PNG\r\n\x1a\n").unwrap();
+        let cli = ClaudeCli::new(
+            ClaudeConfig {
+                program: "claude".into(),
+                model: "m".into(),
+                effort: "high".into(),
+                work_dir: dir.clone(),
+                permission_mode: "auto".into(),
+            },
+            "peter",
+        )
+        .unwrap();
+        let images = [agent::AttachedImage {
+            path: img_path.clone(),
+            media_type: "image/png".into(),
+            name: Some("sample.png".into()),
+        }];
+        let launch = cli
+            .launch(LaunchInput {
+                key: "k",
+                url: "http://127.0.0.1:1/mcp/k",
+                session: None,
+                work_dir: None,
+                prompt: "이 이미지 설명해줘".into(),
+                images: &images,
+            })
+            .unwrap();
+        assert_eq!(after(&launch, "--input-format"), Some("stream-json"));
+        let parsed: Value = serde_json::from_str(launch.stdin.trim()).unwrap();
+        assert_eq!(parsed["type"], "user");
+        let content = parsed["message"]["content"].as_array().unwrap();
+        assert_eq!(content.len(), 2);
+        assert_eq!(content[0]["type"], "image");
+        assert_eq!(content[0]["source"]["media_type"], "image/png");
+        assert_eq!(content[0]["source"]["data"], "iVBORw0KGgo=");
+        assert_eq!(content[1]["type"], "text");
+        assert!(content[1]["text"].as_str().unwrap().contains("이 이미지 설명해줘"));
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

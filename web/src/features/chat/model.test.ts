@@ -10,6 +10,22 @@ function run(events: AgentEvent[], state: ChatState = initialChatState): ChatSta
 }
 
 describe('reduceChat', () => {
+  it('preserves user message image attachments', () => {
+    const state = run([
+      {
+        type: 'user_message',
+        text: '',
+        queued: false,
+        attachments: [{ id: 'a1', media_type: 'image/png', name: 'clip.png', size: 42 }],
+      },
+    ])
+    expect(state.items[0]).toMatchObject({
+      kind: 'user',
+      text: '',
+      attachments: [{ id: 'a1', media_type: 'image/png', name: 'clip.png', size: 42 }],
+    })
+  })
+
   it('adds checkpoints and a backup after a restore', () => {
     const state = run([
       { type: 'user_message', text: 'fix it', queued: false },

@@ -11,9 +11,39 @@ use domain::{
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 
+/// 턴 입력에 첨부된 로컬 이미지 파일.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AttachedImage {
+    pub path: PathBuf,
+    pub media_type: String,
+    pub name: Option<String>,
+}
+
+/// 세션 수신함으로 전달되는 사용자 입력 하나.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TurnMessage {
+    pub text: String,
+    pub images: Vec<AttachedImage>,
+}
+
+impl TurnMessage {
+    pub fn text(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            images: Vec::new(),
+        }
+    }
+}
+
+impl From<String> for TurnMessage {
+    fn from(text: String) -> Self {
+        Self::text(text)
+    }
+}
+
 /// 턴 진행 중에 도착한 사용자 메시지를 꺼내는 쪽.
 pub trait Inbox {
-    fn drain(&mut self) -> Vec<String>;
+    fn drain(&mut self) -> Vec<TurnMessage>;
 }
 
 /// 대화 상태를 바로 저장하는 쪽. 턴 도중에 서버가 꺼져도 이어 가려면, 대화가 이어 가는 데 필요한
@@ -37,8 +67,12 @@ pub struct TurnContext<'a> {
 /// 세션 하나의 대화 상태와 턴 실행.
 #[async_trait]
 pub trait Conversation: Send {
-    /// `texts`로 턴을 시작해 끝까지 실행한다. `TurnStarted`/`TurnFinished` 이벤트도 여기서 낸다.
-    async fn run_turn(&mut self, texts: Vec<String>, context: TurnContext<'_>) -> TurnEndReason;
+    /// `messages`로 턴을 시작해 끝까지 실행한다. `TurnStarted`/`TurnFinished` 이벤트도 여기서 낸다.
+    async fn run_turn(
+        &mut self,
+        messages: Vec<TurnMessage>,
+        context: TurnContext<'_>,
+    ) -> TurnEndReason;
 
     /// 서버를 재시작한 뒤 대화를 이어 가는 데 필요한 상태. `ConversationFactory::restore`가 받는다.
     fn state(&self) -> Value;

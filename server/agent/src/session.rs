@@ -13,22 +13,27 @@ use std::{
 };
 
 use domain::{
-    event::{AgentEvent, EventSink, MessageFrom, SessionEvent, TurnEndReason},
+    event::{AgentEvent, EventSink, ImageAttachment, MessageFrom, SessionEvent, TurnEndReason},
     game::GAME_BACKEND,
     ids::SessionId,
-    session::{SessionMeta, SessionStore, StoreError},
+    session::{SessionMeta, SessionStore, StoreError, StoredAttachment},
 };
 use tokio::sync::{broadcast, mpsc};
 use tokio_util::sync::CancellationToken;
 
 use crate::{
     conversation::{
-        BackendInfo, Conversation, ConversationFactory, ConversationOptions, Inbox, StateSaver,
-        TurnContext,
+        AttachedImage, BackendInfo, Conversation, ConversationFactory, ConversationOptions, Inbox,
+        StateSaver, TurnContext, TurnMessage,
     },
     event_log::EventLog,
     git::{self, RemoveError, Worktree},
 };
+
+/// 첨부 이미지 1장당 최대 크기(10 MB).
+pub const MAX_ATTACHMENT_BYTES: usize = 10 * 1024 * 1024;
+/// 메시지 1건당 최대 이미지 수.
+pub const MAX_ATTACHMENTS_PER_MESSAGE: usize = 10;
 
 /// 대화가 턴 도중에 알려 주는 상태를 저장소에 바로 쓴다.
 struct StoreSaver {
@@ -72,7 +77,7 @@ const NOTICE_BUFFER: usize = 64;
 pub struct Session {
     id: SessionId,
     log: Arc<EventLog>,
-    inbox: mpsc::UnboundedSender<String>,
+    inbox: mpsc::UnboundedSender<TurnMessage>,
     cancel: Arc<Mutex<CancellationToken>>,
     running: Arc<AtomicBool>,
     meta: Arc<Mutex<SessionMeta>>,
@@ -153,21 +158,59 @@ impl Session {
 
     /// 사용자 메시지를 보낸다. 턴이 진행 중이면 다음 모델 요청에 함께 들어간다.
     pub fn send(&self, text: String) {
-        self.send_as(text.clone(), text, None);
+        self.send_as_with_attachments(text.clone(), text, None, Vec::new());
+    }
+
+    /// 첨부 이미지와 함께 사용자 메시지를 보낸다.
+    pub fn send_with_attachments(&self, text: String, attachments: Vec<StoredAttachment>) {
+        self.send_as_with_attachments(text.clone(), text, None, attachments);
     }
 
     /// 화면에는 `shown`을 보여 주고 모델에는 `text`를 보낸다(프로젝트 맥락을 덧붙일 때 등).
     pub fn send_as(&self, shown: String, text: String, from: Option<MessageFrom>) {
+        self.send_as_with_attachments(shown, text, from, Vec::new());
+    }
+
+    /// 화면에는 `shown`과 `attachments` 메타데이터를 보여 주고, 모델에는 `text`와 로컬 이미지 경로를 보낸다.
+    pub fn send_as_with_attachments(
+        &self,
+        shown: String,
+        text: String,
+        from: Option<MessageFrom>,
+        attachments: Vec<StoredAttachment>,
+    ) {
         if from.is_none() {
-            self.ensure_title(&shown);
+            if shown.trim().is_empty() && !attachments.is_empty() {
+                let fallback = if attachments.len() == 1 {
+                    "이미지 첨부".to_owned()
+                } else {
+                    format!("이미지 {}장 첨부", attachments.len())
+                };
+                self.ensure_title(&fallback);
+            } else {
+                self.ensure_title(&shown);
+            }
         }
+        let event_attachments = attachments.iter().map(|a| a.attachment.clone()).collect();
+        let turn_images = attachments
+            .into_iter()
+            .map(|a| AttachedImage {
+                path: PathBuf::from(a.path),
+                media_type: a.attachment.media_type,
+                name: a.attachment.name,
+            })
+            .collect();
         self.log.emit(AgentEvent::UserMessage {
             text: shown,
             queued: self.is_running(),
             from,
+            attachments: event_attachments,
         });
         // 수신 쪽 액터는 세션이 살아 있는 동안 종료되지 않는다.
-        let _ = self.inbox.send(text);
+        let _ = self.inbox.send(TurnMessage {
+            text,
+            images: turn_images,
+        });
     }
 
     /// 제목을 바꾼다(프로젝트 스레드처럼 첫 메시지보다 나은 이름이 있을 때).
@@ -221,16 +264,16 @@ struct Actor {
     notices: broadcast::Sender<TurnNotice>,
 }
 
-async fn run_actor(mut actor: Actor, mut inbox: mpsc::UnboundedReceiver<String>) {
+async fn run_actor(mut actor: Actor, mut inbox: mpsc::UnboundedReceiver<TurnMessage>) {
     while let Some(first) = inbox.recv().await {
-        let mut texts: Vec<String> = actor
+        let mut messages: Vec<TurnMessage> = actor
             .clock
             .as_ref()
-            .map(|clock| clock())
+            .map(|clock| TurnMessage::text(clock()))
             .into_iter()
             .collect();
-        texts.push(first);
-        texts.extend(inbox.drain());
+        messages.push(first);
+        messages.extend(inbox.drain());
 
         let cancel = CancellationToken::new();
         *lock(&actor.cancel_slot) = cancel.clone();
@@ -251,7 +294,7 @@ async fn run_actor(mut actor: Actor, mut inbox: mpsc::UnboundedReceiver<String>)
             session_id: &actor.id,
             state: &saver,
         };
-        let reason = actor.conversation.run_turn(texts, context).await;
+        let reason = actor.conversation.run_turn(messages, context).await;
         tracing::debug!(?reason, "turn finished");
 
         if let Err(error) = actor
@@ -300,8 +343,8 @@ async fn take_checkpoint(id: &SessionId, meta: &Mutex<SessionMeta>) -> Option<St
     }
 }
 
-impl Inbox for mpsc::UnboundedReceiver<String> {
-    fn drain(&mut self) -> Vec<String> {
+impl Inbox for mpsc::UnboundedReceiver<TurnMessage> {
+    fn drain(&mut self) -> Vec<TurnMessage> {
         std::iter::from_fn(|| self.try_recv().ok()).collect()
     }
 }
@@ -322,6 +365,8 @@ pub struct SessionManager {
     clock: Option<Clock>,
     /// 세션 전용 워크트리를 만들 폴더. 없으면 워크트리를 만들지 않는다.
     worktrees: Option<PathBuf>,
+    /// 첨부 이미지를 저장할 폴더.
+    attachments_dir: PathBuf,
     notices: broadcast::Sender<TurnNotice>,
 }
 
@@ -343,8 +388,84 @@ impl SessionManager {
             live: Mutex::new(HashMap::new()),
             clock: None,
             worktrees: None,
+            attachments_dir: std::env::temp_dir().join("peter-attachments"),
             notices: broadcast::channel(NOTICE_BUFFER).0,
         }
+    }
+
+    /// 첨부 이미지를 저장할 폴더를 지정한다.
+    pub fn with_attachments_dir(mut self, dir: PathBuf) -> Self {
+        self.attachments_dir = dir;
+        self
+    }
+
+    /// 세션의 첨부 이미지를 검증 후 디스크와 저장소에 기록한다.
+    pub fn save_attachment(
+        &self,
+        session_id: &SessionId,
+        media_type: &str,
+        name: Option<String>,
+        bytes: &[u8],
+    ) -> Result<StoredAttachment, String> {
+        let (normalized_type, ext) = normalize_image_type(media_type)
+            .ok_or_else(|| format!("지원하지 않는 이미지 형식입니다: {media_type}"))?;
+        if bytes.is_empty() {
+            return Err("이미지 데이터가 비어 있습니다.".into());
+        }
+        if bytes.len() > MAX_ATTACHMENT_BYTES {
+            return Err(format!(
+                "이미지 크기는 최대 {}MB까지 지원합니다.",
+                MAX_ATTACHMENT_BYTES / (1024 * 1024)
+            ));
+        }
+        let dir = self.session_attachments_dir(session_id)?;
+        std::fs::create_dir_all(&dir)
+            .map_err(|error| format!("첨부 폴더를 만들지 못했습니다: {error}"))?;
+        let id = uuid::Uuid::new_v4().to_string();
+        let file_path = dir.join(format!("{id}.{ext}"));
+        std::fs::write(&file_path, bytes)
+            .map_err(|error| format!("첨부 이미지를 저장하지 못했습니다: {error}"))?;
+        let clean_name = name
+            .map(|n| n.trim().to_owned())
+            .filter(|n| !n.is_empty())
+            .map(|n| n.chars().take(120).collect());
+        let record = StoredAttachment {
+            attachment: ImageAttachment {
+                id,
+                media_type: normalized_type.to_owned(),
+                name: clean_name,
+                size: bytes.len() as u64,
+            },
+            session_id: session_id.clone(),
+            path: file_path.to_string_lossy().into_owned(),
+            created_at: now_millis(),
+        };
+        if let Err(error) = self.store.save_attachment(&record) {
+            let _ = std::fs::remove_file(&file_path);
+            return Err(format!("첨부 메타데이터를 저장하지 못했습니다: {error}"));
+        }
+        Ok(record)
+    }
+
+    /// 저장된 첨부 이미지 메타데이터를 읽는다.
+    pub fn get_attachment(
+        &self,
+        session_id: &SessionId,
+        id: &str,
+    ) -> Result<Option<StoredAttachment>, StoreError> {
+        self.store.get_attachment(session_id, id)
+    }
+
+    fn session_attachments_dir(&self, session_id: &SessionId) -> Result<PathBuf, String> {
+        let raw = session_id.as_str();
+        if raw.is_empty()
+            || !raw
+                .chars()
+                .all(|ch| ch.is_ascii_alphanumeric() || ch == '-' || ch == '_')
+        {
+            return Err("잘못된 세션 ID입니다.".into());
+        }
+        Ok(self.attachments_dir.join(raw))
     }
 
     /// 게임존 세션을 돌릴 백엔드를 붙인다.
@@ -680,6 +801,12 @@ impl SessionManager {
             factory.discard(&state);
         }
         self.store.delete(id)?;
+        if let Ok(dir) = self.session_attachments_dir(id)
+            && dir.is_dir()
+            && let Err(error) = std::fs::remove_dir_all(&dir)
+        {
+            tracing::warn!(%error, session = %id, "failed to remove session attachments");
+        }
         Ok(DeleteOutcome::Deleted)
     }
 }
@@ -748,6 +875,17 @@ pub(crate) fn has_unfinished_turn(events: &[SessionEvent]) -> bool {
             _ => None,
         })
         .unwrap_or(false)
+}
+
+/// 지원하는 이미지 MIME 타입을 정규화하고 파일 확장자를 돌려준다.
+fn normalize_image_type(media_type: &str) -> Option<(&'static str, &'static str)> {
+    match media_type.trim().to_ascii_lowercase().as_str() {
+        "image/png" => Some(("image/png", "png")),
+        "image/jpeg" | "image/jpg" => Some(("image/jpeg", "jpg")),
+        "image/webp" => Some(("image/webp", "webp")),
+        "image/gif" => Some(("image/gif", "gif")),
+        _ => None,
+    }
 }
 
 #[cfg(test)]

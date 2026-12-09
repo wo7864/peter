@@ -147,14 +147,39 @@ impl Cli for GeminiCli {
         }
         // `-p` 뒤에 값이 없으면 다음 인자를 프롬프트로 먹으므로 빈 값을 붙여 쓴다. 프롬프트는 표준 입력으로 준다.
         args.push("-p=".into());
+        let user_prompt = if input.images.is_empty() {
+            input.prompt
+        } else {
+            let base = if input.prompt.trim().is_empty() {
+                "첨부한 이미지를 확인해 주세요.".to_owned()
+            } else {
+                input.prompt
+            };
+            let list = input
+                .images
+                .iter()
+                .map(|image| {
+                    let label = image
+                        .name
+                        .as_deref()
+                        .map(|name| format!(" ({name}, {})", image.media_type))
+                        .unwrap_or_else(|| format!(" ({})", image.media_type));
+                    format!("- {}{label}", image.path.display())
+                })
+                .collect::<Vec<_>>()
+                .join("\n");
+            format!(
+                "{base}\n\n[첨부 이미지 — `read_file` 도구로 아래 경로의 이미지를 직접 열어 확인하세요]\n{list}"
+            )
+        };
         // 사용자 폴더의 AGENTS.md는 건드리지 않으므로 Peter 지침은 대화 첫 메시지에 붙인다.
         let prompt = match input.work_dir {
             Some(_) if input.session.is_none() => format!(
                 "<peter-instructions>\n{}\n</peter-instructions>\n\n{}",
                 self.instructions.trim(),
-                input.prompt
+                user_prompt
             ),
-            _ => input.prompt,
+            _ => user_prompt,
         };
         let message = json!({ "event": "user", "message": { "role": "user", "content": prompt } });
         Ok(Launch {
@@ -516,6 +541,7 @@ mod tests {
                 session,
                 work_dir,
                 prompt: "hi".into(),
+                images: &[],
             })
             .unwrap()
         };
@@ -552,5 +578,41 @@ mod tests {
         assert_eq!(primary.resets_at, Some(1_796_570_017));
         assert!((quota.secondary.map_or(-1.0, |w| w.used_percent) - 2.0).abs() < 1e-9);
         assert_eq!(quota.limit_reached, None);
+    }
+
+    #[test]
+    fn launch_with_images_includes_attachment_paths() {
+        let root = std::env::temp_dir().join(format!("agy-img-test-{}", crate::cli::new_key()));
+        let cli = GeminiCli::new(
+            GeminiConfig {
+                program: "agy".into(),
+                model: "m".into(),
+                root: root.clone(),
+            },
+            "peter rules",
+        )
+        .unwrap();
+        let img = root.join("shot.webp");
+        let images = [agent::AttachedImage {
+            path: img.clone(),
+            media_type: "image/webp".into(),
+            name: Some("shot.webp".into()),
+        }];
+        let launch = cli
+            .launch(LaunchInput {
+                key: "k",
+                url: "http://127.0.0.1:1/mcp/k",
+                session: None,
+                work_dir: None,
+                prompt: "확인해줘".into(),
+                images: &images,
+            })
+            .unwrap();
+        let parsed: Value = serde_json::from_str(launch.stdin.trim()).unwrap();
+        let content = parsed["message"]["content"].as_str().unwrap();
+        assert!(content.contains("확인해줘"));
+        assert!(content.contains("read_file"));
+        assert!(content.contains(&img.display().to_string()));
+        let _ = std::fs::remove_dir_all(root);
     }
 }

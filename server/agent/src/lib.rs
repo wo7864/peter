@@ -18,8 +18,8 @@ pub mod tools;
 pub mod testing;
 
 pub use conversation::{
-    BackendInfo, Conversation, ConversationFactory, ConversationOptions, Inbox, StateSaver,
-    TurnContext,
+    AttachedImage, BackendInfo, Conversation, ConversationFactory, ConversationOptions, Inbox,
+    StateSaver, TurnContext, TurnMessage,
 };
 pub use event_log::EventLog;
 pub use projects::{
@@ -32,5 +32,6 @@ pub use registry::{RegistryError, ToolRegistry};
 pub use router_control::{RoleOption, RouterControl, RouterRoles};
 pub use scheduler::{ScheduleError, SchedulePreflight, ScheduleStatus, Scheduler};
 pub use session::{
-    Clock, DeleteOutcome, Session, SessionManager, SessionSummary, TurnNotice, Viewing,
+    Clock, DeleteOutcome, MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS_PER_MESSAGE, Session,
+    SessionManager, SessionSummary, TurnNotice, Viewing,
 };

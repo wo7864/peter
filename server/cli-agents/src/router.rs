@@ -14,8 +14,8 @@ use std::{
 };
 
 use agent::{
-    BackendInfo, Conversation, ConversationFactory, ConversationOptions, RoleOption, RouterControl,
-    RouterRoles, StateSaver, TurnContext,
+    AttachedImage, BackendInfo, Conversation, ConversationFactory, ConversationOptions, RoleOption,
+    RouterControl, RouterRoles, StateSaver, TurnContext, TurnMessage,
 };
 use async_trait::async_trait;
 use domain::{
@@ -576,8 +576,18 @@ impl RoutedConversation {
 
 #[async_trait]
 impl Conversation for RoutedConversation {
-    async fn run_turn(&mut self, texts: Vec<String>, context: TurnContext<'_>) -> TurnEndReason {
+    async fn run_turn(
+        &mut self,
+        messages: Vec<TurnMessage>,
+        context: TurnContext<'_>,
+    ) -> TurnEndReason {
         self.sync_roles();
+        let texts: Vec<String> = messages
+            .iter()
+            .map(|m| m.text.clone())
+            .filter(|t| !t.is_empty())
+            .collect();
+        let images: Vec<AttachedImage> = messages.into_iter().flat_map(|m| m.images).collect();
         let (mut route, text, mut reason) = classify_texts(&texts, self.default);
         // 고른 모델이 한도에 걸려 있으면 처음부터 다른 모델로 보낸다.
         if self.health[route.index()].is_limited()
@@ -587,12 +597,15 @@ impl Conversation for RoutedConversation {
             reason = "다른 모델 한도 초과";
         }
         let model = &self.models[route.index()];
-        tracing::info!(route = route.name(), %model, reason, "routed turn");
+        tracing::info!(route = route.name(), %model, reason, images = images.len(), "routed turn");
         let collect = Collect::new(context.sink, true);
         let saver = self.saver(route, context.state);
         let mut end = self.inner[route.index()]
             .run_turn(
-                vec![self.with_recap(route, text.clone())],
+                vec![TurnMessage {
+                    text: self.with_recap(route, text.clone()),
+                    images: images.clone(),
+                }],
                 TurnContext {
                     inbox: &mut *context.inbox,
                     sink: &collect,
@@ -631,7 +644,10 @@ impl Conversation for RoutedConversation {
             let saver = self.saver(route, context.state);
             end = self.inner[route.index()]
                 .run_turn(
-                    vec![self.with_recap(route, text.clone())],
+                    vec![TurnMessage {
+                        text: self.with_recap(route, text.clone()),
+                        images: images.clone(),
+                    }],
                     TurnContext {
                         inbox: context.inbox,
                         sink: &collect,
@@ -647,7 +663,14 @@ impl Conversation for RoutedConversation {
                 context.sink.emit(event);
             }
         }
-        self.remember(route, text, assistant);
+        let remembered = if images.is_empty() {
+            text
+        } else if text.trim().is_empty() {
+            format!("[이미지 {}장 첨부]", images.len())
+        } else {
+            format!("{text}\n[이미지 {}장 첨부]", images.len())
+        };
+        self.remember(route, remembered, assistant);
         end
     }
 
@@ -801,7 +824,7 @@ mod tests {
 
     #[async_trait]
     impl Conversation for Stub {
-        async fn run_turn(&mut self, _: Vec<String>, _: TurnContext<'_>) -> TurnEndReason {
+        async fn run_turn(&mut self, _: Vec<TurnMessage>, _: TurnContext<'_>) -> TurnEndReason {
             TurnEndReason::Completed
         }
         fn state(&self) -> Value {
@@ -846,7 +869,11 @@ mod tests {
 
     #[async_trait]
     impl Conversation for Scripted {
-        async fn run_turn(&mut self, _: Vec<String>, context: TurnContext<'_>) -> TurnEndReason {
+        async fn run_turn(
+            &mut self,
+            _: Vec<TurnMessage>,
+            context: TurnContext<'_>,
+        ) -> TurnEndReason {
             self.calls.fetch_add(1, Ordering::Relaxed);
             context.sink.emit(AgentEvent::TurnStarted);
             if let Some(text) = self.say {
@@ -881,7 +908,7 @@ mod tests {
     struct NoInbox;
 
     impl agent::Inbox for NoInbox {
-        fn drain(&mut self) -> Vec<String> {
+        fn drain(&mut self) -> Vec<TurnMessage> {
             Vec::new()
         }
     }
@@ -918,7 +945,7 @@ mod tests {
         let session = domain::ids::SessionId::new("s");
         let end = conversation
             .run_turn(
-                vec![text.to_owned()],
+                vec![TurnMessage::text(text)],
                 TurnContext {
                     inbox: &mut NoInbox,
                     sink: &events,
@@ -1116,7 +1143,7 @@ mod tests {
         let session = domain::ids::SessionId::new("s");
         let end = conversation
             .run_turn(
-                vec![text.to_owned()],
+                vec![TurnMessage::text(text)],
                 TurnContext {
                     inbox: &mut NoInbox,
                     sink: &events,
