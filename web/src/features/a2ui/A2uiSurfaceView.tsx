@@ -15,6 +15,7 @@ import {
   type Scope,
   type Surface,
 } from './protocol'
+import { progressModel, stepsModel, tableModel, toneOf } from './catalog'
 import { effectiveData, useA2uiInputStore } from './store'
 import './a2ui.css'
 
@@ -178,6 +179,18 @@ function renderComponent(c: A2uiComponent, scope: Scope, depth: number): ReactNo
       return <SliderView c={c} scope={scope} />
     case 'Chart':
       return <ChartView c={c} scope={scope} aria={aria} />
+    case 'Stat':
+      return <StatView c={c} scope={scope} aria={aria} />
+    case 'Badge':
+      return <span className={`a2ui-badge ${toneOf(resolve(c.tone, scope))}`}>{resolveString(c.text, scope)}</span>
+    case 'Progress':
+      return <ProgressView c={c} scope={scope} aria={aria} />
+    case 'Table':
+      return <TableView c={c} scope={scope} aria={aria} />
+    case 'Steps':
+      return <StepsView c={c} scope={scope} aria={aria} />
+    case 'Callout':
+      return <CalloutView c={c} scope={scope} depth={depth} aria={aria} />
     default:
       return <span className="a2ui-unsupported">지원하지 않는 컴포넌트: {c.component}</span>
   }
@@ -305,6 +318,105 @@ function ModalView({ c, scope, depth }: { c: A2uiComponent; scope: Scope; depth:
         </Modal>
       )}
     </>
+  )
+}
+
+// ── Peter 표시 컴포넌트 ──
+
+function StatView({ c, scope, aria }: { c: A2uiComponent; scope: Scope; aria?: string }) {
+  const sub = resolveString(c.sub ?? c.caption, scope)
+  return (
+    <div className="a2ui-stat" aria-label={aria}>
+      <div className="a2ui-stat-label">{resolveString(c.label, scope)}</div>
+      <div className="a2ui-stat-value">{resolveString(c.value, scope)}</div>
+      {sub && <div className="a2ui-stat-sub">{sub}</div>}
+    </div>
+  )
+}
+
+function ProgressView({ c, scope, aria }: { c: A2uiComponent; scope: Scope; aria?: string }) {
+  const model = progressModel(resolve(c.value, scope), resolve(c.total ?? c.max, scope), resolve(c.segmented, scope))
+  const label = resolveString(c.label, scope)
+  return (
+    <div className="a2ui-progress" aria-label={aria}>
+      {label && (
+        <div className="a2ui-progress-label">
+          <span>{label}</span>
+          <span>
+            {model.value} / {model.total}
+          </span>
+        </div>
+      )}
+      {model.segments ? (
+        <div className="a2ui-progress-segments" role="progressbar" aria-valuenow={model.value} aria-valuemax={model.total}>
+          {model.segments.map((on, index) => (
+            <i key={index} data-on={on} />
+          ))}
+        </div>
+      ) : (
+        <div className="a2ui-progress-track" role="progressbar" aria-valuenow={model.value} aria-valuemax={model.total}>
+          <i style={{ width: `${model.percent}%` }} />
+        </div>
+      )}
+    </div>
+  )
+}
+
+function TableView({ c, scope, aria }: { c: A2uiComponent; scope: Scope; aria?: string }) {
+  const { head, body } = tableModel(resolve(c.columns, scope), resolve(c.rows, scope))
+  if (head.length === 0) return null
+  return (
+    <div className="a2ui-table-wrap" aria-label={aria}>
+      <table className="a2ui-table">
+        <thead>
+          <tr>
+            {head.map((label, index) => (
+              <th key={index}>{label}</th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {body.map((row, index) => (
+            <tr key={index}>
+              {row.map((cell, cellIndex) => (
+                <td key={cellIndex}>{cell}</td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  )
+}
+
+function StepsView({ c, scope, aria }: { c: A2uiComponent; scope: Scope; aria?: string }) {
+  const items = stepsModel(resolve(c.items, scope))
+  return (
+    <ol className="a2ui-steps" aria-label={aria}>
+      {items.map((item, index) => (
+        <li key={index} data-done={item.done}>
+          <span className="a2ui-step-dot" aria-hidden="true">
+            {item.done ? '✓' : ''}
+          </span>
+          <span>
+            <b>{item.title}</b>
+            {item.detail && <small> {item.detail}</small>}
+          </span>
+        </li>
+      ))}
+    </ol>
+  )
+}
+
+function CalloutView({ c, scope, depth, aria }: { c: A2uiComponent; scope: Scope; depth: number; aria?: string }) {
+  const title = resolveString(c.title, scope)
+  const body = resolveString(c.body ?? c.text, scope)
+  return (
+    <div className={`a2ui-callout ${toneOf(resolve(c.tone, scope))}`} role="note" aria-label={aria}>
+      {title && <div className="a2ui-callout-title">{title}</div>}
+      {body && <div className="a2ui-callout-body">{body}</div>}
+      {c.child !== undefined ? <Child id={c.child} scope={scope} depth={depth} /> : <Children value={c.children} scope={scope} depth={depth} />}
+    </div>
   )
 }
 

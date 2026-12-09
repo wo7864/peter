@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { actionText, parseActionText, parseJsonValues, splitA2ui } from './extract'
+import { progressModel, stepsModel, tableModel, toneOf } from './catalog'
 import { applyMessages, getPointer, resolve, setPointer, removePointer } from './protocol'
 
 describe('splitA2ui', () => {
@@ -84,5 +85,68 @@ describe('action 메시지', () => {
     const text = actionText('‘보내기’ 선택', { action: { name: 'submit' } })
     expect(parseActionText(text)).toEqual({ summary: '‘보내기’ 선택', message: { action: { name: 'submit' } } })
     expect(parseActionText('그냥 글')).toBeNull()
+  })
+})
+
+describe('Peter 표시 컴포넌트 값 정리', () => {
+  it('톤 별칭을 받고 모르는 값은 neutral', () => {
+    expect([toneOf('ok'), toneOf('Warning'), toneOf('error'), toneOf('info'), toneOf('???'), toneOf(undefined)]).toEqual([
+      'ok',
+      'wait',
+      'err',
+      'run',
+      'neutral',
+      'neutral',
+    ])
+  })
+
+  it('진행 막대는 범위를 맞추고 정수 합계일 때만 칸으로 나눈다', () => {
+    expect(progressModel(3, 8, true)).toMatchObject({ value: 3, total: 8, percent: 37.5, segments: [true, true, true, false, false, false, false, false] })
+    expect(progressModel(12, 8, false)).toMatchObject({ value: 8, percent: 100, segments: null })
+    expect(progressModel('x', 0, true)).toMatchObject({ value: 0, total: 100, segments: Array(40).fill(false) })
+    expect(progressModel(1, 2.5, true).segments).toBeNull()
+  })
+
+  it('표는 배열 행과 객체 행을 모두 읽고 칸 수를 맞춘다', () => {
+    expect(tableModel(['시각', '결과'], [['10:00', '롤백'], ['10:05']])).toEqual({
+      head: ['시각', '결과'],
+      body: [
+        ['10:00', '롤백'],
+        ['10:05', ''],
+      ],
+    })
+    expect(tableModel([{ key: 'at', label: '시각' }, { key: 'ok', label: '성공' }], [{ at: '10:00', ok: true }])).toEqual({
+      head: ['시각', '성공'],
+      body: [['10:00', 'true']],
+    })
+    expect(tableModel(undefined, 'x')).toEqual({ head: [], body: [] })
+  })
+
+  it('단계 목록은 글자와 객체를 모두 받는다', () => {
+    expect(stepsModel(['a', { title: 'b', detail: 'c', done: true }, { text: 'd' }])).toEqual([
+      { title: 'a', detail: '', done: false },
+      { title: 'b', detail: 'c', done: true },
+      { title: 'd', detail: '', done: false },
+    ])
+    expect(stepsModel(null)).toEqual([])
+  })
+
+  it('새 컴포넌트를 담은 화면을 만든다', () => {
+    const set = applyMessages([
+      { createSurface: { surfaceId: 'r' } },
+      {
+        updateComponents: {
+          surfaceId: 'r',
+          components: [
+            { id: 'root', component: 'Callout', tone: 'warn', title: '멈춤', children: ['s'] },
+            { id: 's', component: 'Stat', label: '레벨', value: { '@path': '/lv' } },
+          ],
+        },
+      },
+      { updateDataModel: { surfaceId: 'r', path: '/lv', value: 829 } },
+    ])
+    const surface = set.surfaces.r
+    expect(surface.components.root.component).toBe('Callout')
+    expect(resolve(surface.components.s.value, { data: surface.dataModel, base: '/' })).toBe(829)
   })
 })

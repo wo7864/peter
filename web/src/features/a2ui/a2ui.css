@@ -376,3 +376,206 @@
   content: '↳';
   opacity: 0.7;
 }
+
+/* Peter 표시 컴포넌트: Stat, Badge, Progress, Table, Steps, Callout */
+.a2ui-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.a2ui-stat-label,
+.a2ui-stat-sub {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.a2ui-stat-value {
+  font-size: 22px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.01em;
+}
+
+.a2ui-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  align-self: flex-start;
+  padding: 2px 9px;
+  border-radius: 99px;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.a2ui-badge::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.a2ui-badge.ok {
+  color: var(--ok);
+}
+
+.a2ui-badge.wait {
+  color: var(--wait);
+}
+
+.a2ui-badge.err {
+  color: var(--error);
+}
+
+.a2ui-badge.run {
+  color: var(--run);
+}
+
+.a2ui-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.a2ui-progress-label {
+  display: flex;
+  justify-content: space-between;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.a2ui-progress-track {
+  height: 6px;
+  border-radius: 3px;
+  background: var(--surface);
+  overflow: hidden;
+}
+
+.a2ui-progress-track i {
+  display: block;
+  height: 100%;
+  background: var(--run);
+}
+
+.a2ui-progress-segments {
+  display: flex;
+  gap: 3px;
+}
+
+.a2ui-progress-segments i {
+  flex: 1;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--surface);
+}
+
+.a2ui-progress-segments i[data-on='true'] {
+  background: var(--ok);
+}
+
+.a2ui-table-wrap {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.a2ui-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.a2ui-table th,
+.a2ui-table td {
+  padding: 6px 10px 6px 0;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+  vertical-align: top;
+}
+
+.a2ui-table th {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.a2ui-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 13px;
+}
+
+.a2ui-steps li {
+  display: grid;
+  grid-template-columns: 18px 1fr;
+  gap: 10px;
+  align-items: center;
+}
+
+.a2ui-step-dot {
+  width: 18px;
+  height: 18px;
+  display: grid;
+  place-items: center;
+  border: 1.5px solid var(--border-strong);
+  border-radius: 50%;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.a2ui-steps li[data-done='true'] .a2ui-step-dot {
+  border-color: var(--ok);
+  background: var(--ok);
+  color: var(--panel);
+}
+
+.a2ui-steps small {
+  color: var(--muted);
+}
+
+.a2ui-callout {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--panel);
+}
+
+.a2ui-callout.wait,
+.a2ui-callout.err {
+  border-color: color-mix(in srgb, var(--wait) 45%, var(--border));
+  background: color-mix(in srgb, var(--wait) 7%, var(--panel));
+}
+
+.a2ui-callout.err {
+  border-color: color-mix(in srgb, var(--error) 45%, var(--border));
+  background: color-mix(in srgb, var(--error) 7%, var(--panel));
+}
+
+.a2ui-callout.ok {
+  border-color: color-mix(in srgb, var(--ok) 40%, var(--border));
+}
+
+.a2ui-callout.run {
+  border-color: color-mix(in srgb, var(--run) 40%, var(--border));
+}
+
+.a2ui-callout-title {
+  font-weight: 600;
+}
+
+.a2ui-callout-body {
+  color: var(--muted);
+  font-size: 13px;
+}

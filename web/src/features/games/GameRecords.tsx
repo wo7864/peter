@@ -1,80 +1,137 @@
-import type { GameInfo } from '../../shared/types/GameInfo'
+import { useEffect, useRef, useState } from 'react'
 import { sessionTime } from '../sessions/model'
-import { parseJournal } from './journal'
-import { useGameJournal, useGameSessions } from './useGuide'
+import { Icon, type IconName } from './icons'
+import { filterTimeline, type TimelineFilter, type TimelineItem, type TimelineKind } from './model'
+import { ReasonBars } from './SelfHealCallout'
+import type { IncidentHistoryView } from './selfHeal'
 
-/** 에이전트가 판마다 남긴 진행 기록. 최근 항목이 위에 온다. */
-export function JournalTab({ game }: { game: GameInfo }) {
-  const journal = useGameJournal(game.id)
-  const entries = parseJournal(journal.data?.text ?? '')
+const FILTERS: { id: TimelineFilter; label: string }[] = [
+  { id: 'all', label: '전체' },
+  { id: 'play', label: '플레이' },
+  { id: 'heal', label: '자기개선' },
+  { id: 'boss', label: '보스' },
+]
 
-  return (
-    <div className="records-tab">
-      {journal.error && <p className="overview-error">{journal.error}</p>}
-      {journal.data && (
-        <p className="overview-meta">
-          <code>{journal.data.path}</code> · 에이전트가 <code>irpg_journal</code>로 판마다 덧붙인다
-        </p>
-      )}
-      {!journal.data && !journal.error && <p className="hint">불러오는 중…</p>}
-      {journal.data && entries.length === 0 && <p className="hint">아직 기록이 없습니다.</p>}
-      <ol className="journal">
-        {entries.map((entry, index) => (
-          <li key={entries.length - index} className="journal-entry">
-            <div className="journal-head">
-              {entry.run !== null && <span className="screen-pill">{entry.run}판</span>}
-              <b>{entry.title}</b>
-            </div>
-            {entry.lines.length > 0 && (
-              <ul>
-                {entry.lines.map((line, lineIndex) => (
-                  <li key={lineIndex}>{line}</li>
-                ))}
-              </ul>
-            )}
-          </li>
-        ))}
-      </ol>
-    </div>
-  )
+const TYPE: Record<TimelineKind, { icon: IconName; label: string }> = {
+  play: { icon: 'session', label: '플레이' },
+  heal: { icon: 'wrench', label: '자기개선' },
+  boss: { icon: 'flag', label: '보스' },
 }
 
-/** 이 게임 도구를 부른 세션. 열면 작업 공간에서 그 대화를 본다. */
-export function SessionsTab({
-  game,
+const PAGE = 20
+
+/** 진행 기록·플레이 세션·자기개선을 시간순 한 줄기로. 곡선에서 고른 판은 강조한다. */
+export function GameRecords({
+  items,
+  history,
+  filter,
+  onFilter,
+  selectedRun,
+  onSelectRun,
   onOpenSession,
+  loading,
+  error,
 }: {
-  game: GameInfo
+  items: TimelineItem[]
+  history: IncidentHistoryView[]
+  filter: TimelineFilter
+  onFilter: (filter: TimelineFilter) => void
+  selectedRun: number | null
+  onSelectRun: (run: number | null) => void
   onOpenSession: (id: string) => void
+  loading: boolean
+  error: string | null
 }) {
-  const sessions = useGameSessions(game.id)
-  const list = sessions.data ?? []
+  const [limit, setLimit] = useState(PAGE)
+  const listRef = useRef<HTMLOListElement | null>(null)
+  const shown = filterTimeline(items, filter)
+  const targetIndex = selectedRun === null ? -1 : shown.findIndex((item) => item.run === selectedRun)
+  const visible = Math.max(limit, targetIndex + 1)
+
+  useEffect(() => {
+    if (selectedRun === null) return
+    listRef.current?.querySelector('[data-hl="true"]')?.scrollIntoView({ block: 'center', behavior: 'smooth' })
+  }, [selectedRun, filter])
 
   return (
-    <div className="records-tab">
-      {sessions.error && <p className="overview-error">{sessions.error}</p>}
-      {!sessions.data && !sessions.error && <p className="hint">불러오는 중…</p>}
-      {sessions.data && list.length === 0 && <p className="hint">이 게임을 플레이한 세션이 없습니다.</p>}
-      <ul className="play-sessions">
-        {list.map((session) => (
-          <li key={session.id}>
-            <button type="button" onClick={() => onOpenSession(session.id)}>
-              <span className="play-session-head">
-                {session.running && <span className="running-dot" aria-hidden="true" />}
-                <span className="play-session-time">{sessionTime(session.created_at)}</span>
-                <span className="screen-pill">{session.scheduled ? '예약' : '직접 지시'}</span>
-                <span className="play-session-calls">
-                  게임 도구 {session.game_calls} · 전체 {session.tool_calls}
-                </span>
-              </span>
-              <span className="play-session-result">
-                {session.running ? '진행 중…' : (session.result ?? '답 없음')}
-              </span>
+    <section className="gz-card" id="gz-records">
+      <div className="gz-card-head">
+        <h3>기록</h3>
+        <div className="gz-chips" role="group" aria-label="기록 종류">
+          {FILTERS.map((entry) => (
+            <button
+              key={entry.id}
+              type="button"
+              className="gz-chip"
+              aria-pressed={filter === entry.id}
+              onClick={() => onFilter(entry.id)}
+            >
+              {entry.label}
+              <span className="gz-chip-count">{filterTimeline(items, entry.id).length}</span>
             </button>
-          </li>
-        ))}
-      </ul>
-      <p className="overview-meta">최근 세션 중 이 게임 도구를 부른 것만, 최대 40개.</p>
-    </div>
+          ))}
+        </div>
+      </div>
+      {filter === 'heal' && <ReasonBars history={history} />}
+      {error && <p className="gz-error">{error}</p>}
+      {!error && loading && items.length === 0 && <p className="gz-empty">불러오는 중…</p>}
+      {!loading && shown.length === 0 && <p className="gz-empty">아직 기록이 없습니다.</p>}
+      <ol className="gz-timeline" ref={listRef}>
+        {shown.slice(0, visible).map((item) => {
+          const clickable = item.sessionId !== undefined || item.run !== null
+          const highlighted = selectedRun !== null && item.run === selectedRun
+          const activate = () => {
+            if (item.sessionId) onOpenSession(item.sessionId)
+            else if (item.run !== null) onSelectRun(highlighted ? null : item.run)
+          }
+          return (
+            <li
+              key={item.id}
+              className="gz-event"
+              data-kind={item.kind}
+              data-hl={highlighted}
+              data-clickable={clickable}
+              tabIndex={clickable ? 0 : undefined}
+              onClick={clickable ? activate : undefined}
+              onKeyDown={(event) => {
+                if (clickable && event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) {
+                  event.preventDefault()
+                  activate()
+                }
+              }}
+            >
+              <span className="gz-time">{item.at === null ? '—' : `${item.approx ? '~' : ''}${sessionTime(item.at)}`}</span>
+              <span className="gz-type" title={TYPE[item.kind].label}>
+                <Icon name={TYPE[item.kind].icon} />
+              </span>
+              <div className="gz-event-body">
+                <div className="gz-event-title">{item.title}</div>
+                {item.subtitle && <div className="gz-event-sub">{item.subtitle}</div>}
+                {item.detail && (
+                  <details onClick={(event) => event.stopPropagation()}>
+                    <summary>자세히</summary>
+                    <p>{item.detail}</p>
+                  </details>
+                )}
+              </div>
+              <div className="gz-event-out">
+                <span className="gz-badge" data-tone={item.badge.tone}>
+                  {item.badge.text}
+                </span>
+                {item.delta && <div className="gz-event-sub">{item.delta}</div>}
+              </div>
+            </li>
+          )
+        })}
+      </ol>
+      {shown.length > visible && (
+        <button type="button" className="gz-btn ghost gz-more" onClick={() => setLimit(visible + PAGE)}>
+          {shown.length - visible}개 더 보기
+        </button>
+      )}
+      {items.some((item) => item.approx) && (
+        <p className="gz-foot">~ 표시는 진행 기록에 시각이 없어 자기개선·세션 시각으로 추정한 값입니다.</p>
+      )}
+    </section>
   )
 }
