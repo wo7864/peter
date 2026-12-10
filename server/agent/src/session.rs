@@ -531,6 +531,11 @@ impl SessionManager {
     }
 
     /// 세션을 돌리는 백엔드.
+    /// 지금 모델을 쓸 수 없으면 그 이유.
+    pub fn unavailable_reason(&self) -> Option<String> {
+        self.factory.unavailable_reason()
+    }
+
     pub fn backend(&self) -> BackendInfo {
         self.factory.info()
     }

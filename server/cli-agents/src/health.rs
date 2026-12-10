@@ -37,7 +37,7 @@ impl Default for RetryPolicy {
         Self {
             // 내장 Bash 도구는 최대 10분 동안 출력 없이 돌 수 있다.
             idle_timeout: Duration::from_secs(15 * 60),
-            retries: 2,
+            retries: 1,
             backoff: Duration::from_secs(3),
         }
     }
@@ -45,7 +45,7 @@ impl Default for RetryPolicy {
 
 impl RetryPolicy {
     /// - `AGENT_CLI_IDLE_TIMEOUT_SECS`: 출력 없이 기다리는 최대 초 (기본 900)
-    /// - `AGENT_CLI_RETRIES`: 일시적 실패 뒤 다시 해 볼 횟수 (기본 2)
+    /// - `AGENT_CLI_RETRIES`: 일시적 실패 뒤 다시 해 볼 횟수 (기본 1)
     pub fn from_env() -> Self {
         let number = |name: &str| {
             std::env::var(name)

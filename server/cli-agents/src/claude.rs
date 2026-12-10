@@ -67,6 +67,10 @@ impl ClaudeCli {
     }
 }
 
+const COMPACT_WINDOW_ENV: &str = "CLAUDE_CODE_AUTO_COMPACT_WINDOW";
+/// 자동 압축 기준 창(토큰). CLI가 받는 최소값은 10만이다.
+const COMPACT_WINDOW: &str = "150000";
+
 impl Cli for ClaudeCli {
     fn provider(&self) -> &'static str {
         "claude"
@@ -175,7 +179,12 @@ impl Cli for ClaudeCli {
         Ok(Launch {
             program: self.config.program.clone(),
             args,
-            envs: Vec::new(),
+            // 한 턴 안에서 도구를 많이 불러도 맥락이 무한히 쌓이지 않게 CLI가 중간에 압축한다.
+            envs: if std::env::var_os(COMPACT_WINDOW_ENV).is_some() {
+                Vec::new()
+            } else {
+                vec![(COMPACT_WINDOW_ENV.into(), COMPACT_WINDOW.into())]
+            },
             cwd: input
                 .work_dir
                 .map_or_else(|| self.config.work_dir.clone(), Path::to_path_buf),

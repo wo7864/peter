@@ -265,9 +265,13 @@ impl Scheduler {
                 return;
             }
             let (id, name) = (schedule.id.clone(), schedule.name.clone());
-            if let Some(preflight) = &self.preflight
-                && let Some(reason) = preflight.skip_reason(&schedule).await
+            let mut skip = self.sessions.unavailable_reason();
+            if skip.is_none()
+                && let Some(preflight) = &self.preflight
             {
+                skip = preflight.skip_reason(&schedule).await;
+            }
+            if let Some(reason) = skip {
                 tracing::info!(
                     schedule = %id,
                     %name,

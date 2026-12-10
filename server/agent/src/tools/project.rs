@@ -198,6 +198,14 @@ pub fn project_toolset(projects: &Arc<ProjectService>) -> Toolset {
     .instructions(PROJECT_INSTRUCTIONS)
     .with(tool(
         projects,
+        "ui_guide",
+        ToolKind::Observe,
+        "채팅에 대화형 화면(A2UI: 폼, 차트, 표, 버튼)을 넣는 방법. 사용자가 그런 화면을 요청했을 때만 읽는다.",
+        object(json!({}), &[]),
+        |_, _, _, _| ToolOutput::text(crate::prompt::A2UI_PROMPT.trim()),
+    ))
+    .with(tool(
+        projects,
         "project_info",
         ToolKind::Observe,
         "이 대화가 속한 프로젝트의 지침, 메모리, 스레드 목록(상태·브랜치), 아티팩트 목록을 본다.",

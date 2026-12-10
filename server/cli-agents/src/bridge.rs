@@ -46,13 +46,16 @@ pub struct ToolRequest {
 struct OpenTurn {
     sender: mpsc::UnboundedSender<ToolRequest>,
     allow: Option<Arc<Vec<String>>>,
+    hidden: Arc<Vec<String>>,
 }
 
 impl OpenTurn {
     fn allows(&self, name: &str) -> bool {
-        self.allow
-            .as_ref()
-            .is_none_or(|allow| allow.iter().any(|allowed| allowed == name))
+        !self.hidden.iter().any(|hidden| hidden == name)
+            && self
+                .allow
+                .as_ref()
+                .is_none_or(|allow| allow.iter().any(|allowed| allowed == name))
     }
 }
 
@@ -93,8 +96,18 @@ impl ToolBridge {
     }
 
     /// `key` 주소를 턴 동안 연다. 서버가 아직 없으면 띄운다.
-    /// `allow`가 있으면 그 이름의 도구만 보여 주고 실행한다.
-    pub async fn open(&self, key: &str, allow: Option<Vec<String>>) -> Result<BridgeTurn, String> {
+    /// `allow`가 있으면 그 이름의 도구만 보여 주고 실행한다. `hidden`(도구 이름·툴셋 id)은 뺀다.
+    pub async fn open(
+        &self,
+        key: &str,
+        allow: Option<Vec<String>>,
+        mut hidden: Vec<String>,
+    ) -> Result<BridgeTurn, String> {
+        for toolset in self.tools.toolsets() {
+            if hidden.contains(&toolset.id) {
+                hidden.extend(toolset.tools.iter().map(|tool| tool.spec().name));
+            }
+        }
         let address = self
             .address
             .get_or_try_init(|| self.serve())
@@ -107,6 +120,7 @@ impl ToolBridge {
             OpenTurn {
                 sender,
                 allow: allow.map(Arc::new),
+                hidden: Arc::new(hidden),
             },
         );
         Ok(BridgeTurn {

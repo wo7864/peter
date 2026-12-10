@@ -44,10 +44,16 @@ The chat renders A2UI v1.0 (https://a2ui.org). Use it whenever the reply has str
 - Button action: `{"event":{"name":"submit","userMessage":"short summary","context":{"name":{"@path":"/form/name"}}}}`. The user's click comes back as a user message with a ```a2ui-action block holding `{"action":{"name","surfaceId","sourceComponentId","context"}}`; continue the task from it.
 "#;
 
+/// 시스템 프롬프트에는 이 한 줄만 두고, 긴 설명(`A2UI_PROMPT`)은 `ui_guide` 도구로 필요할 때만 읽는다.
+const A2UI_HINT: &str = "
+# Interactive UI
+The chat can render interactive screens (forms, charts, tables, buttons). Only when the user asks for such a screen, call `ui_guide` first and follow it. Otherwise reply in plain Markdown.
+";
+
 /// 고정부 뒤에 켜진 툴셋의 사용 지침을 붙인 시스템 프롬프트.
 pub fn system_prompt(tools: &ToolRegistry) -> String {
     let mut prompt = SYSTEM_PROMPT.to_owned();
-    prompt.push_str(A2UI_PROMPT);
+    prompt.push_str(A2UI_HINT);
     for toolset in tools.toolsets() {
         if let Some(instructions) = &toolset.instructions {
             prompt.push_str(&format!(
