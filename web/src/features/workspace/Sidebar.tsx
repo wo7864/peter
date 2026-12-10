@@ -106,7 +106,7 @@ export function Sidebar({ hidden, onToggle, open, page, onPage, schedules, usage
             aria-current={item.active ? 'page' : undefined}
             onClick={item.onClick}
           >
-            <Icon name={item.icon} size={18} />
+            <Icon name={item.icon} size={21} />
             <span>{item.label}</span>
             {item.alert && <span className="alert-dot" aria-label="문제 있음" />}
           </button>

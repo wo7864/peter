@@ -260,11 +260,11 @@
   display: flex;
   align-items: center;
   gap: 10px;
-  height: 32px !important;
-  padding: 0 10px !important;
+  height: 38px !important;
+  padding: 0 11px !important;
   border-radius: 8px;
   color: var(--muted) !important;
-  font-size: calc(13 / 14 * var(--fs));
+  font-size: var(--fs);
 }
 
 .side-nav-item[aria-current='page'] {
