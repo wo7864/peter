@@ -147,6 +147,13 @@ fn apply_thread_route(
 }
 
 #[derive(Deserialize)]
+struct ProjectSearch {
+    query: String,
+    #[serde(default)]
+    k: Option<usize>,
+}
+
+#[derive(Deserialize)]
 struct MemoryWrite {
     text: String,
     #[serde(default)]
@@ -315,7 +322,7 @@ pub fn project_toolset(projects: &Arc<ProjectService>) -> Toolset {
         projects,
         "project_memory_write",
         ToolKind::Act,
-        "프로젝트 메모리(코디네이터와 모든 스레드가 공유하는 마크다운)에 덧붙이거나 통째로 바꾼다. 다음 스레드가 다시 물어야 할 사실만 남긴다.",
+        "프로젝트 메모리(코디네이터와 모든 스레드가 늘 읽는 짧은 마크다운, `## 제목` 아래 `- 항목`)에 덧붙이거나 통째로 바꾼다. 다음 스레드가 다시 물어야 할 사실만 한 줄씩 남긴다. 예산을 넘으면 고정(`- [고정] …`) 안 된 오래된 항목이 검색 기록으로 내려간다.",
         object(
             json!({
                 "text": {"type": "string"},
@@ -326,7 +333,32 @@ pub fn project_toolset(projects: &Arc<ProjectService>) -> Toolset {
         |projects, input, session, _| {
             let input: MemoryWrite = try_out!(parse_input(input));
             match projects.write_memory(try_out!(caller(session)), &input.text, input.replace) {
-                Ok(memory) => ToolOutput::text(format!("메모리를 저장했습니다({}자).", memory.chars().count())),
+                Ok(memory) => {
+                    let note = memory.split_once("
+
+(").map(|(_, note)| format!(" ({note}")).unwrap_or_default();
+                    ToolOutput::text(format!("메모리를 저장했습니다.{note}"))
+                }
+                Err(error) => failed(error),
+            }
+        },
+    ))
+    .with(tool(
+        projects,
+        "project_search",
+        ToolKind::Observe,
+        "프로젝트 기록(메모리에서 내린 항목, 스레드 결과, 지난 코디네이터 대화, 아티팩트)에서 질문과 관련된 부분을 찾는다. 메모리에 없는 지난 일이 필요할 때 쓴다.",
+        object(
+            json!({
+                "query": {"type": "string"},
+                "k": {"type": "integer", "description": "찾을 개수(1~10, 기본 5)"}
+            }),
+            &["query"],
+        ),
+        |projects, input, session, _| {
+            let input: ProjectSearch = try_out!(parse_input(input));
+            match projects.project_search(try_out!(caller(session)), &input.query, input.k) {
+                Ok(found) => ToolOutput::text(found),
                 Err(error) => failed(error),
             }
         },

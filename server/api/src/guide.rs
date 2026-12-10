@@ -186,13 +186,18 @@ pub async fn game_strategy(State(state): State<AppState>, Path(id): Path<String>
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
         Err(error) => {
             tracing::error!(%error, path = %path.display(), "failed to read the strategy");
-            return (StatusCode::INTERNAL_SERVER_ERROR, "failed to read the strategy").into_response();
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "failed to read the strategy",
+            )
+                .into_response();
         }
     };
-    let meta: Option<StrategyMeta> = tokio::fs::read_to_string(domain::game::strategy_meta_path(&path))
-        .await
-        .ok()
-        .and_then(|raw| serde_json::from_str(&raw).ok());
+    let meta: Option<StrategyMeta> =
+        tokio::fs::read_to_string(domain::game::strategy_meta_path(&path))
+            .await
+            .ok()
+            .and_then(|raw| serde_json::from_str(&raw).ok());
     let modified = tokio::fs::metadata(&path)
         .await
         .ok()
@@ -238,7 +243,11 @@ pub async fn set_game_strategy(
     .await;
     if let Err(error) = saved {
         tracing::error!(%error, path = %path.display(), "failed to save the strategy");
-        return (StatusCode::INTERNAL_SERVER_ERROR, "failed to save the strategy").into_response();
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "failed to save the strategy",
+        )
+            .into_response();
     }
     Json(GameStrategy {
         text: text.to_owned(),

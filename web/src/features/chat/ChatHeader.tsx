@@ -25,6 +25,8 @@ export interface ChatHeaderProps {
   onOpenChanges?: () => void
   /** 코디네이터 대화면 대화 비우기 동작을 제공한다. */
   onClear?: () => void
+  /** 프로젝트 대화면 컨텍스트(맥락 구성·메모리·검색 결과) 화면을 연다. */
+  onOpenContext?: () => void
 }
 
 /** `‹ 제목 / 모델 · 연결 상태 ▣ ⋯`. ⋯은 토큰·사용량·중단·새 대화를 모은 시트를 연다. */
@@ -39,6 +41,7 @@ export function ChatHeader({
   onOpenPanel,
   onOpenChanges,
   onClear,
+  onOpenContext,
   onCancel,
 }: ChatHeaderProps & { onCancel: () => void }) {
   const socket = useChatStore((state) => state.socket)
@@ -116,6 +119,17 @@ export function ChatHeader({
             <button type="button" onClick={() => onOpenPanel('browser')}>
               <Icon name="globe" size={18} /> 브라우저 열기
             </button>
+            {onOpenContext && (
+              <button
+                type="button"
+                onClick={() => {
+                  setInfo(false)
+                  onOpenContext()
+                }}
+              >
+                <Icon name="layers" size={18} /> 컨텍스트 보기
+              </button>
+            )}
             {onClear && (
               <button
                 type="button"

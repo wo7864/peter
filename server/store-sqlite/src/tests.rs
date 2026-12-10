@@ -362,7 +362,10 @@ fn saves_reads_and_cascades_attachments() {
         created_at: 42,
     };
     store.save_attachment(&record).unwrap();
-    assert_eq!(store.get_attachment(&session, "att-1").unwrap(), Some(record));
+    assert_eq!(
+        store.get_attachment(&session, "att-1").unwrap(),
+        Some(record)
+    );
     assert_eq!(
         store
             .get_attachment(&SessionId::new("other"), "att-1")

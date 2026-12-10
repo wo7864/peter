@@ -4,6 +4,8 @@ pub mod calendar;
 mod conversation;
 mod event_log;
 pub mod git;
+mod knowledge;
+pub mod memory;
 mod projects;
 mod prompt;
 mod push;
@@ -25,6 +27,7 @@ pub use event_log::EventLog;
 pub use projects::{
     DEFAULT_PROJECT_NAME, NewProject, ProjectDetail, ProjectError, ProjectOverview, ProjectPatch,
     ProjectService, Publish, ThreadLimits, ThreadSummary, artifact_tab, folders_text,
+    search_config,
 };
 pub use prompt::{SYSTEM_PROMPT, system_prompt};
 pub use push::PushService;

@@ -5,6 +5,7 @@ pub mod device;
 pub mod event;
 pub mod game;
 pub mod ids;
+pub mod memory;
 pub mod message;
 pub mod panel;
 pub mod project;

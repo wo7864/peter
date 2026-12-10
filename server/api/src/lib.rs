@@ -129,6 +129,23 @@ pub fn router(guard: GuardConfig, services: Services) -> Router {
             post(sessions::discard_changes),
         )
         .route("/api/sessions/{id}/resolved", post(projects::resolve))
+        .route("/api/sessions/{id}/context", get(projects::context))
+        .route(
+            "/api/sessions/{id}/context/fresh",
+            post(projects::request_fresh),
+        )
+        .route(
+            "/api/sessions/{id}/context/exclude",
+            post(projects::exclude),
+        )
+        .route(
+            "/api/sessions/{id}/context/promote",
+            post(projects::promote),
+        )
+        .route(
+            "/api/projects/{id}/memory/{item}",
+            post(projects::memory_action),
+        )
         .route("/api/projects", get(projects::list).post(projects::create))
         .route("/api/fs/dirs", get(fs::list).post(fs::create))
         .route(

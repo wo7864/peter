@@ -325,6 +325,12 @@ function MobileChat({
               }
             : undefined,
           onClear: handleClear ? () => void handleClear() : undefined,
+          onOpenContext: () => {
+            useLayout
+              .getState()
+              .openTab(chat.project, { id: `context-${chat.session}`, title: chat.thread ?? '코디네이터', kind: { type: 'context', session: chat.session } })
+            pushHash('#more/panel')
+          },
         }}
       />
       {threads && (

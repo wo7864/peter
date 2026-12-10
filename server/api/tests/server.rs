@@ -1363,10 +1363,7 @@ async fn sends_image_attachment_and_serves_it() {
         .await
         .unwrap();
     assert_eq!(fetched.status(), 200);
-    assert_eq!(
-        fetched.headers().get("content-type").unwrap(),
-        "image/png"
-    );
+    assert_eq!(fetched.headers().get("content-type").unwrap(), "image/png");
     let body = fetched.bytes().await.unwrap();
     assert_eq!(body.as_ref(), png_bytes);
 }

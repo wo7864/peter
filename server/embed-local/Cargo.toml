@@ -1,0 +1,15 @@
+[package]
+name = "embed-local"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+domain.workspace = true
+fastembed.workspace = true
+reqwest.workspace = true
+tokio = { workspace = true, features = ["fs"] }
+tracing.workspace = true
+
+[lints]
+workspace = true

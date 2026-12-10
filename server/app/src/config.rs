@@ -73,6 +73,8 @@ pub struct Config {
     pub windows_input: InputMode,
     /// 원격 접속(Tailscale)·PWA 설정.
     pub remote: RemoteConfig,
+    /// 프로젝트 검색 임베딩 모델 폴더. `None`이면 임베딩 없이 BM25만 쓴다.
+    pub embed_cache: Option<PathBuf>,
 }
 
 /// 아이폰 PWA가 `tailscale serve`로 접속하고 Web Push 알림을 받는 데 필요한 설정.
@@ -194,6 +196,8 @@ impl Config {
     /// - `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REFRESH_TOKEN`: Gmail과 같은 OAuth 클라이언트로
     ///   `gmail.modify`와 `calendar` 범위를 함께 승인해 받은 값. 있으면 Gmail도 이 값을 쓰고 캘린더 동기화를 켠다
     /// - `AGENT_TIMEZONE`: 사용자의 IANA 시간대 (기본: 이 PC의 시간대)
+    /// - `AGENT_EMBED`: 프로젝트 검색 임베딩 `local`(fastembed `multilingual-e5-small`, 기본) | `off`(BM25만)
+    /// - `AGENT_EMBED_CACHE`: 임베딩 모델 폴더 (기본 `~/.agent/models`). 처음 쓸 때 약 470MB를 내려받는다
     ///
     /// 저장소 루트의 `.env`(`AGENT_ENV_FILE`로 바꿀 수 있다)에 같은 이름으로 적어 둘 수도 있다.
     /// 환경 변수가 있으면 그쪽이 우선이다.
@@ -263,6 +267,7 @@ impl Config {
                 env("AGENT_GAME_MODEL").unwrap_or_else(|| GeminiConfig::DEFAULT_MODEL.to_owned()),
             ))?,
             remote: remote_from_env()?,
+            embed_cache: embed_from_env()?,
             windows_input: match env("AGENT_WINDOWS_INPUT") {
                 Some(value) => value
                     .parse()
@@ -283,6 +288,18 @@ impl Config {
             tailnet: api::TailnetSlot::default(),
         }
     }
+}
+
+/// `AGENT_EMBED`: `local`(기본) | `off`. `AGENT_EMBED_CACHE`: 모델 폴더(기본 `~/.agent/models`).
+fn embed_from_env() -> anyhow::Result<Option<PathBuf>> {
+    Ok(match env("AGENT_EMBED").as_deref().unwrap_or("local") {
+        "local" => Some(match env("AGENT_EMBED_CACHE") {
+            Some(path) => PathBuf::from(path),
+            None => agent_home()?.join("models"),
+        }),
+        "off" => None,
+        other => anyhow::bail!("AGENT_EMBED must be `local` or `off`, got `{other}`"),
+    })
 }
 
 fn remote_from_env() -> anyhow::Result<RemoteConfig> {

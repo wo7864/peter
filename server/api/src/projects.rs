@@ -137,6 +137,34 @@ pub struct UpdateProjectRequest {
     pub color: Option<String>,
 }
 
+/// 메모리 항목 하나에 대한 동작: `pin` | `unpin` | `demote`(검색 기록으로 내리기) | `delete`.
+#[derive(Debug, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct MemoryActionRequest {
+    pub action: String,
+}
+
+/// 컨텍스트 탭에서 검색 결과를 다음 새로 시작에서 빼거나 다시 넣는다.
+#[derive(Debug, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct ExcludeRequest {
+    pub id: String,
+    pub excluded: bool,
+}
+
+/// 검색 결과를 메모리 항목으로 올린다.
+#[derive(Debug, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct PromoteRequest {
+    pub text: String,
+    #[serde(default)]
+    #[ts(optional)]
+    pub kind: Option<String>,
+    #[serde(default)]
+    #[ts(optional)]
+    pub key: Option<String>,
+}
+
 #[derive(Debug, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct StartThreadRequest {
@@ -361,4 +389,75 @@ pub async fn delete_artifact(State(state): State<AppState>, Path(id): Path<Strin
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
         Err(error) => failed(&ProjectError::from(error)),
     }
+}
+
+/// 검색·임베딩이 막을 수 있으므로 블로킹 스레드에서 돌린다.
+async fn blocking<T: Serialize + Send + 'static>(
+    job: impl FnOnce() -> Result<T, ProjectError> + Send + 'static,
+) -> Response {
+    match tokio::task::spawn_blocking(job).await {
+        Ok(Ok(value)) => Json(value).into_response(),
+        Ok(Err(error)) => failed(&error),
+        Err(error) => (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()).into_response(),
+    }
+}
+
+/// 컨텍스트 탭: 대화 하나의 맥락 구성.
+pub async fn context(State(state): State<AppState>, Path(id): Path<String>) -> Response {
+    let projects = state.projects.clone();
+    blocking(move || projects.context(&SessionId::new(id))).await
+}
+
+/// 다음 입력에서 요약으로 새로 시작한다.
+pub async fn request_fresh(State(state): State<AppState>, Path(id): Path<String>) -> Response {
+    let projects = state.projects.clone();
+    let id = SessionId::new(id);
+    blocking(move || {
+        projects.request_fresh(&id)?;
+        projects.context(&id)
+    })
+    .await
+}
+
+pub async fn exclude(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(request): Json<ExcludeRequest>,
+) -> Response {
+    let projects = state.projects.clone();
+    let id = SessionId::new(id);
+    blocking(move || {
+        projects.exclude(&id, &request.id, request.excluded)?;
+        projects.context(&id)
+    })
+    .await
+}
+
+pub async fn promote(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(request): Json<PromoteRequest>,
+) -> Response {
+    let projects = state.projects.clone();
+    let id = SessionId::new(id);
+    blocking(move || {
+        projects.promote(
+            &id,
+            &request.text,
+            request.kind.as_deref(),
+            request.key.as_deref(),
+        )?;
+        projects.context(&id)
+    })
+    .await
+}
+
+/// 메모리 항목을 고정·풀기·내리기·삭제한다.
+pub async fn memory_action(
+    State(state): State<AppState>,
+    Path((id, item)): Path<(String, String)>,
+    Json(request): Json<MemoryActionRequest>,
+) -> Response {
+    let projects = state.projects.clone();
+    blocking(move || projects.memory_action(&ProjectId::new(id), &item, &request.action)).await
 }
