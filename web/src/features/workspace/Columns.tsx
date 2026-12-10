@@ -4,7 +4,7 @@ import { usePolled } from '../../shared/api/usePolled'
 import type { ProjectDetailInfo } from '../../shared/types/ProjectDetailInfo'
 import type { ProjectSummary } from '../../shared/types/ProjectSummary'
 import type { ThreadInfo } from '../../shared/types/ThreadInfo'
-import { Icon } from '../../shared/ui/icons'
+import { Icon, type IconName } from '../../shared/ui/icons'
 import { ChatView } from '../chat/ChatView'
 import { ChatStoreProvider } from '../chat/store'
 import { createArtifactTab, createDiffTab } from '../panels/tabs'
@@ -26,7 +26,6 @@ import {
   groupOf,
   paneHost,
   resolvePane,
-  tabKindLabel,
   useLayout,
   type Column,
   type DropZone,
@@ -481,51 +480,16 @@ function PaneLeafView({
     >
       <header className="col-head">
         {summary && <span className="pane-project-dot" aria-hidden="true" />}
-        {tabs.length === 1 ? (
-          <div className="pane-tabs">
-            <span
-              className="pane-tab-item pane-tab-single"
-              data-selected="true"
-              data-dragging={draggingTab === shown.id || undefined}
-              {...tabDragSource(project, shown.id, leaf.id)}
-            >
-              <span className="pane-tab" title={`${shown.title} (끌어서 화면 분할)`}>
-                <span className="pane-kind">{tabKindLabel(shown)}</span>
-                <span className="pane-tab-title">{shown.title}</span>
-              </span>
-            </span>
-          </div>
-        ) : (
-          <div className="pane-tabs" role="tablist">
-            {tabs.map((tab) => (
-              <span
-                key={tab.id}
-                className="pane-tab-item"
-                data-selected={tab.id === shown.id}
-                data-dragging={draggingTab === tab.id || undefined}
-                {...tabDragSource(project, tab.id, leaf.id)}
-              >
-                <button
-                  type="button"
-                  role="tab"
-                  className="pane-tab"
-                  aria-selected={tab.id === shown.id}
-                  title={`${tab.title} (끌어서 화면 분할)`}
-                  onClick={() => selectTab(project, tab.id, leaf.id)}
-                >
-                  <span className="pane-kind">{tabKindLabel(tab)}</span>
-                  <span className="pane-tab-title">{tab.title}</span>
-                </button>
-                <button type="button" className="pane-tab-close" data-split aria-label={`${tab.title} 옆 칸에 띄우기`} title="옆 칸에 나란히 띄우기" onClick={() => detach(project, tab.id)}>
-                  <Icon name="split" size={11} strokeWidth={2.2} />
-                </button>
-                <button type="button" className="pane-tab-close" aria-label={`${tab.title} 닫기`} title="닫기" onClick={() => closeTabs(project, tab.id)}>
-                  <Icon name="close" size={11} strokeWidth={2.2} />
-                </button>
-              </span>
-            ))}
-          </div>
-        )}
+        <TabPicker
+          project={project}
+          leaf={leaf.id}
+          tabs={tabs}
+          shown={shown}
+          dragging={draggingTab}
+          onSelect={(id) => selectTab(project, id, leaf.id)}
+          onSplit={(id) => detach(project, id)}
+          onClose={(id) => closeTabs(project, id)}
+        />
         <span className="spacer" />
         <button type="button" className="col-btn" title="옆 칸에 나란히 띄우기" aria-label="옆 칸에 나란히 띄우기" onClick={() => detach(project, shown.id)}>
           <Icon name="split" size={18} />
@@ -539,6 +503,99 @@ function PaneLeafView({
       </div>
       {paneDrop && <DropPreview zone={paneDrop} />}
     </section>
+  )
+}
+
+/** 탭 종류 아이콘. */
+function tabKindIcon(tab: PaneTab): IconName {
+  switch (tab.kind.type) {
+    case 'thread':
+      return 'chat'
+    case 'emulator':
+      return 'screen'
+    case 'diff':
+      return 'diff'
+    case 'artifact':
+      return 'doc'
+    case 'browser':
+      return 'globe'
+  }
+}
+
+/** 칸에 열린 탭을 고르는 셀렉트. 지금 탭을 끌면 화면을 나누고, 누르면 탭 목록이 열린다. */
+function TabPicker({
+  project,
+  leaf,
+  tabs,
+  shown,
+  dragging,
+  onSelect,
+  onSplit,
+  onClose,
+}: {
+  project: string
+  leaf: string
+  tabs: PaneTab[]
+  shown: PaneTab
+  dragging: string | null
+  onSelect: (id: string) => void
+  onSplit: (id: string) => void
+  onClose: (id: string) => void
+}) {
+  const [open, setOpen] = useState(false)
+  const many = tabs.length > 1
+  return (
+    <span className="menu-anchor tab-picker">
+      <button
+        type="button"
+        className="tab-picker-btn"
+        aria-haspopup={many ? 'listbox' : undefined}
+        aria-expanded={many ? open : undefined}
+        title={`${shown.title} (끌어서 화면 분할)`}
+        data-dragging={dragging === shown.id || undefined}
+        {...tabDragSource(project, shown.id, leaf)}
+        onClick={() => many && setOpen((value) => !value)}
+      >
+        <Icon name={tabKindIcon(shown)} size={16} />
+        <span className="pane-tab-title">{shown.title}</span>
+        {many && (
+          <>
+            <span className="tab-picker-count">{tabs.length}</span>
+            <Icon name="caret" size={14} />
+          </>
+        )}
+      </button>
+      {open && (
+        <>
+          <div className="menu-backdrop" onClick={() => setOpen(false)} />
+          <div className="menu tab-picker-menu" role="listbox" aria-label="열린 탭">
+            {tabs.map((tab) => (
+              <div key={tab.id} className="menu-thread" data-selected={tab.id === shown.id || undefined} {...tabDragSource(project, tab.id, leaf)}>
+                <button
+                  type="button"
+                  role="option"
+                  aria-selected={tab.id === shown.id}
+                  className="menu-row"
+                  onClick={() => {
+                    onSelect(tab.id)
+                    setOpen(false)
+                  }}
+                >
+                  <Icon name={tabKindIcon(tab)} size={16} />
+                  <span className="menu-title">{tab.title}</span>
+                </button>
+                <button type="button" className="tab-picker-act" aria-label={`${tab.title} 옆 칸에 띄우기`} title="옆 칸에 나란히 띄우기" onClick={() => onSplit(tab.id)}>
+                  <Icon name="split" size={15} />
+                </button>
+                <button type="button" className="tab-picker-act" aria-label={`${tab.title} 닫기`} title="닫기" onClick={() => onClose(tab.id)}>
+                  <Icon name="close" size={15} />
+                </button>
+              </div>
+            ))}
+          </div>
+        </>
+      )}
+    </span>
   )
 }
 

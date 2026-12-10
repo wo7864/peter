@@ -653,103 +653,92 @@
   color: var(--border-strong);
 }
 
-.pane-tabs {
-  display: flex;
-  gap: 2px;
+/* 칸의 탭 고르기: 지금 탭 이름을 누르면 열린 탭 목록이 뜬다. */
+.tab-picker {
   min-width: 0;
-  overflow-x: auto;
+  display: flex;
 }
 
-.pane-tab-item {
-  position: relative;
+.tab-picker-btn {
   display: flex;
   align-items: center;
-  flex: none;
-  border-radius: 6px;
+  gap: 7px;
+  min-width: 0;
+  max-width: 100%;
+  height: 32px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 7px;
+  background: none;
+  color: var(--text);
+  font-size: calc(14 / 14 * var(--fs));
+  font-weight: 600;
 }
 
-.pane-tab-item[draggable='true'] {
-  cursor: grab;
-}
-
-.pane-tab-item[draggable='true']:active {
-  cursor: grabbing;
-}
-
-.pane-tab-item[data-dragging='true'] {
-  opacity: 0.45;
-}
-
-.pane-tab-item[data-selected='true'] {
+.tab-picker-btn:hover,
+.tab-picker-btn[aria-expanded='true'] {
   background: var(--surface);
 }
 
-.pane-tab-single {
-  background: transparent !important;
+.tab-picker-btn .icon {
+  flex: none;
+  color: var(--muted);
 }
 
-.pane-tab-single .pane-tab {
-  color: var(--text);
+.tab-picker-btn[draggable='true'] {
+  cursor: grab;
+}
+
+.tab-picker-btn[data-dragging='true'] {
+  opacity: 0.45;
+}
+
+.tab-picker-count {
+  flex: none;
+  padding: 0 6px;
+  border-radius: 9px;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: calc(11 / 14 * var(--fs));
   font-weight: 500;
-  padding-left: 4px;
+  line-height: 18px;
 }
 
-.pane-tab-single:hover {
-  background: var(--surface) !important;
+.tab-picker-btn:hover .tab-picker-count {
+  background: var(--border);
 }
 
-.pane-tab-single:hover .pane-tab {
-  padding-right: 8px;
+.tab-picker-menu {
+  left: 0;
+  right: auto;
 }
 
-.pane-tab {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  max-width: 180px;
-  height: 26px;
-  padding: 0 8px;
+.tab-picker-menu [data-selected] .menu-row {
+  background: var(--surface);
+  font-weight: 600;
+}
+
+.tab-picker-act {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
   border: 0;
   border-radius: 6px;
   background: none;
   color: var(--muted);
-  font-size: calc(12 / 14 * var(--fs));
+  opacity: 0;
 }
 
-.pane-tab[aria-selected='true'] {
-  color: var(--text);
+.menu-thread:hover .tab-picker-act,
+.tab-picker-act:focus-visible {
+  opacity: 1;
 }
 
-/* 탭에 마우스를 올리면 오른쪽 끝에 닫기 버튼이 뜬다. */
-.pane-tab-close {
-  position: absolute;
-  right: 3px;
-  width: 18px;
-  height: 18px;
-  display: none;
-  place-items: center;
-  padding: 0;
-  border: 0;
-  border-radius: 4px;
+.tab-picker-act:hover {
   background: var(--surface);
-  color: var(--muted);
-}
-
-.pane-tab-item:hover .pane-tab-close,
-.pane-tab-close:focus-visible {
-  display: grid;
-}
-
-.pane-tab-close[data-split] {
-  right: 23px;
-}
-
-.pane-tab-item:hover .pane-tab {
-  padding-right: 44px;
-}
-
-.pane-tab-close:hover {
-  background: var(--border);
   color: var(--text);
 }
 

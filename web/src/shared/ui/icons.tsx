@@ -1,5 +1,5 @@
 import {
-  ArrowDown, ArrowUp, Bell, Calendar, Check, ChevronLeft, ChevronRight, Clock, Columns2, Ellipsis, Folder, Gamepad2, Globe,
+  ArrowDown, ArrowUp, Bell, Calendar, Check, ChevronDown, ChevronLeft, ChevronRight, Clock, Columns2, Ellipsis, FileText, Folder, Gamepad2, GitCompare, Globe,
   MessageCircle, MessagesSquare, Plus, RotateCw, Settings, Smartphone, Square, SquarePen, TriangleAlert, Wrench, X, type LucideIcon,
 } from 'lucide-react'
 
@@ -29,6 +29,9 @@ const ICONS = {
   alert: TriangleAlert,
   rotate: RotateCw,
   threads: MessagesSquare,
+  doc: FileText,
+  diff: GitCompare,
+  caret: ChevronDown,
 } satisfies Record<string, LucideIcon>
 
 export type IconName = keyof typeof ICONS
