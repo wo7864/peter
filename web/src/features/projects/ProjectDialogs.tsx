@@ -11,7 +11,7 @@ import { showToast } from '../../shared/ui/toastStore'
 import { folderName } from '../sessions/model'
 import { FolderPicker } from './FolderPicker'
 import { IconTile } from './ProjectIcon'
-import { PROJECT_COLORS, PROJECT_ICONS, type ProjectIconName } from './projectLook'
+import { PROJECT_COLORS, PROJECT_ICONS } from './projectLook'
 import { projectColor, useProjects } from './useProjects'
 import './projects.css'
 
@@ -167,7 +167,7 @@ function LookField({
         <IconTile icon={icon} color={tint} size={52} />
         <div className="pd-look-picks">
           <div className="pd-icons" role="radiogroup" aria-label="아이콘">
-            {(Object.keys(PROJECT_ICONS) as ProjectIconName[]).map((name) => (
+            {Object.entries(PROJECT_ICONS).map(([name, Glyph]) => (
               <button
                 key={name}
                 type="button"
@@ -178,9 +178,7 @@ function LookField({
                 style={{ ['--tint' as string]: tint }}
                 onClick={() => onIcon(name)}
               >
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                  <path d={PROJECT_ICONS[name]} />
-                </svg>
+                <Glyph size={18} strokeWidth={2} aria-hidden="true" />
               </button>
             ))}
           </div>

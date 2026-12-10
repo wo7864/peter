@@ -74,7 +74,7 @@ describe('reduceChat', () => {
     expect(again).toBe(once)
   })
 
-  it('shows cancellation and errors as notices', () => {
+  it('shows errors as notices and cancels quietly', () => {
     const state = run([
       { type: 'turn_started' },
       { type: 'error', message: 'boom' },
@@ -82,7 +82,6 @@ describe('reduceChat', () => {
     ])
     expect(state.items).toMatchObject([
       { kind: 'notice', level: 'error', text: 'boom' },
-      { kind: 'notice', level: 'info' },
     ])
   })
 

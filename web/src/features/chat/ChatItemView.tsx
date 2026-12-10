@@ -12,6 +12,9 @@ import { decisionOf } from './decision'
 import type { ChatItem } from './model'
 import { useChatStore } from './store'
 
+/** CLI가 보내는 사용 한도 알림("You've hit your 5-hour limit · resets …"). */
+const LIMIT_NOTICE = /hit your .*limit|usage limit|limit reached/i
+
 const FROM_LABEL = { coordinator: '코디네이터', peter: 'Peter' } as const
 
 export function ChatItemView({ item, sessionId }: { item: ChatItem; sessionId?: string }) {
@@ -46,7 +49,11 @@ export function ChatItemView({ item, sessionId }: { item: ChatItem; sessionId?: 
       }
       return null
     case 'notice':
-      return <p className={`item notice ${item.level}`}>{item.text}</p>
+      return (
+        <p className={`item notice ${item.level}`} data-limit={LIMIT_NOTICE.test(item.text) || undefined}>
+          <span>{item.text}</span>
+        </p>
+      )
     case 'checkpoint':
       return sessionId ? <CheckpointView commit={item.commit} before={item.before} sessionId={sessionId} /> : null
   }

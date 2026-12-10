@@ -6,6 +6,10 @@ import { initialChatState, reduceChat, type ChatState } from './model'
 
 export interface ChatStore extends ChatState {
   socket: SocketStatus
+  /** 지난 기록을 다 받았는지. 그 전에는 대화를 가린다. */
+  loaded: boolean
+  /** 여러 이벤트를 한 번에 반영해 화면을 한 번만 다시 그린다. */
+  applyAll: (events: SessionEvent[]) => void
   apply: (event: SessionEvent) => void
   setSocket: (status: SocketStatus) => void
 }
@@ -17,6 +21,8 @@ export function createChatStore(): ChatStoreApi {
   return createStore<ChatStore>((set) => ({
     ...initialChatState,
     socket: 'closed',
+    loaded: false,
+    applyAll: (events) => set((state) => ({ ...events.reduce<ChatStore>((next, event) => ({ ...next, ...reduceChat(next, event) }), state), loaded: true })),
     apply: (event) => set((state) => reduceChat(state, event)),
     setSocket: (socket) => set({ socket }),
   }))

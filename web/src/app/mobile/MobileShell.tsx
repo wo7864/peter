@@ -389,7 +389,6 @@ function ThreadSheet({
           </li>
         )}
         {data === null && <li className="m-thread-empty">불러오는 중…</li>}
-        {data !== null && threads.length === 0 && <li className="m-thread-empty">코디네이터에게 일을 맡기면 스레드가 생깁니다.</li>}
         {[...open, ...done].map((thread) => (
           <li key={thread.id}>
             <button

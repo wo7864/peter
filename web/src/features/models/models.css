@@ -2,7 +2,7 @@
   display: flex;
   flex-direction: column;
   gap: 14px;
-  font-size: 13px;
+  font-size: calc(13 / 14 * var(--fs));
 }
 
 .router-role {
@@ -28,19 +28,19 @@
 .router-role-hint,
 .router-roles-note {
   margin: 0;
-  font-size: 12px;
+  font-size: calc(12 / 14 * var(--fs));
   color: var(--muted);
 }
 
 .router-roles-error {
   margin: 0;
-  font-size: 12px;
+  font-size: calc(12 / 14 * var(--fs));
   color: var(--error);
 }
 
 @media (max-width: 768px) {
   .router-role select {
     min-height: 44px;
-    font-size: 16px;
+    font-size: calc(16 / 14 * var(--fs));
   }
 }

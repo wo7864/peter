@@ -2,14 +2,14 @@
   display: flex;
   flex-direction: column;
   gap: 16px;
-  font-size: 12px;
+  font-size: calc(12 / 14 * var(--fs));
 }
 
 .cli-status-provider header {
   display: flex;
   align-items: baseline;
   gap: 8px;
-  font-size: 13px;
+  font-size: calc(13 / 14 * var(--fs));
 }
 
 .cli-status-provider p {

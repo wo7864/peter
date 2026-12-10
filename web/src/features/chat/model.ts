@@ -145,10 +145,6 @@ export function reduceChat(state: ChatState, { seq, event }: SessionEvent): Chat
       return {
         ...next,
         running: false,
-        items:
-          event.reason === 'cancelled'
-            ? [...state.items, { kind: 'notice', key, level: 'info', text: '중단했습니다.' }]
-            : state.items,
       }
     case 'error':
       return { ...next, items: [...state.items, { kind: 'notice', key, level: 'error', text: event.message }] }

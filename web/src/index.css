@@ -21,8 +21,18 @@
   --scrollbar-thumb: rgb(27 27 26 / 0.2);
   --scrollbar-thumb-hover: rgb(27 27 26 / 0.36);
   --mono: ui-monospace, 'Cascadia Code', 'JetBrains Mono', Consolas, monospace;
+  /* 글자 크기·여백 기준. 모든 font-size는 `calc(N / 14 * var(--fs))`로 이 값에 비례한다. */
+  --fs: 14px;
+  --lh: 1.55;
+  --lh-read: 1.6;
+  --msg-gap: 16px;
+  --para-gap: 10px;
+  --pane-pad: 14px;
+  --fs-narrow: 14px;
+  --pane-pad-narrow: 14px;
+  --msg-gap-narrow: 16px;
   color-scheme: light;
-  font: 14px/1.55 Inter, system-ui, 'Segoe UI', 'Malgun Gothic', sans-serif;
+  font: var(--fs) / var(--lh) 'Wanted Sans Variable', 'Wanted Sans', system-ui, 'Segoe UI', 'Malgun Gothic', sans-serif;
   color: var(--text);
   background: var(--bg);
 }
@@ -124,7 +134,7 @@ select {
   background: var(--panel);
   color: var(--text);
   font: inherit;
-  font-size: 13px;
+  font-size: calc(13 / 14 * var(--fs));
 }
 
 code,
@@ -138,4 +148,19 @@ pre {
   height: 7px;
   border-radius: 50%;
   background: var(--run);
+}
+
+/* 데스크톱은 글자·여백을 넉넉하게 쓴다. 휴대폰 화면은 위 기본값을 쓴다. */
+@media (min-width: 900px) {
+  :root {
+    --fs: 16px;
+    --lh: 1.6;
+    --lh-read: 1.72;
+    --msg-gap: 28px;
+    --para-gap: 14px;
+    --pane-pad: 26px;
+    --fs-narrow: 15px;
+    --pane-pad-narrow: 16px;
+    --msg-gap-narrow: 22px;
+  }
 }
