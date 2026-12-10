@@ -94,14 +94,34 @@ impl CodexCli {
     }
 }
 
-/// `AGENT_MODEL`을 지정하지 않았을 때 쓸 Codex 기본 모델.
-/// `CODEX_HOME/models_cache.json`에 기본 모델이 없으면 계정에서 지원하는 첫 공개(`visibility: "list"`) 모델로 바꾼다.
-pub fn resolve_default_model(home: &Path, default_model: &str) -> String {
-    let models = std::fs::read_to_string(home.join("models_cache.json"))
+/// 로그인한 계정의 모델 목록(`models_cache.json`)에 `model`이 있는지.
+pub fn account_lists_model(home: &Path, model: &str) -> bool {
+    cached_models(home).iter().any(|m| m["slug"] == model)
+}
+
+fn cached_models(home: &Path) -> Vec<Value> {
+    std::fs::read_to_string(home.join("models_cache.json"))
         .ok()
         .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
         .and_then(|parsed| parsed["models"].as_array().cloned())
-        .unwrap_or_default();
+        .unwrap_or_default()
+}
+
+/// 요금제에 없는 모델을 골랐을 때 Codex가 내는 영어 오류에 할 일을 덧붙인다.
+fn explain_error(message: &str) -> String {
+    if message.contains("is not supported when using Codex with a ChatGPT account") {
+        format!(
+            "지금 ChatGPT 요금제에서는 이 Codex 모델을 쓸 수 없습니다. 유료 플랜을 구독하거나 설정에서 다른 모델을 고르세요. ({message})"
+        )
+    } else {
+        message.to_owned()
+    }
+}
+
+/// `AGENT_MODEL`을 지정하지 않았을 때 쓸 Codex 기본 모델.
+/// `CODEX_HOME/models_cache.json`에 기본 모델이 없으면 계정에서 지원하는 첫 공개(`visibility: "list"`) 모델로 바꾼다.
+pub fn resolve_default_model(home: &Path, default_model: &str) -> String {
+    let models = cached_models(home);
     let slug = |model: &Value| model["slug"].as_str().map(str::to_owned);
     if models
         .iter()
@@ -268,12 +288,11 @@ impl StreamParser for CodexParser {
                 self.result.completed = true;
             }
             Some("turn.failed") => {
-                self.result.error = Some(
+                self.result.error = Some(explain_error(
                     line["error"]["message"]
                         .as_str()
-                        .unwrap_or("Codex 턴이 실패했습니다.")
-                        .to_owned(),
-                );
+                        .unwrap_or("Codex 턴이 실패했습니다."),
+                ));
                 self.result.completed = false;
             }
             // `turn.failed` 앞에 같은 내용이 따로 온다.

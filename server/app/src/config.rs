@@ -3,7 +3,9 @@
 use std::{collections::HashMap, path::PathBuf, str::FromStr, sync::OnceLock};
 
 use anyhow::{Context, bail};
-use cli_agents::{ClaudeConfig, CodexConfig, GeminiConfig, Route, resolve_default_model};
+use cli_agents::{
+    ClaudeConfig, CodexConfig, GeminiConfig, Route, account_lists_model, resolve_default_model,
+};
 use device_browser::BrowserConfig;
 use device_windows::InputMode;
 use gmail::GmailConfig;
@@ -146,7 +148,19 @@ impl Role {
             "gemini-4-hydrogen-medium" => "Gemini Hydrogen".into(),
             "gpt-6-luna" => "Codex GPT-6 Luna".into(),
             "gpt-5.6-luna" => "Codex GPT-5.6 Luna".into(),
+            "gpt-6.2-sol" => self.paid_label("Codex GPT-6.2 Sol"),
+            "gpt-6.2-astra" => self.paid_label("Codex GPT-6.2 Astra"),
             other => other.to_owned(),
+        }
+    }
+
+    /// 유료 요금제 모델은 계정의 모델 목록에 없으면 이름에 표시한다.
+    fn paid_label(&self, name: &str) -> String {
+        match self {
+            Self::Codex(config) if !account_lists_model(&config.home, &config.model) => {
+                format!("{name} (유료 플랜)")
+            }
+            _ => name.to_owned(),
         }
     }
 
@@ -481,7 +495,17 @@ fn backend_from_env() -> anyhow::Result<Backend> {
                     None,
                     codex.clone(),
                 )?),
-                Role::Codex(codex_from_env(Some("gpt-5.6-luna".into()), None, codex)?),
+                Role::Codex(codex_from_env(
+                    Some("gpt-5.6-luna".into()),
+                    None,
+                    codex.clone(),
+                )?),
+                Role::Codex(codex_from_env(
+                    Some("gpt-6.2-sol".into()),
+                    None,
+                    codex.clone(),
+                )?),
+                Role::Codex(codex_from_env(Some("gpt-6.2-astra".into()), None, codex)?),
             ];
             // 환경 변수로 정한 역할이 위 목록에 없으면 목록에 더한다.
             for role in [&think, &code] {

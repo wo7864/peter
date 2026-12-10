@@ -20,7 +20,7 @@ mod run;
 pub use bridge::{SERVER_NAME, ToolBridge};
 pub use claude::{ClaudeCli, ClaudeConfig};
 pub use cli::{Cli, CliBackend};
-pub use codex::{CodexCli, CodexConfig, resolve_default_model};
+pub use codex::{CodexCli, CodexConfig, account_lists_model, resolve_default_model};
 pub use gemini::{GeminiCli, GeminiConfig};
 pub use health::{Failure, Health, RetryPolicy};
 pub use router::{Route, RouteOption, RouteSide, RouterBackend, classify};
