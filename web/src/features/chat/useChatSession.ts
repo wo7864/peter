@@ -5,12 +5,19 @@ import { sendDesktopNotification } from '../../shared/platform/notify'
 import { isAppFocused } from '../../shared/platform/window'
 import type { ImageUpload } from '../../shared/types/ImageUpload'
 import type { SendMessageRequest } from '../../shared/types/SendMessageRequest'
+import type { SessionEvent } from '../../shared/types/SessionEvent'
 import { createBrowserTab } from '../panels/tabs'
 import { groupOf, useLayout } from '../workspace/layout'
 import { useChatStoreApi, type ChatStoreApi } from './store'
 
 /** 이보다 오래된 턴 끝 이벤트는 다시 받은 기록으로 보고 알리지 않는다. */
 const FRESH_EVENT_MS = 60_000
+/** 지난 기록은 이벤트가 이만큼 멈추면 한 번에 반영한다(ms). */
+const REPLAY_QUIET_MS = 150
+/** 이벤트가 계속 와도 처음 열 때 이 시간이 지나면 반영한다(ms). */
+const REPLAY_MAX_MS = 5000
+/** 다 받은 뒤의 실시간 이벤트를 모아 그리는 간격(ms). */
+const LIVE_BATCH_MS = 30
 /** 알림 본문에 넣을 마지막 답의 최대 글자 수. */
 const NOTIFY_BODY_CHARS = 120
 
@@ -22,25 +29,54 @@ export function useChatSession(sessionId: string, project: string | null, onSess
   const api = useChatStoreApi()
   useEffect(() => {
     const store = api.getState()
+    // 이벤트를 하나씩 그리면 긴 기록이 쌓이며 스크롤되는 모습이 보이므로 모아서 반영한다.
+    let queue: SessionEvent[] = []
+    let seen = store.lastSeq
+    let quiet: number | undefined
+    let cap: number | undefined
+    const flush = () => {
+      window.clearTimeout(quiet)
+      window.clearTimeout(cap)
+      quiet = cap = undefined
+      const events = queue
+      queue = []
+      api.getState().applyAll(events)
+    }
+    const schedule = () => {
+      if (api.getState().loaded) {
+        quiet ??= window.setTimeout(flush, LIVE_BATCH_MS)
+        return
+      }
+      window.clearTimeout(quiet)
+      quiet = window.setTimeout(flush, REPLAY_QUIET_MS)
+      cap ??= window.setTimeout(flush, REPLAY_MAX_MS)
+    }
     // 이 대화를 앞에 띄워 보고 있는지 서버에 알린다. 보고 있으면 서버가 푸시 알림을 보내지 않는다.
     const reportVisible = () => {
       void isAppFocused().then((visible) => socket.send({ type: 'visible', visible }))
     }
     const socket = new EventSocket({
       session: sessionId,
-      lastSeq: () => api.getState().lastSeq,
+      lastSeq: () => seen,
       onStatus: (status) => {
         store.setSocket(status)
-        if (status === 'open') reportVisible()
+        if (status !== 'open') return
+        reportVisible()
+        // 기록이 없는 대화도 받기를 마친 것으로 표시한다.
+        if (!api.getState().loaded) schedule()
       },
       onMessage: (message) => {
         if (message.type !== 'event') return
-        const prevSeq = api.getState().lastSeq
-        store.apply({ seq: message.seq, event: message.event })
-        if (message.seq <= prevSeq) return
+        if (message.seq <= seen) return
+        seen = message.seq
+        queue.push({ seq: message.seq, event: message.event })
+        schedule()
         if (message.event.type === 'turn_finished' && message.event.reason !== 'cancelled') {
           const fresh = message.at_ms !== undefined && Date.now() - message.at_ms < FRESH_EVENT_MS
-          if (fresh) notifyTurnFinished(api, message.event.reason)
+          if (fresh) {
+            flush()
+            notifyTurnFinished(api, message.event.reason)
+          }
         }
         if (!project) return
         const layout = useLayout.getState()
@@ -62,6 +98,10 @@ export function useChatSession(sessionId: string, project: string | null, onSess
       window.removeEventListener('focus', reportVisible)
       window.removeEventListener('blur', reportVisible)
       socket.dispose()
+      // 다시 구독할 때 같은 번호부터 이어 받도록 남은 이벤트를 반영한다.
+      if (queue.length > 0) flush()
+      window.clearTimeout(quiet)
+      window.clearTimeout(cap)
     }
   }, [api, sessionId, project])
 
