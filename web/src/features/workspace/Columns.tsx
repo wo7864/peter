@@ -101,19 +101,15 @@ export function Columns({ onArranged }: { onArranged: (front: Column[], back: Co
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [frontKeys, backKeys])
 
-  let number = 0
   return (
     <main className="columns" ref={area}>
       {front.length === 0 && <p className="columns-empty">왼쪽에서 프로젝트를 고르세요.</p>}
       {front.map((column) => {
-        const index = ++number
         if (column.tab) {
           const tab = groupOf(groups, column.project).tabs.find((item) => item.id === column.tab)
-          return tab ? <DetachedColumn key={columnKey(column)} index={index} project={column.project} tab={tab} /> : null
+          return tab ? <DetachedColumn key={columnKey(column)} project={column.project} tab={tab} /> : null
         }
-        const attached = attachedTabs(groupOf(groups, column.project))
-        if (attached.length > 0) number++
-        return <ProjectGroup key={columnKey(column)} index={index} project={column.project} />
+        return <ProjectGroup key={columnKey(column)} project={column.project} />
       })}
       {back.length > 0 && <BackStack columns={back} />}
     </main>
@@ -173,16 +169,12 @@ function Stack({ host, children }: { host: string; children: ReactNode }) {
   )
 }
 
-function ColumnNumber({ index }: { index?: number }) {
-  return index === undefined ? null : <span className="col-number">{index}</span>
-}
-
 function Swatch({ project }: { project: ProjectSummary | null }) {
-  return project ? <ProjectIcon project={project.project} size={18} /> : null
+  return project ? <ProjectIcon project={project.project} size={24} /> : null
 }
 
 /** 프로젝트 대화와, 그 옆에 붙은 탭 칸. 함께 움직인다. */
-function ProjectGroup({ index, project }: { index: number; project: string }) {
+function ProjectGroup({ project }: { project: string }) {
   const summary = useProject(project)
   const group = useLayout((state) => groupOf(state.groups, project))
   const attached = attachedTabs(group)
@@ -195,7 +187,7 @@ function ProjectGroup({ index, project }: { index: number; project: string }) {
     <ChatStoreProvider sessionId={coordinator ?? project}>
       <Stack host={project}>
         <section className="col" data-grouped={attached.length > 0} data-drop={drop} {...columnDropTarget({ project })} onPointerDown={() => focus({ project })}>
-          <ProjectHeader index={index} summary={summary} />
+          <ProjectHeader summary={summary} />
           {coordinator ? (
             <ChatView
               key={coordinator}
@@ -211,12 +203,12 @@ function ProjectGroup({ index, project }: { index: number; project: string }) {
           {drop && <DropPreview zone={drop} />}
         </section>
       </Stack>
-      {attached.length > 0 && <AttachedPane index={index + 1} project={project} />}
+      {attached.length > 0 && <AttachedPane project={project} />}
     </ChatStoreProvider>
   )
 }
 
-function ProjectHeader({ index, summary }: { index: number; summary: ProjectSummary }) {
+function ProjectHeader({ summary }: { summary: ProjectSummary }) {
   const project = summary.project
   const closeColumn = useLayout((state) => state.closeColumn)
   const [menu, setMenu] = useState(false)
@@ -226,7 +218,6 @@ function ProjectHeader({ index, summary }: { index: number; summary: ProjectSumm
 
   return (
     <header className="col-head" {...columnDragSource({ project: project.id })} onContextMenu={projectMenu.onContextMenu}>
-      <ColumnNumber index={index} />
       <Swatch project={summary} />
       <span className="col-title">{project.name}</span>
       {project.folders.length > 0 && (
@@ -252,13 +243,13 @@ function ProjectHeader({ index, summary }: { index: number; summary: ProjectSumm
         {menu && <ThreadsMenu summary={summary} onClose={() => setMenu(false)} />}
       </span>
       <button type="button" className="col-btn" aria-label="대화 비우기" title="대화 비우기" onClick={() => void clearCoordinator(project)}>
-        <Icon name="rotate" size={14} />
+        <Icon name="rotate" size={18} />
       </button>
       <button type="button" className="col-btn" aria-label="프로젝트 설정" title="프로젝트 설정" onClick={projectMenu.openSettings}>
-        <Icon name="gear" size={15} />
+        <Icon name="gear" size={18} />
       </button>
       <button type="button" className="col-btn" aria-label="칸 닫기" title="칸 닫기" onClick={() => closeColumn({ project: project.id })}>
-        <Icon name="close" size={14} />
+        <Icon name="close" size={18} />
       </button>
       {projectMenu.element}
     </header>
@@ -291,7 +282,7 @@ function ThreadsMenu({ summary, onClose }: { summary: ProjectSummary; onClose: (
             void startThread(project.id)
           }}
         >
-          <Icon name="plus" size={15} />
+          <Icon name="plus" size={18} />
           <span>새 스레드</span>
         </button>
         {data === null && <p className="menu-empty">불러오는 중…</p>}
@@ -339,7 +330,7 @@ function ThreadRow({ thread, onOpen }: { thread: ThreadInfo; onOpen: (tab: PaneT
 }
 
 /** 프로젝트 대화 옆에 붙은 탭 칸. 분할 트리(`PaneNode`)에 따라 상하·좌우로 여러 스레드를 동시에 띄운다. */
-function AttachedPane({ index, project }: { index: number; project: string }) {
+function AttachedPane({ project }: { project: string }) {
   const summary = useProject(project)
   const group = useLayout((state) => groupOf(state.groups, project))
   const pane = resolvePane(group)
@@ -353,7 +344,7 @@ function AttachedPane({ index, project }: { index: number; project: string }) {
   return (
     <Stack host={paneHost(project)}>
       <div className="col col-pane-root" data-attached="true" data-drop={drop} style={style} {...columnDropTarget({ project }, paneHost(project))}>
-        <PaneBranch node={pane} project={project} tabMap={tabMap} index={index} />
+        <PaneBranch node={pane} project={project} tabMap={tabMap} />
         {drop && <DropPreview zone={drop} />}
       </div>
     </Stack>
@@ -364,17 +355,15 @@ function PaneBranch({
   node,
   project,
   tabMap,
-  index,
 }: {
   node: PaneNode
   project: string
   tabMap: Map<string, PaneTab>
-  index?: number
 }) {
   if (node.type === 'split') {
-    return <PaneSplitView node={node} project={project} tabMap={tabMap} index={index} />
+    return <PaneSplitView node={node} project={project} tabMap={tabMap} />
   }
-  return <PaneLeafView leaf={node} project={project} tabMap={tabMap} index={index} />
+  return <PaneLeafView leaf={node} project={project} tabMap={tabMap} />
 }
 
 /** 분할 컨테이너: 자식 영역과 드래그 리사이즈 경계선을 그린다. */
@@ -382,12 +371,10 @@ function PaneSplitView({
   node,
   project,
   tabMap,
-  index,
 }: {
   node: PaneSplit
   project: string
   tabMap: Map<string, PaneTab>
-  index?: number
 }) {
   const containerRef = useRef<HTMLDivElement>(null)
   const resizeSplit = useLayout((state) => state.resizeSplit)
@@ -449,7 +436,7 @@ function PaneSplitView({
             />
           )}
           <div className="pane-slot" style={{ flex: `${sizes[i]} 1 0` }}>
-            <PaneBranch node={child} project={project} tabMap={tabMap} index={i === 0 ? index : undefined} />
+            <PaneBranch node={child} project={project} tabMap={tabMap} />
           </div>
         </Fragment>
       ))}
@@ -462,12 +449,10 @@ function PaneLeafView({
   leaf,
   project,
   tabMap,
-  index,
 }: {
   leaf: PaneLeaf
   project: string
   tabMap: Map<string, PaneTab>
-  index?: number
 }) {
   const summary = useProject(project)
   const selectTab = useLayout((state) => state.selectTab)
@@ -491,7 +476,6 @@ function PaneLeafView({
       onPointerDown={() => focus({ project })}
     >
       <header className="col-head">
-        <ColumnNumber index={index} />
         {summary && <span className="pane-project-dot" aria-hidden="true" />}
         {tabs.length === 1 ? (
           <div className="pane-tabs">
@@ -540,10 +524,10 @@ function PaneLeafView({
         )}
         <span className="spacer" />
         <button type="button" className="col-btn" title="옆 칸에 나란히 띄우기" aria-label="옆 칸에 나란히 띄우기" onClick={() => detach(project, shown.id)}>
-          <Icon name="split" size={15} strokeWidth={1.9} />
+          <Icon name="split" size={18} />
         </button>
         <button type="button" className="col-btn" aria-label={`${shown.title} 닫기`} title="닫기" onClick={() => closeTabs(project, shown.id)}>
-          <Icon name="close" size={14} />
+          <Icon name="close" size={18} />
         </button>
       </header>
       <div className="pane-body">
@@ -555,7 +539,7 @@ function PaneLeafView({
 }
 
 /** 따로 꺼낸 칸. `‹ 프로젝트`를 누르면 프로젝트 대화 옆에 다시 붙는다. */
-function DetachedColumn({ index, project, tab }: { index?: number; project: string; tab: PaneTab }) {
+function DetachedColumn({ project, tab }: { project: string; tab: PaneTab }) {
   const summary = useProject(project)
   const attach = useLayout((state) => state.attach)
   const closeColumn = useLayout((state) => state.closeColumn)
@@ -570,10 +554,9 @@ function DetachedColumn({ index, project, tab }: { index?: number; project: stri
     <Stack host={key}>
       <section className="col pane" data-detached="true" data-drop={drop} style={style} {...columnDropTarget({ project, tab: tab.id })} onPointerDown={() => focus({ project, tab: tab.id })}>
         <header className="col-head" {...columnDragSource({ project, tab: tab.id })}>
-          <ColumnNumber index={index} />
           <Swatch project={summary} />
           <button type="button" className="crumb" aria-label={`${name} 대화 옆에 붙이기`} title="프로젝트 대화 옆에 붙이기" onClick={() => attach(project, tab.id)}>
-            <Icon name="back" size={12} strokeWidth={2.4} />
+            <Icon name="back" size={16} strokeWidth={2.2} />
             {name}
           </button>
           <span className="crumb-sep">/</span>
@@ -581,7 +564,7 @@ function DetachedColumn({ index, project, tab }: { index?: number; project: stri
           <span className="col-title">{tab.title}</span>
           <span className="spacer" />
           <button type="button" className="col-btn" aria-label="칸 닫기" title="칸 닫기" onClick={() => closeColumn({ project, tab: tab.id })}>
-            <Icon name="close" size={14} />
+            <Icon name="close" size={18} />
           </button>
         </header>
         <div className="pane-body">

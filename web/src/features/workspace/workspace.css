@@ -136,8 +136,7 @@
   white-space: nowrap;
 }
 
-.side-place,
-.col-number {
+.side-place {
   flex: none;
   padding: 0 4px;
   border: 1px solid var(--border-strong);
@@ -549,7 +548,7 @@
 
 /* 분할된 작은 영역에서도 스크롤과 입력창이 여유 있게 동작하도록 여백을 줄인다. */
 .pane-split .col-head {
-  height: 34px;
+  height: 42px;
 }
 
 .pane-split .messages {
@@ -563,29 +562,19 @@
 
 .col-head {
   container-type: inline-size;
-  height: 38px;
+  height: 48px;
   flex: none;
   box-sizing: border-box;
   display: flex;
   align-items: center;
-  gap: 7px;
-  padding: 0 6px 0 12px;
+  gap: 9px;
+  padding: 0 8px 0 14px;
   border-bottom: 1px solid var(--border);
 }
 
-/* 스레드·탭 패널 헤더: 상단 프로젝트 컬러 네온 라인 + 은은한 그라데이션 틴트 */
+/* 스레드·탭 패널 헤더: 위쪽에 프로젝트 색 선 하나만 둔다. */
 .pane > .col-head {
   position: relative;
-  background: linear-gradient(
-    180deg,
-    color-mix(in srgb, var(--project-color, transparent) 9%, transparent) 0%,
-    transparent 100%
-  );
-  box-shadow: inset 0 8px 16px -10px color-mix(in srgb, var(--project-color, transparent) 28%, transparent);
-}
-
-:root[data-theme='dark'] .pane > .col-head {
-  box-shadow: inset 0 8px 16px -10px color-mix(in srgb, var(--project-color, transparent) 42%, transparent);
 }
 
 .pane > .col-head::before {
@@ -596,17 +585,7 @@
   right: 0;
   height: 2px;
   pointer-events: none;
-  background: linear-gradient(
-    90deg,
-    color-mix(in srgb, var(--project-color, transparent) 85%, transparent) 0%,
-    color-mix(in srgb, var(--project-color, transparent) 55%, transparent) 50%,
-    color-mix(in srgb, var(--project-color, transparent) 18%, transparent) 100%
-  );
-  box-shadow: 0 2px 10px color-mix(in srgb, var(--project-color, transparent) 24%, transparent);
-}
-
-:root[data-theme='dark'] .pane > .col-head::before {
-  box-shadow: 0 2px 10px color-mix(in srgb, var(--project-color, transparent) 38%, transparent);
+  background: var(--project-color, transparent);
 }
 
 .pane-project-dot {
@@ -615,11 +594,6 @@
   flex: none;
   border-radius: 50%;
   background: var(--project-color, transparent);
-  box-shadow: 0 0 6px color-mix(in srgb, var(--project-color, transparent) 45%, transparent);
-}
-
-:root[data-theme='dark'] .pane-project-dot {
-  box-shadow: 0 0 7px color-mix(in srgb, var(--project-color, transparent) 65%, transparent);
 }
 
 .col-head .spacer {
@@ -630,8 +604,8 @@
   flex: 0 1 auto;
   min-width: 2.5em;
   overflow: hidden;
-  font-size: calc(13 / 14 * var(--fs));
-  font-weight: 500;
+  font-size: calc(14 / 14 * var(--fs));
+  font-weight: 600;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -668,8 +642,8 @@
 }
 
 .col-btn {
-  width: 26px;
-  height: 26px;
+  width: 32px;
+  height: 32px;
   flex: none;
   padding: 0;
   border: 0;
@@ -679,8 +653,8 @@
 .col-btn.text {
   width: auto;
   white-space: nowrap;
-  padding: 0 8px;
-  font-size: calc(12 / 14 * var(--fs));
+  padding: 0 10px;
+  font-size: calc(13 / 14 * var(--fs));
   font-weight: 500;
 }
 
@@ -688,13 +662,13 @@
   display: flex;
   align-items: center;
   gap: 3px;
-  height: 24px;
-  padding: 0 4px;
+  height: 30px;
+  padding: 0 6px;
   border: 0;
   border-radius: 6px;
   background: none;
   color: var(--muted);
-  font-size: calc(12 / 14 * var(--fs));
+  font-size: calc(13 / 14 * var(--fs));
   font-weight: 400;
 }
 

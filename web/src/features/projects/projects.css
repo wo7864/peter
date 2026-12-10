@@ -361,15 +361,8 @@
   place-items: center;
   flex: none;
   border-radius: 28%;
-  background: #17171b;
+  background: color-mix(in srgb, var(--tint) 16%, var(--panel));
   color: var(--tint);
-  box-shadow:
-    inset 0 0 0 1px color-mix(in srgb, var(--tint) 30%, transparent),
-    0 0 10px -3px color-mix(in srgb, var(--tint) 55%, transparent);
-}
-
-.project-icon svg {
-  filter: drop-shadow(0 0 2.5px color-mix(in srgb, var(--tint) 80%, transparent));
 }
 
 .pd-look {
