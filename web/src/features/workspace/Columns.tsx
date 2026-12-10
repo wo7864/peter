@@ -1,3 +1,4 @@
+import { ContextMenu } from './ContextMenu'
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
 import { usePolled } from '../../shared/api/usePolled'
 import type { ProjectDetailInfo } from '../../shared/types/ProjectDetailInfo'
@@ -212,6 +213,7 @@ function ProjectHeader({ summary }: { summary: ProjectSummary }) {
   const project = summary.project
   const closeColumn = useLayout((state) => state.closeColumn)
   const [menu, setMenu] = useState(false)
+  const [more, setMore] = useState<{ x: number; y: number } | null>(null)
   const projectMenu = useProjectMenu(project)
   const status = projectStatus(summary)
   const busy = summary.running > 0 || summary.coordinator_running
@@ -220,37 +222,39 @@ function ProjectHeader({ summary }: { summary: ProjectSummary }) {
     <header className="col-head" {...columnDragSource({ project: project.id })} onContextMenu={projectMenu.onContextMenu}>
       <Swatch project={summary} />
       <span className="col-title">{project.name}</span>
-      {project.folders.length > 0 && (
-        <span className="col-folders" title={project.folders.join('\n')}>
-          <span className="chip">
-            {folderName(project.folders[0])}
-            {project.folders.length > 1 && ` +${project.folders.length - 1}`}
-          </span>
-        </span>
-      )}
       <span className="spacer" />
       {status.tone !== 'idle' && <span className="dot" data-tone={status.tone} title={status.text} aria-label={status.tone === 'wait' ? '답 기다림' : '진행 중'} />}
       <span className="menu-anchor">
-        <button
-          type="button"
-          className="col-btn text"
-          aria-expanded={menu}
-          onClick={() => setMenu((value) => !value)}
-          title="스레드와 문서"
-        >
-          스레드{busy && summary.running > 0 ? ` ${summary.running}` : ''}
+        <button type="button" className="col-btn" aria-expanded={menu} aria-label="스레드와 문서" title="스레드와 문서" onClick={() => setMenu((value) => !value)}>
+          <Icon name="threads" size={18} />
+          {busy && summary.running > 0 && <span className="col-badge">{summary.running}</span>}
         </button>
         {menu && <ThreadsMenu summary={summary} onClose={() => setMenu(false)} />}
       </span>
-      <button type="button" className="col-btn" aria-label="대화 비우기" title="대화 비우기" onClick={() => void clearCoordinator(project)}>
-        <Icon name="rotate" size={18} />
-      </button>
-      <button type="button" className="col-btn" aria-label="프로젝트 설정" title="프로젝트 설정" onClick={projectMenu.openSettings}>
-        <Icon name="gear" size={18} />
+      <button
+        type="button"
+        className="col-btn"
+        aria-label="더 보기"
+        title="더 보기"
+        onClick={(event) => {
+          const box = event.currentTarget.getBoundingClientRect()
+          setMore({ x: box.left, y: box.bottom + 4 })
+        }}
+      >
+        <Icon name="more" size={18} />
       </button>
       <button type="button" className="col-btn" aria-label="칸 닫기" title="칸 닫기" onClick={() => closeColumn({ project: project.id })}>
         <Icon name="close" size={18} />
       </button>
+      {more && (
+        <ContextMenu
+          x={more.x}
+          y={more.y}
+          title={project.name}
+          items={[{ icon: 'rotate', label: '대화 비우기…', run: () => void clearCoordinator(project) }]}
+          onClose={() => setMore(null)}
+        />
+      )}
       {projectMenu.element}
     </header>
   )

@@ -610,26 +610,6 @@
   white-space: nowrap;
 }
 
-.col-folders {
-  flex: 0 100 auto;
-  display: flex;
-  min-width: 0;
-}
-
-.col-folders .chip {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-/* 좁은 칸에서는 폴더 칩을 빼고 이름을 다 보여 준다(폴더는 설정에서 본다). */
-@container (max-width: 340px) {
-  .col-folders {
-    display: none;
-  }
-}
-
 .chip {
   flex: none;
   padding: 0 6px;
@@ -648,14 +628,6 @@
   padding: 0;
   border: 0;
   background: none;
-}
-
-.col-btn.text {
-  width: auto;
-  white-space: nowrap;
-  padding: 0 10px;
-  font-size: calc(13 / 14 * var(--fs));
-  font-weight: 500;
 }
 
 .crumb {
@@ -1039,4 +1011,26 @@
 
 .ctx-menu .menu-row[data-danger] .icon {
   color: inherit;
+}
+
+/* 칸 머리 아이콘 버튼 위의 진행 중 개수. */
+.col-btn {
+  position: relative;
+}
+
+.col-badge {
+  position: absolute;
+  top: 2px;
+  right: 1px;
+  min-width: 14px;
+  height: 14px;
+  padding: 0 3px;
+  box-sizing: border-box;
+  border-radius: 7px;
+  background: var(--run);
+  color: var(--bg);
+  font-size: calc(9.5 / 14 * var(--fs));
+  font-weight: 600;
+  line-height: 14px;
+  text-align: center;
 }
