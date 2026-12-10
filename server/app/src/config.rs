@@ -115,6 +115,7 @@ pub enum Backend {
 pub enum Role {
     Claude(ClaudeConfig),
     Gemini(GeminiConfig),
+    Codex(CodexConfig),
 }
 
 impl Role {
@@ -123,6 +124,7 @@ impl Role {
         match self {
             Self::Claude(config) => format!("claude:{}", config.model),
             Self::Gemini(config) => format!("gemini:{}", config.model),
+            Self::Codex(config) => format!("codex:{}", config.model),
         }
     }
 
@@ -131,12 +133,15 @@ impl Role {
         let model = match self {
             Self::Claude(config) => &config.model,
             Self::Gemini(config) => &config.model,
+            Self::Codex(config) => &config.model,
         };
         match model.as_str() {
             "claude-opus-5-5" => "Claude Opus 5.5".into(),
             "claude-sonnet-5-5" => "Claude Sonnet 5.5".into(),
             "gemini-4-neon-medium" => "Gemini Neon".into(),
             "gemini-4-hydrogen-medium" => "Gemini Hydrogen".into(),
+            "gpt-6-luna" => "Codex GPT-6 Luna".into(),
+            "gpt-5.6-luna" => "Codex GPT-5.6 Luna".into(),
             other => other.to_owned(),
         }
     }
@@ -145,6 +150,7 @@ impl Role {
         match self {
             Self::Claude(_) => "claude",
             Self::Gemini(_) => "gemini",
+            Self::Codex(_) => "codex",
         }
     }
 
@@ -152,6 +158,7 @@ impl Role {
         match self {
             Self::Claude(config) => Self::Claude(config.clone()),
             Self::Gemini(config) => Self::Gemini(config.clone()),
+            Self::Codex(config) => Self::Codex(config.clone()),
         }
     }
 }
@@ -418,32 +425,30 @@ fn backend_from_env() -> anyhow::Result<Backend> {
     let model = env("AGENT_MODEL");
     let effort = env("AGENT_EFFORT");
     match env("AGENT_BACKEND").as_deref().unwrap_or("router") {
-        "codex" => {
-            let home = match env("AGENT_CODEX_HOME") {
-                Some(home) => PathBuf::from(home),
-                None => agent_home()?.join("codex-home"),
-            };
-            // 모델을 정하지 않으면 계정이 지원하는 모델로 맞춘다.
-            let model =
-                model.unwrap_or_else(|| resolve_default_model(&home, CodexConfig::DEFAULT_MODEL));
-            Ok(Backend::Codex(CodexConfig {
-                program: env("CODEX_BIN").map_or_else(find_codex, PathBuf::from),
-                home,
-                model,
-                effort: effort.unwrap_or_else(|| "medium".to_owned()),
-            }))
-        }
+        "codex" => Ok(Backend::Codex(codex_from_env(
+            model,
+            effort,
+            codex_program(),
+        )?)),
         "claude" => Ok(Backend::Claude(claude_from_env(model, effort)?)),
         "gemini" | "agy" => Ok(Backend::Gemini(gemini_from_env(model)?)),
         "router" => {
             let default = env("AGENT_ROUTER_DEFAULT").unwrap_or_else(|| "code".to_owned());
             let think = role_from_env("AGENT_ROUTER_THINK", "claude")?;
             let code = role_from_env("AGENT_ROUTER_CODE", "gemini")?;
+            // codex를 찾는 데는 PowerShell을 띄울 수 있어 한 번만 찾는다.
+            let codex = codex_program();
             let mut options = vec![
                 Role::Claude(claude_from_env(Some("claude-opus-5-5".into()), None)?),
                 Role::Claude(claude_from_env(Some("claude-sonnet-5-5".into()), None)?),
                 Role::Gemini(gemini_from_env(Some("gemini-4-neon-medium".into()))?),
                 Role::Gemini(gemini_from_env(Some("gemini-4-hydrogen-medium".into()))?),
+                Role::Codex(codex_from_env(
+                    Some("gpt-6-luna".into()),
+                    None,
+                    codex.clone(),
+                )?),
+                Role::Codex(codex_from_env(Some("gpt-5.6-luna".into()), None, codex)?),
             ];
             // 환경 변수로 정한 역할이 위 목록에 없으면 목록에 더한다.
             for role in [&think, &code] {
@@ -467,7 +472,7 @@ fn backend_from_env() -> anyhow::Result<Backend> {
 }
 
 /// 라우터 역할 하나. `<CLI>[:<모델>]` 형식으로 `claude:claude-opus-5-5`, `gemini:gemini-4-neon-medium`처럼 쓴다.
-/// 모델을 생략하면 그 CLI의 기본 모델(`AGENT_CLAUDE_MODEL`, `AGENT_GEMINI_MODEL`)을 쓴다.
+/// 모델을 생략하면 그 CLI의 기본 모델(`AGENT_CLAUDE_MODEL`, `AGENT_GEMINI_MODEL`, codex는 계정이 지원하는 모델)을 쓴다.
 fn role_from_env(var: &str, default: &str) -> anyhow::Result<Role> {
     let value = env(var).unwrap_or_else(|| default.to_owned());
     let (cli, model) = match value.split_once(':') {
@@ -480,8 +485,34 @@ fn role_from_env(var: &str, default: &str) -> anyhow::Result<Role> {
     match cli {
         "claude" => Ok(Role::Claude(claude_from_env(model, None)?)),
         "gemini" | "agy" => Ok(Role::Gemini(gemini_from_env(model)?)),
-        other => bail!("{var} must be `claude[:모델]` or `gemini[:모델]`, got `{other}`"),
+        "codex" => Ok(Role::Codex(codex_from_env(model, None, codex_program())?)),
+        other => {
+            bail!("{var} must be `claude[:모델]`, `gemini[:모델]` or `codex[:모델]`, got `{other}`")
+        }
     }
+}
+
+fn codex_program() -> PathBuf {
+    env("CODEX_BIN").map_or_else(find_codex, PathBuf::from)
+}
+
+fn codex_from_env(
+    model: Option<String>,
+    effort: Option<String>,
+    program: PathBuf,
+) -> anyhow::Result<CodexConfig> {
+    let home = match env("AGENT_CODEX_HOME") {
+        Some(home) => PathBuf::from(home),
+        None => agent_home()?.join("codex-home"),
+    };
+    // 모델을 정하지 않으면 계정이 지원하는 모델로 맞춘다.
+    let model = model.unwrap_or_else(|| resolve_default_model(&home, CodexConfig::DEFAULT_MODEL));
+    Ok(CodexConfig {
+        program,
+        home,
+        model,
+        effort: effort.unwrap_or_else(|| "medium".to_owned()),
+    })
 }
 
 /// `model`·`effort`는 단독 백엔드일 때의 `AGENT_MODEL`·`AGENT_EFFORT`. 없으면 Claude 전용 값, 그다음 기본값.

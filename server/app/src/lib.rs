@@ -536,6 +536,7 @@ fn route_side(
     Ok(match role {
         Role::Claude(config) => side(CliBackend::new(claude_cli(config, instructions)?, bridge)),
         Role::Gemini(config) => side(CliBackend::new(gemini_cli(config, instructions)?, bridge)),
+        Role::Codex(config) => side(CliBackend::new(codex_cli(config, instructions)?, bridge)),
     })
 }
 
