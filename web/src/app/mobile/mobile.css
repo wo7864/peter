@@ -113,54 +113,6 @@
   text-align: center;
 }
 
-/* 연결 화면(토큰을 받기 전) */
-.m-connect {
-  box-sizing: border-box;
-  min-height: 100dvh;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 12px;
-  padding: calc(24px + env(safe-area-inset-top)) 32px calc(24px + env(safe-area-inset-bottom));
-  text-align: center;
-}
-
-.m-connect-mark {
-  width: 72px;
-  height: 72px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.m-connect h1 {
-  margin: 4px 0 0;
-  font-size: calc(22 / 14 * var(--fs));
-}
-
-.m-connect p {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: 0;
-  color: var(--muted);
-  font-size: calc(15 / 14 * var(--fs));
-}
-
-.m-connect .m-connect-hint {
-  max-width: 300px;
-  font-size: calc(14 / 14 * var(--fs));
-}
-
-.m-connect button {
-  height: 44px;
-  margin-top: 8px;
-  padding: 0 24px;
-  border-radius: 12px;
-  font-size: calc(16 / 14 * var(--fs));
-}
-
 /* 더보기 */
 .more-root .m-list {
   border-top: 1px solid var(--border);
