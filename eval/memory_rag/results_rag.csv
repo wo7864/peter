@@ -1,0 +1,3 @@
+﻿id,session_id,question,expected,actual,passed,latency_s,input_tokens,output_tokens,cache_read_input_tokens,tool_calls,end_reason,error,search_mode,search_ms,hits,total_chunks
+q01,d60dd5f2-2717-4205-87b6-5f51da808919,운영 DB에 접속할 때 쓰는 호스트와 포트는?,"db-prod-02.haneul.internal, 6432","운영 DB 접속 호스트는 `db-prod-02.haneul.internal`, 포트는 `6432`(PgBouncer 경유)입니다. 읽기 전용 레플리카는 `db-prod-ro.haneul.internal:6432`를 사용합니다.",True,15.735,19401,225,0,0,completed,,hybrid,3281.432,5,162
+q02,052ca529-e1ce-482a-8102-be517d23ff37,결제 모듈 담당자가 누구야?,윤서진,"결제 모듈 담당자(오너)는 **윤서진**이며, PG 연동, 환불, 정산 배치를 담당하고 있습니다.",True,10.859,19385,172,0,0,completed,,hybrid,10.033,5,162

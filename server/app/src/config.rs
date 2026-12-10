@@ -73,6 +73,10 @@ pub struct Config {
     pub windows_input: InputMode,
     /// 원격 접속(Tailscale)·PWA 설정.
     pub remote: RemoteConfig,
+    /// Langfuse 추적. 키가 없으면 `None`(추적하지 않는다).
+    pub langfuse: Option<langfuse::LangfuseConfig>,
+    /// 추적에 프롬프트·답·청크 본문까지 보낼지(기본: 길이·id·점수·토큰·지연만).
+    pub trace_content: bool,
     /// 프로젝트 검색 임베딩 모델 폴더. `None`이면 임베딩 없이 BM25만 쓴다.
     pub embed_cache: Option<PathBuf>,
 }
@@ -189,6 +193,7 @@ impl Config {
     ///   (기본 `claude`, `gemini`. 예: `gemini:gemini-4-neon-medium`)
     /// - `CLAUDE_BIN`: claude 실행 파일 (기본: PATH, npm 설치 폴더 순서로 찾음)
     /// - `AGENT_CLAUDE_MODEL`, `AGENT_CLAUDE_EFFORT`: Claude CLI 모델·추론 강도 (기본 `claude-opus-5-5`, `high`)
+    /// - `AGENT_CLAUDE_WORK_DIR`: Claude CLI 시스템 프롬프트·MCP 설정 폴더 (기본 `~/.agent/claude-cli`). 서버를 둘 띄울 때 나눈다.
     /// - `AGENT_GEMINI_BIN`: Antigravity CLI(`agy`) 실행 파일 (기본: PATH, `%LOCALAPPDATA%\agy\bin` 순서로 찾음)
     /// - `AGENT_GEMINI_MODEL`: Gemini 모델 (기본 `gemini-4-hydrogen-medium`, 목록은 `agy models`)
     /// - `AGENT_GAME_MODEL`: 게임존 세션의 Gemini 모델 (기본 `gemini-4-hydrogen-medium`)
@@ -205,6 +210,9 @@ impl Config {
     /// - `AGENT_TIMEZONE`: 사용자의 IANA 시간대 (기본: 이 PC의 시간대)
     /// - `AGENT_EMBED`: 프로젝트 검색 임베딩 `local`(fastembed `multilingual-e5-small`, 기본) | `off`(BM25만)
     /// - `AGENT_EMBED_CACHE`: 임베딩 모델 폴더 (기본 `~/.agent/models`). 처음 쓸 때 약 470MB를 내려받는다
+    /// - `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY`, `LANGFUSE_BASE_URL`(기본 `https://cloud.langfuse.com`):
+    ///   둘 다 있으면 모델 호출·도구·메모리 검색을 Langfuse로 보낸다
+    /// - `LANGFUSE_CAPTURE_CONTENT`: `true`면 프롬프트·답·청크 본문도 보낸다 (기본 `false`)
     ///
     /// 저장소 루트의 `.env`(`AGENT_ENV_FILE`로 바꿀 수 있다)에 같은 이름으로 적어 둘 수도 있다.
     /// 환경 변수가 있으면 그쪽이 우선이다.
@@ -281,6 +289,8 @@ impl Config {
                     .map_err(|error: String| anyhow::anyhow!("AGENT_WINDOWS_INPUT: {error}"))?,
                 None => InputMode::default(),
             },
+            langfuse: langfuse_from_env(),
+            trace_content: parse_env("LANGFUSE_CAPTURE_CONTENT", false)?,
         })
     }
 
@@ -306,6 +316,16 @@ fn embed_from_env() -> anyhow::Result<Option<PathBuf>> {
         }),
         "off" => None,
         other => anyhow::bail!("AGENT_EMBED must be `local` or `off`, got `{other}`"),
+    })
+}
+
+/// 공개키·비밀키가 모두 있을 때만 켠다.
+fn langfuse_from_env() -> Option<langfuse::LangfuseConfig> {
+    Some(langfuse::LangfuseConfig {
+        public_key: env("LANGFUSE_PUBLIC_KEY")?,
+        secret_key: env("LANGFUSE_SECRET_KEY")?,
+        base_url: env("LANGFUSE_BASE_URL")
+            .unwrap_or_else(|| "https://cloud.langfuse.com".to_owned()),
     })
 }
 
@@ -525,7 +545,10 @@ fn claude_from_env(model: Option<String>, effort: Option<String>) -> anyhow::Res
         effort: effort
             .or_else(|| env("AGENT_CLAUDE_EFFORT"))
             .unwrap_or_else(|| ClaudeConfig::DEFAULT_EFFORT.to_owned()),
-        work_dir: agent_home()?.join("claude-cli"),
+        work_dir: match env("AGENT_CLAUDE_WORK_DIR") {
+            Some(path) => PathBuf::from(path),
+            None => agent_home()?.join("claude-cli"),
+        },
         permission_mode: env("AGENT_CLAUDE_PERMISSION_MODE")
             .unwrap_or_else(|| ClaudeConfig::DEFAULT_PERMISSION_MODE.to_owned()),
     })

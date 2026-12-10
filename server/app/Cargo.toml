@@ -31,6 +31,7 @@ google-calendar.workspace = true
 google-oauth.workspace = true
 web-push.workspace = true
 embed-local.workspace = true
+langfuse.workspace = true
 api.workspace = true
 
 anyhow.workspace = true

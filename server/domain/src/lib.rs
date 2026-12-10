@@ -17,4 +17,5 @@ pub mod status;
 pub mod sys;
 pub mod todo;
 pub mod tool;
+pub mod trace;
 pub mod usage;

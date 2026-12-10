@@ -26,6 +26,7 @@ use domain::{
     panel::{WorkspaceTab, WorkspaceTabKind},
     project::{Artifact, Project, ProjectRole, ProjectSession, ProjectStore},
     session::{StoreError, StoredAttachment},
+    trace::{Span, SpanKind},
 };
 use tokio::{sync::broadcast::error::RecvError, time::MissedTickBehavior};
 
@@ -38,6 +39,7 @@ use crate::{
     },
     memory::{MemoryRetriever, RetrievalConfig},
     session::has_unfinished_turn,
+    trace::{Tracing, new_span_id},
 };
 
 /// 코디네이터에게 넘길 스레드 결과의 최대 글자 수.
@@ -217,6 +219,7 @@ pub struct ProjectService {
     /// 프로젝트 검색 기록. 없으면 검색하지 않는다(테스트).
     docs: Option<Arc<dyn ProjectDocStore>>,
     retriever: MemoryRetriever,
+    tracing: Arc<Tracing>,
     /// 대화마다 사용자가 다음 새로 시작에서 뺀 검색 청크(해시).
     excluded: Mutex<HashMap<SessionId, HashSet<u64>>>,
     /// 사용자가 "새로 시작"을 눌러 다음 입력에서 새로 시작할 대화.
@@ -233,6 +236,7 @@ impl ProjectService {
             stalled: Mutex::default(),
             docs: None,
             retriever: MemoryRetriever::keyword_only(search_config()),
+            tracing: Arc::default(),
             excluded: Mutex::default(),
             fresh: Mutex::default(),
         }
@@ -246,6 +250,12 @@ impl ProjectService {
     ) -> Self {
         self.docs = Some(docs);
         self.retriever = retriever;
+        self
+    }
+
+    /// 검색을 추적에 남긴다.
+    pub fn with_tracing(mut self, tracing: Arc<Tracing>) -> Self {
+        self.tracing = tracing;
         self
     }
 
@@ -929,8 +939,12 @@ impl ProjectService {
         let memory = if replace || project.memory.trim().is_empty() {
             text.trim().to_owned()
         } else {
-            format!("{}
-{}", project.memory.trim_end(), text.trim())
+            format!(
+                "{}
+{}",
+                project.memory.trim_end(),
+                text.trim()
+            )
         };
         let demoted = self.save_memory(&mut project, parse_memory(&memory))?;
         let mut out = project.memory.clone();
@@ -1081,6 +1095,34 @@ impl ProjectService {
             .collect()
     }
 
+    /// 검색 한 번을 이 대화의 다음 턴 추적에 남긴다.
+    fn trace_search(&self, session: &SessionId, query: &str, found: &[Found], start_ms: u64) {
+        if !self.tracing.enabled() {
+            return;
+        }
+        let turn = self.tracing.upcoming(session);
+        self.tracing.record(Span {
+            trace_id: turn.trace_id,
+            id: new_span_id(),
+            parent: Some(turn.root_id),
+            name: "memory-search".into(),
+            kind: SpanKind::Retriever,
+            start_ms,
+            end_ms: domain::sys::now_millis(),
+            session: Some(session.to_string()),
+            input: Some(query.to_owned()),
+            output: Some(
+                found
+                    .iter()
+                    .map(|hit| hit.text.as_str())
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+            ),
+            metadata: vec![("hits".into(), found.len().to_string())],
+            ..Span::default()
+        });
+    }
+
     /// `project_search` 도구.
     pub fn project_search(
         &self,
@@ -1089,12 +1131,14 @@ impl ProjectService {
         k: Option<usize>,
     ) -> Result<String, ProjectError> {
         let project = self.project_of(session)?;
+        let start_ms = domain::sys::now_millis();
         let found = self.search_records(
             &project.id,
             query,
             k.unwrap_or(5).clamp(1, 10),
             &HashSet::new(),
         );
+        self.trace_search(session, query, &found, start_ms);
         if found.is_empty() {
             return Ok("찾은 기록이 없습니다.".into());
         }
@@ -1120,7 +1164,9 @@ impl ProjectService {
             .get(session)
             .cloned()
             .unwrap_or_default();
+        let start_ms = domain::sys::now_millis();
         let found = self.search_records(project, query, INJECT_TOP_K, &skip);
+        self.trace_search(session, query, &found, start_ms);
         let mut lines = Vec::new();
         let mut used = 0;
         for hit in &found {

@@ -33,6 +33,7 @@ main의 코드(`e57ebc7`)를 기준으로 정리했다. 기능을 더하거나 �
 | 기능 | 설명 | 위치 |
 |---|---|---|
 | CLI 백엔드·라우터 | `AGENT_BACKEND`=`router`(기본)·`claude`·`gemini`·`codex`. 라우터는 생각→Claude, 코딩·가벼운 일→Gemini(agy). 설정의 역할별 모델에는 Claude(Opus·Sonnet)·Gemini(Neon·Hydrogen)·Codex(GPT-6 Luna·GPT-5.6 Luna)를 고를 수 있다. `/think`·`/code` 등으로 지정, 시작 때 CLI 점검. 자동 페일오버: 한도·인증(로그인 풀림) 오류·재시도 소진 시 같은 요청을 다른 모델로 넘기고 그 모델은 한도 해제·2~10분 동안 처음부터 건너뜀, 이어 하던 세션이 없으면(`No conversation found` 등) 새 CLI 세션으로 다시 시작. 게임존 세션은 라우터를 거치지 않는다 | `cli-agents` |
+| LLM 추적(Langfuse) | `LANGFUSE_PUBLIC_KEY`·`LANGFUSE_SECRET_KEY`가 있으면 턴·모델 호출·도구 실행·프로젝트 검색·셀프힐링 Tier 3 호출을 Langfuse로 보낸다(`LANGFUSE_BASE_URL`). 본문은 `LANGFUSE_CAPTURE_CONTENT=true`일 때만. 키가 없으면 아무것도 보내지 않는다 | `langfuse`, `agent/trace.rs`, `cli-agents/observe.rs` |
 | 도구 다리(MCP) | CLI에 Peter 도구를 `peter` MCP 서버로 턴마다 빌려준다 | `cli-agents/bridge.rs` |
 | 외부 MCP | `agent`·`project`·`shell`·`upgrade`를 뺀 도구를 외부 MCP 클라이언트에 노출 | `api/mcp.rs` · `/mcp` |
 | 셀프힐링 | 오류·정체 감지 → 규칙·동적 도구·전략·Rust 패치, 검증·롤백 | `self-heal`, `api/self_heal.rs` · `/api/self-heal…`, `/api/admin/drain-restart` |

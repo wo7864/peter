@@ -1,0 +1,40 @@
+[
+  {
+    "id": "q01",
+    "session_id": "d60dd5f2-2717-4205-87b6-5f51da808919",
+    "question": "운영 DB에 접속할 때 쓰는 호스트와 포트는?",
+    "expected": "db-prod-02.haneul.internal, 6432",
+    "actual": "운영 DB 접속 호스트는 `db-prod-02.haneul.internal`, 포트는 `6432`(PgBouncer 경유)입니다. 읽기 전용 레플리카는 `db-prod-ro.haneul.internal:6432`를 사용합니다.",
+    "passed": true,
+    "latency_s": 15.735,
+    "input_tokens": 19401,
+    "output_tokens": 225,
+    "cache_read_input_tokens": 0,
+    "tool_calls": 0,
+    "end_reason": "completed",
+    "error": null,
+    "search_mode": "hybrid",
+    "search_ms": 3281.432,
+    "hits": 5,
+    "total_chunks": 162
+  },
+  {
+    "id": "q02",
+    "session_id": "052ca529-e1ce-482a-8102-be517d23ff37",
+    "question": "결제 모듈 담당자가 누구야?",
+    "expected": "윤서진",
+    "actual": "결제 모듈 담당자(오너)는 **윤서진**이며, PG 연동, 환불, 정산 배치를 담당하고 있습니다.",
+    "passed": true,
+    "latency_s": 10.859,
+    "input_tokens": 19385,
+    "output_tokens": 172,
+    "cache_read_input_tokens": 0,
+    "tool_calls": 0,
+    "end_reason": "completed",
+    "error": null,
+    "search_mode": "hybrid",
+    "search_ms": 10.033,
+    "hits": 5,
+    "total_chunks": 162
+  }
+]

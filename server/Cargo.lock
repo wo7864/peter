@@ -203,6 +203,7 @@ dependencies = [
  "google-oauth",
  "iana-time-zone",
  "inflation-rpg",
+ "langfuse",
  "playbooks",
  "rankingdak",
  "self-heal",
@@ -1986,6 +1987,20 @@ checksum = "d8f198d1db720e4940b5a493201d199d9f24f568f8f746bd13706243a2f71598"
 dependencies = [
  "cfg-if",
  "cpufeatures 0.3.1",
+]
+
+[[package]]
+name = "langfuse"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "base64 0.22.1",
+ "chrono",
+ "domain",
+ "reqwest",
+ "serde_json",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]

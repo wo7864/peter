@@ -1,0 +1,26 @@
+{
+  "bm25_only": {
+    "cold_index_ms": 2.23,
+    "mode": "bm25_only",
+    "questions": 30,
+    "recall_at_1": 83.3,
+    "recall_at_3": 83.3,
+    "recall_at_5": 83.3,
+    "total_chunks": 162,
+    "warm_query_ms_mean": 1.68,
+    "warm_query_ms_p50": 1.64,
+    "warm_query_ms_p95": 2.18
+  },
+  "hybrid": {
+    "cold_index_ms": 2832.45,
+    "mode": "hybrid_bm25_e5",
+    "questions": 30,
+    "recall_at_1": 83.3,
+    "recall_at_3": 83.3,
+    "recall_at_5": 83.3,
+    "total_chunks": 162,
+    "warm_query_ms_mean": 1066.57,
+    "warm_query_ms_p50": 1036.76,
+    "warm_query_ms_p95": 1373.06
+  }
+}

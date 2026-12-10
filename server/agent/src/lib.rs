@@ -13,6 +13,7 @@ mod registry;
 mod router_control;
 mod scheduler;
 mod session;
+pub mod trace;
 
 pub mod tools;
 

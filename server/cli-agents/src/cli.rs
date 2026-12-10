@@ -12,12 +12,14 @@ use std::{
 use agent::{
     AttachedImage, BackendInfo, Conversation, ConversationFactory, ConversationOptions, Refresh,
     StateSaver, ToolRegistry, TurnContext, TurnMessage, TurnOptions,
+    trace::{Tracing, TurnTrace, new_span_id},
 };
 use async_trait::async_trait;
 use domain::{
     event::{AgentEvent, EventSink, TurnEndReason},
     provider::{StopReason, Usage},
     status::{CliCall, ProviderStatus},
+    trace::{Span, SpanKind, SpanUsage},
     usage::{AccountUsage, UsageSource},
 };
 use serde_json::{Value, json};
@@ -27,6 +29,7 @@ use crate::{
     check::{CheckSpec, check},
     health::{Failure, Health, RetryPolicy},
     meter::{Meter, Quota, TurnUsage},
+    observe::Observe,
     run::{self, Launch, RunEnd, StreamParser},
 };
 
@@ -97,6 +100,7 @@ pub(crate) struct Shared<C> {
     pub meter: Arc<Meter>,
     pub health: Arc<Health>,
     pub policy: RetryPolicy,
+    pub tracing: Arc<Tracing>,
 }
 
 /// CLI 하나를 백엔드로 쓰는 대화 팩토리.
@@ -118,8 +122,17 @@ impl<C: Cli> CliBackend<C> {
                 meter,
                 health: Arc::default(),
                 policy,
+                tracing: Arc::default(),
             }),
         }
+    }
+
+    /// 이 CLI의 모든 실행을 추적에 남긴다. 대화를 만들기 전에 부른다.
+    pub fn with_tracing(mut self, tracing: Arc<Tracing>) -> Self {
+        if let Some(shared) = Arc::get_mut(&mut self.shared) {
+            shared.tracing = tracing;
+        }
+        self
     }
 
     /// CLI 버전과 옵션을 뒤에서 점검해 상태에 남긴다. 문제가 있으면 경고 로그도 남긴다.
@@ -286,15 +299,36 @@ impl<C: Cli> CliConversation<C> {
                 prompt = format!("{}\n\n{prompt}", refresh.preface);
             }
             let images: Vec<AttachedImage> = input.into_iter().flat_map(|m| m.images).collect();
-            let reason = match self.attempts(&prompt, &images, &options, context).await {
+            let turn = self.shared.tracing.begin(context.session_id);
+            let start_ms = now_millis();
+            let mut reply = String::new();
+            let mut error = None;
+            let reason = match self
+                .attempts(&prompt, &images, &options, context, &turn, &mut reply)
+                .await
+            {
                 Ok(reason) => reason,
                 Err(failure) => {
+                    error = Some(first_line(failure.message()));
                     context.sink.emit(AgentEvent::Error {
                         message: failure.message().to_owned(),
                     });
                     TurnEndReason::Error
                 }
             };
+            self.shared.tracing.record(Span {
+                trace_id: turn.trace_id,
+                id: turn.root_id,
+                name: "turn".into(),
+                kind: SpanKind::Turn,
+                start_ms,
+                end_ms: now_millis(),
+                session: Some(context.session_id.to_string()),
+                input: Some(prompt),
+                output: Some(reply),
+                error,
+                ..Span::default()
+            });
             if reason != TurnEndReason::Completed {
                 return reason;
             }
@@ -349,14 +383,20 @@ impl<C: Cli> CliConversation<C> {
         images: &[AttachedImage],
         options: &TurnOptions,
         context: &mut TurnContext<'_>,
+        turn: &TurnTrace,
+        reply: &mut String,
     ) -> Result<TurnEndReason, Failure> {
         let shared = Arc::clone(&self.shared);
         let mut tries = 0;
         let mut dropped_session = false;
         loop {
             let session = self.session.clone();
+            let span_id = new_span_id();
+            let session_name = context.session_id.to_string();
+            let observe =
+                Observe::new(context.sink, &shared.tracing, turn, &span_id, &session_name);
             let track = Track {
-                inner: context.sink,
+                inner: &observe,
                 visible: AtomicBool::new(false),
             };
             let mut attempt = TurnContext {
@@ -373,6 +413,43 @@ impl<C: Cli> CliConversation<C> {
                 .once(prompt.to_owned(), images, options, &mut attempt)
                 .await;
             let visible = track.visible.load(Ordering::Relaxed);
+            let (text, first_token_ms) = observe.finish();
+            let mut generation = Span {
+                trace_id: turn.trace_id.clone(),
+                id: span_id.clone(),
+                parent: Some(turn.root_id.clone()),
+                name: format!("{} cli", shared.cli.provider()),
+                kind: SpanKind::Generation,
+                start_ms: started,
+                end_ms: now_millis(),
+                session: Some(session_name.clone()),
+                input: Some(prompt.to_owned()),
+                output: Some(text.clone()),
+                model: Some(shared.cli.model().to_owned()),
+                usage: Some(SpanUsage {
+                    input_tokens: self.last_usage.input_tokens,
+                    output_tokens: self.last_usage.output_tokens,
+                    cache_read_tokens: self.last_usage.cache_read_tokens,
+                }),
+                cost_usd: self.last_usage.cost_usd,
+                first_token_ms,
+                error: outcome
+                    .as_ref()
+                    .err()
+                    .map(|failure| first_line(failure.message())),
+                metadata: vec![
+                    ("provider".into(), shared.cli.provider().into()),
+                    ("attempt".into(), (tries + 1).to_string()),
+                    ("resumed".into(), session.is_some().to_string()),
+                ],
+            };
+            if matches!(outcome, Ok(TurnEndReason::Cancelled)) {
+                generation
+                    .metadata
+                    .push(("cancelled".into(), "true".into()));
+            }
+            shared.tracing.record(generation);
+            reply.push_str(&text);
             let mut call = CliCall {
                 at_ms: started,
                 duration_ms: u64::try_from(clock.elapsed().as_millis()).unwrap_or(u64::MAX),
