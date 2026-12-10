@@ -28,7 +28,7 @@ use crate::{cli::is_visible, health::Health};
 use domain::sys::lock;
 
 /// 놓친 대화를 붙일 때 최대 글자 수.
-const RECAP_CHARS: usize = 8000;
+const RECAP_CHARS: usize = 3000;
 /// 기록해 두는 최근 대화 수.
 const KEEP_EXCHANGES: usize = 20;
 /// 이보다 긴 요청은 생각할 거리가 많다고 보고 생각 역할로 보낸다.
@@ -370,6 +370,14 @@ impl RouterBackend {
 }
 
 impl ConversationFactory for RouterBackend {
+    fn unavailable_reason(&self) -> Option<String> {
+        self.shared
+            .selected()
+            .iter()
+            .all(|&i| self.shared.slots[i].side.health.is_unavailable())
+            .then(|| "모델 사용량 한도·연속 실패".to_owned())
+    }
+
     fn create(&self, options: &ConversationOptions) -> Box<dyn Conversation> {
         let chosen = self.shared.selected();
         let inner = chosen.map(|i| self.shared.slots[i].side.factory.create(options));
@@ -536,11 +544,15 @@ impl RoutedConversation {
         }
     }
 
-    /// 이 모델이 놓친 대화를 붙인 입력.
+    /// 이 모델이 놓친 대화를 붙인 입력. 이어 하던 CLI에는 마지막 한 번만, 새 CLI에는 글자 한도까지 붙인다.
     fn with_recap(&self, route: Route, text: String) -> String {
-        let missed = &self.exchanges[self.seen[route.index()]..];
+        let seen = self.seen[route.index()];
+        let mut missed = &self.exchanges[seen..];
         if missed.is_empty() {
             return text;
+        }
+        if seen > 0 {
+            missed = &missed[missed.len() - 1..];
         }
         let mut recap = String::new();
         for exchange in missed {
@@ -649,7 +661,11 @@ impl Conversation for RoutedConversation {
                     vec![TurnMessage {
                         text: self.with_recap(route, text.clone()),
                         images: images.clone(),
-                        options: options.clone(),
+                        // 이미 한 번 실패한 요청이라 넘겨받은 모델은 다시 시도하지 않는다.
+                        options: TurnOptions {
+                            no_retry: true,
+                            ..options.clone()
+                        },
                     }],
                     TurnContext {
                         inbox: context.inbox,

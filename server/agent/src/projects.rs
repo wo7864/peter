@@ -28,7 +28,10 @@ use domain::{
     session::{StoreError, StoredAttachment},
     trace::{Span, SpanKind},
 };
-use tokio::{sync::broadcast::error::RecvError, time::MissedTickBehavior};
+use tokio::{
+    sync::broadcast::error::RecvError,
+    time::{Instant, MissedTickBehavior},
+};
 
 use crate::{
     ConversationOptions, Refresh, Session, SessionManager, TurnNotice, TurnOptions,
@@ -54,8 +57,27 @@ pub const ARTIFACT_MAX_BYTES: usize = 4 * 1024 * 1024;
 const COORDINATOR_EFFORT: &str = "medium";
 /// 코디네이터가 이만큼 쉬면(밀리초) 이어 하던 CLI 세션 대신 요약으로 새로 시작한다. 캐시 수명(1시간)과 같다.
 const REFRESH_IDLE_MS: u64 = 60 * 60 * 1000;
-/// 코디네이터의 마지막 모델 호출 맥락이 이 토큰 수를 넘으면 요약으로 새로 시작한다.
+/// 스레드의 마지막 모델 호출 맥락이 이 토큰 수를 넘으면 요약으로 새로 시작한다.
 const REFRESH_MAX_CONTEXT: u64 = 80_000;
+/// 코디네이터의 상한. 첫 호출이 약 4만 토큰이라 이보다 낮추면 새로 시작(캐시 다시 쓰기)이 너무 잦다.
+const COORDINATOR_MAX_CONTEXT: u64 = 60_000;
+/// 다른 스레드가 도는 동안 스레드 결과를 모아 코디네이터에게 한 번에 넘기는 시간.
+const BATCH_WINDOW: Duration = Duration::from_secs(45);
+/// 도구가 실행 중인 스레드는 멈춤 판정을 이 배수만큼 늦춘다(긴 빌드·테스트).
+const TOOL_IDLE_FACTOR: u64 = 3;
+/// 코디네이터에게 알리지 않고 다음 입력에 얹을 알림의 최대 수.
+const KEEP_QUIET: usize = 10;
+/// 코디네이터가 띄운 스레드(작업자)에게 감추는 관리 도구.
+const THREAD_HIDDEN_TOOLS: &[&str] = &[
+    "thread_start",
+    "thread_message",
+    "thread_resolve",
+    "peter_project_create",
+    "peter_project_update",
+    "peter_session_create",
+    "peter_session_message",
+    "peter_session_delete",
+];
 /// 새로 시작할 때 붙일 최근 대화의 최대 글자 수.
 const RECAP_CHARS: usize = 8000;
 /// 코디네이터에게 보여 줄 도구. 일(브라우저, 셸, 아티팩트 발행, 기기 조작 등)은 스레드가 한다.
@@ -69,6 +91,7 @@ const COORDINATOR_TOOLS: &[&str] = &[
     "project_search",
     "ask_user",
     "artifact_read",
+    "ui_guide",
     "peter_projects",
     "peter_project_create",
     "peter_project_update",
@@ -106,6 +129,21 @@ pub enum ProjectError {
     Invalid(String),
     #[error("the session manager is not ready")]
     NotReady,
+}
+
+/// 코디네이터에게 넘길 알림 하나: 화면에 보일 글과 모델에 보낼 글.
+struct Update {
+    shown: String,
+    model: String,
+}
+
+/// 프로젝트 하나의 코디네이터에게 아직 보내지 않은 알림.
+#[derive(Default)]
+struct Outbox {
+    ready: Vec<(SessionId, Update)>,
+    /// 모델을 따로 깨울 필요가 없는 알림. 다음 입력에 얹어 보낸다.
+    quiet: Vec<String>,
+    due: Option<Instant>,
 }
 
 /// 기본 프로젝트 이름.
@@ -215,7 +253,9 @@ pub struct ProjectService {
     /// 브리프를 보내 턴을 시작시켰지만 아직 턴 끝 알림을 받지 않은 스레드(턴이 막 시작되기 전도 센다).
     active: Mutex<HashSet<SessionId>>,
     /// 감시가 멈췄다고 보고 취소한 스레드. 턴 끝 알림을 코디네이터에 넘길 때 이유를 붙인다.
-    stalled: Mutex<HashSet<SessionId>>,
+    stalled: Mutex<HashMap<SessionId, u64>>,
+    outbox: Mutex<HashMap<ProjectId, Outbox>>,
+    batch_window: Duration,
     /// 프로젝트 검색 기록. 없으면 검색하지 않는다(테스트).
     docs: Option<Arc<dyn ProjectDocStore>>,
     retriever: MemoryRetriever,
@@ -234,6 +274,8 @@ impl ProjectService {
             limits: ThreadLimits::default(),
             active: Mutex::default(),
             stalled: Mutex::default(),
+            outbox: Mutex::default(),
+            batch_window: BATCH_WINDOW,
             docs: None,
             retriever: MemoryRetriever::keyword_only(search_config()),
             tracing: Arc::default(),
@@ -261,6 +303,11 @@ impl ProjectService {
 
     pub fn with_limits(mut self, limits: ThreadLimits) -> Self {
         self.limits = limits;
+        self
+    }
+
+    pub fn with_batch_window(mut self, window: Duration) -> Self {
+        self.batch_window = window;
         self
     }
 
@@ -756,7 +803,13 @@ impl ProjectService {
             }
             text = with_context(&text, &context);
         }
-        let options = self.turn_options(session, project.as_ref(), link.role, &query);
+        let options = self.turn_options(session, project.as_ref(), link.role, &query, from);
+        if link.role == ProjectRole::Coordinator && from.is_none() {
+            let quiet = self.take_quiet(&link.project);
+            if !quiet.is_empty() {
+                text = format!("{text}\n\n{quiet}");
+            }
+        }
         if link.role == ProjectRole::Coordinator
             && self
                 .sessions
@@ -1220,6 +1273,7 @@ impl ProjectService {
         project: Option<&Project>,
         role: ProjectRole,
         query: &str,
+        from: Option<MessageFrom>,
     ) -> TurnOptions {
         let (events, _) = session.log().subscribe(0);
         let whole = transcript(&events);
@@ -1250,7 +1304,7 @@ impl ProjectService {
         let forced = lock(&self.fresh).remove(session.id());
         let refresh = Some(Refresh {
             idle_ms: if forced { 1 } else { REFRESH_IDLE_MS },
-            max_context_tokens: REFRESH_MAX_CONTEXT,
+            max_context_tokens: max_context(role),
             preface,
         });
         match role {
@@ -1263,11 +1317,29 @@ impl ProjectService {
                         .collect(),
                 ),
                 refresh,
-            },
-            ProjectRole::Thread => TurnOptions {
-                refresh,
                 ..TurnOptions::default()
             },
+            ProjectRole::Thread => {
+                // 사용자가 직접 연 대화도 스레드 역할이라, 코디네이터가 띄운 것만 좁힌다.
+                let first = events.iter().find_map(|entry| match &entry.event {
+                    AgentEvent::UserMessage { from, .. } => Some(*from),
+                    _ => None,
+                });
+                let spawned = first.unwrap_or(from) == Some(MessageFrom::Coordinator);
+                let hidden = if spawned {
+                    THREAD_HIDDEN_TOOLS
+                        .iter()
+                        .map(|&name| name.to_owned())
+                        .collect()
+                } else {
+                    Vec::new()
+                };
+                TurnOptions {
+                    refresh,
+                    hidden,
+                    ..TurnOptions::default()
+                }
+            }
         }
     }
 
@@ -1416,7 +1488,7 @@ impl ProjectService {
             project: project.id.clone(),
             role: link.role.as_str().into(),
             context_tokens,
-            max_context_tokens: REFRESH_MAX_CONTEXT,
+            max_context_tokens: max_context(link.role),
             idle_ms: REFRESH_IDLE_MS,
             last_run_ms: state["last_run_ms"].as_u64(),
             cache_hit_percent: (input + cached > 0)
@@ -1513,11 +1585,16 @@ impl ProjectService {
         let mut watch = tokio::time::interval(WATCH_PERIOD);
         watch.set_missed_tick_behavior(MissedTickBehavior::Delay);
         loop {
+            let due = self.next_due();
             tokio::select! {
+                () = tokio::time::sleep_until(due.unwrap_or_else(Instant::now)), if due.is_some() => {
+                    self.flush();
+                }
                 received = notices.recv() => match received {
                     Ok(notice) => {
                         self.relay(&notice);
                         self.dispatch_queued();
+                        self.flush();
                     }
                     Err(RecvError::Lagged(skipped)) => {
                         tracing::warn!(skipped, "project relay fell behind turn notices");
@@ -1528,6 +1605,7 @@ impl ProjectService {
                     self.adopt();
                     self.cancel_stalled(now_millis());
                     self.dispatch_queued();
+                    self.flush();
                 }
             }
         }
@@ -1564,11 +1642,20 @@ impl ProjectService {
             let Some(last) = session.log().last_at() else {
                 continue;
             };
-            if now.saturating_sub(last) < self.limits.idle_ms {
+            let idle = now.saturating_sub(last);
+            if idle < self.limits.idle_ms {
+                continue;
+            }
+            let limit = if tool_running(&session) {
+                self.limits.idle_ms.saturating_mul(TOOL_IDLE_FACTOR)
+            } else {
+                self.limits.idle_ms
+            };
+            if idle < limit {
                 continue;
             }
             tracing::warn!(session = %link.session, idle_ms = now - last, "cancelling a stalled project thread");
-            lock(&self.stalled).insert(link.session.clone());
+            lock(&self.stalled).insert(link.session.clone(), limit / 60_000);
             session.cancel();
             cancelled += 1;
         }
@@ -1641,19 +1728,20 @@ impl ProjectService {
             return;
         }
         lock(&self.active).remove(&notice.session);
-        let stalled = lock(&self.stalled).remove(&notice.session);
+        let stalled_minutes = lock(&self.stalled).remove(&notice.session);
+        let stalled = stalled_minutes.is_some();
         // 게임존 세션은 목록에만 두고, 라우터로 도는 코디네이터에게는 알리지 않는다.
         if self.is_game(&notice.session) {
             return;
         }
-        let Some(coordinator) = self
+        if self
             .get(&link.project)
             .ok()
             .and_then(|project| project.coordinator)
-            .and_then(|id| self.sessions.get()?.get(&id))
-        else {
+            .is_none()
+        {
             return;
-        };
+        }
         let title = notice.title.as_deref().unwrap_or("스레드");
         let state = match notice.reason {
             _ if stalled => "stalled",
@@ -1673,10 +1761,10 @@ impl ProjectService {
         }
         let report = tail_chars(notice.text.trim(), RELAY_CHARS);
         let mut text = report.clone();
-        if stalled {
+        if let Some(minutes) = stalled_minutes {
             text = format!(
                 "{}분 넘게 진행이 없어 Peter가 이 턴을 취소했다. `thread_read`로 상태를 보고 다시 시키거나 접근을 바꿔라.\n\n{text}",
-                self.limits.idle_ms / 60_000
+                minutes
             );
         }
         let label = if stalled {
@@ -1684,21 +1772,113 @@ impl ProjectService {
         } else {
             state_label(&notice.reason)
         };
-        self.deliver(
-            &coordinator,
-            // 사용자에게는 스레드가 마지막에 한 말까지 보인다(긴 글은 "더보기"로 펼친다).
-            if report.is_empty() {
-                format!("{title} · {label}")
-            } else {
-                format!("{title} · {label}\n\n{report}")
-            },
-            format!(
-                "<thread-update thread=\"{}\" title=\"{}\" state=\"{state}\">\n{text}\n</thread-update>",
-                notice.session,
-                title.replace('"', "'")
-            ),
-            Some(MessageFrom::Peter),
+        // 사용자가 보면서 직접 시킨 턴, 사용자가 멈춘 턴, 할 말이 없는 완료는 코디네이터를 깨우지 않는다.
+        let quiet = !stalled
+            && match notice.reason {
+                TurnEndReason::Cancelled => true,
+                TurnEndReason::Completed if report.is_empty() => true,
+                _ => {
+                    notice.watched
+                        && self
+                            .sessions
+                            .get()
+                            .and_then(|sessions| sessions.get(&notice.session))
+                            .is_some_and(|session| !asked_by_coordinator(&session))
+                }
+            };
+        // 사용자에게는 스레드가 마지막에 한 말까지 보인다(긴 글은 "더보기"로 펼친다).
+        let shown = if report.is_empty() {
+            format!("{title} · {label}")
+        } else {
+            format!("{title} · {label}\n\n{report}")
+        };
+        let model = format!(
+            "<thread-update thread=\"{}\" title=\"{}\" state=\"{state}\">\n{text}\n</thread-update>",
+            notice.session,
+            title.replace('"', "'")
         );
+        let mut outbox = lock(&self.outbox);
+        let entry = outbox.entry(link.project.clone()).or_default();
+        if quiet {
+            entry.quiet.push(model);
+            if entry.quiet.len() > KEEP_QUIET {
+                entry.quiet.remove(0);
+            }
+        } else {
+            entry
+                .ready
+                .push((notice.session.clone(), Update { shown, model }));
+            let window = self.batch_window;
+            entry.due.get_or_insert_with(|| Instant::now() + window);
+        }
+    }
+
+    fn take_quiet(&self, project: &ProjectId) -> String {
+        lock(&self.outbox)
+            .get_mut(project)
+            .map(|outbox| std::mem::take(&mut outbox.quiet).join("\n\n"))
+            .unwrap_or_default()
+    }
+
+    fn next_due(&self) -> Option<Instant> {
+        lock(&self.outbox)
+            .values()
+            .filter_map(|outbox| outbox.due)
+            .min()
+    }
+
+    /// 모은 알림 중 때가 됐거나 더 기다릴 스레드가 없는 것을 코디네이터에게 한 번에 보낸다.
+    fn flush(&self) {
+        let Some(sessions) = self.sessions.get() else {
+            return;
+        };
+        let links = self.links();
+        let now = Instant::now();
+        let mut send = Vec::new();
+        {
+            let active = lock(&self.active);
+            for (project, outbox) in lock(&self.outbox).iter_mut() {
+                if outbox.ready.is_empty() {
+                    continue;
+                }
+                let waiting = links.iter().any(|link| {
+                    link.project == *project
+                        && link.role == ProjectRole::Thread
+                        && !outbox.ready.iter().any(|(id, _)| *id == link.session)
+                        && !self.is_game(&link.session)
+                        && (active.contains(&link.session) || sessions.is_running(&link.session))
+                });
+                if waiting && outbox.due.is_some_and(|due| due > now) {
+                    continue;
+                }
+                outbox.due = None;
+                send.push((project.clone(), std::mem::take(&mut outbox.ready)));
+            }
+        }
+        for (project, updates) in send {
+            let Some(coordinator) = self
+                .get(&project)
+                .ok()
+                .and_then(|project| project.coordinator)
+                .and_then(|id| sessions.get(&id))
+            else {
+                continue;
+            };
+            let (shown, mut model): (Vec<String>, Vec<String>) = updates
+                .into_iter()
+                .map(|(_, update)| (update.shown, update.model))
+                .unzip();
+            let quiet = self.take_quiet(&project);
+            if !quiet.is_empty() {
+                model.insert(0, quiet);
+            }
+            self.deliver(
+                &coordinator,
+                shown.join("\n\n---\n\n"),
+                model.join("\n\n"),
+                Some(MessageFrom::Peter),
+            );
+        }
     }
 
     /// 스레드 턴 끝은 코디네이터가 정리해 알리므로 푸시하지 않는다. 코디네이터는 코딩 세션처럼 알린다.
@@ -1719,6 +1899,49 @@ pub fn artifact_tab(artifact: &Artifact) -> WorkspaceTab {
             artifact: artifact.id.as_str().to_owned(),
         },
     }
+}
+
+fn max_context(role: ProjectRole) -> u64 {
+    match role {
+        ProjectRole::Coordinator => COORDINATOR_MAX_CONTEXT,
+        ProjectRole::Thread => REFRESH_MAX_CONTEXT,
+    }
+}
+
+/// 마지막 턴에 코디네이터가 시킨 일이 있는지.
+fn asked_by_coordinator(session: &Session) -> bool {
+    let (events, _) = session.log().subscribe(0);
+    events
+        .iter()
+        .rev()
+        .skip_while(|entry| matches!(entry.event, AgentEvent::TurnFinished { .. }))
+        .take_while(|entry| !matches!(entry.event, AgentEvent::TurnFinished { .. }))
+        .any(|entry| {
+            matches!(
+                entry.event,
+                AgentEvent::UserMessage {
+                    from: Some(MessageFrom::Coordinator),
+                    ..
+                }
+            )
+        })
+}
+
+/// 지금 턴에서 결과를 아직 받지 못한 도구 호출이 있는지.
+fn tool_running(session: &Session) -> bool {
+    let (events, _) = session.log().subscribe(0);
+    let mut finished = HashSet::new();
+    for entry in events.iter().rev() {
+        match &entry.event {
+            AgentEvent::ToolCallFinished { id, .. } => {
+                finished.insert(id.clone());
+            }
+            AgentEvent::ToolCallRunning { id, .. } if !finished.contains(id) => return true,
+            AgentEvent::TurnStarted => return false,
+            _ => {}
+        }
+    }
+    false
 }
 
 fn state_label(reason: &TurnEndReason) -> &'static str {
@@ -1928,7 +2151,11 @@ mod tests {
         limits: ThreadLimits,
     ) -> (Arc<ProjectService>, Arc<SessionManager>) {
         let sessions = manager(store);
-        let projects = Arc::new(ProjectService::new(Arc::clone(store) as _).with_limits(limits));
+        let projects = Arc::new(
+            ProjectService::new(Arc::clone(store) as _)
+                .with_limits(limits)
+                .with_batch_window(Duration::ZERO),
+        );
         projects.attach(Arc::clone(&sessions));
         (projects, sessions)
     }
@@ -1991,6 +2218,42 @@ mod tests {
         let coordinator = project.coordinator.unwrap();
         eventually(|| !user_texts(&sessions, &coordinator).is_empty()).await;
         assert!(user_texts(&sessions, &coordinator)[0].contains("멈춤"));
+    }
+
+    #[tokio::test]
+    async fn batches_thread_updates_into_one_coordinator_message() {
+        let store = Arc::new(SqliteStore::open_in_memory().unwrap());
+        let sessions = manager(&store);
+        let projects = Arc::new(
+            ProjectService::new(Arc::clone(&store) as _)
+                .with_limits(ThreadLimits {
+                    max_running: 2,
+                    idle_ms: 1000,
+                })
+                .with_batch_window(Duration::from_secs(60)),
+        );
+        projects.attach(Arc::clone(&sessions));
+        let project = projects
+            .create(NewProject {
+                name: "p".into(),
+                ..NewProject::default()
+            })
+            .unwrap();
+        tokio::spawn(Arc::clone(&projects).run_relay());
+        let first = projects
+            .start_thread(&project.id, "first", "do a", None)
+            .unwrap();
+        let second = projects
+            .start_thread(&project.id, "second", "do b", None)
+            .unwrap();
+        eventually(|| first.is_running() && second.is_running()).await;
+
+        assert_eq!(projects.cancel_stalled(now_millis() + 5_000), 2);
+        let coordinator = project.coordinator.unwrap();
+        eventually(|| !user_texts(&sessions, &coordinator).is_empty()).await;
+        let texts = user_texts(&sessions, &coordinator);
+        assert_eq!(texts.len(), 1);
+        assert!(texts[0].contains("first") && texts[0].contains("second"));
     }
 
     #[tokio::test]

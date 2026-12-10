@@ -89,6 +89,7 @@ export function ContextView({ project, session }: { project: string; session?: s
                 </span>
               ))}
           </div>
+          <p className="ctx-sub">새로 시작하면 역할·메모리·검색·요약 약 {kilo(reinject(groups))} 토큰을 다시 넣어요</p>
           <div className="ctx-fresh" data-pending={pending > 0 || undefined}>
             <span>
               {data.fresh_requested
@@ -192,6 +193,10 @@ function Group({ group, children }: { group: ContextGroup; children: React.React
       {open && expandable && children}
     </section>
   )
+}
+
+function reinject(groups: ContextGroup[]): number {
+  return groups.filter((group) => group.kind !== 'cli' && group.kind !== 'chat').reduce((sum, group) => sum + group.tokens, 0)
 }
 
 function kilo(tokens: number): string {

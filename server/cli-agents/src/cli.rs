@@ -204,6 +204,13 @@ impl<C: Cli> ConversationFactory for CliBackend<C> {
         true
     }
 
+    fn unavailable_reason(&self) -> Option<String> {
+        self.shared
+            .health
+            .is_unavailable()
+            .then(|| "모델 사용량 한도·연속 실패".to_owned())
+    }
+
     fn info(&self) -> BackendInfo {
         BackendInfo {
             backend: self.shared.cli.provider().into(),
@@ -341,6 +348,9 @@ impl<C: Cli> CliConversation<C> {
             if more.tools.is_some() {
                 options.tools = more.tools;
             }
+            if !more.hidden.is_empty() {
+                options.hidden = more.hidden;
+            }
             if let Some(names) = self.denied.take() {
                 if follow_ups < DENIED_FOLLOW_UPS && !context.cancel.is_cancelled() {
                     follow_ups += 1;
@@ -387,6 +397,11 @@ impl<C: Cli> CliConversation<C> {
         reply: &mut String,
     ) -> Result<TurnEndReason, Failure> {
         let shared = Arc::clone(&self.shared);
+        let retries = if options.no_retry {
+            0
+        } else {
+            shared.policy.retries
+        };
         let mut tries = 0;
         let mut dropped_session = false;
         loop {
@@ -501,7 +516,7 @@ impl<C: Cli> CliConversation<C> {
             }
             let retry = matches!(failure, Failure::Transient(_))
                 && !visible
-                && tries < shared.policy.retries
+                && tries < retries
                 && !context.cancel.is_cancelled();
             call.outcome = failure.kind().into();
             call.retried = retry;
@@ -528,7 +543,7 @@ impl<C: Cli> CliConversation<C> {
                     "{} CLI 실패({}), 다시 시도합니다({tries}/{}).\n",
                     shared.cli.provider(),
                     first_line(failure.message()),
-                    shared.policy.retries
+                    retries
                 ),
             });
             tokio::select! {
@@ -548,7 +563,7 @@ impl<C: Cli> CliConversation<C> {
         let shared = Arc::clone(&self.shared);
         let mut bridge = shared
             .bridge
-            .open(&self.key, options.tools.clone())
+            .open(&self.key, options.tools.clone(), options.hidden.clone())
             .await
             .map_err(Failure::Fatal)?;
         let launch = shared

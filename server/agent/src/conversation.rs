@@ -45,6 +45,10 @@ pub struct TurnOptions {
     pub effort: Option<String>,
     /// 모델에 보여 줄 우리 도구 이름. 없으면 전부.
     pub tools: Option<Vec<String>>,
+    /// 이 입력에서 감출 도구 이름 또는 툴셋 id.
+    pub hidden: Vec<String>,
+    /// 일시적 실패에도 다시 하지 않는다(라우터가 다른 모델로 넘긴 시도).
+    pub no_retry: bool,
     /// 오래 쉬었거나 맥락이 커졌으면 이어 하던 CLI 세션을 버리고 요약으로 새로 시작한다.
     pub refresh: Option<Refresh>,
 }
@@ -72,6 +76,10 @@ impl TurnOptions {
             if options.tools.is_some() {
                 out.tools.clone_from(&options.tools);
             }
+            if !options.hidden.is_empty() {
+                out.hidden.clone_from(&options.hidden);
+            }
+            out.no_retry |= options.no_retry;
             if options.refresh.is_some() {
                 out.refresh.clone_from(&options.refresh);
             }
@@ -154,6 +162,11 @@ pub trait ConversationFactory: Send + Sync {
     }
 
     fn info(&self) -> BackendInfo;
+
+    /// 지금 모델을 쓸 수 없으면 그 이유(사용량 한도 등). 예약 실행이 이번 주기를 건너뛴다.
+    fn unavailable_reason(&self) -> Option<String> {
+        None
+    }
 
     /// 세션을 지울 때 백엔드 쪽 자원(예: Codex 스레드)을 정리한다.
     fn discard(&self, _state: &Value) {}
