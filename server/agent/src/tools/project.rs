@@ -155,6 +155,7 @@ struct ProjectSearch {
 
 #[derive(Deserialize)]
 struct MemoryWrite {
+    base_version: Option<String>,
     text: String,
     #[serde(default)]
     replace: bool,
@@ -322,19 +323,25 @@ pub fn project_toolset(projects: &Arc<ProjectService>) -> Toolset {
         projects,
         "project_memory_write",
         ToolKind::Act,
-        "프로젝트 메모리(코디네이터와 모든 스레드가 늘 읽는 짧은 마크다운, `## 제목` 아래 `- 항목`)에 덧붙이거나 통째로 바꾼다. 다음 스레드가 다시 물어야 할 사실만 한 줄씩 남긴다. 예산을 넘으면 고정(`- [고정] …`) 안 된 오래된 항목이 검색 기록으로 내려간다.",
+        "프로젝트 메모리(코디네이터와 모든 스레드가 늘 읽는 짧은 마크다운, `## 제목` 아래 `- 항목`)에 덧붙이거나 통째로 바꾼다. 다음 스레드가 다시 물어야 할 사실만 한 줄씩 남긴다. 예산을 넘으면 고정(`- [고정] …`) 안 된, 오래 안 쓴 항목이 검색 기록으로 내려간다. 비밀값은 적지 않는다.",
         object(
             json!({
                 "text": {"type": "string"},
-                "replace": {"type": "boolean", "description": "참이면 메모리 전체를 text로 바꾼다. 기본은 끝에 덧붙이기."}
+                "replace": {"type": "boolean", "description": "참이면 메모리 전체를 text로 바꾼다. 기본은 끝에 덧붙이기."},
+                "base_version": {"type": "string", "description": "replace일 때 필요. 고치기 전 메모리의 버전(메모리 제목이나 `project_info`에 있다)."}
             }),
             &["text"],
         ),
         |projects, input, session, _| {
             let input: MemoryWrite = try_out!(parse_input(input));
-            match projects.write_memory(try_out!(caller(session)), &input.text, input.replace) {
+            match projects.write_memory(
+                try_out!(caller(session)),
+                &input.text,
+                input.replace,
+                input.base_version.as_deref(),
+            ) {
                 Ok(memory) => {
-                    let note = memory.split_once("
+                    let note = memory.rsplit_once("
 
 (").map(|(_, note)| format!(" ({note}")).unwrap_or_default();
                     ToolOutput::text(format!("메모리를 저장했습니다.{note}"))

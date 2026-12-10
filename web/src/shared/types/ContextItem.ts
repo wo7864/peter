@@ -6,6 +6,10 @@ export type ContextItem = {
  */
 id: string, text: string, tokens: number, pinned: boolean, 
 /**
+ * 규칙·제약으로 보여 다른 항목보다 나중에 내린다(메모리 항목).
+ */
+protected: boolean, 
+/**
  * 이 대화의 다음 새로 시작에서 빼기로 했다(검색 결과).
  */
 excluded: boolean, 

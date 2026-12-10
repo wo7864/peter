@@ -9,6 +9,8 @@ pub mod memory;
 mod projects;
 mod prompt;
 mod push;
+pub mod records;
+pub mod redact;
 mod registry;
 mod router_control;
 mod scheduler;
@@ -22,7 +24,7 @@ pub mod testing;
 
 pub use conversation::{
     AttachedImage, BackendInfo, Conversation, ConversationFactory, ConversationOptions, Inbox,
-    Refresh, StateSaver, TurnContext, TurnMessage, TurnOptions,
+    Preface, Refresh, StateSaver, TurnContext, TurnMessage, TurnOptions,
 };
 pub use event_log::EventLog;
 pub use projects::{

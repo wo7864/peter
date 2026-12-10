@@ -2,10 +2,10 @@
 
 use domain::{
     ids::ProjectId,
-    memory::{ChunkVector, MemoryIndexStore, ProjectDoc, ProjectDocStore},
+    memory::{ChunkVector, ItemTimes, MemoryIndexStore, ProjectDoc, ProjectDocStore},
     session::StoreError,
 };
-use rusqlite::params;
+use rusqlite::{OptionalExtension as _, params};
 
 use crate::SqliteStore;
 
@@ -26,6 +26,17 @@ CREATE TABLE IF NOT EXISTS project_docs (
     text TEXT NOT NULL,
     updated_ms INTEGER NOT NULL,
     PRIMARY KEY (project_id, kind, key)
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS memory_items (
+    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    item_id TEXT NOT NULL,
+    added_ms INTEGER NOT NULL,
+    used_ms INTEGER NOT NULL,
+    PRIMARY KEY (project_id, item_id)
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS memory_budgets (
+    project_id TEXT NOT NULL PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
+    tokens INTEGER NOT NULL
 ) WITHOUT ROWID;
 ";
 
@@ -56,7 +67,7 @@ impl MemoryIndexStore for SqliteStore {
         })
     }
 
-    fn replace_chunk_vectors(
+    fn put_chunk_vectors(
         &self,
         project: &ProjectId,
         model: &str,
@@ -66,14 +77,10 @@ impl MemoryIndexStore for SqliteStore {
         let chunks = chunks.to_vec();
         self.call(move |connection| {
             let transaction = connection.transaction()?;
-            transaction.execute(
-                "DELETE FROM memory_chunks WHERE project_id = ?1",
-                params![project],
-            )?;
             for chunk in &chunks {
                 let bytes: Vec<u8> = chunk.vector.iter().flat_map(|v| v.to_le_bytes()).collect();
                 transaction.execute(
-                    "INSERT INTO memory_chunks (project_id, model, hash, text, vector)
+                    "INSERT OR REPLACE INTO memory_chunks (project_id, model, hash, text, vector)
                      VALUES (?1, ?2, ?3, ?4, ?5)",
                     params![
                         project,
@@ -85,6 +92,37 @@ impl MemoryIndexStore for SqliteStore {
                 )?;
             }
             transaction.commit()
+        })
+    }
+
+    fn delete_chunk_vectors(
+        &self,
+        project: &ProjectId,
+        model: &str,
+        hashes: &[u64],
+    ) -> Result<(), StoreError> {
+        let (project, model) = (project.as_str().to_owned(), model.to_owned());
+        let hashes = hashes.to_vec();
+        self.call(move |connection| {
+            let transaction = connection.transaction()?;
+            for hash in &hashes {
+                transaction.execute(
+                    "DELETE FROM memory_chunks WHERE project_id = ?1 AND model = ?2 AND hash = ?3",
+                    params![project, model, i64::from_le_bytes(hash.to_le_bytes())],
+                )?;
+            }
+            transaction.commit()
+        })
+    }
+
+    fn clear_chunk_vectors(&self, project: &ProjectId) -> Result<(), StoreError> {
+        let project = project.as_str().to_owned();
+        self.call(move |connection| {
+            connection.execute(
+                "DELETE FROM memory_chunks WHERE project_id = ?1",
+                params![project],
+            )?;
+            Ok(())
         })
     }
 }
@@ -136,6 +174,74 @@ impl ProjectDocStore for SqliteStore {
             connection.execute(
                 "DELETE FROM project_docs WHERE project_id = ?1 AND kind = ?2 AND key = ?3",
                 params![project, kind, key],
+            )?;
+            Ok(())
+        })
+    }
+
+    fn item_times(&self, project: &ProjectId) -> Result<Vec<ItemTimes>, StoreError> {
+        let project = project.as_str().to_owned();
+        self.call(move |connection| {
+            let mut query = connection.prepare(
+                "SELECT item_id, added_ms, used_ms FROM memory_items WHERE project_id = ?1",
+            )?;
+            let rows = query.query_map(params![project], |row| {
+                Ok(ItemTimes {
+                    id: row.get(0)?,
+                    added_ms: row.get(1)?,
+                    used_ms: row.get(2)?,
+                })
+            })?;
+            rows.collect()
+        })
+    }
+
+    fn replace_item_times(
+        &self,
+        project: &ProjectId,
+        items: &[ItemTimes],
+    ) -> Result<(), StoreError> {
+        let project = project.as_str().to_owned();
+        let items = items.to_vec();
+        self.call(move |connection| {
+            let transaction = connection.transaction()?;
+            transaction.execute(
+                "DELETE FROM memory_items WHERE project_id = ?1",
+                params![project],
+            )?;
+            for item in &items {
+                transaction.execute(
+                    "INSERT OR REPLACE INTO memory_items (project_id, item_id, added_ms, used_ms)
+                     VALUES (?1, ?2, ?3, ?4)",
+                    params![project, item.id, item.added_ms, item.used_ms],
+                )?;
+            }
+            transaction.commit()
+        })
+    }
+
+    fn memory_budget(&self, project: &ProjectId) -> Result<Option<u64>, StoreError> {
+        let project = project.as_str().to_owned();
+        self.call(move |connection| {
+            connection
+                .query_row(
+                    "SELECT tokens FROM memory_budgets WHERE project_id = ?1",
+                    params![project],
+                    |row| row.get::<_, i64>(0),
+                )
+                .optional()
+                .map(|tokens| tokens.and_then(|tokens| u64::try_from(tokens).ok()))
+        })
+    }
+
+    fn set_memory_budget(&self, project: &ProjectId, tokens: u64) -> Result<(), StoreError> {
+        let project = project.as_str().to_owned();
+        let tokens = i64::try_from(tokens).unwrap_or(i64::MAX);
+        self.call(move |connection| {
+            connection.execute(
+                "INSERT INTO memory_budgets (project_id, tokens) VALUES (?1, ?2)
+                 ON CONFLICT (project_id) DO UPDATE SET tokens = excluded.tokens",
+                params![project, tokens],
             )?;
             Ok(())
         })

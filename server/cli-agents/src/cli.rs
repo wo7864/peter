@@ -296,7 +296,11 @@ impl<C: Cli> CliConversation<C> {
                 context.sink.emit(AgentEvent::ThinkingDelta {
                     text: format!("{why} 요약을 붙여 새 세션으로 시작합니다.\n"),
                 });
-                prompt = format!("{}\n\n{prompt}", refresh.preface);
+                let preface = refresh.preface;
+                let preface = tokio::task::spawn_blocking(move || preface.build())
+                    .await
+                    .unwrap_or_default();
+                prompt = format!("{preface}\n\n{prompt}");
             }
             let images: Vec<AttachedImage> = input.into_iter().flat_map(|m| m.images).collect();
             let turn = self.shared.tracing.begin(context.session_id);

@@ -143,6 +143,10 @@ pub fn router(guard: GuardConfig, services: Services) -> Router {
             post(projects::promote),
         )
         .route(
+            "/api/projects/{id}/memory-budget",
+            post(projects::memory_budget),
+        )
+        .route(
             "/api/projects/{id}/memory/{item}",
             post(projects::memory_action),
         )

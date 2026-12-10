@@ -10,6 +10,13 @@ import { showToast } from '../../shared/ui/toastStore'
 import './context.css'
 
 const ORDER = ['cli', 'role', 'memory', 'search', 'summary', 'chat']
+const BUDGETS = [1000, 1500, 3000, 5000, 8000]
+const SEARCH_LABEL: Record<string, string> = {
+  hybrid: '검색: 키워드+의미',
+  preparing: '검색: 키워드만 (임베딩 모델 받는 중)',
+  broken: '검색: 키워드만 (임베딩 모델 오류, 10분마다 다시 시도)',
+  keyword: '검색: 키워드만 (임베딩 꺼짐)',
+}
 const RECORD_LABEL: Record<string, string> = { memory: '내린 메모리', thread: '스레드', chat: '대화', artifact: '아티팩트' }
 
 /** 컨텍스트 탭: 코디네이터나 스레드가 지금 무엇을 읽는지, 다음 새로 시작에 무엇이 들어가는지. */
@@ -36,6 +43,16 @@ export function ContextView({ project, session }: { project: string; session?: s
     if (!data) return
     try {
       await postJson(`/api/projects/${data.project}/memory/${item.id}`, { action })
+      await refresh()
+    } catch (cause) {
+      showToast(cause instanceof Error ? cause.message : String(cause), 'error')
+    }
+  }
+
+  const setBudget = async (tokens: number) => {
+    if (!data) return
+    try {
+      await postJson(`/api/projects/${data.project}/memory-budget`, { tokens })
       await refresh()
     } catch (cause) {
       showToast(cause instanceof Error ? cause.message : String(cause), 'error')
@@ -121,6 +138,11 @@ export function ContextView({ project, session }: { project: string; session?: s
                     <span className="ctx-text" title={item.text}>
                       {item.text}
                     </span>
+                    {item.protected && !item.pinned && (
+                      <span className="ctx-src" title="규칙·제약으로 보여 다른 항목보다 나중에 내립니다">
+                        규칙
+                      </span>
+                    )}
                     <span className="ctx-num">{item.tokens}</span>
                     <span className="ctx-actions">
                       <button type="button" className="ctx-icon" title="검색 기록으로 내리기" aria-label="내리기" onClick={() => void memoryAction(item, 'demote')}>
@@ -132,6 +154,20 @@ export function ContextView({ project, session }: { project: string; session?: s
                     </span>
                   </div>
                 ))}
+              {group.kind === 'memory' && (
+                <label className="ctx-who ctx-budget">
+                  <span>메모리 예산(토큰)</span>
+                  <select value={data.memory_budget} onChange={(event) => void setBudget(Number(event.target.value))}>
+                    {[...new Set([...BUDGETS, data.memory_budget])]
+                      .sort((a, b) => a - b)
+                      .map((tokens) => (
+                        <option key={tokens} value={tokens}>
+                          {tokens.toLocaleString()}
+                        </option>
+                      ))}
+                  </select>
+                </label>
+              )}
               {group.kind === 'search' &&
                 group.items.map((item) => (
                   <div className="ctx-item" key={item.id} data-excluded={item.excluded || undefined}>
@@ -170,6 +206,9 @@ export function ContextView({ project, session }: { project: string; session?: s
             {data.records.length === 0
               ? '없음'
               : data.records.map((record) => `${RECORD_LABEL[record.kind] ?? record.kind} ${record.count}`).join(' · ')}
+          </p>
+          <p className={data.search_status === 'broken' ? 'ctx-note error' : 'ctx-note'} title={data.search_error ?? undefined}>
+            {SEARCH_LABEL[data.search_status] ?? data.search_status}
           </p>
         </>
       )}

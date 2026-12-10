@@ -128,6 +128,7 @@
   .ctx-actions { visibility: visible; }
   .ctx-icon { width: 30px; height: 30px; }
 }
+.ctx-budget { padding: 4px 4px 2px 14px; }
 .ctx-records {
   display: flex;
   align-items: center;
