@@ -35,11 +35,11 @@ export const useProjects = create<ProjectsState>((set) => ({
         ? state.list.map((item) =>
             item.project.id === project.id
               ? item.project.coordinator !== project.coordinator
-                ? { ...item, project, coordinator_running: false, question: null }
+                ? { ...item, project, coordinator_running: false, question: null, waiting: 0 }
                 : { ...item, project }
               : item,
           )
-        : [{ project, running: 0, queued: 0, coordinator_running: false, activity: null, question: null, last_title: null, last_at: null }, ...state.list]
+        : [{ project, running: 0, queued: 0, coordinator_running: false, activity: null, question: null, waiting: 0, last_title: null, last_at: null }, ...state.list]
       return { list }
     }),
   remove: (id) => set((state) => ({ list: state.list.filter((item) => item.project.id !== id) })),

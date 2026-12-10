@@ -1,6 +1,6 @@
 /* 데스크톱 화면 틀: 왼쪽 프로젝트 사이드바 + 칸들 + 오른쪽 뒤 칸 */
 .shell {
-  height: 100dvh;
+  height: calc(100dvh - var(--titlebar, 0px));
   display: flex;
   overflow: hidden;
   background: var(--bg);
@@ -28,11 +28,6 @@
   background: var(--rail);
 }
 
-.sidebar[data-rail='true'] {
-  width: 56px;
-  align-items: center;
-}
-
 .sidebar button {
   height: auto;
   padding: 0;
@@ -45,22 +40,14 @@
 .side-head {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   padding: 0 2px 8px;
 }
 
-.brand {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 4px !important;
-  border-radius: 8px;
-  font-size: calc(14 / 14 * var(--fs));
-  font-weight: 600 !important;
+.side-head > :last-child {
+  margin-left: auto;
 }
 
 .side-icon,
-.rail-btn,
 .col-btn {
   display: inline-flex;
   align-items: center;
@@ -75,13 +62,49 @@
 }
 
 .side-icon:hover,
-.brand:hover,
 .side-nav-item:hover,
-.side-project:hover,
-.rail-btn:hover,
 .col-btn:hover {
   background: var(--surface) !important;
   color: var(--text);
+}
+
+/* 접으면 왼쪽 위에 펼치기 단추만 남고, 그 자리만큼 첫 칸 머리를 민다. */
+.shell[data-sidebar='hidden'] {
+  position: relative;
+}
+
+.shell > .side-reopen {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  z-index: 20;
+  width: 28px;
+  height: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  background: none;
+  color: var(--muted);
+}
+
+.shell > .side-reopen:hover {
+  background: var(--surface);
+  color: var(--text);
+}
+
+.shell:has(> .side-reopen) .columns > :first-child .col-head {
+  padding-left: 44px;
+}
+
+.shell:has(> .side-reopen) .cal-side {
+  padding-top: 44px;
+}
+
+.shell:has(> .side-reopen) .game-rail {
+  padding-left: 44px;
 }
 
 .side-error {
@@ -101,30 +124,29 @@
   gap: 2px;
 }
 
-.sidebar[data-rail='true'] .side-projects {
-  align-items: center;
-  gap: 6px;
+.side-row {
+  position: relative;
+  flex: none;
+  border-radius: 8px;
+}
+
+.side-row:hover {
+  background: color-mix(in srgb, var(--surface) 60%, transparent);
+}
+
+.side-row[data-open='true'] {
+  background: var(--surface);
 }
 
 .side-project {
   width: 100%;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding: 8px 10px !important;
-  border-radius: 9px;
-  text-align: left;
-}
-
-.side-project[data-open='true'] {
-  background: var(--surface) !important;
-}
-
-.side-project-line {
+  height: 34px !important;
   display: flex;
   align-items: center;
-  gap: 8px;
-  min-width: 0;
+  gap: 10px;
+  padding: 0 8px !important;
+  border-radius: 8px;
+  text-align: left;
 }
 
 .side-project-name {
@@ -136,34 +158,53 @@
   white-space: nowrap;
 }
 
-.side-place {
+.side-count {
   flex: none;
-  padding: 0 4px;
-  border: 1px solid var(--border-strong);
-  border-radius: 4px;
-  color: var(--muted);
-  font-size: calc(10.5 / 14 * var(--fs));
-  line-height: 15px;
+  min-width: 18px;
+  box-sizing: border-box;
+  padding: 0 5px;
+  border-radius: 9px;
+  background: var(--wait);
+  color: var(--bg);
+  font-size: calc(11 / 14 * var(--fs));
+  font-weight: 600;
+  line-height: 18px;
+  text-align: center;
 }
 
-.side-status {
-  display: flex;
+.side-more {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  width: 24px;
+  height: 24px !important;
+  display: inline-flex;
   align-items: center;
-  gap: 6px;
-  min-width: 0;
-  padding-left: 16px;
-  color: var(--muted);
-  font-size: calc(12 / 14 * var(--fs));
+  justify-content: center;
+  border-radius: 6px;
+  color: var(--muted) !important;
+  opacity: 0;
 }
 
-.side-status[data-tone='wait'] {
-  color: var(--text);
+.side-more:hover {
+  background: var(--border) !important;
+  color: var(--text) !important;
 }
 
-.side-status-text {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+/* 손을 올리면 알림 수 자리에 ⋯가 나온다. */
+.side-row:hover .side-more,
+.side-row:has(:focus-visible) .side-more {
+  opacity: 1;
+}
+
+.side-row:hover .side-count,
+.side-row:has(:focus-visible) .side-count {
+  visibility: hidden;
+}
+
+.side-row:hover .side-project,
+.side-row:has(:focus-visible) .side-project {
+  padding-right: 34px !important;
 }
 
 .swatch {
@@ -189,48 +230,12 @@
   background: var(--wait);
 }
 
-.rail-btn {
-  position: relative;
-  width: 40px;
-  height: 40px !important;
-  border-radius: 9px;
-}
-
-.rail-btn[data-open='true'] {
-  background: var(--surface) !important;
-}
-
-.rail-dot {
-  position: absolute;
-  top: 7px;
-  right: 7px;
-}
-
-/* 프로젝트 아이콘 아래에 칸 번호를 따로 한 줄로 둔다. */
-.rail-project {
-  height: auto !important;
-  min-height: 40px;
-  flex-direction: column;
-  gap: 3px;
-  padding: 6px 0;
-}
-
-.rail-place {
-  color: var(--muted);
-  font-size: calc(10 / 14 * var(--fs));
-  line-height: 1;
-}
-
 .side-nav {
   display: flex;
   flex-direction: column;
   gap: 1px;
   padding-top: 8px;
   border-top: 1px solid var(--border);
-}
-
-.sidebar[data-rail='true'] .side-nav {
-  align-items: center;
 }
 
 .side-nav-item {
@@ -242,12 +247,6 @@
   border-radius: 8px;
   color: var(--muted) !important;
   font-size: calc(13 / 14 * var(--fs));
-}
-
-.sidebar[data-rail='true'] .side-nav-item {
-  width: 40px;
-  justify-content: center;
-  padding: 0 !important;
 }
 
 .side-nav-item[aria-current='page'] {
@@ -1022,4 +1021,67 @@
   font-weight: 600;
   line-height: 14px;
   text-align: center;
+}
+
+/* 데스크톱 앱의 상단바(OS 제목 표시줄 대신). 대화상자 위에서도 창을 옮기고 닫을 수 있게 맨 위에 둔다. */
+.has-titlebar {
+  --titlebar: 36px;
+}
+
+.has-titlebar #root {
+  padding-top: var(--titlebar);
+}
+
+.has-titlebar .app {
+  min-height: calc(100dvh - var(--titlebar));
+}
+
+.titlebar {
+  position: fixed;
+  inset: 0 0 auto;
+  z-index: 2000;
+  height: 36px;
+  display: flex;
+  align-items: center;
+  border-bottom: 1px solid var(--border);
+  background: var(--rail);
+  user-select: none;
+}
+
+.titlebar-drag {
+  flex: 1;
+  align-self: stretch;
+}
+
+.titlebar button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--muted);
+}
+
+.titlebar button:hover {
+  background: var(--surface);
+  color: var(--text);
+}
+
+.titlebar .titlebar-btn {
+  width: 28px;
+  height: 28px;
+  margin-left: 8px;
+  border-radius: 7px;
+}
+
+.titlebar .titlebar-win {
+  width: 46px;
+  height: 100%;
+  border-radius: 0;
+}
+
+.titlebar .titlebar-close:hover {
+  background: #c42b1c;
+  color: #fff;
 }

@@ -249,7 +249,7 @@ function ProjectHome({ scrollRef, onOpen }: { scrollRef: React.RefObject<HTMLDiv
           onClose={() => setCreating(false)}
           onCreated={(project) => {
             setCreating(false)
-            if (project.coordinator) onOpen({ project, running: 0, queued: 0, coordinator_running: false, activity: null, question: null, last_title: null, last_at: null })
+            if (project.coordinator) onOpen({ project, running: 0, queued: 0, coordinator_running: false, activity: null, question: null, waiting: 0, last_title: null, last_at: null })
           }}
         />
       )}

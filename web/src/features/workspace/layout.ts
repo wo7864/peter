@@ -646,20 +646,6 @@ export function focusedProject(state: Pick<LayoutState, 'columns' | 'seen'>): st
   return best?.project ?? null
 }
 
-/** 앞 칸의 번호(묶음은 `1·2`)를 프로젝트별로. 사이드바에서 어느 칸에 떠 있는지 보인다. */
-export function columnNumbers(front: Column[], groups: Record<string, Group>): Map<string, string> {
-  const numbers = new Map<string, string>()
-  let next = 1
-  for (const column of front) {
-    const width = columnWidth(column, groups)
-    const label = width > 1 ? `${next}·${next + 1}` : `${next}`
-    next += width
-    const previous = numbers.get(column.project)
-    numbers.set(column.project, previous ? `${previous},${label}` : label)
-  }
-  return numbers
-}
-
 /** 탭 종류를 짧게. */
 export function tabKindLabel(tab: PaneTab): string {
   switch (tab.kind.type) {

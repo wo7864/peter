@@ -22,6 +22,10 @@ activity: string | null,
  */
 question: string | null, 
 /**
+ * 사용자 답을 기다리는 대화 수(코디네이터와 해결하지 않은 스레드).
+ */
+waiting: number, 
+/**
  * 마지막으로 끝난 일: 스레드면 제목, 코디네이터 턴이면 답의 첫 줄.
  */
 last_title: string | null, last_at: number | null, };

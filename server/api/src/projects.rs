@@ -68,6 +68,8 @@ pub struct ProjectSummary {
     pub activity: Option<String>,
     /// 사용자 답을 기다리는 질문.
     pub question: Option<String>,
+    /// 사용자 답을 기다리는 대화 수(코디네이터와 해결하지 않은 스레드).
+    pub waiting: u32,
     /// 마지막으로 끝난 일: 스레드면 제목, 코디네이터 턴이면 답의 첫 줄.
     pub last_title: Option<String>,
     #[ts(type = "number | null")]
@@ -83,6 +85,7 @@ impl From<ProjectOverview> for ProjectSummary {
             coordinator_running: item.coordinator_running,
             activity: item.activity,
             question: item.question,
+            waiting: u32::try_from(item.waiting).unwrap_or(u32::MAX),
             last_title: item.last_title,
             last_at: item.last_at,
         }

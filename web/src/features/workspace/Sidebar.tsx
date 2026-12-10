@@ -2,11 +2,12 @@ import { useState } from 'react'
 import type { ProjectSummary } from '../../shared/types/ProjectSummary'
 import { Icon, type IconName } from '../../shared/ui/icons'
 import { Modal } from '../../shared/ui/Modal'
+import { hasTitleBar } from '../../shared/platform/window'
 import type { AccountUsage } from '../../shared/types/AccountUsage'
 import { createBrowserTab, createEmulatorTab } from '../panels/tabs'
 import { NewProjectDialog } from '../projects/ProjectDialogs'
 import { ProjectIcon } from '../projects/ProjectIcon'
-import { projectStatus, useProjects } from '../projects/useProjects'
+import { useProjects } from '../projects/useProjects'
 import { SchedulePanel } from '../schedules/SchedulePanel'
 import type { useSchedules } from '../schedules/useSchedules'
 import { hasTrouble } from '../status/model'
@@ -19,21 +20,19 @@ import { SettingsDialog } from './SettingsDialog'
 export type SidePage = 'work' | 'calendar' | 'games'
 
 interface Props {
-  /** 아이콘 줄로 접었는지(칸이 여럿일 때). */
-  rail: boolean
+  /** 접으면 사이드바를 통째로 숨기고 펼치기 단추만 남긴다. */
+  hidden: boolean
   onToggle: () => void
-  /** 프로젝트별 앞 칸 번호(`1`, `1·2`). 없으면 뒤 칸이거나 닫혀 있다. */
-  numbers: Map<string, string>
-  /** 뒤 칸에 있는 프로젝트. */
-  behind: Set<string>
+  /** 앞 칸에 열려 있는 프로젝트. */
+  open: Set<string>
   page: SidePage
   onPage: (page: SidePage) => void
   schedules: ReturnType<typeof useSchedules>
   usage: AccountUsage[]
 }
 
-/** 왼쪽: 프로젝트만 보이고, 줄마다 한 줄 상태. 아래에 캘린더·게임존·기기·예약. */
-export function Sidebar({ rail, onToggle, numbers, behind, page, onPage, schedules, usage }: Props) {
+/** 왼쪽: 프로젝트만 보이고, 답을 기다리는 수를 줄 오른쪽에 쓴다. 아래에 캘린더·게임존·기기·예약. */
+export function Sidebar({ hidden, onToggle, open, page, onPage, schedules, usage }: Props) {
   const list = useProjects((state) => state.list)
   const error = useProjects((state) => state.error)
   const openProject = useLayout((state) => state.openProject)
@@ -66,37 +65,34 @@ export function Sidebar({ rail, onToggle, numbers, behind, page, onPage, schedul
     { icon: 'gear', label: '설정', alert: trouble, onClick: () => setSettings(true) },
   ]
 
+  // 데스크톱 앱은 접기·펼치기 단추가 상단바에 있다.
+  const titleBar = hasTitleBar()
+
+  if (hidden) {
+    return titleBar ? null : (
+      <button type="button" className="side-reopen" aria-label="사이드바 펼치기" title="사이드바 펼치기" onClick={onToggle}>
+        <Icon name="sidebar" size={17} />
+      </button>
+    )
+  }
+
   return (
-    <nav className="sidebar" data-rail={rail} aria-label="프로젝트">
+    <nav className="sidebar" aria-label="프로젝트">
       <div className="side-head">
-        <button type="button" className="brand" onClick={onToggle} title={rail ? '사이드바 펼치기' : '사이드바 접기'} aria-label={rail ? '사이드바 펼치기' : '사이드바 접기'}>
-          <img src="/favicon.svg" width="22" height="22" alt="" />
-          {!rail && <span>Peter</span>}
-        </button>
-        {!rail && (
-          <button type="button" className="side-icon" aria-label="새 프로젝트" title="새 프로젝트" onClick={() => setCreating(true)}>
-            <Icon name="plus" size={16} />
+        {!titleBar && (
+          <button type="button" className="side-icon" aria-label="사이드바 접기" title="사이드바 접기" onClick={onToggle}>
+            <Icon name="sidebar" size={17} />
           </button>
         )}
+        <button type="button" className="side-icon" aria-label="새 프로젝트" title="새 프로젝트" onClick={() => setCreating(true)}>
+          <Icon name="plus" size={16} />
+        </button>
       </div>
-      {error && !rail && <p className="hint error side-error">{error}</p>}
+      {error && <p className="hint error side-error">{error}</p>}
       <ul className="side-projects">
         {list.map((summary) => (
-          <li key={summary.project.id}>
-            {rail ? (
-              <RailProject summary={summary} number={numbers.get(summary.project.id)} behind={behind.has(summary.project.id)} onPick={pick} />
-            ) : (
-              <ProjectRow summary={summary} number={numbers.get(summary.project.id)} behind={behind.has(summary.project.id)} onPick={pick} />
-            )}
-          </li>
+          <ProjectRow key={summary.project.id} summary={summary} open={open.has(summary.project.id)} onPick={pick} />
         ))}
-        {rail && (
-          <li>
-            <button type="button" className="rail-btn" aria-label="새 프로젝트" title="새 프로젝트" onClick={() => setCreating(true)}>
-              <Icon name="plus" size={16} />
-            </button>
-          </li>
-        )}
       </ul>
       <div className="side-nav">
         {nav.map((item) => (
@@ -105,12 +101,10 @@ export function Sidebar({ rail, onToggle, numbers, behind, page, onPage, schedul
             type="button"
             className="side-nav-item"
             aria-current={item.active ? 'page' : undefined}
-            title={item.label}
-            aria-label={rail ? item.label : undefined}
             onClick={item.onClick}
           >
             <Icon name={item.icon} size={17} />
-            {!rail && <span>{item.label}</span>}
+            <span>{item.label}</span>
             {item.alert && <span className="alert-dot" aria-label="문제 있음" />}
           </button>
         ))}
@@ -141,49 +135,25 @@ export function Sidebar({ rail, onToggle, numbers, behind, page, onPage, schedul
   )
 }
 
-function ProjectRow({ summary, number, behind, onPick }: { summary: ProjectSummary; number?: string; behind: boolean; onPick: (id: string) => void }) {
-  const status = projectStatus(summary)
+function ProjectRow({ summary, open, onPick }: { summary: ProjectSummary; open: boolean; onPick: (id: string) => void }) {
   const menu = useProjectMenu(summary.project, () => onPick(summary.project.id))
+  const { name } = summary.project
+  const waiting = summary.waiting ?? (summary.question ? 1 : 0)
   return (
-    <>
-      <button type="button" className="side-project" data-open={number !== undefined} onClick={() => onPick(summary.project.id)} onContextMenu={menu.onContextMenu}>
-      <span className="side-project-line">
+    <li className="side-row" data-open={open} onContextMenu={menu.onContextMenu}>
+      <button type="button" className="side-project" title={name} onClick={() => onPick(summary.project.id)}>
         <ProjectIcon project={summary.project} size={20} />
-        <span className="side-project-name">{summary.project.name}</span>
-        {number && <span className="side-place">{number}</span>}
-        {!number && behind && <span className="side-place">뒤</span>}
-      </span>
-      {status.text && (
-        <span className="side-status" data-tone={status.tone}>
-          {status.tone !== 'idle' && <span className="dot" data-tone={status.tone} aria-hidden="true" />}
-          <span className="side-status-text">{status.tone === 'wait' ? `답 기다림 · ${status.text}` : status.text}</span>
-        </span>
-      )}
+        <span className="side-project-name">{name}</span>
+        {waiting > 0 && (
+          <span className="side-count" aria-label={`답을 기다리는 알림 ${waiting}개`}>
+            {waiting}
+          </span>
+        )}
+      </button>
+      <button type="button" className="side-more" aria-label={`${name} 메뉴`} title="메뉴" onClick={menu.onContextMenu}>
+        <Icon name="more" size={16} />
       </button>
       {menu.element}
-    </>
-  )
-}
-
-function RailProject({ summary, number, behind, onPick }: { summary: ProjectSummary; number?: string; behind: boolean; onPick: (id: string) => void }) {
-  const status = projectStatus(summary)
-  const menu = useProjectMenu(summary.project, () => onPick(summary.project.id))
-  return (
-    <>
-    <button
-      type="button"
-      className="rail-btn rail-project"
-      data-open={number !== undefined}
-      aria-label={`${summary.project.name}${status.text ? `, ${status.text}` : ''}`}
-      title={summary.project.name}
-      onClick={() => onPick(summary.project.id)}
-      onContextMenu={menu.onContextMenu}
-    >
-      <ProjectIcon project={summary.project} size={28} />
-      {status.tone !== 'idle' && <span className="dot rail-dot" data-tone={status.tone} aria-hidden="true" />}
-      {(number || behind) && <span className="rail-place">{number ?? '뒤'}</span>}
-    </button>
-    {menu.element}
-    </>
+    </li>
   )
 }

@@ -49,3 +49,22 @@ export function bindFullscreenKey(): void {
     void win.isFullscreen().then((on) => win.setFullscreen(!on))
   })
 }
+
+/** OS 제목 표시줄 없이 뜨는 창(데스크톱 앱)인지. 브라우저와 모바일 앱은 아니다. */
+export function hasTitleBar(): boolean {
+  return isTauri() && !/Android|iPhone|iPad/i.test(navigator.userAgent)
+}
+
+export function controlWindow(action: 'minimize' | 'toggleMaximize' | 'close'): void {
+  void getCurrentWindow()[action]()
+}
+
+/** 창의 최대화·전체화면 상태를 지금과 크기가 바뀔 때마다 알린다. 돌려주는 함수로 그만 본다. */
+export function watchWindow(onChange: (view: { maximized: boolean; fullscreen: boolean }) => void): () => void {
+  const win = getCurrentWindow()
+  const read = () =>
+    void Promise.all([win.isMaximized(), win.isFullscreen()]).then(([maximized, fullscreen]) => onChange({ maximized, fullscreen }))
+  read()
+  const stop = win.onResized(read)
+  return () => void stop.then((unlisten) => unlisten())
+}

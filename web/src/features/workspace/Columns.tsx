@@ -79,7 +79,7 @@ function useArrangement(width: number) {
 }
 
 /** 작업 공간: 프로젝트 칸(과 붙은 탭), 따로 꺼낸 칸, 오른쪽의 뒤 칸. */
-export function Columns({ onArranged }: { onArranged: (front: Column[], back: Column[]) => void }) {
+export function Columns({ onArranged }: { onArranged: (front: Column[]) => void }) {
   const area = useRef<HTMLElement>(null)
   const [width, setWidth] = useState(1200)
   const { front, back } = useArrangement(width)
@@ -94,12 +94,11 @@ export function Columns({ onArranged }: { onArranged: (front: Column[], back: Co
   }, [])
 
   const frontKeys = front.map(columnKey).join(',')
-  const backKeys = back.map(columnKey).join(',')
   useEffect(() => {
-    onArranged(front, back)
+    onArranged(front)
     // 칸 목록이 바뀔 때만 알린다.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [frontKeys, backKeys])
+  }, [frontKeys])
 
   return (
     <main className="columns" ref={area}>

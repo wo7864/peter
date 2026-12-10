@@ -140,6 +140,8 @@ pub struct ProjectOverview {
     pub activity: Option<String>,
     /// 사용자 답을 기다리는 질문(코디네이터의 결정 카드).
     pub question: Option<String>,
+    /// 사용자 답을 기다리는 대화 수(코디네이터와 해결하지 않은 스레드).
+    pub waiting: usize,
     /// 마지막으로 끝난 일: 스레드면 제목, 코디네이터 턴이면 답의 첫 줄.
     pub last_title: Option<String>,
     /// 마지막 활동 시각(Unix 밀리초).
@@ -482,6 +484,7 @@ impl ProjectService {
                     coordinator_running: false,
                     activity: None,
                     question: None,
+                    waiting: 0,
                     last_title: None,
                     last_at: None,
                 };
@@ -503,10 +506,17 @@ impl ProjectService {
                             };
                         }
                     }
+                    let thread_waits = link.role == ProjectRole::Thread
+                        && !link.resolved
+                        && session.log().open_question().is_some();
+                    if thread_waits {
+                        overview.waiting += 1;
+                    }
                     match link.role {
                         ProjectRole::Coordinator => {
                             overview.coordinator_running = running;
                             overview.question = session.log().open_question();
+                            overview.waiting += usize::from(overview.question.is_some());
                         }
                         ProjectRole::Thread if link.pending.is_some() => overview.queued += 1,
                         ProjectRole::Thread if running => {

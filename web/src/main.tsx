@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client'
 import 'wanted-sans/fonts/webfonts/variable/split/WantedSansVariable.css'
 import './index.css'
 import { App } from './app/App.tsx'
+import { TitleBar } from './features/workspace/TitleBar'
 import { trackAppBadge } from './shared/platform/badge'
 import { registerServiceWorker } from './shared/platform/push'
 import { initTheme } from './shared/platform/theme'
@@ -22,6 +23,7 @@ bindFullscreenKey()
 
 createRoot(root).render(
   <StrictMode>
+    <TitleBar />
     <App />
   </StrictMode>,
 )

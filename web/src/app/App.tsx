@@ -8,9 +8,10 @@ import { useProjectPolling, useProjects } from '../features/projects/useProjects
 import { useSchedules } from '../features/schedules/useSchedules'
 import { useAccountUsage } from '../features/usage/useAccountUsage'
 import { Columns } from '../features/workspace/Columns'
-import { columnNumbers, useLayout, type Column } from '../features/workspace/layout'
+import { useLayout, type Column } from '../features/workspace/layout'
 import { openSession, useSessionLinks } from '../features/workspace/openSession'
 import { Sidebar, type SidePage } from '../features/workspace/Sidebar'
+import { useSidebar } from '../features/workspace/useSidebar'
 import '../features/workspace/workspace.css'
 import { ConfirmHost } from '../shared/ui/ConfirmHost'
 import { ToastHost } from '../shared/ui/Toast'
@@ -115,24 +116,20 @@ function Workspace() {
   return <DesktopShell schedules={schedules} usage={usage} />
 }
 
-/** 사이드바를 아이콘 줄로 접을지 사용자가 정한 값. 없으면 프로젝트 칸이 둘 이상 열려 있을 때 접는다. */
-const RAIL_KEY = 'peter.sidebar'
-
 function DesktopShell({ schedules, usage }: { schedules: ReturnType<typeof useSchedules>; usage: ReturnType<typeof useAccountUsage> }) {
   const [route, navigate] = useRoute()
-  const groups = useLayout((state) => state.groups)
-  const columnCount = useLayout((state) => state.columns.length)
-  const hasColumns = columnCount > 0
+  const hasColumns = useLayout((state) => state.columns.length > 0)
   const openProject = useLayout((state) => state.openProject)
   const projects = useProjects((state) => state.list)
   const loaded = useProjects((state) => state.loaded)
-  const [arranged, setArranged] = useState<{ front: Column[]; back: Column[] }>({ front: [], back: [] })
-  const [railChoice, setRailChoice] = useState<boolean | null>(() => {
-    const saved = localStorage.getItem(RAIL_KEY)
-    return saved === null ? null : saved === 'rail'
-  })
+  const [front, setFront] = useState<Column[]>([])
+  const hidden = useSidebar((state) => state.hidden)
+  const toggleSidebar = useSidebar((state) => state.toggle)
+  useEffect(() => {
+    useSidebar.setState({ mounted: true })
+    return () => useSidebar.setState({ mounted: false })
+  }, [])
   const page: SidePage = route.page === 'calendar' || route.page === 'games' ? route.page : 'work'
-  const rail = railChoice ?? columnCount > 1
 
   useSessionLinks((id) => {
     navigate({ page: 'work' })
@@ -145,13 +142,7 @@ function DesktopShell({ schedules, usage }: { schedules: ReturnType<typeof useSc
     if (loaded && !hasColumns && fallback) openProject(fallback)
   }, [loaded, hasColumns, fallback, openProject])
 
-  const onArranged = useCallback((front: Column[], back: Column[]) => setArranged({ front, back }), [])
-
-  const toggleRail = () => {
-    const next = !rail
-    setRailChoice(next)
-    localStorage.setItem(RAIL_KEY, next ? 'rail' : 'full')
-  }
+  const onArranged = useCallback((next: Column[]) => setFront(next), [])
 
   const showSession = (id: string) => {
     navigate({ page: 'work' })
@@ -159,12 +150,11 @@ function DesktopShell({ schedules, usage }: { schedules: ReturnType<typeof useSc
   }
 
   return (
-    <div className="shell">
+    <div className="shell" data-sidebar={hidden ? 'hidden' : undefined}>
       <Sidebar
-        rail={rail}
-        onToggle={toggleRail}
-        numbers={columnNumbers(arranged.front, groups)}
-        behind={new Set(arranged.back.map((column) => column.project))}
+        hidden={hidden}
+        onToggle={toggleSidebar}
+        open={new Set(front.map((column) => column.project))}
         page={page}
         onPage={(next) =>
           navigate(next === 'games' ? { page: 'games', game: null, panel: null, doc: null } : { page: next })
