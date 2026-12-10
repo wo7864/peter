@@ -32,7 +32,7 @@
   --pane-pad-narrow: 14px;
   --msg-gap-narrow: 16px;
   color-scheme: light;
-  font: var(--fs) / var(--lh) Inter, system-ui, 'Segoe UI', 'Malgun Gothic', sans-serif;
+  font: var(--fs) / var(--lh) 'Wanted Sans Variable', 'Wanted Sans', system-ui, 'Segoe UI', 'Malgun Gothic', sans-serif;
   color: var(--text);
   background: var(--bg);
 }
