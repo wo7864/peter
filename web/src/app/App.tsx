@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { AuthGate } from '../features/auth/AuthGate'
+import { BootScreen } from '../features/auth/BootScreen'
 import { CalendarPage } from '../features/calendar/CalendarPage'
 import { ReminderCenter } from '../features/calendar/ReminderCenter'
 import { GameZone } from '../features/games/GameZone'
@@ -19,7 +20,6 @@ import { setAuthToken } from '../shared/api/auth'
 import { clearToken, loadToken, requestToken, saveToken } from '../shared/api/token'
 import { initServerConnection } from '../shared/platform/server'
 import { useNarrowScreen } from '../shared/platform/viewport'
-import { ConnectScreen } from './mobile/ConnectScreen'
 import { MobileShell } from './mobile/MobileShell'
 import './App.css'
 
@@ -30,12 +30,13 @@ type TokenState = { token: string } | { token: null; requesting: boolean }
 const TOKEN_RETRY_MS = 2_000
 
 export function App() {
-  const narrow = useNarrowScreen()
   const [state, setState] = useState<TokenState>(() => {
     const token = loadToken()
     return token ? { token } : { token: null, requesting: true }
   })
   const requesting = state.token === null && state.requesting
+  // 서버 주소를 알기 전(Tauri)에 인증을 확인하면 실패하므로 연결 정보를 받을 때까지 기다린다.
+  const [ready, setReady] = useState(false)
 
   // 이미 열린 탭에 `#token=...` 주소를 붙여 넣으면 새로고침 없이 해시만 바뀐다.
   useEffect(() => {
@@ -61,6 +62,7 @@ export function App() {
     const connect = async () => {
       const connection = await initServerConnection()
       if (cancelled) return
+      setReady(true)
       if (connection.token) {
         saveToken(connection.token)
         setState({ token: connection.token })
@@ -82,25 +84,13 @@ export function App() {
     }
   }, [requesting])
 
-  if (state.token === null) {
-    if (narrow) return <ConnectScreen />
-    return (
-      <main className="app">
-        <h1>Peter</h1>
-        <p className="hint">서버에 연결하는 중입니다. 서버가 켜져 있으면 곧 열립니다.</p>
-      </main>
-    )
-  }
+  if (!ready || state.token === null) return <BootScreen />
 
   // 아래 화면의 API 호출과 소켓이 읽는 토큰. 바뀌면 `key`로 트리를 새로 만든다.
   setAuthToken(state.token)
   return (
     // 토큰이 바뀌면 이전 연결 상태를 버리고 새로 시작한다.
-    <AuthGate
-      key={state.token}
-      onUnauthorized={renew}
-      waiting={narrow ? <ConnectScreen /> : undefined}
-    >
+    <AuthGate key={state.token} onUnauthorized={renew} waiting={<BootScreen />}>
       <Workspace />
     </AuthGate>
   )
