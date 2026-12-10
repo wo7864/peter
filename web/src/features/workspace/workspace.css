@@ -17,7 +17,7 @@
 
 /* 사이드바 */
 .sidebar {
-  width: 248px;
+  width: var(--sidebar-w, 248px);
   flex: none;
   box-sizing: border-box;
   display: flex;
@@ -43,8 +43,26 @@
   padding: 0 2px 8px;
 }
 
-.side-head > :last-child {
-  margin-left: auto;
+/* 새 프로젝트는 프로젝트 줄과 같은 모양의 첫 줄. */
+.side-new {
+  flex: none;
+  height: 40px !important;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 8px !important;
+  border-radius: 8px;
+  text-align: left;
+}
+
+.side-new-icon {
+  width: 28px;
+  display: inline-flex;
+  justify-content: center;
+}
+
+.side-new:hover {
+  background: color-mix(in srgb, var(--surface) 60%, transparent) !important;
 }
 
 .side-icon,
@@ -140,7 +158,7 @@
 
 .side-project {
   width: 100%;
-  height: 34px !important;
+  height: 40px !important;
   display: flex;
   align-items: center;
   gap: 10px;
@@ -174,8 +192,8 @@
 
 .side-more {
   position: absolute;
-  top: 5px;
-  right: 5px;
+  top: 8px;
+  right: 6px;
   width: 24px;
   height: 24px !important;
   display: inline-flex;
@@ -1025,11 +1043,15 @@
 
 /* 데스크톱 앱의 상단바(OS 제목 표시줄 대신). 대화상자 위에서도 창을 옮기고 닫을 수 있게 맨 위에 둔다. */
 .has-titlebar {
-  --titlebar: 36px;
+  --titlebar: 40px;
 }
 
 .has-titlebar #root {
   padding-top: var(--titlebar);
+}
+
+.has-titlebar .sidebar {
+  padding-top: 2px;
 }
 
 .has-titlebar .app {
@@ -1040,12 +1062,25 @@
   position: fixed;
   inset: 0 0 auto;
   z-index: 2000;
-  height: 36px;
+  height: var(--titlebar);
   display: flex;
   align-items: center;
   border-bottom: 1px solid var(--border);
-  background: var(--rail);
+  background: var(--bg);
   user-select: none;
+}
+
+/* 사이드바가 창 맨 위까지 이어져 보이게, 상단바의 왼쪽을 사이드바 색과 경계선으로 덮는다. */
+.titlebar-side {
+  position: absolute;
+  top: 0;
+  bottom: -1px;
+  left: 0;
+  width: var(--sidebar-w, 248px);
+  box-sizing: border-box;
+  border-right: 1px solid var(--border);
+  background: var(--rail);
+  pointer-events: none;
 }
 
 .titlebar-drag {
@@ -1054,6 +1089,7 @@
 }
 
 .titlebar button {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1069,10 +1105,15 @@
 }
 
 .titlebar .titlebar-btn {
-  width: 28px;
-  height: 28px;
-  margin-left: 8px;
+  width: 30px;
+  height: 30px;
+  margin-left: 4px;
   border-radius: 7px;
+}
+
+.titlebar .titlebar-side + .titlebar-btn,
+.titlebar .titlebar-btn:first-child {
+  margin-left: 8px;
 }
 
 .titlebar .titlebar-win {

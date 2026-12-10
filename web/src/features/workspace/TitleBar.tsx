@@ -21,10 +21,21 @@ export function TitleBar() {
   const label = hidden ? '사이드바 펼치기' : '사이드바 접기'
   return (
     <header className="titlebar" data-tauri-drag-region>
+      {mounted && !hidden && <span className="titlebar-side" aria-hidden="true" />}
       {mounted && (
         <button type="button" className="titlebar-btn" aria-label={label} title={label} onClick={toggle}>
-          <Icon name="sidebar" size={16} />
+          <Icon name="sidebar" size={18} />
         </button>
+      )}
+      {mounted && (
+        <>
+          <button type="button" className="titlebar-btn" aria-label="뒤로" title="뒤로" onClick={() => window.history.back()}>
+            <Icon name="back" size={19} />
+          </button>
+          <button type="button" className="titlebar-btn" aria-label="앞으로" title="앞으로" onClick={() => window.history.forward()}>
+            <Icon name="chevron" size={19} />
+          </button>
+        </>
       )}
       <div className="titlebar-drag" data-tauri-drag-region />
       <button type="button" className="titlebar-win" aria-label="최소화" onClick={() => controlWindow('minimize')}>

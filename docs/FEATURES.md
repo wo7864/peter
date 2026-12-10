@@ -8,7 +8,7 @@ main의 코드(`e57ebc7`)를 기준으로 정리했다. 기능을 더하거나 �
 
 | 기능 | 설명 | 데스크톱 | 모바일 | 서버 모듈 / API |
 |---|---|---|---|---|
-| 프로젝트 | 이름·아이콘·색·폴더·지침·메모리. 기본 프로젝트가 늘 하나 있다 | 왼쪽 사이드바(아이콘+이름, 답을 기다리는 수 배지, 줄에 손을 올리면 ⋯ 메뉴, 접으면 통째로 숨고 왼쪽 위 단추로 펼침. 데스크톱 앱은 그 단추가 상단바에 있다), 프로젝트·칸 머리 우클릭 메뉴 | 프로젝트 탭(목록, 새 프로젝트). 설정 편집 화면은 없다 | `agent/projects.rs`, `api/projects.rs` · `/api/projects[/{id}]` |
+| 프로젝트 | 이름·아이콘·색·폴더·지침·메모리. 기본 프로젝트가 늘 하나 있다 | 왼쪽 사이드바(맨 위 "+ 새 프로젝트" 줄, 아이콘+이름, 답을 기다리는 수 배지, 줄에 손을 올리면 ⋯ 메뉴, 접으면 통째로 숨고 왼쪽 위 단추로 펼침. 데스크톱 앱은 그 단추가 상단바에 있다), 프로젝트·칸 머리 우클릭 메뉴 | 프로젝트 탭(목록, 새 프로젝트). 설정 편집 화면은 없다 | `agent/projects.rs`, `api/projects.rs` · `/api/projects[/{id}]` |
 | 폴더 고르기 | 서버 PC의 폴더 탐색, 새 폴더(+git). 데스크톱 앱은 윈도우 선택 창 | 프로젝트 대화상자 | 새 프로젝트 | `api/fs.rs` · `/api/fs/dirs` |
 | 코디네이터·스레드 | 코디네이터가 일을 스레드(전용 워크트리)에 맡긴다. 코디네이터는 단순 응답만 하고, 대화용 도구(`project_info`·`thread_*`·`project_memory_write`·`project_search`·`ask_user`·`artifact_read`·`peter_projects`·`peter_project_create/update`·`peter_sessions`·`peter_session_read`)만 보이며 effort `medium`으로 돈다. 코디네이터와 스레드 모두 1시간 넘게 쉬었거나 마지막 호출 맥락이 8만 토큰을 넘으면 CLI 세션을 이어 하지 않고 역할·메모리·관련 검색 결과 3개·최근 대화 요약을 붙여 새로 시작한다. 동시 3개, 20분 멈추면 취소. 코디네이터 대화 비우기(지침·메모리·스레드·아티팩트는 유지, 새 코디네이터 세션으로 교체) | 프로젝트 칸, 칸 머리 ⋯·우클릭 메뉴 "대화 비우기"(`/clear`), 칸 머리 스레드 아이콘 메뉴(새 스레드) | 대화 화면의 스레드 시트, 대화 ⋯ → "대화 비우기"(`/clear`) | `agent/projects.rs` · `/api/projects/{id}/coordinator/clear`, `/api/projects/{id}/threads`, `/api/sessions/{id}/resolved` |
 | 프로젝트 메모리·검색 | 메모리는 `## 제목` 아래 `- 항목` 마크다운으로 늘 넣고 예산 1500토큰(추정)을 넘으면 고정(`- [고정] …`) 안 된 오래된 항목을 검색 기록으로 내린다. 검색 기록(내린 메모리·스레드 결과·요약에서 밀려난 코디네이터 대화·아티팩트 본문)은 BM25+e5-small 벡터(RRF)로 찾고, 첫 메시지와 새로 시작 때 상위 3개를 붙인다. 임베딩 모델은 처음 쓸 때 `~/.agent/models`에 받고(`AGENT_EMBED=off`면 BM25만) | — | — | `agent/knowledge.rs`, `agent/memory.rs`, `embed-local`, `store-sqlite/memory.rs` |
@@ -37,7 +37,7 @@ main의 코드(`e57ebc7`)를 기준으로 정리했다. 기능을 더하거나 �
 | 외부 MCP | `agent`·`project`·`shell`·`upgrade`를 뺀 도구를 외부 MCP 클라이언트에 노출 | `api/mcp.rs` · `/mcp` |
 | 셀프힐링 | 오류·정체 감지 → 규칙·동적 도구·전략·Rust 패치, 검증·롤백 | `self-heal`, `api/self_heal.rs` · `/api/self-heal…`, `/api/admin/drain-restart` |
 | 원격 접속·인증 | 토큰, Host/Origin 검사, `tailscale serve` + Tailnet 신원, 웹 빌드 서빙 | `api/guard.rs`, `api/web.rs`, `app/tailscale.rs` |
-| 데스크톱 앱 | 내장 서버, 트레이, 자동 시작, 단일 인스턴스, Windows 토스트, F11 전체화면, OS 제목 표시줄 대신 자체 상단바(사이드바 접기, 끌어 옮기기·두 번 눌러 최대화, 최소화·최대화·닫기=트레이로 숨김, 전체화면에서는 숨김) | `tauri/` |
+| 데스크톱 앱 | 내장 서버, 트레이, 자동 시작, 단일 인스턴스, Windows 토스트, F11 전체화면, OS 제목 표시줄 대신 자체 상단바(사이드바 접기, 화면 뒤로·앞으로, 끌어 옮기기·두 번 눌러 최대화, 최소화·최대화·닫기=트레이로 숨김, 전체화면에서는 숨김) | `tauri/` |
 | 실행 스크립트 | 시작 메뉴 실행, Blue-Green 슈퍼바이저(에뮬레이터 감시 포함, 업그레이드 뒤 기동 실패나 시작 헬스체크 3번 연속 실패면 이전 슬롯으로 복귀), 게임 스택 복구 | `scripts/` |
 
 ## 3. 에이전트 도구

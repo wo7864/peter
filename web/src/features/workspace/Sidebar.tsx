@@ -78,16 +78,19 @@ export function Sidebar({ hidden, onToggle, open, page, onPage, schedules, usage
 
   return (
     <nav className="sidebar" aria-label="프로젝트">
-      <div className="side-head">
-        {!titleBar && (
+      {!titleBar && (
+        <div className="side-head">
           <button type="button" className="side-icon" aria-label="사이드바 접기" title="사이드바 접기" onClick={onToggle}>
             <Icon name="sidebar" size={17} />
           </button>
-        )}
-        <button type="button" className="side-icon" aria-label="새 프로젝트" title="새 프로젝트" onClick={() => setCreating(true)}>
-          <Icon name="plus" size={16} />
-        </button>
-      </div>
+        </div>
+      )}
+      <button type="button" className="side-new" onClick={() => setCreating(true)}>
+        <span className="side-new-icon">
+          <Icon name="plus" size={20} />
+        </span>
+        <span>새 프로젝트</span>
+      </button>
       {error && <p className="hint error side-error">{error}</p>}
       <ul className="side-projects">
         {list.map((summary) => (
@@ -103,7 +106,7 @@ export function Sidebar({ hidden, onToggle, open, page, onPage, schedules, usage
             aria-current={item.active ? 'page' : undefined}
             onClick={item.onClick}
           >
-            <Icon name={item.icon} size={17} />
+            <Icon name={item.icon} size={18} />
             <span>{item.label}</span>
             {item.alert && <span className="alert-dot" aria-label="문제 있음" />}
           </button>
@@ -142,7 +145,7 @@ function ProjectRow({ summary, open, onPick }: { summary: ProjectSummary; open: 
   return (
     <li className="side-row" data-open={open} onContextMenu={menu.onContextMenu}>
       <button type="button" className="side-project" title={name} onClick={() => onPick(summary.project.id)}>
-        <ProjectIcon project={summary.project} size={20} />
+        <ProjectIcon project={summary.project} size={28} />
         <span className="side-project-name">{name}</span>
         {waiting > 0 && (
           <span className="side-count" aria-label={`답을 기다리는 알림 ${waiting}개`}>
