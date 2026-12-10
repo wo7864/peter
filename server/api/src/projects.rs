@@ -388,9 +388,9 @@ pub async fn artifact_version(
 }
 
 pub async fn delete_artifact(State(state): State<AppState>, Path(id): Path<String>) -> Response {
-    match state.projects.store().delete_artifact(&ArtifactId::new(id)) {
+    match state.projects.delete_artifact(&ArtifactId::new(id)) {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
-        Err(error) => failed(&ProjectError::from(error)),
+        Err(error) => failed(&error),
     }
 }
 
@@ -463,4 +463,19 @@ pub async fn memory_action(
 ) -> Response {
     let projects = state.projects.clone();
     blocking(move || projects.memory_action(&ProjectId::new(id), &item, &request.action)).await
+}
+
+#[derive(Deserialize)]
+pub struct MemoryBudgetRequest {
+    pub tokens: u64,
+}
+
+/// 프로젝트의 메모리 예산을 바꾼다.
+pub async fn memory_budget(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(request): Json<MemoryBudgetRequest>,
+) -> Response {
+    let projects = state.projects.clone();
+    blocking(move || projects.set_memory_budget(&ProjectId::new(id), request.tokens)).await
 }

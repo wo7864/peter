@@ -2,6 +2,7 @@
 //! 외부 에이전트 런타임(Codex app-server, Claude·Gemini CLI)이 같은 포트를 구현한다.
 
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use async_trait::async_trait;
 use domain::{
@@ -61,8 +62,50 @@ pub struct Refresh {
     /// 마지막 모델 호출의 맥락이 이 토큰 수를 넘었으면 새로 시작한다.
     pub max_context_tokens: u64,
     /// 새 대화의 첫 입력 앞에 붙일 글(역할·메모리·최근 대화 요약).
-    pub preface: String,
+    pub preface: Preface,
 }
+
+/// 새로 시작할 때만 만드는 머리말. 검색·기록 저장처럼 무거운 일이 들어가 메시지마다 만들지 않는다.
+#[derive(Clone)]
+pub struct Preface(Arc<dyn Fn() -> String + Send + Sync>);
+
+impl Preface {
+    pub fn lazy(build: impl Fn() -> String + Send + Sync + 'static) -> Self {
+        Self(Arc::new(build))
+    }
+
+    /// 막는 일이 있으므로 블로킹 스레드에서 부른다.
+    pub fn build(&self) -> String {
+        (self.0)()
+    }
+}
+
+impl From<&str> for Preface {
+    fn from(text: &str) -> Self {
+        let text = text.to_owned();
+        Self::lazy(move || text.clone())
+    }
+}
+
+impl Default for Preface {
+    fn default() -> Self {
+        Self::from("")
+    }
+}
+
+impl std::fmt::Debug for Preface {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Preface")
+    }
+}
+
+impl PartialEq for Preface {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl Eq for Preface {}
 
 impl TurnOptions {
     /// 한 번에 처리하는 입력들의 설정을 합친다. 뒤의 값이 앞의 값을 덮는다.

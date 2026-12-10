@@ -226,6 +226,12 @@ pub async fn start(config: Config) -> anyhow::Result<RunningServer> {
     let sessions = Arc::new(sessions);
     let _ = game_sessions.set(Arc::downgrade(&sessions));
     projects.attach(Arc::clone(&sessions));
+    let maintaining = Arc::clone(&projects);
+    tokio::task::spawn_blocking(move || {
+        if let Err(error) = maintaining.maintain() {
+            tracing::warn!(%error, "failed to clean up project search records");
+        }
+    });
     let relay_loop = tokio::spawn(Arc::clone(&projects).run_relay());
     resume_interrupted(&sessions);
     let schedules = Arc::new(
@@ -407,7 +413,7 @@ fn build_tracing(config: &Config) -> Arc<Tracing> {
         Some(langfuse) => {
             tracing::info!(
                 base_url = %langfuse.base_url,
-                content = config.trace_content,
+                content = ?config.trace_content,
                 "langfuse tracing on"
             );
             Arc::new(Tracing::new(
@@ -429,8 +435,12 @@ fn build_retriever(config: &Config, db: &Arc<SqliteStore>) -> MemoryRetriever {
     let embedder = Arc::new(embed_local::LocalEmbedder::new(cache));
     let preparing = Arc::clone(&embedder);
     tokio::spawn(async move {
-        if let Err(error) = preparing.prepare().await {
-            tracing::warn!(%error, "embedding model download failed; project search uses BM25 only");
+        // 실패하거나 체크섬이 달라 지운 파일이 있으면 잠시 뒤 다시 받는다.
+        loop {
+            if let Err(error) = preparing.prepare().await {
+                tracing::warn!(%error, "embedding model download failed; project search uses BM25 only");
+            }
+            tokio::time::sleep(embed_local::RETRY_AFTER).await;
         }
     });
     MemoryRetriever::hybrid(embedder as _, Arc::clone(db) as _, retrieval)

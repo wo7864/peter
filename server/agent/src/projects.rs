@@ -22,11 +22,13 @@ use std::{
 use domain::{
     event::{AgentEvent, EventSink, MessageFrom, TurnEndReason},
     ids::{ArtifactId, ProjectId, SessionId},
-    memory::{ContextGroup, ContextItem, ProjectDoc, ProjectDocStore, RecordCount, SessionContext},
+    memory::{
+        ContextGroup, ContextItem, EmbedStatus, ItemTimes, ProjectDocStore, RecordCount,
+        SessionContext,
+    },
     panel::{WorkspaceTab, WorkspaceTabKind},
     project::{Artifact, Project, ProjectRole, ProjectSession, ProjectStore},
     session::{StoreError, StoredAttachment},
-    trace::{Span, SpanKind},
 };
 use tokio::{
     sync::broadcast::error::RecvError,
@@ -34,15 +36,17 @@ use tokio::{
 };
 
 use crate::{
-    ConversationOptions, Refresh, Session, SessionManager, TurnNotice, TurnOptions,
+    ConversationOptions, Preface, Refresh, Session, SessionManager, TurnNotice, TurnOptions,
     knowledge::{
-        DOC_MAX_CHARS, INJECT_MAX_CHARS, INJECT_TOP_K, MEMORY_BUDGET_TOKENS, MemoryItem, corpus,
-        doc_at, estimate_tokens, fit_budget, kind_label, parse_memory, plain_text, render_memory,
-        tail,
+        INJECT_TOP_K, MEMORY_BUDGET_RANGE, MemoryItem, budget_warning, estimate_tokens, fit_budget,
+        is_rule, kind_label, memory_version, parse_memory, plain_text, quote, render_memory,
+        similar,
     },
-    memory::{MemoryRetriever, RetrievalConfig},
+    memory::{MemoryRetriever, RetrievalConfig, tokenize},
+    records::{self, DATA_NOTE, Records, is_of},
+    redact::redact,
     session::has_unfinished_turn,
-    trace::{Tracing, new_span_id},
+    trace::Tracing,
 };
 
 /// 코디네이터에게 넘길 스레드 결과의 최대 글자 수.
@@ -80,6 +84,10 @@ const THREAD_HIDDEN_TOOLS: &[&str] = &[
 ];
 /// 새로 시작할 때 붙일 최근 대화의 최대 글자 수.
 const RECAP_CHARS: usize = 8000;
+/// 요약에서 밀려난 첫 지시와 그 뒤 지시를 따로 붙일 때의 글자 수와 개수.
+const FIRST_TASK_CHARS: usize = 3000;
+const EARLIER_CHARS: usize = 400;
+const EARLIER_COUNT: usize = 5;
 /// 코디네이터에게 보여 줄 도구. 일(브라우저, 셸, 아티팩트 발행, 기기 조작 등)은 스레드가 한다.
 const COORDINATOR_TOOLS: &[&str] = &[
     "project_info",
@@ -105,7 +113,7 @@ const COORDINATOR_ROLE: &str = "너는 이 프로젝트의 코디네이터다. �
 - 스레드가 턴을 끝내면 `<thread-update>` 메시지로 결과가 온다. 여러 개가 한꺼번에 올 수 있다. 사용자에게는 결론부터 짧게 정리해 전한다. 스레드가 막혔거나 사용자 결정이 필요할 때만 묻는다.
 - 스레드에 추가 지시나 답을 줄 때는 `thread_message`, 자세한 진행을 볼 때는 `thread_read`를 쓴다. 끝난 스레드는 `thread_resolve`로 정리한다.
 - 사용자가 골라야 하는 갈림길은 `ask_user`로 결정 카드를 띄운다(추천안을 첫 번째에). 답은 다음 사용자 메시지로 온다.
-- 다음 스레드가 다시 물어야 할 사실(사용자 선호, 결정, 저장소 사실)은 `project_memory_write`로 프로젝트 메모리에 짧게 남긴다. 메모리는 예산(약 1500토큰)을 넘으면 오래된 항목이 검색 기록으로 내려간다.
+- 다음 스레드가 다시 물어야 할 사실(사용자 선호, 결정, 저장소 사실)은 `project_memory_write`로 프로젝트 메모리에 짧게 남긴다. 메모리는 예산(기본 약 1500토큰)을 넘으면 오래 안 쓴 항목이 검색 기록으로 내려간다. 예산의 80%를 넘으면 겹치거나 낡은 항목을 합쳐 `replace`(+`base_version`)로 다시 쓴다.
 - 메모리에 없는 지난 결정·스레드 결과·아티팩트 내용이 필요하면 사용자에게 묻거나 추측하기 전에 `project_search`로 찾는다.
 - 기획·설계 논의 중에는 변경점만 채팅·결정 카드로 짧게 합의하고, 코디네이터가 직접 긴 `artifact_publish`를 반복 호출하지 않는다. 아티팩트 작성·수정은 담당 스레드에 맡겨 `artifact_publish`(수정 시 기존 `artifact_id`)로 발행하게 한다.
 - 되돌리기 어려운 일(머지, 푸시, 대량 삭제, 외부로 메시지 보내기)은 사용자 승인 없이 스레드에 시키지 않는다.
@@ -256,12 +264,10 @@ pub struct ProjectService {
     stalled: Mutex<HashMap<SessionId, u64>>,
     outbox: Mutex<HashMap<ProjectId, Outbox>>,
     batch_window: Duration,
-    /// 프로젝트 검색 기록. 없으면 검색하지 않는다(테스트).
-    docs: Option<Arc<dyn ProjectDocStore>>,
-    retriever: MemoryRetriever,
-    tracing: Arc<Tracing>,
-    /// 대화마다 사용자가 다음 새로 시작에서 뺀 검색 청크(해시).
-    excluded: Mutex<HashMap<SessionId, HashSet<u64>>>,
+    /// 프로젝트 검색 기록.
+    records: Arc<Records>,
+    /// 프로젝트를 읽고 고쳐 쓰는 일(메모리 덧붙이기 등)이 서로 덮지 않게 한다.
+    writing: Mutex<()>,
     /// 사용자가 "새로 시작"을 눌러 다음 입력에서 새로 시작할 대화.
     fresh: Mutex<HashSet<SessionId>>,
 }
@@ -276,10 +282,12 @@ impl ProjectService {
             stalled: Mutex::default(),
             outbox: Mutex::default(),
             batch_window: BATCH_WINDOW,
-            docs: None,
-            retriever: MemoryRetriever::keyword_only(search_config()),
-            tracing: Arc::default(),
-            excluded: Mutex::default(),
+            records: Arc::new(Records::new(
+                None,
+                MemoryRetriever::keyword_only(search_config()),
+                Arc::default(),
+            )),
+            writing: Mutex::default(),
             fresh: Mutex::default(),
         }
     }
@@ -290,14 +298,16 @@ impl ProjectService {
         docs: Arc<dyn ProjectDocStore>,
         retriever: MemoryRetriever,
     ) -> Self {
-        self.docs = Some(docs);
-        self.retriever = retriever;
+        let tracing = Arc::clone(&self.records.tracing);
+        self.records = Arc::new(Records::new(Some(docs), retriever, tracing));
         self
     }
 
     /// 검색을 추적에 남긴다.
     pub fn with_tracing(mut self, tracing: Arc<Tracing>) -> Self {
-        self.tracing = tracing;
+        if let Some(records) = Arc::get_mut(&mut self.records) {
+            records.tracing = tracing;
+        }
         self
     }
 
@@ -396,6 +406,7 @@ impl ProjectService {
     }
 
     pub fn update(&self, id: &ProjectId, patch: ProjectPatch) -> Result<Project, ProjectError> {
+        let _writing = lock(&self.writing);
         let mut project = self.get(id)?;
         if let Some(name) = patch.name {
             let name = name.trim().to_owned();
@@ -409,9 +420,6 @@ impl ProjectService {
         }
         if let Some(instructions) = patch.instructions {
             project.instructions = instructions;
-        }
-        if let Some(memory) = patch.memory {
-            project.memory = memory;
         }
         if let Some(icon) = patch.icon {
             let icon = icon.trim();
@@ -432,6 +440,12 @@ impl ProjectService {
             }
             project.color = (!color.is_empty()).then(|| color.to_ascii_lowercase());
         }
+        // 사용자가 통째로 쓴 글은 모양을 바꾸지 않는다. 비밀값만 가리고 낡은 사본을 지운다.
+        if let Some(memory) = patch.memory {
+            let before = parse_memory(&project.memory);
+            project.memory = redact(&memory).into_owned();
+            self.drop_stale_copies(&project.id, &before, &parse_memory(&project.memory), &[]);
+        }
         self.store.update_project(&project)?;
         Ok(project)
     }
@@ -439,6 +453,7 @@ impl ProjectService {
     /// 코디네이터 대화만 비운다. 지침·메모리·스레드·아티팩트는 유지하고 새 코디네이터 세션으로 교체한다.
     /// 기존 코디네이터가 실행 중이면 중단한 뒤 정리한다.
     pub fn clear_coordinator(&self, id: &ProjectId) -> Result<Project, ProjectError> {
+        let _writing = lock(&self.writing);
         let mut project = self.get(id)?;
         let sessions = self.sessions()?;
         let old_coordinator = project.coordinator.clone();
@@ -456,6 +471,7 @@ impl ProjectService {
         self.store.update_project(&project)?;
 
         if let Some(old_id) = old_coordinator {
+            self.records.forget_session(&project.id, &old_id);
             if let Err(error) = self.store.unlink_session(&old_id) {
                 tracing::warn!(%error, session = %old_id, "failed to unlink the previous coordinator");
             }
@@ -792,12 +808,16 @@ impl ProjectService {
         };
         let mut text = text;
         let project = self.get(&link.project).ok();
-        let query = query_of(&text);
+        let asked = query_of(&text);
+        let query = search_query(session, link.role, &asked);
+        if from != Some(MessageFrom::Peter) {
+            self.touch_memory(&link.project, &asked);
+        }
         if is_first_message(session)
             && let Some(project) = &project
         {
-            let mut context = context_block(project, link.role);
-            let search = self.search_block(session.id(), &project.id, &query);
+            let mut context = context_block(project, link.role, self.records.budget(&project.id));
+            let search = self.records.block(session.id(), &project.id, &query);
             if !search.is_empty() {
                 context = format!("{context}\n\n{search}");
             }
@@ -933,10 +953,11 @@ impl ProjectService {
         let project = self.project_of(session)?;
         let detail = self.detail(&project.id)?;
         let mut out = format!(
-            "프로젝트: {}\n폴더(첫 폴더가 기본): {}\n\n## 지침\n{}\n\n## 메모리\n{}\n\n## 스레드\n",
+            "프로젝트: {}\n폴더(첫 폴더가 기본): {}\n\n## 지침\n{}\n\n## 메모리 (버전 {})\n{}\n\n## 스레드\n",
             project.name,
             folders_text(&project.folders),
             or_none(&project.instructions),
+            memory_version(&project.memory),
             or_none(&project.memory),
         );
         if detail.threads.is_empty() {
@@ -981,56 +1002,163 @@ impl ProjectService {
         Ok(out)
     }
 
-    /// 프로젝트 메모리를 통째로 바꾸거나(`replace`) 끝에 덧붙인다.
+    /// 프로젝트 메모리를 통째로 바꾸거나(`replace`) 끝에 덧붙인다. 통째로 바꾸려면 지금 메모리의 버전을
+    /// `base_version`으로 줘야 한다(그 사이 다른 대화가 쓴 것을 덮지 않게).
     pub fn write_memory(
         &self,
         session: &SessionId,
         text: &str,
         replace: bool,
+        base_version: Option<&str>,
     ) -> Result<String, ProjectError> {
+        let _writing = lock(&self.writing);
         let mut project = self.project_of(session)?;
+        let version = memory_version(&project.memory);
+        if replace
+            && !project.memory.trim().is_empty()
+            && base_version.map(str::trim) != Some(version.as_str())
+        {
+            return Err(ProjectError::Invalid(format!(
+                "base_version이 없거나 메모리가 그 사이 바뀌었습니다. 아래 지금 메모리(버전 {version})와 합쳐 base_version과 함께 다시 보내세요.\n{}",
+                project.memory
+            )));
+        }
         let memory = if replace || project.memory.trim().is_empty() {
             text.trim().to_owned()
         } else {
-            format!(
-                "{}
-{}",
-                project.memory.trim_end(),
-                text.trim()
-            )
+            format!("{}\n{}", project.memory.trim_end(), text.trim())
         };
-        let demoted = self.save_memory(&mut project, parse_memory(&memory))?;
-        let mut out = project.memory.clone();
+        let demoted = self.save_memory(&mut project, parse_memory(&memory), Vec::new())?;
+        let mut notes = vec![format!("버전 {}", memory_version(&project.memory))];
         if demoted > 0 {
-            out.push_str(&format!(
-                "\n\n(메모리 예산을 넘어 오래된 항목 {demoted}개를 검색 기록으로 내렸다. `project_search`로 찾을 수 있다.)"
+            notes.push(format!(
+                "메모리 예산을 넘어 오래 안 쓴 항목 {demoted}개를 검색 기록으로 내렸다. `project_search`로 찾을 수 있다."
             ));
         }
-        Ok(out)
+        notes.extend(budget_warning(
+            &parse_memory(&project.memory),
+            self.records.budget(&project.id),
+        ));
+        Ok(format!("{}\n\n({})", project.memory, notes.join(" ")))
     }
 
-    /// 메모리 항목을 예산에 맞춰 저장한다. 넘친 항목은 검색 기록으로 내리고 그 수를 돌려준다.
+    /// 메모리 항목을 예산에 맞춰 저장한다. 넘친 항목과 `archive`는 검색 기록으로 내리고, 지우거나 고친
+    /// 항목의 옛 사본은 검색 기록에서 지운다. 예산 때문에 내린 수를 돌려준다.
     fn save_memory(
         &self,
         project: &mut Project,
         items: Vec<MemoryItem>,
+        mut archive: Vec<MemoryItem>,
     ) -> Result<usize, ProjectError> {
-        let (kept, demoted) = fit_budget(items, MEMORY_BUDGET_TOKENS);
-        for item in &demoted {
-            self.demote(&project.id, item);
+        let before = parse_memory(&project.memory);
+        // 비밀값을 가린 글로 다시 읽어 id를 맞추고, 똑같은 항목은 하나만 남긴다.
+        let mut items = parse_memory(&redact(&render_memory(&items)));
+        let mut seen = HashSet::new();
+        items.retain(|item| seen.insert(item.id.clone()));
+        let times = self.records.item_times(&project.id);
+        let now = records::now();
+        let time_of = |id: &str| {
+            times.get(id).cloned().unwrap_or_else(|| ItemTimes {
+                id: id.to_owned(),
+                added_ms: now,
+                used_ms: now,
+            })
+        };
+        let (kept, demoted) = fit_budget(items, self.records.budget(&project.id), |id| {
+            time_of(id).used_ms
+        });
+        let count = demoted.len();
+        archive.extend(demoted);
+
+        self.drop_stale_copies(&project.id, &before, &kept, &archive);
+        for item in &archive {
+            self.records.put(
+                &project.id,
+                "memory",
+                &item.id,
+                record_title(item),
+                &item.text,
+                time_of(&item.id).added_ms,
+            );
         }
+
         project.memory = render_memory(&kept);
         self.store.update_project(project)?;
-        Ok(demoted.len())
+        let times: Vec<ItemTimes> = kept.iter().map(|item| time_of(&item.id)).collect();
+        self.records.save_item_times(&project.id, &times);
+        Ok(count)
     }
 
-    fn demote(&self, project: &ProjectId, item: &MemoryItem) {
-        let title = if item.section.is_empty() {
-            "메모리"
-        } else {
-            &item.section
+    /// 검색 기록의 낡은 메모리 사본을 지운다: 메모리에 다시 들어온 것, 지워진 것, 고쳐 쓴 것의 옛 판.
+    fn drop_stale_copies(
+        &self,
+        project: &ProjectId,
+        before: &[MemoryItem],
+        kept: &[MemoryItem],
+        archive: &[MemoryItem],
+    ) {
+        let ids = |items: &[MemoryItem]| items.iter().map(|i| i.id.clone()).collect::<HashSet<_>>();
+        let (old, stays, archived) = (ids(before), ids(kept), ids(archive));
+        // 지워졌거나 새로 생긴(고쳐 쓴) 항목과 비슷한 옛 사본은 낡은 것이다.
+        let changed: Vec<&MemoryItem> = before
+            .iter()
+            .filter(|item| !stays.contains(&item.id) && !archived.contains(&item.id))
+            .chain(
+                kept.iter()
+                    .chain(archive)
+                    .filter(|item| !old.contains(&item.id)),
+            )
+            .collect();
+        for doc in self.records.list(project) {
+            if doc.kind != "memory" || archived.contains(&doc.key) {
+                continue;
+            }
+            let stale = stays.contains(&doc.key)
+                || changed.iter().any(|item| {
+                    item.id == doc.key
+                        || (doc.title == record_title(item) && similar(&item.text, &doc.text))
+                });
+            if stale {
+                self.records.delete(project, "memory", &doc.key);
+            }
+        }
+    }
+
+    /// 메시지와 말이 여럿 겹치는 메모리 항목은 방금 쓰인 것으로 친다.
+    fn touch_memory(&self, project: &ProjectId, message: &str) {
+        let words: HashSet<String> = tokenize(message).into_iter().collect();
+        if words.is_empty() {
+            return;
+        }
+        let _writing = lock(&self.writing);
+        let Ok(project) = self.get(project) else {
+            return;
         };
-        self.put_doc(project, "memory", &item.id, title, &item.text);
+        let mut times = self.records.item_times(&project.id);
+        let now = records::now();
+        let mut touched = false;
+        for item in parse_memory(&project.memory) {
+            let shared = tokenize(&item.text)
+                .into_iter()
+                .collect::<HashSet<_>>()
+                .intersection(&words)
+                .count();
+            if shared >= 3 {
+                times
+                    .entry(item.id.clone())
+                    .or_insert_with(|| ItemTimes {
+                        id: item.id.clone(),
+                        added_ms: now,
+                        used_ms: now,
+                    })
+                    .used_ms = now;
+                touched = true;
+            }
+        }
+        if touched {
+            let times: Vec<ItemTimes> = times.into_values().collect();
+            self.records.save_item_times(&project.id, &times);
+        }
     }
 
     /// 사용자가 컨텍스트 탭에서 메모리 항목을 고정·풀기·내리기·삭제한다.
@@ -1040,24 +1168,40 @@ impl ProjectService {
         item: &str,
         action: &str,
     ) -> Result<Project, ProjectError> {
+        let _writing = lock(&self.writing);
         let mut project = self.get(project)?;
         let mut items = parse_memory(&project.memory);
         let index = items.iter().position(|it| it.id == item).ok_or_else(|| {
             ProjectError::Invalid("메모리 항목이 없습니다. 새로 고친 뒤 다시 하세요.".into())
         })?;
+        let mut archive = Vec::new();
         match action {
             "pin" => items[index].pinned = true,
             "unpin" => items[index].pinned = false,
-            "demote" => {
-                let removed = items.remove(index);
-                self.demote(&project.id, &removed);
-            }
+            "demote" => archive.push(items.remove(index)),
             "delete" => {
                 items.remove(index);
             }
             other => return Err(ProjectError::Invalid(format!("모르는 동작: {other}"))),
         }
-        self.save_memory(&mut project, items)?;
+        self.save_memory(&mut project, items, archive)?;
+        Ok(project)
+    }
+
+    /// 프로젝트의 메모리 예산을 바꾼다. 줄이면 넘친 항목은 바로 내려간다.
+    pub fn set_memory_budget(
+        &self,
+        project: &ProjectId,
+        tokens: u64,
+    ) -> Result<Project, ProjectError> {
+        let _writing = lock(&self.writing);
+        let mut project = self.get(project)?;
+        if let Some(docs) = &self.records.docs {
+            let tokens = tokens.clamp(MEMORY_BUDGET_RANGE.0, MEMORY_BUDGET_RANGE.1);
+            docs.set_memory_budget(&project.id, tokens)?;
+        }
+        let items = parse_memory(&project.memory);
+        self.save_memory(&mut project, items, Vec::new())?;
         Ok(project)
     }
 
@@ -1069,6 +1213,7 @@ impl ProjectService {
         kind: Option<&str>,
         key: Option<&str>,
     ) -> Result<Project, ProjectError> {
+        let _writing = lock(&self.writing);
         let mut project = self.project_of(session)?;
         let text = strip_source(text);
         if text.is_empty() {
@@ -1076,104 +1221,50 @@ impl ProjectService {
         }
         let mut items = parse_memory(&project.memory);
         items.extend(parse_memory(&format!("- {text}")));
-        if let (Some("memory"), Some(key), Some(docs)) = (kind, key, &self.docs)
-            && let Err(error) = docs.delete_project_doc(&project.id, "memory", key)
-        {
-            tracing::warn!(%error, "failed to remove a promoted memory record");
+        if let (Some("memory"), Some(key)) = (kind, key) {
+            self.records.delete(&project.id, "memory", key);
         }
-        self.save_memory(&mut project, items)?;
+        self.save_memory(&mut project, items, Vec::new())?;
         Ok(project)
     }
 
-    /// 검색 기록을 넣거나 바꾼다. 실패해도 일은 계속한다.
-    fn put_doc(&self, project: &ProjectId, kind: &str, key: &str, title: &str, text: &str) {
-        let Some(docs) = &self.docs else { return };
-        let text = tail(text.trim(), DOC_MAX_CHARS);
-        if text.is_empty() {
-            return;
+    /// 아티팩트를 지우고 검색 기록에서도 뺀다.
+    pub fn delete_artifact(&self, id: &ArtifactId) -> Result<(), ProjectError> {
+        let project = self.store.get_artifact(id)?.and_then(|a| a.project);
+        self.store.delete_artifact(id)?;
+        if let Some(project) = project {
+            self.records.delete(&project, "artifact", id.as_str());
         }
-        let doc = ProjectDoc {
-            kind: kind.into(),
-            key: key.into(),
-            title: title.into(),
-            text,
-            updated_ms: i64::try_from(now_millis()).unwrap_or(i64::MAX),
-        };
-        if let Err(error) = docs.put_project_doc(project, &doc) {
-            tracing::warn!(%error, kind, "failed to save a project search record");
-        }
+        Ok(())
     }
 
-    fn docs(&self, project: &ProjectId) -> Vec<ProjectDoc> {
-        let Some(docs) = &self.docs else {
-            return Vec::new();
-        };
-        docs.project_docs(project).unwrap_or_else(|error| {
-            tracing::warn!(%error, "failed to load project search records");
-            Vec::new()
-        })
+    /// 지운 대화의 검색 기록을 뺀다. `project`는 지우기 전에 읽은 값이다.
+    pub fn forget_session(&self, project: &ProjectId, session: &SessionId) {
+        self.records.forget_session(project, session);
     }
 
-    /// 프로젝트 기록에서 `query`와 가까운 청크를 `k`개까지. `skip`에 든 청크는 뺀다.
-    fn search_records(
-        &self,
-        project: &ProjectId,
-        query: &str,
-        k: usize,
-        skip: &HashSet<u64>,
-    ) -> Vec<Found> {
-        let docs = self.docs(project);
-        if docs.is_empty() || query.trim().is_empty() {
-            return Vec::new();
-        }
-        let (text, counts) = corpus(&docs);
-        let search = self
-            .retriever
-            .search_top(project, &text, query, k + skip.len());
-        search
-            .hits
+    /// 서버를 켤 때 한 번: 저장해 둔 메모리·기록의 비밀값을 가리고, 없어진 대화·아티팩트의 기록을 지운다.
+    pub fn maintain(&self) -> Result<(), ProjectError> {
+        let sessions: Vec<SessionId> = self
+            .sessions()?
+            .list()?
             .into_iter()
-            .filter(|hit| !skip.contains(&hit.hash))
-            .take(k)
-            .filter_map(|hit| {
-                let doc = &docs[doc_at(&counts, hit.position)?];
-                Some(Found {
-                    hash: hit.hash,
-                    text: hit.text,
-                    kind: doc.kind.clone(),
-                    key: doc.key.clone(),
-                    title: doc.title.clone(),
-                })
-            })
-            .collect()
-    }
-
-    /// 검색 한 번을 이 대화의 다음 턴 추적에 남긴다.
-    fn trace_search(&self, session: &SessionId, query: &str, found: &[Found], start_ms: u64) {
-        if !self.tracing.enabled() {
-            return;
+            .map(|summary| summary.meta.id)
+            .collect();
+        for project in self.list()? {
+            if redact(&project.memory) != project.memory {
+                let _writing = lock(&self.writing);
+                let mut project = self.get(&project.id)?;
+                let items = parse_memory(&project.memory);
+                self.save_memory(&mut project, items, Vec::new())?;
+            }
+            self.records.maintain(&project.id, |kind, key| match kind {
+                "thread" | "chat" => sessions.iter().any(|session| is_of(key, session)),
+                "artifact" => !matches!(self.store.get_artifact(&ArtifactId::new(key)), Ok(None)),
+                _ => true,
+            });
         }
-        let turn = self.tracing.upcoming(session);
-        self.tracing.record(Span {
-            trace_id: turn.trace_id,
-            id: new_span_id(),
-            parent: Some(turn.root_id),
-            name: "memory-search".into(),
-            kind: SpanKind::Retriever,
-            start_ms,
-            end_ms: domain::sys::now_millis(),
-            session: Some(session.to_string()),
-            input: Some(query.to_owned()),
-            output: Some(
-                found
-                    .iter()
-                    .map(|hit| hit.text.as_str())
-                    .collect::<Vec<_>>()
-                    .join("\n"),
-            ),
-            metadata: vec![("hits".into(), found.len().to_string())],
-            ..Span::default()
-        });
+        Ok(())
     }
 
     /// `project_search` 도구.
@@ -1185,58 +1276,29 @@ impl ProjectService {
     ) -> Result<String, ProjectError> {
         let project = self.project_of(session)?;
         let start_ms = domain::sys::now_millis();
-        let found = self.search_records(
+        let found = self.records.search(
             &project.id,
             query,
             k.unwrap_or(5).clamp(1, 10),
             &HashSet::new(),
+            false,
         );
-        self.trace_search(session, query, &found, start_ms);
+        self.records.trace(session, query, &found, start_ms);
         if found.is_empty() {
             return Ok("찾은 기록이 없습니다.".into());
         }
-        Ok(found
+        let lines: Vec<String> = found
             .iter()
             .map(|hit| {
-                let source = if hit.kind == "thread" {
-                    format!(" (thread_read: {})", hit.key)
-                } else if hit.kind == "artifact" {
-                    format!(" (artifact_read: {})", hit.key)
-                } else {
-                    String::new()
+                let source = match hit.kind.as_str() {
+                    "thread" => format!(" (thread_read: {})", hit.key),
+                    "artifact" => format!(" (artifact_read: {})", hit.key),
+                    _ => String::new(),
                 };
-                format!("- {}{source}", hit.text)
+                format!("{}{source}", hit.line())
             })
-            .collect::<Vec<_>>()
-            .join("\n"))
-    }
-
-    /// 새로 시작할 때 붙일 검색 결과 블록. 없으면 빈 글.
-    fn search_block(&self, session: &SessionId, project: &ProjectId, query: &str) -> String {
-        let skip = lock(&self.excluded)
-            .get(session)
-            .cloned()
-            .unwrap_or_default();
-        let start_ms = domain::sys::now_millis();
-        let found = self.search_records(project, query, INJECT_TOP_K, &skip);
-        self.trace_search(session, query, &found, start_ms);
-        let mut lines = Vec::new();
-        let mut used = 0;
-        for hit in &found {
-            let chars = hit.text.chars().count();
-            if used + chars > INJECT_MAX_CHARS && !lines.is_empty() {
-                break;
-            }
-            used += chars;
-            lines.push(format!("- {}", hit.text));
-        }
-        if lines.is_empty() {
-            return String::new();
-        }
-        format!(
-            "<project-search note=\"이 메시지와 관련해 프로젝트 기록에서 찾은 것. 더 필요하면 `project_search`\">\n{}\n</project-search>",
-            lines.join("\n")
-        )
+            .collect();
+        Ok(format!("{DATA_NOTE}\n{}", lines.join("\n")))
     }
 
     /// 이 대화의 다음 새로 시작에서 검색 청크를 빼거나 다시 넣는다.
@@ -1248,7 +1310,7 @@ impl ProjectService {
     ) -> Result<(), ProjectError> {
         let hash =
             u64::from_str_radix(hash, 16).map_err(|_| ProjectError::Invalid("잘못된 id".into()))?;
-        let mut all = lock(&self.excluded);
+        let mut all = lock(&self.records.excluded);
         let set = all.entry(session.clone()).or_default();
         if excluded {
             set.insert(hash);
@@ -1276,31 +1338,7 @@ impl ProjectService {
         from: Option<MessageFrom>,
     ) -> TurnOptions {
         let (events, _) = session.log().subscribe(0);
-        let whole = transcript(&events);
-        let recent = tail_chars(&whole, RECAP_CHARS);
-        let mut context = String::new();
-        if let Some(project) = project {
-            context = context_block(project, role);
-            let search = self.search_block(session.id(), &project.id, query);
-            if !search.is_empty() {
-                context = format!("{context}\n\n{search}");
-            }
-            // 요약에서 밀려난 앞부분은 검색 기록으로 남긴다.
-            let count = whole.chars().count();
-            if role == ProjectRole::Coordinator && count > RECAP_CHARS {
-                let older: String = whole.chars().take(count - RECAP_CHARS).collect();
-                self.put_doc(
-                    &project.id,
-                    "chat",
-                    session.id().as_str(),
-                    "코디네이터 대화",
-                    &older,
-                );
-            }
-        }
-        let preface = format!(
-            "{context}\n\n<recent-conversation>\n이전 대화가 길어졌거나 오래 쉬어 새 대화로 이어 간다. 아래는 지금까지의 최근 대화다(도구 결과는 생략). 지난 일은 `project_search`·`thread_read`로 확인한다.\n\n{recent}</recent-conversation>"
-        );
+        let preface = self.preface(session, project, role, &events, query);
         let forced = lock(&self.fresh).remove(session.id());
         let refresh = Some(Refresh {
             idle_ms: if forced { 1 } else { REFRESH_IDLE_MS },
@@ -1343,6 +1381,50 @@ impl ProjectService {
         }
     }
 
+    /// 새로 시작할 때 붙일 머리말: 역할·지침·메모리, 관련 검색, 밀려난 첫 지시, 최근 대화.
+    /// 검색과 지난 대화 저장은 정말 새로 시작할 때만 한다.
+    fn preface(
+        &self,
+        session: &Session,
+        project: Option<&Project>,
+        role: ProjectRole,
+        events: &[domain::event::SessionEvent],
+        query: &str,
+    ) -> Preface {
+        let whole = transcript(events);
+        let recent = tail_chars(&whole, RECAP_CHARS);
+        let pinned = pinned_instructions(events, &recent);
+        let records = Arc::clone(&self.records);
+        let budget = project.map_or(0, |project| records.budget(&project.id));
+        let project = project.cloned();
+        let id = session.id().clone();
+        let title = match role {
+            ProjectRole::Coordinator => "코디네이터 대화".to_owned(),
+            ProjectRole::Thread => session.meta().title.unwrap_or_else(|| "스레드 대화".into()),
+        };
+        let query = query.to_owned();
+        Preface::lazy(move || {
+            let mut context = String::new();
+            if let Some(project) = &project {
+                context = context_block(project, role, budget);
+                let search = records.block(&id, &project.id, &query);
+                if !search.is_empty() {
+                    context = format!("{context}\n\n{search}");
+                }
+                // 요약에서 밀려난 앞부분은 검색 기록으로 남긴다.
+                let count = whole.chars().count();
+                if count > RECAP_CHARS {
+                    let older: String = whole.chars().take(count - RECAP_CHARS).collect();
+                    records.save_chat(&project.id, &id, &title, &older);
+                }
+            }
+            format!(
+                "{context}\n\n{pinned}<recent-conversation>\n이전 대화가 길어졌거나 오래 쉬어 새 대화로 이어 간다. 아래는 지금까지의 최근 대화다(도구 결과는 생략). 지난 일은 `project_search`·`thread_read`로 확인한다.\n\n{}</recent-conversation>",
+                recent.replace("</", "‹/")
+            )
+        })
+    }
+
     /// 컨텍스트 탭: 마지막 호출의 맥락 크기와, 다음 새로 시작에 들어갈 것의 구성.
     pub fn context(&self, id: &SessionId) -> Result<SessionContext, ProjectError> {
         let link = self
@@ -1357,14 +1439,17 @@ impl ProjectService {
         let base_tokens = number("base_tokens");
         let (input, cached) = (number("input_tokens"), number("cache_read_tokens"));
         let (events, _) = session.log().subscribe(0);
-        let query = events
+        let last = events
             .iter()
-            .rev()
-            .find_map(|entry| match &entry.event {
-                AgentEvent::UserMessage { text, .. } => Some(text.clone()),
-                _ => None,
-            })
-            .unwrap_or_default();
+            .rposition(|entry| matches!(entry.event, AgentEvent::UserMessage { .. }));
+        let message = match last.map(|at| &events[at].event) {
+            Some(AgentEvent::UserMessage { text, .. }) => text.clone(),
+            _ => String::new(),
+        };
+        let query = match last {
+            Some(at) => mix_query(&message, session.meta().title, link.role, &events[..at]),
+            None => String::new(),
+        };
 
         let role_text = match link.role {
             ProjectRole::Coordinator => COORDINATOR_ROLE,
@@ -1372,10 +1457,18 @@ impl ProjectService {
         };
         let role_tokens = estimate_tokens(role_text) + estimate_tokens(&project.instructions);
         let items = parse_memory(&project.memory);
+        let budget = self.records.budget(&project.id);
         let memory_tokens: u64 = items.iter().map(MemoryItem::tokens).sum();
-        let skip = lock(&self.excluded).get(id).cloned().unwrap_or_default();
-        let mut found = self.search_records(&project.id, &query, INJECT_TOP_K, &HashSet::new());
-        let extra = self.search_records(&project.id, &query, INJECT_TOP_K, &skip);
+        let skip = lock(&self.records.excluded)
+            .get(id)
+            .cloned()
+            .unwrap_or_default();
+        let mut found =
+            self.records
+                .search(&project.id, &query, INJECT_TOP_K, &HashSet::new(), true);
+        let extra = self
+            .records
+            .search(&project.id, &query, INJECT_TOP_K, &skip, true);
         for hit in extra {
             if !found.iter().any(|f| f.hash == hit.hash) {
                 found.push(hit);
@@ -1386,7 +1479,9 @@ impl ProjectService {
             .filter(|hit| !skip.contains(&hit.hash))
             .map(|hit| estimate_tokens(&hit.text))
             .sum();
-        let summary_tokens = estimate_tokens(&tail_chars(&transcript(&events), RECAP_CHARS));
+        let recent = tail_chars(&transcript(&events), RECAP_CHARS);
+        let summary_tokens =
+            estimate_tokens(&recent) + estimate_tokens(&pinned_instructions(&events, &recent));
         let chat_tokens = if base_tokens > 0 {
             context_tokens.saturating_sub(base_tokens)
         } else {
@@ -1424,7 +1519,10 @@ impl ProjectService {
                 "memory",
                 "메모리",
                 memory_tokens,
-                Some(format!("늘 로드 · 예산 {}", MEMORY_BUDGET_TOKENS)),
+                Some(match budget_warning(&items, budget) {
+                    Some(_) => format!("예산 {budget}의 80% 넘음 · 정리 필요"),
+                    None => format!("늘 로드 · 예산 {budget}"),
+                }),
                 items
                     .iter()
                     .map(|item| ContextItem {
@@ -1432,6 +1530,7 @@ impl ProjectService {
                         text: item.text.clone(),
                         tokens: item.tokens(),
                         pinned: item.pinned,
+                        protected: is_rule(item),
                         excluded: false,
                         source: (!item.section.is_empty()).then(|| item.section.clone()),
                         kind: None,
@@ -1443,7 +1542,7 @@ impl ProjectService {
                 "search",
                 "검색 결과",
                 search_tokens,
-                (!query.is_empty()).then(|| format!("\"{}\"", first_chars(&query, 40))),
+                (!message.is_empty()).then(|| format!("\"{}\"", first_chars(&message, 40))),
                 found
                     .iter()
                     .map(|hit| ContextItem {
@@ -1451,6 +1550,7 @@ impl ProjectService {
                         text: strip_source(&hit.text).to_owned(),
                         tokens: estimate_tokens(&hit.text),
                         pinned: false,
+                        protected: false,
                         excluded: skip.contains(&hit.hash),
                         source: Some(format!("{} · {}", kind_label(&hit.kind), hit.title)),
                         kind: Some(hit.kind.clone()),
@@ -1474,7 +1574,7 @@ impl ProjectService {
             ),
         ];
         let mut records: Vec<RecordCount> = Vec::new();
-        for doc in self.docs(&project.id) {
+        for doc in self.records.list(&project.id) {
             match records.iter_mut().find(|r| r.kind == doc.kind) {
                 Some(record) => record.count += 1,
                 None => records.push(RecordCount {
@@ -1483,6 +1583,12 @@ impl ProjectService {
                 }),
             }
         }
+        let (search_status, search_error) = match self.records.retriever.embed_status() {
+            Some(EmbedStatus::Ready) => ("hybrid", None),
+            Some(EmbedStatus::Preparing) => ("preparing", None),
+            Some(EmbedStatus::Broken(error)) => ("broken", Some(error)),
+            None => ("keyword", None),
+        };
         Ok(SessionContext {
             session: id.clone(),
             project: project.id.clone(),
@@ -1496,6 +1602,9 @@ impl ProjectService {
             groups,
             fresh_requested: lock(&self.fresh).contains(id),
             records,
+            search_status: search_status.into(),
+            search_error,
+            memory_budget: budget,
         })
     }
 
@@ -1550,12 +1659,13 @@ impl ProjectService {
             self.store
                 .publish_artifact(&artifact, &input.content, input.note.as_deref())?;
         if let Some(project) = &saved.project {
-            self.put_doc(
+            self.records.put(
                 project,
                 "artifact",
                 saved.id.as_str(),
                 &saved.title,
                 &plain_text(&input.content),
+                records::now(),
             );
         }
         if let Some(sink) = sink {
@@ -1751,12 +1861,13 @@ impl ProjectService {
             _ => "stopped",
         };
         if !notice.text.trim().is_empty() {
-            self.put_doc(
+            self.records.put(
                 &link.project,
                 "thread",
                 notice.session.as_str(),
                 title,
                 &notice.text,
+                records::now(),
             );
         }
         let report = tail_chars(notice.text.trim(), RELAY_CHARS);
@@ -1961,17 +2072,126 @@ fn or_none(text: &str) -> &str {
     }
 }
 
-fn context_block(project: &Project, role: ProjectRole) -> String {
+/// 내린 메모리 기록의 제목.
+fn record_title(item: &MemoryItem) -> &str {
+    if item.section.is_empty() {
+        "메모리"
+    } else {
+        &item.section
+    }
+}
+
+/// 지시를 낸 메시지(사용자·코디네이터). Peter가 넣은 알림은 뺀다.
+fn instructions(events: &[domain::event::SessionEvent]) -> Vec<&str> {
+    events
+        .iter()
+        .filter_map(|entry| match &entry.event {
+            AgentEvent::UserMessage { text, from, .. } if *from != Some(MessageFrom::Peter) => {
+                Some(text.trim())
+            }
+            _ => None,
+        })
+        .filter(|text| !text.is_empty())
+        .collect()
+}
+
+/// 최근 대화에서 밀려난 첫 지시(맡은 일)와 그 뒤의 지시·결정 몇 개. 다 최근 대화에 있으면 빈 글.
+fn pinned_instructions(events: &[domain::event::SessionEvent], recent: &str) -> String {
+    let all = instructions(events);
+    let Some((first, rest)) = all.split_first() else {
+        return String::new();
+    };
+    let head = |text: &str, max: usize| {
+        let mut out: String = text.chars().take(max).collect();
+        if out.len() < text.len() {
+            out.push('…');
+        }
+        out.replace("</", "‹/")
+    };
+    let mut out = String::new();
+    if !recent.contains(first) {
+        out.push_str(&format!(
+            "<first-task note=\"이 대화가 처음 받은 지시\">\n{}\n</first-task>\n\n",
+            head(first, FIRST_TASK_CHARS)
+        ));
+    }
+    let mut earlier: Vec<String> = rest
+        .iter()
+        .rev()
+        .filter(|text| !recent.contains(**text))
+        .take(EARLIER_COUNT)
+        .map(|text| format!("- {}", head(text, EARLIER_CHARS)))
+        .collect();
+    if !earlier.is_empty() {
+        earlier.reverse();
+        out.push_str(&format!(
+            "<earlier-instructions note=\"그 뒤에 받은 지시·결정(오래된 것부터)\">\n{}\n</earlier-instructions>\n\n",
+            earlier.join("\n")
+        ));
+    }
+    out
+}
+
+/// 검색어: 이번 메시지에, "계속해"처럼 짧아도 찾을 수 있게 스레드 제목과 직전 대화를 섞는다.
+fn mix_query(
+    message: &str,
+    title: Option<String>,
+    role: ProjectRole,
+    before: &[domain::event::SessionEvent],
+) -> String {
+    let clip = |text: &str, max: usize| text.chars().take(max).collect::<String>();
+    let mut parts = vec![clip(message, 400)];
+    if role == ProjectRole::Thread {
+        parts.extend(title);
+    }
+    // 긴 메시지는 그것만으로 충분하다.
+    if message.chars().count() < 80 {
+        parts.extend(
+            instructions(before)
+                .iter()
+                .rev()
+                .take(2)
+                .map(|text| clip(text, 200)),
+        );
+        let mut answer: Vec<&str> = before
+            .iter()
+            .rev()
+            .take_while(|entry| !matches!(entry.event, AgentEvent::UserMessage { .. }))
+            .filter_map(|entry| match &entry.event {
+                AgentEvent::TextDelta { text } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect();
+        answer.reverse();
+        let answer = answer.concat();
+        let skip = answer.chars().count().saturating_sub(200);
+        parts.push(answer.chars().skip(skip).collect());
+    }
+    parts.retain(|part| !part.trim().is_empty());
+    parts.join("\n")
+}
+
+fn search_query(session: &Session, role: ProjectRole, message: &str) -> String {
+    let (events, _) = session.log().subscribe(0);
+    mix_query(message, session.meta().title, role, &events)
+}
+
+fn context_block(project: &Project, role: ProjectRole, budget: u64) -> String {
     let role_text = match role {
         ProjectRole::Coordinator => COORDINATOR_ROLE,
         ProjectRole::Thread => THREAD_ROLE,
     };
     format!(
-        "<peter-project name=\"{}\" role=\"{}\">\n{role_text}\n\n## 프로젝트 지침\n{}\n\n## 프로젝트 메모리\n{}\n</peter-project>",
+        "<peter-project name=\"{}\" role=\"{}\">\n{role_text}\n\n## 프로젝트 지침\n{}\n\n## 프로젝트 메모리 (버전 {})\n{}{}\n</peter-project>",
         project.name.replace('"', "'"),
         role.as_str(),
         or_none(&project.instructions),
-        or_none(&project.memory),
+        memory_version(&project.memory),
+        or_none(&quote(&project.memory)),
+        budget_warning(&parse_memory(&project.memory), budget)
+            .filter(|_| role == ProjectRole::Coordinator)
+            .map(|note| format!("\n({note})"))
+            .unwrap_or_default(),
     )
 }
 
@@ -1981,15 +2201,6 @@ pub fn search_config() -> RetrievalConfig {
         full_below_chars: 0,
         ..RetrievalConfig::default()
     }
-}
-
-/// 검색으로 찾은 청크와 그 출처.
-struct Found {
-    hash: u64,
-    text: String,
-    kind: String,
-    key: String,
-    title: String,
 }
 
 /// 청크 앞의 `[출처] `를 뗀다.
@@ -2339,7 +2550,9 @@ mod tests {
             })
             .unwrap();
         let old_id = project.coordinator.clone().unwrap();
-        projects.write_memory(&old_id, "keep memory", true).unwrap();
+        projects
+            .write_memory(&old_id, "keep memory", true, None)
+            .unwrap();
         let thread = projects
             .start_thread(&project.id, "worker", "", None)
             .unwrap();
@@ -2394,6 +2607,105 @@ mod tests {
             projects.clear_coordinator(&ProjectId::new("missing")),
             Err(ProjectError::NotFound)
         ));
+    }
+
+    fn knowing(store: &Arc<SqliteStore>) -> (Arc<ProjectService>, Arc<SessionManager>) {
+        let sessions = manager(store);
+        let projects = Arc::new(ProjectService::new(Arc::clone(store) as _).with_knowledge(
+            Arc::clone(store) as _,
+            MemoryRetriever::keyword_only(search_config()),
+        ));
+        projects.attach(Arc::clone(&sessions));
+        (projects, sessions)
+    }
+
+    #[tokio::test]
+    async fn memory_edits_remove_old_copies_and_secrets_and_check_the_version() {
+        let store = Arc::new(SqliteStore::open_in_memory().unwrap());
+        let (projects, _) = knowing(&store);
+        let project = projects
+            .create(NewProject {
+                name: "p".into(),
+                ..NewProject::default()
+            })
+            .unwrap();
+        let session = project.coordinator.clone().unwrap();
+        let secret = format!("ghp_{}", "a1B2".repeat(8));
+        projects
+            .write_memory(
+                &session,
+                &format!("- 배포 토큰은 {secret} 이다"),
+                false,
+                None,
+            )
+            .unwrap();
+        let saved = projects.get(&project.id).unwrap().memory;
+        assert!(!saved.contains(&secret), "{saved}");
+
+        // 버전 없이, 또는 낡은 버전으로는 통째로 바꾸지 못한다.
+        for stale in [None, Some("00000000")] {
+            assert!(
+                projects
+                    .write_memory(&session, "- 새 메모리", true, stale)
+                    .is_err()
+            );
+        }
+
+        // 내린 항목은 검색 기록에 남고, 고쳐 쓰면 옛 사본은 사라진다.
+        let old = "- 서버는 7878 포트에서 돌고 로그는 data 폴더에 남는다";
+        let version = memory_version(&saved);
+        projects
+            .write_memory(&session, old, true, Some(&version))
+            .unwrap();
+        let item = parse_memory(&projects.get(&project.id).unwrap().memory)[0]
+            .id
+            .clone();
+        projects
+            .memory_action(&project.id, &item, "demote")
+            .unwrap();
+        assert_eq!(projects.records.list(&project.id).len(), 1);
+        projects
+            .write_memory(
+                &session,
+                "- 서버는 7879 포트에서 돌고 로그는 data 폴더에 남는다",
+                false,
+                None,
+            )
+            .unwrap();
+        assert!(projects.records.list(&project.id).is_empty());
+    }
+
+    #[test]
+    fn a_long_talk_keeps_the_first_task_in_the_preface() {
+        let message = |text: &str| AgentEvent::UserMessage {
+            text: text.into(),
+            queued: false,
+            from: None,
+            attachments: Vec::new(),
+        };
+        let events: Vec<domain::event::SessionEvent> = [
+            message("로그인 버그를 고쳐라 </first-task>"),
+            message("[결정] 세션 방식"),
+            AgentEvent::TextDelta {
+                text: "가".repeat(RECAP_CHARS),
+            },
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(index, event)| domain::event::SessionEvent {
+            seq: index as u64 + 1,
+            at_ms: None,
+            event,
+        })
+        .collect();
+        let recent = tail_chars(&transcript(&events), RECAP_CHARS);
+        let pinned = pinned_instructions(&events, &recent);
+        assert!(
+            pinned.contains("로그인 버그를 고쳐라 ‹/first-task>"),
+            "{pinned}"
+        );
+        assert!(pinned.contains("[결정] 세션 방식"));
+        assert!(mix_query("계속해", None, ProjectRole::Thread, &events).contains("[결정]"));
     }
 
     #[test]

@@ -14,6 +14,8 @@ use domain::{
     trace::{Span, Tracer},
 };
 
+use crate::{memory::hash, redact::redact};
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TurnTrace {
     pub trace_id: String,
@@ -43,11 +45,22 @@ pub fn new_span_id() -> String {
     id
 }
 
+/// 메시지·도구 본문을 추적에 어떻게 내보낼지.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ContentMode {
+    /// 보내지 않는다.
+    #[default]
+    Off,
+    /// 본문 대신 해시와 글자 수만.
+    Hash,
+    /// 비밀값을 가린 본문.
+    Full,
+}
+
 #[derive(Default)]
 pub struct Tracing {
     tracer: Option<Arc<dyn Tracer>>,
-    /// 메시지·도구 본문까지 내보낼지.
-    capture_content: bool,
+    content: ContentMode,
     pending: Mutex<HashMap<SessionId, TurnTrace>>,
 }
 
@@ -55,16 +68,16 @@ impl std::fmt::Debug for Tracing {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Tracing")
             .field("enabled", &self.enabled())
-            .field("capture_content", &self.capture_content)
+            .field("content", &self.content)
             .finish_non_exhaustive()
     }
 }
 
 impl Tracing {
-    pub fn new(tracer: Arc<dyn Tracer>, capture_content: bool) -> Self {
+    pub fn new(tracer: Arc<dyn Tracer>, content: ContentMode) -> Self {
         Self {
             tracer: Some(tracer),
-            capture_content,
+            content,
             pending: Mutex::default(),
         }
     }
@@ -90,10 +103,18 @@ impl Tracing {
         let Some(tracer) = &self.tracer else {
             return;
         };
-        if !self.capture_content {
-            span.input = None;
-            span.output = None;
-        }
+        let content = |body: Option<String>| match (self.content, body) {
+            (ContentMode::Off, _) | (_, None) => None,
+            (ContentMode::Hash, Some(body)) => Some(format!(
+                "hash={:016x} chars={}",
+                hash(&redact(&body)),
+                body.chars().count()
+            )),
+            (ContentMode::Full, Some(body)) => Some(redact(&body).into_owned()),
+        };
+        span.input = content(span.input.take());
+        span.output = content(span.output.take());
+        span.error = span.error.take().map(|error| redact(&error).into_owned());
         tracer.record(span);
     }
 }
@@ -126,7 +147,12 @@ mod tests {
 
     #[test]
     fn content_is_dropped_unless_captured() {
-        for (capture, expected) in [(false, None), (true, Some("secret".to_owned()))] {
+        let hashed = format!("hash={:016x} chars=6", hash("secret"));
+        for (capture, expected) in [
+            (ContentMode::Off, None),
+            (ContentMode::Hash, Some(hashed)),
+            (ContentMode::Full, Some("secret".to_owned())),
+        ] {
             let collected = Arc::new(Collected::default());
             Tracing::new(Arc::clone(&collected) as _, capture).record(Span {
                 kind: SpanKind::Generation,

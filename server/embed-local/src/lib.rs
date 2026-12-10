@@ -6,44 +6,65 @@
 //! 모델 파일은 [`LocalEmbedder::prepare`]가 Hugging Face에서 고정한 리비전으로 내려받아 `dir`에 둔다.
 //! 공개 모델이라 토큰을 쓰지 않는다(hf-hub는 PC에 저장된 토큰을 늘 붙여, 토큰이 만료되면 401로 실패한다).
 //! 파일이 아직 없거나 불러오기에 실패하면 오류를 돌려주고, 부르는 쪽(메모리 검색)은 키워드 검색만 쓴다.
+//! 실패하면 10분 뒤 다시 해 본다. 파일은 고정한 SHA-256과 맞아야 하고, 다르면 지워서 다시 받게 한다.
 
 use std::{
     path::{Path, PathBuf},
     sync::Mutex,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use domain::{
-    memory::{EmbedKind, Embedder},
+    memory::{EmbedKind, EmbedStatus, Embedder},
     sys::lock,
 };
 use fastembed::{
     InitOptionsUserDefined, Pooling, TextEmbedding, TokenizerFiles, UserDefinedEmbeddingModel,
 };
+use sha2::{Digest as _, Sha256};
 
 pub const MODEL: &str = "intfloat/multilingual-e5-small";
 /// 내려받을 리비전(2026-12 기준 main).
 const REVISION: &str = "614241f622f53c4eeff9890bdc4f31cfecc418b3";
-/// 내려받을 파일(저장소 안 경로).
-const FILES: [&str; 5] = [
-    "onnx/model.onnx",
-    "tokenizer.json",
-    "config.json",
-    "special_tokens_map.json",
-    "tokenizer_config.json",
+/// 내려받을 파일(저장소 안 경로)과 그 리비전의 SHA-256.
+const FILES: [(&str, &str); 5] = [
+    (
+        "onnx/model.onnx",
+        "ca456c06b3a9505ddfd9131408916dd79290368331e7d76bb621f1cba6bc8665",
+    ),
+    (
+        "tokenizer.json",
+        "0b44a9d7b51c3c62626640cda0e2c2f70fdacdc25bbbd68038369d14ebdf4c39",
+    ),
+    (
+        "config.json",
+        "69137736cab8b8903a07fe8afaafdda25aac55415a12a55d1bffa9f581abf959",
+    ),
+    (
+        "special_tokens_map.json",
+        "d05497f1da52c5e09554c0cd874037a083e1dc1b9cfd48034d1c717f1afc07a7",
+    ),
+    (
+        "tokenizer_config.json",
+        "a1d6bc8734a6f635dc158508bef000f8e2e5a759c7d92f984b2c86e5ff53425b",
+    ),
 ];
+/// 불러오기에 실패한 뒤 다시 해 보기까지.
+pub const RETRY_AFTER: Duration = Duration::from_secs(10 * 60);
 const BATCH: usize = 32;
 
 enum State {
     NotLoaded,
     Ready(Box<TextEmbedding>),
-    /// 파일은 있는데 불러오지 못했다. 다시 시도하지 않는다.
-    Broken(String),
+    /// 파일은 있는데 불러오지 못했다. `RETRY_AFTER`가 지나면 다시 해 본다.
+    Broken(String, Instant),
 }
 
 pub struct LocalEmbedder {
     dir: PathBuf,
     state: Mutex<State>,
+    /// 마지막 실패 이유. 추론 중인 `state` 잠금을 기다리지 않고 읽으려고 따로 둔다.
+    failure: Mutex<Option<String>>,
 }
 
 impl LocalEmbedder {
@@ -52,6 +73,7 @@ impl LocalEmbedder {
         Self {
             dir: cache_dir.join("multilingual-e5-small").join(REVISION),
             state: Mutex::new(State::NotLoaded),
+            failure: Mutex::default(),
         }
     }
 
@@ -60,7 +82,7 @@ impl LocalEmbedder {
     }
 
     pub fn downloaded(&self) -> bool {
-        FILES.iter().all(|name| self.file(name).is_file())
+        FILES.iter().all(|(name, _)| self.file(name).is_file())
     }
 
     /// 없는 모델 파일을 내려받는다. 이미 있으면 바로 끝난다.
@@ -75,19 +97,26 @@ impl LocalEmbedder {
             .connect_timeout(Duration::from_secs(20))
             .build()
             .map_err(|error| error.to_string())?;
-        for name in FILES {
+        for (name, expected) in FILES {
             let path = self.file(name);
             if path.is_file() {
                 continue;
             }
             let url = format!("https://huggingface.co/{MODEL}/resolve/{REVISION}/{name}");
             download(&client, &url, &path).await?;
+            if let Err(error) = verify(&path, expected) {
+                *lock(&self.failure) = Some(error.clone());
+                return Err(error);
+            }
             tracing::info!(file = name, "embedding model file downloaded");
         }
         Ok(())
     }
 
     fn load(&self) -> Result<TextEmbedding, String> {
+        for (name, expected) in FILES {
+            verify(&self.file(name), expected)?;
+        }
         let read = |name: &str| {
             std::fs::read(self.file(name)).map_err(|error| format!("cannot read {name}: {error}"))
         };
@@ -133,6 +162,28 @@ async fn download(client: &reqwest::Client, url: &str, path: &Path) -> Result<()
         .map_err(|error| error.to_string())
 }
 
+/// 파일의 SHA-256이 `expected`가 아니면 지우고 오류.
+fn verify(path: &Path, expected: &str) -> Result<(), String> {
+    let mut file = std::fs::File::open(path)
+        .map_err(|error| format!("cannot read {}: {error}", path.display()))?;
+    let mut hasher = Sha256::new();
+    std::io::copy(&mut file, &mut hasher).map_err(|error| error.to_string())?;
+    let actual: String = hasher
+        .finalize()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    if actual == expected {
+        return Ok(());
+    }
+    drop(file);
+    let _ = std::fs::remove_file(path);
+    Err(format!(
+        "checksum mismatch, removed {} to download it again",
+        path.display()
+    ))
+}
+
 /// 오류와 그 원인들을 한 줄로.
 fn with_causes(error: &dyn std::error::Error) -> String {
     let mut text = error.to_string();
@@ -158,11 +209,22 @@ impl Embedder for LocalEmbedder {
         MODEL
     }
 
+    fn status(&self) -> EmbedStatus {
+        match lock(&self.failure).clone() {
+            Some(error) => EmbedStatus::Broken(error),
+            None if !self.downloaded() => EmbedStatus::Preparing,
+            None => EmbedStatus::Ready,
+        }
+    }
+
     fn embed(&self, texts: &[String], kind: EmbedKind) -> Result<Vec<Vec<f32>>, String> {
         if texts.is_empty() {
             return Ok(Vec::new());
         }
         let mut state = lock(&self.state);
+        if matches!(&*state, State::Broken(_, at) if at.elapsed() >= RETRY_AFTER) {
+            *state = State::NotLoaded;
+        }
         if matches!(*state, State::NotLoaded) {
             if !self.downloaded() {
                 return Err("the embedding model is not downloaded yet".into());
@@ -175,11 +237,13 @@ impl Embedder for LocalEmbedder {
                         ms = started.elapsed().as_millis() as u64,
                         "embedding model loaded"
                     );
+                    *lock(&self.failure) = None;
                     State::Ready(Box::new(model))
                 }
                 Err(error) => {
                     tracing::warn!(%error, model = MODEL, "embedding model unavailable");
-                    State::Broken(error)
+                    *lock(&self.failure) = Some(error.clone());
+                    State::Broken(error, Instant::now())
                 }
             };
         }
@@ -190,7 +254,7 @@ impl Embedder for LocalEmbedder {
                     .embed(&inputs, Some(BATCH))
                     .map_err(|error| with_causes(&error))
             }
-            State::Broken(error) => Err(error.clone()),
+            State::Broken(error, _) => Err(error.clone()),
             State::NotLoaded => Err("the embedding model is not loaded".into()),
         }
     }

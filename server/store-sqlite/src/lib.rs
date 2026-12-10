@@ -23,7 +23,8 @@ use serde_json::Value;
 // 5: 캘린더 테이블(4는 events.at). 6: Web Push 구독. 7: sessions.work_dir. 8: sessions.repo·branch.
 // 9: 프로젝트·세션 연결·아티팩트. 10: project_sessions.pending(스레드 대기열).
 // 13: attachments(세션 첨부 이미지 메타데이터). 14: memory_chunks(검색 색인)·project_docs(검색할 기록).
-const SCHEMA_VERSION: i32 = 14;
+// 15: memory_items(항목 시각)·memory_budgets(프로젝트별 메모리 예산).
+const SCHEMA_VERSION: i32 = 15;
 
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS sessions (
@@ -137,6 +138,8 @@ impl SqliteStore {
 fn migrate(connection: &Connection) -> rusqlite::Result<()> {
     connection.pragma_update(None, "journal_mode", "WAL")?;
     connection.pragma_update(None, "foreign_keys", true)?;
+    // 지우거나 가린 글(비밀값 등)이 빈 페이지에 남지 않게 한다.
+    connection.pragma_update(None, "secure_delete", true)?;
     let version: i32 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
     if version < SCHEMA_VERSION {
         connection.execute_batch(SCHEMA)?;

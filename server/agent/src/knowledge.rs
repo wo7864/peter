@@ -1,20 +1,30 @@
 //! 프로젝트 지식: 늘 넣는 메모리 항목과, 필요할 때 찾는 기록(RAG)의 글 다루기.
 //!
 //! - 메모리는 마크다운 그대로 저장한다. `## 제목` 아래 들여쓰지 않은 목록 항목(딸린 줄 포함) 하나가 항목 하나다.
-//!   `- [고정] …`이면 고정 항목이다. 고정 안 된 항목은 예산을 넘으면 앞(오래된 것)부터 검색 기록으로 내린다.
+//!   `- [고정] …`이면 고정 항목이다. 고정 안 된 항목은 예산을 넘으면 마지막으로 쓰인 지 오래된 것부터 검색 기록으로
+//!   내린다. 규칙·제약처럼 보이는 항목은 다른 항목이 없을 때만 내린다.
 //! - 검색 기록은 기록마다 `# 종류: 제목` 머리를 붙여 이어 붙인 글을 검색한다. 머리가 맨 위 제목이라
 //!   청크는 기록 경계를 넘지 않고, 청크 앞에 붙는 제목 경로가 출처가 된다.
 
+use std::collections::HashSet;
+
 use domain::memory::ProjectDoc;
 
-use crate::memory::{chunk, hash};
+use crate::memory::{chunk, hash, tokenize};
 
-/// 늘 넣는 메모리의 예산(추정 토큰).
+/// 늘 넣는 메모리의 기본 예산(추정 토큰). 프로젝트마다 바꿀 수 있다.
 pub const MEMORY_BUDGET_TOKENS: u64 = 1_500;
+/// 프로젝트가 정할 수 있는 예산 범위.
+pub const MEMORY_BUDGET_RANGE: (u64, u64) = (500, 8_000);
+/// 예산의 이 비율을 넘으면 코디네이터에게 정리하라고 알린다.
+const BUDGET_WARN_PERCENT: u64 = 80;
+/// 지난 대화 조각 하나의 글자 수와, 대화 하나에 남기는 조각 수.
+const CHAT_SEGMENT_CHARS: usize = 6_000;
+const CHAT_SEGMENTS: usize = 40;
 /// 새로 시작할 때 자동으로 붙이는 검색 결과 수와 글자 상한.
 pub const INJECT_TOP_K: usize = 3;
 pub const INJECT_MAX_CHARS: usize = 1_500;
-/// 기록 하나에서 검색에 넣는 최대 글자 수(뒤쪽을 남긴다).
+/// 기록 하나에서 검색에 넣는 최대 글자 수.
 pub const DOC_MAX_CHARS: usize = 12_000;
 
 const PIN: &str = "[고정] ";
@@ -131,20 +141,158 @@ pub fn render_memory(items: &[MemoryItem]) -> String {
     out.trim_end().to_owned()
 }
 
-/// 예산을 넘으면 고정 안 된 항목을 앞에서부터 뺀다. (남길 항목, 뺀 항목)
-pub fn fit_budget(items: Vec<MemoryItem>, budget: u64) -> (Vec<MemoryItem>, Vec<MemoryItem>) {
+/// 규칙·제약·목표처럼 늘 알아야 하는 항목으로 보이는지.
+pub fn is_rule(item: &MemoryItem) -> bool {
+    let section = item.section.to_lowercase();
+    let text = item.text.to_lowercase();
+    [
+        "규칙",
+        "제약",
+        "지침",
+        "원칙",
+        "금지",
+        "목표",
+        "rule",
+        "constraint",
+        "goal",
+    ]
+    .iter()
+    .any(|word| section.contains(word))
+        || [
+            "항상",
+            "절대",
+            "금지",
+            "반드시",
+            "하지 않",
+            "하지 마",
+            "never ",
+            "always ",
+            "must ",
+        ]
+        .iter()
+        .any(|word| text.contains(word))
+}
+
+/// 예산을 넘으면 고정 안 된 항목을 뺀다. 보통 항목 먼저, 그 안에서는 `used`(마지막으로 쓰인 때)가
+/// 오래된 것부터, 같으면 앞의 것부터. (남길 항목, 뺀 항목)
+pub fn fit_budget(
+    items: Vec<MemoryItem>,
+    budget: u64,
+    used: impl Fn(&str) -> i64,
+) -> (Vec<MemoryItem>, Vec<MemoryItem>) {
     let mut total: u64 = items.iter().map(MemoryItem::tokens).sum();
+    let mut order: Vec<usize> = (0..items.len()).filter(|&i| !items[i].pinned).collect();
+    order.sort_by_key(|&i| (is_rule(&items[i]), used(&items[i].id), i));
+    let mut drop = HashSet::new();
+    for index in order {
+        if total <= budget {
+            break;
+        }
+        total -= items[index].tokens();
+        drop.insert(index);
+    }
     let mut kept = Vec::new();
     let mut demoted = Vec::new();
-    for item in items {
-        if total > budget && !item.pinned {
-            total -= item.tokens();
+    for (index, item) in items.into_iter().enumerate() {
+        if drop.contains(&index) {
             demoted.push(item);
         } else {
             kept.push(item);
         }
     }
     (kept, demoted)
+}
+
+/// 예산의 80%를 넘었으면 정리하라는 안내.
+pub fn budget_warning(items: &[MemoryItem], budget: u64) -> Option<String> {
+    let total: u64 = items.iter().map(MemoryItem::tokens).sum();
+    let percent = total * 100 / budget.max(1);
+    (percent >= BUDGET_WARN_PERCENT).then(|| {
+        format!(
+            "메모리가 예산의 {percent}%다. 넘치기 전에 겹치거나 낡은 항목을 합치거나 지워 `replace`로 다시 써라."
+        )
+    })
+}
+
+/// 같은 사실을 고쳐 쓴 것으로 볼 만큼 말이 겹치는지.
+pub fn similar(a: &str, b: &str) -> bool {
+    let words = |text: &str| tokenize(text).into_iter().collect::<HashSet<_>>();
+    let (a, b) = (words(a), words(b));
+    let shared = a.intersection(&b).count();
+    let all = a.len() + b.len() - shared;
+    all > 0 && shared * 4 >= all * 3
+}
+
+/// 메모리의 버전. 통째로 바꿀 때 그 사이 바뀌지 않았는지 본다.
+pub fn memory_version(memory: &str) -> String {
+    format!("{:08x}", hash(memory) & 0xffff_ffff)
+}
+
+/// 기록에서 검색에 넣을 부분. 아티팩트는 제목·요약이 있는 앞부분을 주로 남기고, 나머지는 결론이 있는 뒤쪽.
+pub fn clip(kind: &str, text: &str) -> String {
+    let count = text.chars().count();
+    if count <= DOC_MAX_CHARS {
+        return text.to_owned();
+    }
+    if kind == "artifact" {
+        let head: String = text.chars().take(DOC_MAX_CHARS * 3 / 4).collect();
+        let end = tail(text, DOC_MAX_CHARS / 4);
+        return format!("{head}\n\n…(중간 생략)\n\n{end}");
+    }
+    tail(text, DOC_MAX_CHARS)
+}
+
+/// 대화록을 앞에서부터 줄 경계에서 자른 조각(번호, 글). 최근 조각만 남긴다.
+pub fn chat_segments(text: &str) -> Vec<(usize, String)> {
+    let mut segments = Vec::new();
+    let mut current = String::new();
+    let mut size = 0;
+    for line in text.lines() {
+        let mut rest = line;
+        loop {
+            let cut = rest
+                .char_indices()
+                .nth(CHAT_SEGMENT_CHARS)
+                .map_or(rest.len(), |(at, _)| at);
+            let (part, left) = rest.split_at(cut);
+            let chars = part.chars().count() + 1;
+            if size + chars > CHAT_SEGMENT_CHARS && !current.is_empty() {
+                segments.push(std::mem::take(&mut current));
+                size = 0;
+            }
+            current.push_str(part);
+            current.push('\n');
+            size += chars;
+            if left.is_empty() {
+                break;
+            }
+            rest = left;
+        }
+    }
+    if !current.trim().is_empty() {
+        segments.push(current);
+    }
+    let skip = segments.len().saturating_sub(CHAT_SEGMENTS);
+    segments.into_iter().enumerate().skip(skip).collect()
+}
+
+/// 저장한 글이 감싼 태그를 닫거나 새 태그로 읽히지 않게 한다.
+pub fn quote(text: &str) -> String {
+    text.replace('<', "‹")
+}
+
+pub fn date(ms: i64) -> String {
+    chrono::DateTime::from_timestamp_millis(ms).map_or_else(String::new, |at| {
+        at.with_timezone(&chrono::Local)
+            .format("%Y-%m-%d")
+            .to_string()
+    })
+}
+
+/// 새 기록일수록 조금 앞세운다. 오늘 것은 1.1배, 30일마다 가산이 절반.
+pub fn recency_boost(age_ms: i64) -> f32 {
+    let days = age_ms.max(0) as f32 / 86_400_000.0;
+    1.0 + 0.1 * 0.5f32.powf(days / 30.0)
 }
 
 pub fn kind_label(kind: &str) -> &'static str {
@@ -287,10 +435,39 @@ mod tests {
     #[test]
     fn budget_demotes_oldest_unpinned_first() {
         let items = parse_memory("- [고정] 가나다라마바사\n- 아자차카타파하\n- 하나둘셋넷");
-        let (kept, demoted) = fit_budget(items, 12);
+        let (kept, demoted) = fit_budget(items, 12, |_| 0);
         assert_eq!(demoted.len(), 1);
         assert_eq!(demoted[0].text, "아자차카타파하");
         assert_eq!(kept.len(), 2);
+    }
+
+    #[test]
+    fn budget_keeps_rules_and_recently_used_items() {
+        let items = parse_memory("- 푸시는 절대 하지 않는다\n- 방금 쓴 사실\n- 오래된 사실");
+        let used = items[1].id.clone();
+        let total: u64 = items.iter().map(MemoryItem::tokens).sum();
+        let (kept, demoted) = fit_budget(items, total - 1, |id| i64::from(id == used));
+        assert_eq!(demoted.len(), 1);
+        assert_eq!(demoted[0].text, "오래된 사실");
+        assert_eq!(kept.len(), 2);
+    }
+
+    #[test]
+    fn chat_segments_keep_their_boundaries_as_the_talk_grows() {
+        let line = "가".repeat(2_500);
+        let first = chat_segments(&[line.as_str(); 3].join("\n"));
+        let longer = chat_segments(&[line.as_str(); 6].join("\n"));
+        assert_eq!(first.len(), 2);
+        assert_eq!(longer[0], first[0]);
+        assert_eq!(longer.len(), 3);
+    }
+
+    #[test]
+    fn artifacts_keep_their_head() {
+        let text = format!("제목{}끝", "가".repeat(DOC_MAX_CHARS * 2));
+        assert!(clip("artifact", &text).starts_with("제목"));
+        assert!(clip("artifact", &text).ends_with("끝"));
+        assert!(!clip("thread", &text).starts_with("제목"));
     }
 
     #[test]

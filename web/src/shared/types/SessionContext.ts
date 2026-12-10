@@ -35,4 +35,16 @@ fresh_requested: boolean,
 /**
  * 프로젝트 검색에 들어 있는 기록 수(종류별).
  */
-records: Array<RecordCount>, };
+records: Array<RecordCount>, 
+/**
+ * 검색이 도는 방식: `hybrid` | `preparing` | `broken` | `keyword`.
+ */
+search_status: string, 
+/**
+ * `broken`이면 이유.
+ */
+search_error: string | null, 
+/**
+ * 늘 넣는 메모리의 예산(추정 토큰).
+ */
+memory_budget: number, };

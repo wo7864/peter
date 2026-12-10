@@ -123,8 +123,15 @@ pub async fn delete(
     Path(id): Path<String>,
     Query(query): Query<DeleteQuery>,
 ) -> Response {
-    match state.sessions.delete(&SessionId::new(id), query.force) {
-        Ok(DeleteOutcome::Deleted) => StatusCode::NO_CONTENT.into_response(),
+    let id = SessionId::new(id);
+    let link = state.projects.link(&id);
+    match state.sessions.delete(&id, query.force) {
+        Ok(DeleteOutcome::Deleted) => {
+            if let Some(link) = link {
+                state.projects.forget_session(&link.project, &id);
+            }
+            StatusCode::NO_CONTENT.into_response()
+        }
         Ok(DeleteOutcome::NotFound) => not_found(),
         Ok(DeleteOutcome::Dirty) => (
             StatusCode::CONFLICT,

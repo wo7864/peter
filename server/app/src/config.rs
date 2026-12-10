@@ -76,7 +76,7 @@ pub struct Config {
     /// Langfuse 추적. 키가 없으면 `None`(추적하지 않는다).
     pub langfuse: Option<langfuse::LangfuseConfig>,
     /// 추적에 프롬프트·답·청크 본문까지 보낼지(기본: 길이·id·점수·토큰·지연만).
-    pub trace_content: bool,
+    pub trace_content: agent::trace::ContentMode,
     /// 프로젝트 검색 임베딩 모델 폴더. `None`이면 임베딩 없이 BM25만 쓴다.
     pub embed_cache: Option<PathBuf>,
 }
@@ -212,7 +212,8 @@ impl Config {
     /// - `AGENT_EMBED_CACHE`: 임베딩 모델 폴더 (기본 `~/.agent/models`). 처음 쓸 때 약 470MB를 내려받는다
     /// - `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY`, `LANGFUSE_BASE_URL`(기본 `https://cloud.langfuse.com`):
     ///   둘 다 있으면 모델 호출·도구·메모리 검색을 Langfuse로 보낸다
-    /// - `LANGFUSE_CAPTURE_CONTENT`: `true`면 프롬프트·답·청크 본문도 보낸다 (기본 `false`)
+    /// - `LANGFUSE_CAPTURE_CONTENT`: `true`면 프롬프트·답 본문(비밀값 가림)도 보낸다, `hash`면 본문 대신
+    ///   해시·글자 수만 (기본 `false`)
     ///
     /// 저장소 루트의 `.env`(`AGENT_ENV_FILE`로 바꿀 수 있다)에 같은 이름으로 적어 둘 수도 있다.
     /// 환경 변수가 있으면 그쪽이 우선이다.
@@ -290,7 +291,7 @@ impl Config {
                 None => InputMode::default(),
             },
             langfuse: langfuse_from_env(),
-            trace_content: parse_env("LANGFUSE_CAPTURE_CONTENT", false)?,
+            trace_content: trace_content_from_env()?,
         })
     }
 
@@ -320,6 +321,18 @@ fn embed_from_env() -> anyhow::Result<Option<PathBuf>> {
 }
 
 /// 공개키·비밀키가 모두 있을 때만 켠다.
+fn trace_content_from_env() -> anyhow::Result<agent::trace::ContentMode> {
+    use agent::trace::ContentMode;
+    Ok(match env("LANGFUSE_CAPTURE_CONTENT").as_deref() {
+        None | Some("false") => ContentMode::Off,
+        Some("hash") => ContentMode::Hash,
+        Some("true") => ContentMode::Full,
+        Some(other) => {
+            anyhow::bail!("LANGFUSE_CAPTURE_CONTENT must be true, hash or false: {other}")
+        }
+    })
+}
+
 fn langfuse_from_env() -> Option<langfuse::LangfuseConfig> {
     Some(langfuse::LangfuseConfig {
         public_key: env("LANGFUSE_PUBLIC_KEY")?,
