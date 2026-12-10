@@ -163,6 +163,7 @@ impl<C: Cli> CliBackend<C> {
             denied: None,
             last_run_ms: None,
             context_tokens: 0,
+            base_tokens: 0,
         }
     }
 }
@@ -182,6 +183,7 @@ impl<C: Cli> ConversationFactory for CliBackend<C> {
         let mut conversation = self.conversation(key, session, options);
         conversation.last_run_ms = state["last_run_ms"].as_u64();
         conversation.context_tokens = state["context_tokens"].as_u64().unwrap_or(0);
+        conversation.base_tokens = state["base_tokens"].as_u64().unwrap_or(0);
         Ok(Box::new(conversation))
     }
 
@@ -240,6 +242,8 @@ pub struct CliConversation<C> {
     last_run_ms: Option<u64>,
     /// 마지막 모델 호출이 읽은 맥락 크기(토큰).
     context_tokens: u64,
+    /// 지금 CLI 세션의 첫 호출이 읽은 맥락 크기. CLI 기본·머리말 몫을 대화와 나눠 볼 때 쓴다.
+    base_tokens: u64,
 }
 
 /// 거부로 끊긴 턴을 한 요청 안에서 이어 주는 최대 횟수.
@@ -503,6 +507,7 @@ impl<C: Cli> CliConversation<C> {
         .map_err(Failure::Fatal)?;
         let lines = watch.lines;
         let result = parser.finish();
+        let fresh = self.session.is_none();
         self.denied.clone_from(&result.denied);
         if let Some(session) = result.session_id.clone() {
             self.session = Some(session);
@@ -514,6 +519,9 @@ impl<C: Cli> CliConversation<C> {
         self.last_run_ms = Some(now_millis());
         if result.usage.context_tokens > 0 {
             self.context_tokens = result.usage.context_tokens;
+            if fresh {
+                self.base_tokens = result.usage.context_tokens;
+            }
         }
         self.last_usage = result.usage.clone();
         context.sink.emit(AgentEvent::ResponseFinished {
@@ -634,6 +642,9 @@ impl<C: Cli> Conversation for CliConversation<C> {
         let mut state = cli_state(&self.key, self.session.as_deref());
         state["last_run_ms"] = json!(self.last_run_ms);
         state["context_tokens"] = json!(self.context_tokens);
+        state["base_tokens"] = json!(self.base_tokens);
+        state["input_tokens"] = json!(self.last_usage.input_tokens);
+        state["cache_read_tokens"] = json!(self.last_usage.cache_read_tokens);
         state
     }
 }

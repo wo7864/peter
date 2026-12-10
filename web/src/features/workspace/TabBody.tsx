@@ -2,6 +2,7 @@ import { ArtifactView } from '../artifacts/ArtifactView'
 import { DiffView } from '../changes/DiffView'
 import { ChatView } from '../chat/ChatView'
 import { ChatStoreProvider } from '../chat/store'
+import { ContextView } from '../context/ContextView'
 import { BrowserView } from '../devices/BrowserView'
 import { DevicePanel } from '../devices/DevicePanel'
 import { useDevices } from '../devices/useDevices'
@@ -19,6 +20,8 @@ export function TabBody({ tab, project }: { tab: PaneTab; project: string }) {
       return <DiffView key={tab.id} sessionId={tab.kind.session} />
     case 'artifact':
       return <ArtifactView key={tab.id} artifactId={tab.kind.artifact} />
+    case 'context':
+      return <ContextView key={tab.id} project={project} session={tab.kind.session} />
     case 'browser':
       return <CdpBrowserPane key={tab.id} initialUrl={tab.kind.url || undefined} />
   }

@@ -322,7 +322,12 @@ impl Scheduler {
         self.start_with(schedule, now, prompt)
     }
 
-    fn start_with(&self, mut schedule: Schedule, now: u64, prompt: String) -> Result<Schedule, ScheduleError> {
+    fn start_with(
+        &self,
+        mut schedule: Schedule,
+        now: u64,
+        prompt: String,
+    ) -> Result<Schedule, ScheduleError> {
         // Inflation RPG 예약은 게임존 세션(Gemini)으로만 돌린다.
         let session = if is_inflation_rpg_work(&format!("{}\n{}", schedule.name, schedule.prompt)) {
             self.sessions.create_game()?

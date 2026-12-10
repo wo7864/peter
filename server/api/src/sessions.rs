@@ -146,7 +146,9 @@ pub async fn send_message(
     if request.images.len() > MAX_ATTACHMENTS_PER_MESSAGE {
         return (
             StatusCode::BAD_REQUEST,
-            format!("이미지는 한 번에 최대 {MAX_ATTACHMENTS_PER_MESSAGE}장까지 첨부할 수 있습니다."),
+            format!(
+                "이미지는 한 번에 최대 {MAX_ATTACHMENTS_PER_MESSAGE}장까지 첨부할 수 있습니다."
+            ),
         )
             .into_response();
     }
@@ -176,7 +178,10 @@ pub async fn send_message(
             Ok(bytes) => bytes,
             Err(_) => {
                 cleanup_files(&saved);
-                return (StatusCode::BAD_REQUEST, "잘못된 base64 이미지 데이터입니다.")
+                return (
+                    StatusCode::BAD_REQUEST,
+                    "잘못된 base64 이미지 데이터입니다.",
+                )
                     .into_response();
             }
         };

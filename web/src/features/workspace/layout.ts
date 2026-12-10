@@ -3,7 +3,10 @@ import { persist } from 'zustand/middleware'
 import type { WorkspaceTab } from '../../shared/types/WorkspaceTab'
 
 /** 칸에 띄울 수 있는 것: 에이전트·사용자가 연 패널 탭과 스레드 대화. */
-export type PaneTab = WorkspaceTab | { id: string; title: string; kind: { type: 'thread'; session: string } }
+export type PaneTab =
+  | WorkspaceTab
+  | { id: string; title: string; kind: { type: 'thread'; session: string } }
+  | { id: string; title: string; kind: { type: 'context'; session?: string } }
 
 /** 분할 방향: vertical은 위아래, horizontal은 좌우. */
 export type SplitDirection = 'vertical' | 'horizontal'
@@ -670,5 +673,7 @@ export function tabKindLabel(tab: PaneTab): string {
       return '문서'
     case 'browser':
       return '웹'
+    case 'context':
+      return '맥락'
   }
 }

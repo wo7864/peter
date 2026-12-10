@@ -19,6 +19,7 @@ members = [
     "calendar",
     "google-calendar",
     "web-push",
+    "embed-local",
     "api",
     "app",
     "e2e",
@@ -48,6 +49,7 @@ calendar = { path = "calendar" }
 google-calendar = { path = "google-calendar" }
 google-oauth = { path = "google-oauth" }
 web-push = { path = "web-push" }
+embed-local = { path = "embed-local" }
 api = { path = "api" }
 
 anyhow = "1"
@@ -57,6 +59,8 @@ base64 = "0.22"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 chrono-tz = "0.10"
 axum = { version = "0.8", features = ["ws"] }
+# 로컬 임베딩(ONNX). 모델 파일은 embed-local이 직접 받으므로 hf-hub, 이미지 모델, C 정규식(onig)은 뺀다.
+fastembed = { version = "7.8", default-features = false, features = ["ort-download-binaries-native-tls", "fancy-regex"] }
 futures-util = "0.3"
 getrandom = "0.3"
 http = "1"

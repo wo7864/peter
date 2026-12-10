@@ -24,6 +24,10 @@ const PATHS = {
   check: 'M5 12l5 5 9-10',
   alert: 'M12 4l9 16H3zM12 10v4M12 17h.01',
   rotate: 'M21 12a9 9 0 1 1-2.6-6.4M21 4v5h-5',
+  pin: 'M9 3h6l-1 6 3 3v1H7v-1l3-3zM12 13v8',
+  layers: 'M4 6h16M4 11h11M4 16h6',
+  search: 'M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM20 20l-4-4',
+  up: 'M12 19V5M6 11l6-6 6 6M5 3h14',
 } as const
 
 export type IconName = keyof typeof PATHS

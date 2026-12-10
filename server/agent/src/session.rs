@@ -755,6 +755,11 @@ impl SessionManager {
     }
 
     /// 저장된 이벤트를 읽기만 한다(세션을 되살리지 않는다).
+    /// 저장된 대화 상태(백엔드가 남긴 JSON). 맥락 크기 등을 볼 때 쓴다.
+    pub fn saved_state(&self, id: &SessionId) -> Result<Option<serde_json::Value>, StoreError> {
+        self.store.load_state(id)
+    }
+
     pub fn saved_events(&self, id: &SessionId) -> Result<Vec<SessionEvent>, StoreError> {
         self.store.events(id)
     }

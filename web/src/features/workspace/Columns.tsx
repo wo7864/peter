@@ -219,6 +219,7 @@ function ProjectGroup({ index, project }: { index: number; project: string }) {
 function ProjectHeader({ index, summary }: { index: number; summary: ProjectSummary }) {
   const project = summary.project
   const closeColumn = useLayout((state) => state.closeColumn)
+  const openTab = useLayout((state) => state.openTab)
   const [menu, setMenu] = useState(false)
   const projectMenu = useProjectMenu(project)
   const status = projectStatus(summary)
@@ -251,6 +252,15 @@ function ProjectHeader({ index, summary }: { index: number; summary: ProjectSumm
         </button>
         {menu && <ThreadsMenu summary={summary} onClose={() => setMenu(false)} />}
       </span>
+      <button
+        type="button"
+        className="col-btn"
+        aria-label="컨텍스트"
+        title="컨텍스트: 지금 읽는 것과 메모리·검색 결과"
+        onClick={() => openTab(project.id, { id: `context-${project.id}`, title: '컨텍스트', kind: { type: 'context' } })}
+      >
+        <Icon name="layers" size={15} />
+      </button>
       <button type="button" className="col-btn" aria-label="대화 비우기" title="대화 비우기" onClick={() => void clearCoordinator(project)}>
         <Icon name="rotate" size={14} />
       </button>

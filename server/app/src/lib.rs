@@ -16,6 +16,7 @@ use agent::{
     Clock, ProjectService, PushService, RouterControl, SchedulePreflight, Scheduler,
     SessionManager, ThreadLimits, ToolRegistry,
     calendar::{CalendarService, current_time_line},
+    memory::MemoryRetriever,
     system_prompt, tools,
 };
 use anyhow::Context;
@@ -144,10 +145,12 @@ pub async fn start(config: Config) -> anyhow::Result<RunningServer> {
     let browser = Arc::new(Browser::new(config.browser.clone()));
     let calendar = build_calendar(&config, &db, &store)?;
     let projects = Arc::new(
-        ProjectService::new(Arc::clone(&db) as _).with_limits(ThreadLimits {
-            max_running: config.max_threads,
-            idle_ms: config.thread_idle_minutes.saturating_mul(60_000),
-        }),
+        ProjectService::new(Arc::clone(&db) as _)
+            .with_limits(ThreadLimits {
+                max_running: config.max_threads,
+                idle_ms: config.thread_idle_minutes.saturating_mul(60_000),
+            })
+            .with_knowledge(Arc::clone(&db) as _, build_retriever(&config, &db)),
     );
     // 세션 관리자는 도구보다 나중에 만들어지므로 비워 두었다가 채운다. 순환 참조를 피해 약하게 잡는다.
     let game_sessions: Arc<OnceLock<Weak<SessionManager>>> = Arc::default();
@@ -391,6 +394,23 @@ pub async fn run(
     let server = start(config).await?;
     shutdown.await;
     server.shutdown().await
+}
+
+/// 프로젝트 검색. 임베딩 모델 파일은 뒤에서 받고, 받기 전이나 실패하면 BM25만 쓴다.
+fn build_retriever(config: &Config, db: &Arc<SqliteStore>) -> MemoryRetriever {
+    let retrieval = agent::search_config();
+    let Some(cache) = &config.embed_cache else {
+        tracing::info!("project search: keyword only");
+        return MemoryRetriever::keyword_only(retrieval);
+    };
+    let embedder = Arc::new(embed_local::LocalEmbedder::new(cache));
+    let preparing = Arc::clone(&embedder);
+    tokio::spawn(async move {
+        if let Err(error) = preparing.prepare().await {
+            tracing::warn!(%error, "embedding model download failed; project search uses BM25 only");
+        }
+    });
+    MemoryRetriever::hybrid(embedder as _, Arc::clone(db) as _, retrieval)
 }
 
 async fn build_sessions(
