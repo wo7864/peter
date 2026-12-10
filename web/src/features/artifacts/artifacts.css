@@ -23,13 +23,18 @@
 .artifact-kind {
   flex: 1;
   color: var(--muted);
-  font-size: 12px;
+  font-size: calc(12 / 14 * var(--fs));
 }
 
 .artifact-bar select,
 .artifact-bar button {
   height: 30px;
-  font-size: 13px;
+  white-space: nowrap;
+  font-size: calc(13 / 14 * var(--fs));
+}
+
+.artifact-bar button {
+  flex: none;
 }
 
 .artifact-bar select {
@@ -41,7 +46,7 @@
   margin: 0;
   padding: 6px 10px;
   color: var(--muted);
-  font-size: 13px;
+  font-size: calc(13 / 14 * var(--fs));
   border-bottom: 1px solid var(--border);
 }
 
@@ -68,7 +73,7 @@
   padding: 12px;
   white-space: pre-wrap;
   word-break: break-word;
-  font-size: 13px;
+  font-size: calc(13 / 14 * var(--fs));
 }
 
 /* 지난 판을 볼 때: 어느 판인지와 앞뒤로 옮기기 */
@@ -81,11 +86,11 @@
   padding: 6px 12px;
   border-bottom: 1px solid var(--border);
   background: color-mix(in srgb, var(--wait, #f0b35a) 14%, transparent);
-  font-size: 13px;
+  font-size: calc(13 / 14 * var(--fs));
 }
 
 .artifact-old button {
   height: 26px;
   padding: 0 8px;
-  font-size: 12px;
+  font-size: calc(12 / 14 * var(--fs));
 }

@@ -6,7 +6,7 @@
   height: 100%;
   overflow: auto;
   padding: 10px;
-  font-size: 13px;
+  font-size: calc(13 / 14 * var(--fs));
 }
 
 .diff-toolbar {
@@ -30,7 +30,7 @@
   background: var(--accent-soft);
   color: var(--accent-text);
   font-family: var(--mono);
-  font-size: 12px;
+  font-size: calc(12 / 14 * var(--fs));
 }
 
 .diff-commit {
@@ -87,7 +87,7 @@
   border-radius: 4px;
   background: var(--accent-soft);
   color: var(--accent-text);
-  font-size: 11px;
+  font-size: calc(11 / 14 * var(--fs));
   font-weight: 600;
 }
 
@@ -106,24 +106,24 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   font-family: var(--mono);
-  font-size: 12px;
+  font-size: calc(12 / 14 * var(--fs));
 }
 
 .diff-add {
   color: var(--ok);
   font-family: var(--mono);
-  font-size: 12px;
+  font-size: calc(12 / 14 * var(--fs));
 }
 
 .diff-del {
   color: var(--error);
   font-family: var(--mono);
-  font-size: 12px;
+  font-size: calc(12 / 14 * var(--fs));
 }
 
 .diff-revert {
   flex-shrink: 0;
-  font-size: 12px;
+  font-size: calc(12 / 14 * var(--fs));
 }
 
 .diff-lines {
@@ -131,7 +131,7 @@
   padding: 4px 0;
   overflow-x: auto;
   font-family: var(--mono);
-  font-size: 12px;
+  font-size: calc(12 / 14 * var(--fs));
   line-height: 1.45;
 }
 

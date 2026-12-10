@@ -55,7 +55,7 @@
   gap: 8px;
   padding: 4px !important;
   border-radius: 8px;
-  font-size: 14px;
+  font-size: calc(14 / 14 * var(--fs));
   font-weight: 600 !important;
 }
 
@@ -86,7 +86,7 @@
 
 .side-error {
   padding: 0 8px;
-  font-size: 12px;
+  font-size: calc(12 / 14 * var(--fs));
 }
 
 .side-projects {
@@ -143,7 +143,7 @@
   border: 1px solid var(--border-strong);
   border-radius: 4px;
   color: var(--muted);
-  font-size: 10.5px;
+  font-size: calc(10.5 / 14 * var(--fs));
   line-height: 15px;
 }
 
@@ -154,7 +154,7 @@
   min-width: 0;
   padding-left: 16px;
   color: var(--muted);
-  font-size: 12px;
+  font-size: calc(12 / 14 * var(--fs));
 }
 
 .side-status[data-tone='wait'] {
@@ -218,7 +218,7 @@
 
 .rail-place {
   color: var(--muted);
-  font-size: 10px;
+  font-size: calc(10 / 14 * var(--fs));
   line-height: 1;
 }
 
@@ -242,7 +242,7 @@
   padding: 0 10px !important;
   border-radius: 8px;
   color: var(--muted) !important;
-  font-size: 13px;
+  font-size: calc(13 / 14 * var(--fs));
 }
 
 .sidebar[data-rail='true'] .side-nav-item {
@@ -279,7 +279,7 @@
 .settings-body h3 {
   margin: 10px 0 2px;
   color: var(--muted);
-  font-size: 12px;
+  font-size: calc(12 / 14 * var(--fs));
   font-weight: 600;
 }
 
@@ -361,7 +361,7 @@
   background: color-mix(in srgb, var(--panel) 88%, transparent);
   border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
   color: var(--accent-text);
-  font-size: 11.5px;
+  font-size: calc(11.5 / 14 * var(--fs));
   font-weight: 600;
   white-space: nowrap;
   box-shadow: 0 2px 8px rgb(0 0 0 / 0.14);
@@ -514,6 +514,7 @@
   display: flex;
   flex-direction: column;
   overflow: auto;
+  container-type: inline-size;
 }
 
 .pane-body > * {
@@ -523,8 +524,17 @@
 
 .col .chat {
   --column: 680px;
-  --gutter: max(14px, calc((100% - var(--column)) / 2));
+  --gutter: max(var(--pane-pad), calc((100% - var(--column)) / 2));
   background: transparent;
+}
+
+/* 좁은 칸(분할 등)에서는 글자·여백을 한 단계 줄인다. */
+@container (max-width: 460px) {
+  .chat {
+    --fs: var(--fs-narrow);
+    --pane-pad: var(--pane-pad-narrow);
+    --msg-gap: var(--msg-gap-narrow);
+  }
 }
 
 .col .messages {
@@ -620,7 +630,7 @@
   flex: 0 1 auto;
   min-width: 2.5em;
   overflow: hidden;
-  font-size: 13px;
+  font-size: calc(13 / 14 * var(--fs));
   font-weight: 500;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -653,8 +663,8 @@
   border-radius: 5px;
   color: var(--muted);
   font-family: var(--mono);
-  font-size: 11px;
-  line-height: 18px;
+  font-size: calc(11 / 14 * var(--fs));
+  line-height: 1.65;
 }
 
 .col-btn {
@@ -670,7 +680,7 @@
   width: auto;
   white-space: nowrap;
   padding: 0 8px;
-  font-size: 12px;
+  font-size: calc(12 / 14 * var(--fs));
   font-weight: 500;
 }
 
@@ -684,7 +694,7 @@
   border-radius: 6px;
   background: none;
   color: var(--muted);
-  font-size: 12px;
+  font-size: calc(12 / 14 * var(--fs));
   font-weight: 400;
 }
 
@@ -757,7 +767,7 @@
   border-radius: 6px;
   background: none;
   color: var(--muted);
-  font-size: 12px;
+  font-size: calc(12 / 14 * var(--fs));
 }
 
 .pane-tab[aria-selected='true'] {
@@ -801,7 +811,7 @@
   flex: none;
   white-space: nowrap;
   color: var(--muted);
-  font-size: 10.5px;
+  font-size: calc(10.5 / 14 * var(--fs));
 }
 
 .pane-tab-title {
@@ -854,7 +864,7 @@
   border: 0;
   border-radius: 7px;
   background: none;
-  font-size: 13px;
+  font-size: calc(13 / 14 * var(--fs));
   font-weight: 400;
   text-align: left;
 }
@@ -880,7 +890,7 @@
   max-width: 45%;
   overflow: hidden;
   color: var(--muted);
-  font-size: 11.5px;
+  font-size: calc(11.5 / 14 * var(--fs));
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -892,7 +902,7 @@
   border-radius: 6px;
   background: none;
   color: var(--muted);
-  font-size: 11.5px;
+  font-size: calc(11.5 / 14 * var(--fs));
 }
 
 .menu-empty,
@@ -901,7 +911,7 @@
   margin: 0;
   padding: 6px 8px;
   color: var(--muted);
-  font-size: 12px;
+  font-size: calc(12 / 14 * var(--fs));
 }
 
 .menu-done summary {
@@ -958,13 +968,13 @@
   align-items: center;
   gap: 6px;
   color: var(--text);
-  font-size: 12.5px;
+  font-size: calc(12.5 / 14 * var(--fs));
   font-weight: 500;
 }
 
 .back-sub,
 .back-text {
-  font-size: 11.5px;
+  font-size: calc(11.5 / 14 * var(--fs));
   line-height: 1.45;
   overflow-wrap: anywhere;
 }
@@ -984,7 +994,7 @@
   border-radius: 8px;
   background: var(--wait);
   color: var(--inverse-text);
-  font-size: 10.5px;
+  font-size: calc(10.5 / 14 * var(--fs));
   font-weight: 600;
 }
 
@@ -992,7 +1002,7 @@
   align-self: center;
   padding: 0 10px;
   color: var(--muted);
-  font-size: 12px;
+  font-size: calc(12 / 14 * var(--fs));
 }
 
 .modal.schedule-dialog {
@@ -1005,7 +1015,7 @@
 .settings-body .usage-badge {
   flex-direction: column;
   align-items: flex-start;
-  font-size: 13px;
+  font-size: calc(13 / 14 * var(--fs));
 }
 
 .settings-body .usage-provider {

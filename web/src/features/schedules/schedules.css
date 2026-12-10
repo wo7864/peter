@@ -21,7 +21,7 @@
   display: flex;
   flex-direction: column;
   gap: 8px;
-  font-size: 13px;
+  font-size: calc(13 / 14 * var(--fs));
 }
 
 .schedule-panel header {
@@ -33,7 +33,7 @@
 
 .schedule-panel h2 {
   margin: 0;
-  font-size: 12px;
+  font-size: calc(12 / 14 * var(--fs));
   font-weight: 600;
   color: var(--muted);
 }
@@ -60,7 +60,7 @@
   margin: 0;
   padding: 0 10px;
   color: var(--muted);
-  font-size: 12px;
+  font-size: calc(12 / 14 * var(--fs));
 }
 
 .schedule-error {
@@ -129,7 +129,7 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 12px;
+  font-size: calc(12 / 14 * var(--fs));
   color: var(--muted);
 }
 
@@ -245,7 +245,7 @@
   background: none;
   color: var(--accent);
   font: inherit;
-  font-size: 12px;
+  font-size: calc(12 / 14 * var(--fs));
   cursor: pointer;
 }
 
@@ -255,7 +255,7 @@
 
 .schedule-form .interval-hint {
   margin-left: auto;
-  font-size: 12px;
+  font-size: calc(12 / 14 * var(--fs));
 }
 
 .schedule-form button[type='submit'] {
@@ -276,17 +276,17 @@
   .more-schedules .schedule-panel {
     padding: 8px 12px;
     border-top: none;
-    font-size: 15px;
+    font-size: calc(15 / 14 * var(--fs));
   }
 
   .more-schedules .schedule-panel h2 {
-    font-size: 13px;
+    font-size: calc(13 / 14 * var(--fs));
   }
 
   .more-schedules .schedule-panel button.icon {
     width: 44px;
     height: 44px;
-    font-size: 18px;
+    font-size: calc(18 / 14 * var(--fs));
   }
 
   .more-schedules .schedule-panel li {

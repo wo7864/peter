@@ -3,7 +3,7 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 8px 14px;
-  font-size: 12px;
+  font-size: calc(12 / 14 * var(--fs));
   color: var(--muted);
 }
 

@@ -10,7 +10,7 @@
 
 .project-dialog h2 {
   margin: 0;
-  font-size: 18px;
+  font-size: calc(18 / 14 * var(--fs));
 }
 
 .project-dialog label {
@@ -18,7 +18,7 @@
   flex-direction: column;
   gap: 4px;
   color: var(--muted);
-  font-size: 13px;
+  font-size: calc(13 / 14 * var(--fs));
 }
 
 .project-dialog input,
@@ -44,7 +44,7 @@
 }
 
 .pd-head h2 {
-  font-size: 17px;
+  font-size: calc(17 / 14 * var(--fs));
   font-weight: 600;
   letter-spacing: -0.01em;
 }
@@ -52,7 +52,7 @@
 .pd-head p {
   margin: 0;
   color: var(--muted);
-  font-size: 13px;
+  font-size: calc(13 / 14 * var(--fs));
 }
 
 .project-dialog .pd-field {
@@ -64,13 +64,13 @@
 
 .pd-label {
   color: var(--text);
-  font-size: 13px;
+  font-size: calc(13 / 14 * var(--fs));
   font-weight: 500;
 }
 
 .pd-hint {
   color: var(--muted);
-  font-size: 12px;
+  font-size: calc(12 / 14 * var(--fs));
   line-height: 1.45;
 }
 
@@ -83,7 +83,7 @@
   border-radius: 10px;
   background: var(--bg);
   color: var(--text);
-  font-size: 14px;
+  font-size: calc(14 / 14 * var(--fs));
   outline: none;
   transition: border-color 120ms, box-shadow 120ms;
 }
@@ -119,7 +119,7 @@
   border: 0;
   background: none;
   font-family: var(--mono);
-  font-size: 13px;
+  font-size: calc(13 / 14 * var(--fs));
   outline: none;
 }
 
@@ -170,14 +170,14 @@
   align-items: center;
   gap: 6px;
   color: var(--text);
-  font-size: 14px;
+  font-size: calc(14 / 14 * var(--fs));
   font-weight: 500;
 }
 
 .pd-folder-path {
   overflow: hidden;
   font-family: var(--mono);
-  font-size: 12px;
+  font-size: calc(12 / 14 * var(--fs));
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -187,7 +187,7 @@
   border-radius: 6px;
   background: var(--accent-soft);
   color: var(--accent-text);
-  font-size: 11px;
+  font-size: calc(11 / 14 * var(--fs));
   font-weight: 500;
 }
 
@@ -216,7 +216,7 @@
   border-radius: 10px;
   background: var(--panel);
   color: var(--text);
-  font-size: 14px;
+  font-size: calc(14 / 14 * var(--fs));
   font-weight: 500;
 }
 
@@ -278,7 +278,7 @@
 .folder-list h3 {
   margin: 10px 12px 4px;
   color: var(--muted);
-  font-size: 12px;
+  font-size: calc(12 / 14 * var(--fs));
   font-weight: 600;
 }
 
@@ -314,7 +314,7 @@
 .folder-path {
   flex-basis: 100%;
   color: var(--muted);
-  font-size: 12px;
+  font-size: calc(12 / 14 * var(--fs));
   overflow-wrap: anywhere;
 }
 
@@ -323,7 +323,7 @@
   border-radius: 6px;
   background: var(--border);
   color: var(--muted);
-  font-size: 11px;
+  font-size: calc(11 / 14 * var(--fs));
 }
 
 .folder-home {
@@ -336,7 +336,7 @@
   margin: 0;
   padding: 8px 12px;
   color: var(--muted);
-  font-size: 13px;
+  font-size: calc(13 / 14 * var(--fs));
 }
 
 .folder-error {
@@ -442,7 +442,7 @@
   border-radius: 999px;
   background: none;
   color: var(--muted);
-  font-size: 11.5px;
+  font-size: calc(11.5 / 14 * var(--fs));
 }
 
 .pd-color-auto[aria-checked='true'] {

@@ -60,15 +60,15 @@
   overflow-wrap: anywhere;
 }
 
-.a2ui-h1 { font-size: 20px; font-weight: 700; }
-.a2ui-h2 { font-size: 17px; font-weight: 650; }
-.a2ui-h3 { font-size: 15px; font-weight: 600; }
+.a2ui-h1 { font-size: calc(20 / 14 * var(--fs)); font-weight: 700; }
+.a2ui-h2 { font-size: calc(17 / 14 * var(--fs)); font-weight: 650; }
+.a2ui-h3 { font-size: calc(15 / 14 * var(--fs)); font-weight: 600; }
 .a2ui-h4,
-.a2ui-h5 { font-size: 14px; font-weight: 600; }
+.a2ui-h5 { font-size: calc(14 / 14 * var(--fs)); font-weight: 600; }
 
 .a2ui-caption {
   color: var(--muted);
-  font-size: 12px;
+  font-size: calc(12 / 14 * var(--fs));
 }
 
 .a2ui-divider {
@@ -118,7 +118,7 @@
   align-items: center;
   justify-content: center;
   width: 1.4em;
-  font-size: 16px;
+  font-size: calc(16 / 14 * var(--fs));
 }
 
 .a2ui-button-wrap {
@@ -174,7 +174,7 @@
 
 .a2ui-label {
   color: var(--muted);
-  font-size: 12px;
+  font-size: calc(12 / 14 * var(--fs));
 }
 
 .a2ui-field :is(input:not([type='range']), textarea) {
@@ -201,7 +201,7 @@
 
 .a2ui-problem {
   color: var(--error);
-  font-size: 12px;
+  font-size: calc(12 / 14 * var(--fs));
 }
 
 .a2ui-check {
@@ -304,7 +304,7 @@
   border: 0;
   background: none;
   color: var(--muted);
-  font-size: 16px;
+  font-size: calc(16 / 14 * var(--fs));
   cursor: pointer;
 }
 
@@ -330,7 +330,7 @@
   flex-wrap: wrap;
   gap: 10px;
   color: var(--muted);
-  font-size: 12px;
+  font-size: calc(12 / 14 * var(--fs));
 }
 
 .a2ui-legend i {
@@ -358,12 +358,12 @@
 .a2ui-unsupported,
 .a2ui-note {
   color: var(--muted);
-  font-size: 12px;
+  font-size: calc(12 / 14 * var(--fs));
 }
 
 .a2ui-errors {
   color: var(--warn);
-  font-size: 12px;
+  font-size: calc(12 / 14 * var(--fs));
 }
 
 .a2ui-action-chip {
@@ -388,11 +388,11 @@
 .a2ui-stat-label,
 .a2ui-stat-sub {
   color: var(--muted);
-  font-size: 12px;
+  font-size: calc(12 / 14 * var(--fs));
 }
 
 .a2ui-stat-value {
-  font-size: 22px;
+  font-size: calc(22 / 14 * var(--fs));
   font-weight: 650;
   font-variant-numeric: tabular-nums;
   letter-spacing: -0.01em;
@@ -407,7 +407,7 @@
   border-radius: 99px;
   background: var(--surface);
   color: var(--muted);
-  font-size: 12px;
+  font-size: calc(12 / 14 * var(--fs));
   white-space: nowrap;
 }
 
@@ -446,7 +446,7 @@
   display: flex;
   justify-content: space-between;
   color: var(--muted);
-  font-size: 12px;
+  font-size: calc(12 / 14 * var(--fs));
 }
 
 .a2ui-progress-track {
@@ -486,7 +486,7 @@
 .a2ui-table {
   width: 100%;
   border-collapse: collapse;
-  font-size: 13px;
+  font-size: calc(13 / 14 * var(--fs));
 }
 
 .a2ui-table th,
@@ -499,7 +499,7 @@
 
 .a2ui-table th {
   color: var(--muted);
-  font-size: 12px;
+  font-size: calc(12 / 14 * var(--fs));
   font-weight: 500;
 }
 
@@ -510,7 +510,7 @@
   margin: 0;
   padding: 0;
   list-style: none;
-  font-size: 13px;
+  font-size: calc(13 / 14 * var(--fs));
 }
 
 .a2ui-steps li {
@@ -527,7 +527,7 @@
   place-items: center;
   border: 1.5px solid var(--border-strong);
   border-radius: 50%;
-  font-size: 11px;
+  font-size: calc(11 / 14 * var(--fs));
   font-weight: 700;
   line-height: 1;
 }
@@ -577,5 +577,5 @@
 
 .a2ui-callout-body {
   color: var(--muted);
-  font-size: 13px;
+  font-size: calc(13 / 14 * var(--fs));
 }
