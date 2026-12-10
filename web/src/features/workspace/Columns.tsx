@@ -289,7 +289,6 @@ function ThreadsMenu({ summary, onClose }: { summary: ProjectSummary; onClose: (
           <span>새 스레드</span>
         </button>
         {data === null && <p className="menu-empty">불러오는 중…</p>}
-        {data !== null && open.length === 0 && done.length === 0 && <p className="menu-empty">코디네이터에게 일을 맡기면 스레드가 생깁니다.</p>}
         {open.map((thread) => (
           <ThreadRow key={thread.id} thread={thread} onOpen={pick} />
         ))}
@@ -460,7 +459,6 @@ function PaneLeafView({
   const summary = useProject(project)
   const selectTab = useLayout((state) => state.selectTab)
   const closeTabs = useLayout((state) => state.closeTabs)
-  const detach = useLayout((state) => state.detach)
   const focus = useLayout((state) => state.focus)
   const paneDrop = usePaneDropZone(project, leaf.id)
   const draggingTab = useColumnDrag((state) =>
@@ -487,13 +485,9 @@ function PaneLeafView({
           shown={shown}
           dragging={draggingTab}
           onSelect={(id) => selectTab(project, id, leaf.id)}
-          onSplit={(id) => detach(project, id)}
           onClose={(id) => closeTabs(project, id)}
         />
         <span className="spacer" />
-        <button type="button" className="col-btn" title="옆 칸에 나란히 띄우기" aria-label="옆 칸에 나란히 띄우기" onClick={() => detach(project, shown.id)}>
-          <Icon name="split" size={18} />
-        </button>
         <button type="button" className="col-btn" aria-label={`${shown.title} 닫기`} title="닫기" onClick={() => closeTabs(project, shown.id)}>
           <Icon name="close" size={18} />
         </button>
@@ -530,7 +524,6 @@ function TabPicker({
   shown,
   dragging,
   onSelect,
-  onSplit,
   onClose,
 }: {
   project: string
@@ -539,7 +532,6 @@ function TabPicker({
   shown: PaneTab
   dragging: string | null
   onSelect: (id: string) => void
-  onSplit: (id: string) => void
   onClose: (id: string) => void
 }) {
   const [open, setOpen] = useState(false)
@@ -583,9 +575,6 @@ function TabPicker({
                 >
                   <Icon name={tabKindIcon(tab)} size={16} />
                   <span className="menu-title">{tab.title}</span>
-                </button>
-                <button type="button" className="tab-picker-act" aria-label={`${tab.title} 옆 칸에 띄우기`} title="옆 칸에 나란히 띄우기" onClick={() => onSplit(tab.id)}>
-                  <Icon name="split" size={15} />
                 </button>
                 <button type="button" className="tab-picker-act" aria-label={`${tab.title} 닫기`} title="닫기" onClick={() => onClose(tab.id)}>
                   <Icon name="close" size={15} />

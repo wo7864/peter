@@ -258,8 +258,41 @@
   text-align: center;
 }
 
+/* 오류·한도 알림: 양옆으로 선을 그은 구분선 모양. 글은 가운데 둥근 띠 안에 둔다. */
 .item.notice.error {
-  color: var(--error);
+  --notice: var(--error);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 4px 0;
+  color: var(--notice);
+}
+
+.item.notice.error[data-limit] {
+  --notice: var(--warn);
+}
+
+.item.notice.error::before,
+.item.notice.error::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--notice) 55%, transparent));
+}
+
+.item.notice.error::after {
+  background: linear-gradient(90deg, color-mix(in srgb, var(--notice) 55%, transparent), transparent);
+}
+
+.item.notice.error > span {
+  flex: 0 1 auto;
+  max-width: 80%;
+  padding: 5px 14px;
+  border: 1px solid color-mix(in srgb, var(--notice) 40%, transparent);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--notice) 10%, transparent);
+  font-weight: 500;
+  line-height: 1.45;
 }
 
 .composer-error {
