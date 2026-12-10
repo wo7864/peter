@@ -21,3 +21,10 @@ secrets/
 # Playwright
 web/test-results/
 web/playwright-report/
+
+# 측정 산출물·스크린샷·로컬 도구 설정 (저장소에 올리지 않는다)
+docs/measurements/
+docs/screenshots/
+*.screenshot.png
+.claude/launch.json
+.claude/worktrees/

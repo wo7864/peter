@@ -10,7 +10,7 @@
     - 종료 코드 0: 정상 종료
 #>
 param(
-    [string]$EnvFile = "C:\projects\agent\.env",
+    [string]$EnvFile = (Join-Path $PSScriptRoot "..\.env"),
     [ValidateSet("debug", "release")]
     [string]$BuildProfile = "debug",
     [int]$Port = 7878,

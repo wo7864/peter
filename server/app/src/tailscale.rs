@@ -160,9 +160,9 @@ mod tests {
 
     const STATUS: &str = r#"{
         "BackendState": "Running",
-        "Self": { "DNSName": "YJ.taild5486a.ts.net.", "UserID": 744 },
+        "Self": { "DNSName": "MY-PC.tail1234.ts.net.", "UserID": 744 },
         "User": { "744": { "LoginName": "me@example.com" }, "1": { "LoginName": "other@example.com" } },
-        "CertDomains": ["yj.taild5486a.ts.net"]
+        "CertDomains": ["my-pc.tail1234.ts.net"]
     }"#;
 
     fn remote() -> RemoteConfig {
@@ -178,12 +178,12 @@ mod tests {
     #[test]
     fn reads_the_host_and_login_from_tailscale_status() {
         let info = parse_status(STATUS).unwrap();
-        assert_eq!(info.host, "yj.taild5486a.ts.net");
+        assert_eq!(info.host, "my-pc.tail1234.ts.net");
         assert_eq!(info.login.as_deref(), Some("me@example.com"));
         assert_eq!(
             resolve(&remote(), Some(&info)),
             Some(Tailnet {
-                host: "yj.taild5486a.ts.net".into(),
+                host: "my-pc.tail1234.ts.net".into(),
                 users: vec!["me@example.com".into()],
             })
         );
