@@ -21,7 +21,7 @@ pub use capture::Capture;
 pub use parse::{Kind, Parse, Parsed, parse_lines};
 
 /// 지난 기록을 한 번 훑을 때 올라갈 최대 쪽 수. 맨 위에 닿으면 거기서 멈춘다.
-pub const BACKFILL_PAGES: u32 = 80;
+pub const BACKFILL_PAGES: u32 = 300;
 /// 한 번에 새 내역이 여럿이면 더 읽는 쪽 수.
 const ADAPTIVE_PAGES: u32 = 6;
 

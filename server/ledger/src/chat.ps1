@@ -116,7 +116,7 @@ $list = [LedgerWin]::MessageList($top)
 $pages = 1
 if ($env:LEDGER_PAGES) { $pages = [Math]::Max(1, [int]$env:LEDGER_PAGES) }
 # 한 번에 올리는 칸 수. 화면이 겹치게 넉넉히 작게 잡는다(겹친 알림은 저장할 때 중복 제거).
-$step = 2
+$step = 3
 
 $out = New-Object System.Collections.ArrayList
 $scrolled = 0
@@ -130,6 +130,17 @@ try {
     }
     $bitmap = [LedgerWin]::Shot($top, $list, 3)
     $sig = [LedgerWin]::Sig($bitmap)
+    # 화면이 안 바뀌면 맨 위이거나, 이전 대화를 불러오는 중이다. 몇 번 더 기다려 본다.
+    $waits = 0
+    while ($sig -eq $previous -and $waits -lt 3) {
+      $bitmap.Dispose()
+      Start-Sleep -Milliseconds 900
+      [LedgerWin]::Wheel($list, $step)
+      Start-Sleep -Milliseconds 500
+      $bitmap = [LedgerWin]::Shot($top, $list, 3)
+      $sig = [LedgerWin]::Sig($bitmap)
+      $waits++
+    }
     if ($sig -eq $previous) { $bitmap.Dispose(); break }   # 맨 위에 닿았다
     $previous = $sig
     [void]$out.Add(@(Read-Bitmap $bitmap))
