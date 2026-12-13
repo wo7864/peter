@@ -1,5 +1,6 @@
-import { useEffect } from 'react'
-import { useToastStore } from './toastStore'
+import { useEffect, useRef } from 'react'
+import { useLeave } from './motion'
+import { useToastStore, type ToastMessage } from './toastStore'
 import './ui.css'
 
 const TOAST_MS = 3_000
@@ -17,11 +18,17 @@ export function ToastHost() {
 
   return (
     <div className="m-toast-host" role="status" aria-live="polite">
-      {message && (
-        <button type="button" key={message.id} className="m-toast" data-tone={message.tone} onClick={clear}>
-          {message.text}
-        </button>
-      )}
+      {message && <Toast key={message.id} message={message} onClose={clear} />}
     </div>
+  )
+}
+
+function Toast({ message, onClose }: { message: ToastMessage; onClose: () => void }) {
+  const ref = useRef<HTMLButtonElement>(null)
+  useLeave(ref, 'toast')
+  return (
+    <button type="button" ref={ref} className="m-toast" data-tone={message.tone} onClick={onClose}>
+      {message.text}
+    </button>
   )
 }

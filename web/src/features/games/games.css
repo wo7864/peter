@@ -981,6 +981,7 @@
   border-left: 1px solid var(--border);
   background: var(--pane);
   box-shadow: -12px 0 32px rgb(0 0 0 / 0.18);
+  animation: mo-side var(--dur-base) var(--ease-out);
 }
 
 .game-drawer-head {
@@ -1325,10 +1326,12 @@
   position: absolute;
   inset: 0;
   background: rgb(27 27 26 / 0.35);
+  animation: mo-fade var(--dur-fast) var(--ease-out);
 }
 
 .gt-sheet {
   position: relative;
+  animation: mo-sheet var(--dur-base) var(--ease-out);
   padding: 18px 18px 22px;
   border-radius: 16px 16px 0 0;
   background: var(--panel);

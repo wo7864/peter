@@ -24,14 +24,14 @@ export function TodoPanel({ todos }: { todos: TodoItem[] }) {
       <summary>
         <span className="todo-title">할 일</span>
         <span className="todo-progress" aria-hidden="true">
-          <span style={{ width: `${(done / todos.length) * 100}%` }} />
+          <span style={{ transform: `scaleX(${done / todos.length})` }} />
         </span>
         <span className="todo-count">{`${done} / ${todos.length}`}</span>
       </summary>
       <ol>
         {todos.map((todo, index) => (
           <li key={index} data-status={todo.status}>
-            <span className="mark" aria-label={STATUS_LABEL[todo.status]} title={STATUS_LABEL[todo.status]}>
+            <span key={todo.status} className="mark" aria-label={STATUS_LABEL[todo.status]} title={STATUS_LABEL[todo.status]}>
               {STATUS_MARK[todo.status]}
             </span>
             <span className="content">{todo.content}</span>

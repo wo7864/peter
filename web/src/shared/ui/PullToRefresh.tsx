@@ -59,6 +59,7 @@ export function PullToRefresh({
       <div
         className="m-ptr-indicator"
         style={{ height: shown }}
+        data-pulling={pull > 0}
         data-ready={busy || pull >= TRIGGER_PX / 2}
         aria-hidden={!busy}
         role={busy ? 'status' : undefined}

@@ -20,10 +20,28 @@ function notify(): void {
   window.dispatchEvent(new HashChangeEvent('hashchange'))
 }
 
+/** 앱이 스스로 옮긴 이동인지. Safari의 뒤로 제스처는 제 움직임이 있어 앱이 또 움직이지 않게 구분한다. */
+let ownAt = 0
+/** `history.back()`은 조금 뒤에 주소를 바꾸므로 이만큼은 앱이 옮긴 것으로 본다(ms). */
+const OWN_MS = 500
+
+/** 앱 안에서 화면을 옮긴다고 알린다. */
+export function markOwnNavigation(): void {
+  ownAt = performance.now()
+}
+
+/** 앱이 옮긴 이동이면 `true`. 한 번 읽으면 지운다. */
+export function takeOwnNavigation(): boolean {
+  const value = ownAt > 0 && performance.now() - ownAt < OWN_MS
+  ownAt = 0
+  return value
+}
+
 /** 하위 화면으로 들어간다. */
 export function pushHash(hash: string): void {
   if (hash === window.location.hash) return
   const state: EntryState = { peterPushed: true }
+  markOwnNavigation()
   window.history.pushState(state, '', urlOf(hash))
   notify()
 }
@@ -37,6 +55,7 @@ export function replaceHash(hash: string): void {
 
 /** 다른 탭으로 옮긴다. 기록을 쌓지 않고, 뒤로 가기 표시도 지운다. */
 export function switchHash(hash: string): void {
+  markOwnNavigation()
   window.history.replaceState(null, '', urlOf(hash))
   notify()
 }
@@ -44,6 +63,7 @@ export function switchHash(hash: string): void {
 /** 부모 화면으로 돌아간다. */
 export function goBack(parent: string): void {
   const state = window.history.state as EntryState | null
+  markOwnNavigation()
   if (state?.peterPushed) window.history.back()
   else switchHash(parent)
 }

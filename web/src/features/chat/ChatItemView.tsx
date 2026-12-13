@@ -1,4 +1,5 @@
 import { showToast } from '../../shared/ui/toastStore'
+import { Leaving } from '../../shared/ui/Leaving'
 import { confirmDialog } from '../../shared/ui/confirmStore'
 import { useEffect, useState } from 'react'
 import { postJson } from '../../shared/api/http'
@@ -127,7 +128,8 @@ function AttachmentGallery({
         ))}
       </div>
       {expanded && (
-        <div
+        <Leaving
+          kind="fade"
           className="image-lightbox"
           role="dialog"
           aria-modal="true"
@@ -148,7 +150,7 @@ function AttachmentGallery({
             </div>
             <img src={expanded.url} alt={expanded.name} />
           </div>
-        </div>
+        </Leaving>
       )}
     </>
   )

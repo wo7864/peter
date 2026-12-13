@@ -11,6 +11,7 @@ import {
 } from 'react'
 import { useNarrowScreen } from '../../shared/platform/viewport'
 import { Icon } from '../../shared/ui/icons'
+import { scrollBehavior } from '../../shared/ui/motion'
 import { TodoPanel } from '../todos/TodoPanel'
 import {
   encodeDraftAttachments,
@@ -26,6 +27,7 @@ import { useChatStore } from './store'
 import { createArtifactTab, createBrowserTab } from '../panels/tabs'
 import { useLayout } from '../workspace/layout'
 import { useChatSession } from './useChatSession'
+import { useItemMotion } from './useItemMotion'
 import './chat.css'
 
 const SOCKET_LABEL = { connecting: '연결 중', open: '연결됨', closed: '연결 끊김' } as const
@@ -121,6 +123,8 @@ export function ChatView({ sessionId, project, onSessionLost, placeholder, heade
     } else if (narrow) setUnseen(true)
   }, [items, ready, narrow])
 
+  useItemMotion(scroller, ready)
+
   const onScroll = () => {
     const element = scroller.current
     if (!element) return
@@ -135,7 +139,7 @@ export function ChatView({ sessionId, project, onSessionLost, placeholder, heade
   const scrollToEnd = () => {
     atBottom.current = true
     setUnseen(false)
-    endRef.current?.scrollIntoView({ block: 'end', behavior: 'smooth' })
+    endRef.current?.scrollIntoView({ block: 'end', behavior: scrollBehavior() })
   }
 
   // 입력창은 내용에 맞춰 1~6줄로 자란다.

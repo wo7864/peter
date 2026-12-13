@@ -117,7 +117,7 @@
   display: flex;
   align-items: flex-end;
   background: rgb(0 0 0 / 0.4);
-  animation: m-fade 0.18s ease;
+  animation: mo-fade var(--dur-fast) var(--ease-out);
 }
 
 .m-sheet {
@@ -130,8 +130,8 @@
   background: var(--m-sheet-bg);
   box-shadow: 0 -8px 32px rgb(0 0 0 / 0.18);
   outline: none;
-  animation: m-rise 0.22s cubic-bezier(0.2, 0.8, 0.2, 1);
-  transition: transform 0.15s ease;
+  animation: mo-sheet var(--dur-screen) var(--ease-out);
+  transition: transform var(--dur-fast) var(--ease-out);
 }
 
 .m-sheet-grip {
@@ -180,18 +180,6 @@
   padding: 4px 16px calc(16px + env(safe-area-inset-bottom));
 }
 
-@keyframes m-rise {
-  from {
-    transform: translateY(100%);
-  }
-}
-
-@keyframes m-fade {
-  from {
-    opacity: 0;
-  }
-}
-
 /* 토스트 */
 .m-toast-host {
   position: fixed;
@@ -216,19 +204,12 @@
   font-size: calc(14 / 14 * var(--fs));
   box-shadow: 0 6px 24px rgb(0 0 0 / 0.2);
   pointer-events: auto;
-  animation: m-drop 0.2s ease;
+  animation: mo-drop var(--dur-base) var(--ease-out);
 }
 
 .m-toast[data-tone='error'] {
   background: var(--error);
   color: #fff;
-}
-
-@keyframes m-drop {
-  from {
-    opacity: 0;
-    transform: translateY(-12px);
-  }
 }
 
 /* 빈 상태 */
@@ -316,6 +297,11 @@
   align-items: center;
   justify-content: center;
   overflow: hidden;
+  transition: height var(--dur-base) var(--ease-out);
+}
+
+.m-ptr-indicator[data-pulling='true'] {
+  transition: none;
 }
 
 .m-spinner {
@@ -397,17 +383,17 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .m-sheet,
-  .m-sheet-backdrop,
-  .m-toast,
   .m-skeleton,
   .m-spinner[data-spinning='true'] {
     animation: none;
   }
 
-  .m-sheet,
-  .m-shell button:not(:disabled):active {
+  .m-ptr-indicator {
     transition: none;
+  }
+
+  .m-shell button:not(:disabled):active,
+  .m-sheet button:not(:disabled):active {
     transform: none;
   }
 }
@@ -421,6 +407,7 @@
   place-items: center;
   padding: 16px;
   background: rgb(0 0 0 / 0.35);
+  animation: mo-fade var(--dur-fast) var(--ease-out);
 }
 
 .modal {
@@ -431,6 +418,7 @@
   padding: 16px;
   border-radius: 12px;
   background: var(--panel);
+  animation: mo-dialog var(--dur-base) var(--ease-out);
 }
 
 .modal-head {
@@ -479,7 +467,7 @@
   border: none;
   border-radius: 999px;
   background: var(--border-strong);
-  transition: background 0.15s;
+  transition: background var(--dur-fast);
 }
 
 .theme-switch button[role='switch'][aria-checked='true'] {
@@ -495,7 +483,7 @@
   border-radius: 50%;
   background: #fff;
   box-shadow: 0 1px 2px rgb(0 0 0 / 25%);
-  transition: transform 0.15s;
+  transition: transform var(--dur-fast) var(--ease-out);
 }
 
 .theme-switch button[role='switch'][aria-checked='true'] > span {

@@ -13,6 +13,7 @@
   /* 캘린더처럼 flex: 1인 페이지가 남은 높이를 다 채우게 한다. */
   display: flex;
   flex-direction: column;
+  animation: mo-fade var(--dur-fast) var(--ease-out);
 }
 
 /* 사이드바 */
@@ -146,6 +147,7 @@
   position: relative;
   flex: none;
   border-radius: 8px;
+  transition: background-color var(--dur-press) var(--ease-out);
 }
 
 .side-row:hover {
@@ -238,6 +240,7 @@
   flex: none;
   border-radius: 50%;
   background: var(--border-strong);
+  transition: background-color var(--dur-base) var(--ease-out);
 }
 
 .dot[data-tone='run'] {
@@ -309,6 +312,7 @@
   min-width: 0;
   display: flex;
   position: relative;
+  animation: mo-fade var(--dur-fast) var(--ease-out);
 }
 
 .columns-empty {
@@ -336,10 +340,10 @@
   border: 2px solid color-mix(in srgb, var(--accent) 72%, transparent);
   border-radius: 8px;
   background: color-mix(in srgb, var(--accent) 16%, transparent);
-  backdrop-filter: blur(2px);
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--panel) 35%, transparent);
   pointer-events: none;
-  transition: inset 110ms ease, opacity 110ms ease;
+  transition: inset var(--dur-fast) var(--ease-out);
+  animation: mo-fade var(--dur-press) var(--ease-out);
 }
 
 .drop-preview[data-zone='top'] {
@@ -427,7 +431,7 @@
   flex: none;
   box-sizing: border-box;
   background: color-mix(in srgb, var(--border) 72%, var(--rail));
-  transition: background 120ms ease, border-color 120ms ease;
+  transition: background var(--dur-press), border-color var(--dur-press);
   z-index: 3;
 }
 
@@ -536,6 +540,17 @@
 .pane-body > * {
   flex: 1;
   min-height: 0;
+}
+
+/* 실시간 화면(에뮬레이터·브라우저)은 움직이지 않는다. */
+.pane-body > *:not(.device-panel) {
+  animation: mo-fade var(--dur-press) var(--ease-out);
+}
+
+.side-count,
+.badge-wait,
+.col-badge {
+  animation: mo-fade var(--dur-press) var(--ease-out);
 }
 
 .col .chat {
@@ -728,6 +743,7 @@
 .tab-picker-menu {
   left: 0;
   right: auto;
+  transform-origin: top left;
 }
 
 .tab-picker-menu [data-selected] .menu-row {
@@ -797,6 +813,8 @@
   border-radius: 10px;
   background: var(--panel);
   box-shadow: 0 10px 28px rgb(0 0 0 / 0.35);
+  transform-origin: top right;
+  animation: mo-menu var(--dur-fast) var(--ease-out);
 }
 
 .menu-thread {
@@ -998,6 +1016,8 @@
   border-radius: 10px;
   background: var(--panel);
   box-shadow: 0 10px 30px rgb(0 0 0 / 22%);
+  transform-origin: top left;
+  animation: mo-menu var(--dur-fast) var(--ease-out);
 }
 
 .ctx-menu .menu-row {

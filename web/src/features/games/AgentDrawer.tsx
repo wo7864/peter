@@ -1,4 +1,5 @@
-import type { ReactNode } from 'react'
+import { useRef, type ReactNode } from 'react'
+import { useLeave } from '../../shared/ui/motion'
 import type { GameInfo } from '../../shared/types/GameInfo'
 import type { PlaybookSummary } from '../../shared/types/PlaybookSummary'
 import type { ToolInfo } from '../../shared/types/ToolInfo'
@@ -17,8 +18,10 @@ const SECTIONS: { id: Exclude<GamePanel, 'screen'>; label: string }[] = [
 
 /** 오른쪽에서 열리는 서랍. 좁은 화면에서는 전체 화면 시트가 된다. */
 function Drawer({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+  const ref = useRef<HTMLElement>(null)
+  useLeave(ref, 'drawer')
   return (
-    <aside className="game-drawer" aria-label={title}>
+    <aside ref={ref} className="game-drawer" aria-label={title}>
       <div className="game-drawer-head">
         <b>{title}</b>
         <button type="button" className="gz-btn ghost icon" aria-label="닫기" onClick={onClose}>

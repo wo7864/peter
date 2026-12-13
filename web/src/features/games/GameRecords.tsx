@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { scrollBehavior } from '../../shared/ui/motion'
 import { sessionTime } from '../sessions/model'
 import { Icon, type IconName } from './icons'
 import { filterTimeline, type TimelineFilter, type TimelineItem, type TimelineKind } from './model'
@@ -50,7 +51,7 @@ export function GameRecords({
 
   useEffect(() => {
     if (selectedRun === null) return
-    listRef.current?.querySelector('[data-hl="true"]')?.scrollIntoView({ block: 'center', behavior: 'smooth' })
+    listRef.current?.querySelector('[data-hl="true"]')?.scrollIntoView({ block: 'center', behavior: scrollBehavior() })
   }, [selectedRun, filter])
 
   return (

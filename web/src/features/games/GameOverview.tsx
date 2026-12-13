@@ -4,6 +4,7 @@ import type { GameInfo } from '../../shared/types/GameInfo'
 import type { GameStrategy } from '../../shared/types/GameStrategy'
 import type { ScheduleInfo } from '../../shared/types/ScheduleInfo'
 import type { ToolsetInfo } from '../../shared/types/ToolsetInfo'
+import { scrollBehavior } from '../../shared/ui/motion'
 import { repeatLabel, scheduleStatus } from '../schedules/model'
 import type { useSchedules } from '../schedules/useSchedules'
 import { sessionTime } from '../sessions/model'
@@ -78,7 +79,7 @@ export function GameOverview({
   }
   const showRecords = () => {
     setFilter('heal')
-    document.getElementById('gz-records')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    document.getElementById('gz-records')?.scrollIntoView({ behavior: scrollBehavior(), block: 'start' })
   }
   const agentOpen = panel === 'guide' || panel === 'tools' || panel === 'rules'
 

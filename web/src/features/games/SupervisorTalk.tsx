@@ -6,6 +6,7 @@ import type { GameStatus } from '../../shared/types/GameStatus'
 import type { GameStrategy } from '../../shared/types/GameStrategy'
 import type { GameTalk } from '../../shared/types/GameTalk'
 import type { ScheduleInfo } from '../../shared/types/ScheduleInfo'
+import { useLeave } from '../../shared/ui/motion'
 import { Markdown } from '../chat/MarkdownView'
 import type { ChatItem } from '../chat/model'
 import { ChatStoreProvider, useChatStore } from '../chat/store'
@@ -65,8 +66,11 @@ export function SupervisorTalk({
     setSessionId(null)
   }, [game.id])
 
+  const drawer = useRef<HTMLElement>(null)
+  useLeave(drawer, 'drawer')
+
   return (
-    <aside className="game-drawer gt" aria-label="감독관과 대화">
+    <aside ref={drawer} className="game-drawer gt" aria-label="감독관과 대화">
       <div className="game-drawer-head">
         <div className="gt-title">
           <b>감독관과 대화</b>

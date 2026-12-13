@@ -60,7 +60,7 @@
 
 .status-bar .working::before {
   background: var(--accent);
-  animation: pulse 1.2s ease-in-out infinite;
+  animation: pulse 1.6s ease-in-out infinite;
 }
 
 @keyframes pulse {
@@ -626,7 +626,7 @@ button.send {
   }
 
   .chat-working::before {
-    animation: pulse 1.2s ease-in-out infinite;
+    animation: pulse 1.6s ease-in-out infinite;
   }
 }
 
@@ -756,6 +756,7 @@ button.send {
   border-radius: 8px;
   background: var(--accent-soft);
   color: var(--accent-text);
+  animation: mo-fade var(--dur-base) var(--ease-out);
 }
 
 .decision-chosen .decision-label {
@@ -823,8 +824,8 @@ button.send {
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: var(--accent);
-  animation: pulse 1.2s ease-in-out infinite;
+  background: var(--run);
+  animation: pulse 1.6s ease-in-out infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -850,7 +851,7 @@ button.send {
   color: var(--muted);
   font-size: calc(11.5 / 14 * var(--fs));
   opacity: 0;
-  transition: opacity 120ms;
+  transition: opacity var(--dur-press);
 }
 
 .md-code:hover .md-copy,
@@ -979,6 +980,7 @@ button.send {
   justify-content: center;
   padding: 24px;
   background: rgb(0 0 0 / 0.78);
+  animation: mo-fade var(--dur-fast) var(--ease-out);
 }
 
 .image-lightbox-inner {

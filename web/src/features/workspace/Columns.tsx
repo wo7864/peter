@@ -5,12 +5,14 @@ import type { ProjectDetailInfo } from '../../shared/types/ProjectDetailInfo'
 import type { ProjectSummary } from '../../shared/types/ProjectSummary'
 import type { ThreadInfo } from '../../shared/types/ThreadInfo'
 import { Icon, type IconName } from '../../shared/ui/icons'
+import { Leaving } from '../../shared/ui/Leaving'
 import { ChatView } from '../chat/ChatView'
 import { ChatStoreProvider } from '../chat/store'
 import { createArtifactTab, createDiffTab } from '../panels/tabs'
 import { ProjectIcon } from '../projects/ProjectIcon'
 import { clearCoordinator, projectColor, projectStatus, useProject, useProjects } from '../projects/useProjects'
 import { folderName } from '../sessions/model'
+import { ColumnMotion, paneShape } from './columnMotion'
 import {
   columnDragSource,
   columnDropTarget,
@@ -84,6 +86,7 @@ export function Columns({ onArranged }: { onArranged: (front: Column[]) => void 
   const [width, setWidth] = useState(1200)
   const { front, back } = useArrangement(width)
   const groups = useLayout((state) => state.groups)
+  const columns = useLayout((state) => state.columns)
 
   useLayoutEffect(() => {
     const element = area.current
@@ -100,17 +103,25 @@ export function Columns({ onArranged }: { onArranged: (front: Column[]) => void 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [frontKeys])
 
+  const structure = JSON.stringify([
+    front.map((column) => [columnKey(column), column.tab ? null : paneShape(resolvePane(groupOf(groups, column.project)))]),
+    back.map(columnKey),
+    columns.map((column) => column.under ?? null),
+  ])
+
   return (
     <main className="columns" ref={area}>
-      {front.length === 0 && <p className="columns-empty">왼쪽에서 프로젝트를 고르세요.</p>}
-      {front.map((column) => {
-        if (column.tab) {
-          const tab = groupOf(groups, column.project).tabs.find((item) => item.id === column.tab)
-          return tab ? <DetachedColumn key={columnKey(column)} project={column.project} tab={tab} /> : null
-        }
-        return <ProjectGroup key={columnKey(column)} project={column.project} />
-      })}
-      {back.length > 0 && <BackStack columns={back} />}
+      <ColumnMotion root={area} structure={structure}>
+        {front.length === 0 && <p className="columns-empty">왼쪽에서 프로젝트를 고르세요.</p>}
+        {front.map((column) => {
+          if (column.tab) {
+            const tab = groupOf(groups, column.project).tabs.find((item) => item.id === column.tab)
+            return tab ? <DetachedColumn key={columnKey(column)} project={column.project} tab={tab} /> : null
+          }
+          return <ProjectGroup key={columnKey(column)} project={column.project} />
+        })}
+        {back.length > 0 && <BackStack columns={back} />}
+      </ColumnMotion>
     </main>
   )
 }
@@ -285,7 +296,7 @@ function ThreadsMenu({ summary, onClose }: { summary: ProjectSummary; onClose: (
   return (
     <>
       <div className="menu-backdrop" onClick={onClose} />
-      <div className="menu" role="dialog" aria-label={`${project.name} 스레드`}>
+      <Leaving kind="menu" className="menu" role="dialog" aria-label={`${project.name} 스레드`}>
         <button
           type="button"
           className="menu-row menu-new"
@@ -316,7 +327,7 @@ function ThreadsMenu({ summary, onClose }: { summary: ProjectSummary; onClose: (
             <span className="menu-meta">v{artifact.version}</span>
           </button>
         ))}
-      </div>
+      </Leaving>
     </>
   )
 }
@@ -481,6 +492,7 @@ function PaneLeafView({
   return (
     <section
       className="pane-leaf pane"
+      data-leaf-key={`${project}/${leaf.id}`}
       data-pane-drop={paneDrop}
       {...paneDropTarget(project, leaf.id, tabs.length)}
       onPointerDown={() => focus({ project })}
@@ -571,7 +583,7 @@ function TabPicker({
       {open && (
         <>
           <div className="menu-backdrop" onClick={() => setOpen(false)} />
-          <div className="menu tab-picker-menu" role="listbox" aria-label="열린 탭">
+          <Leaving kind="menu" className="menu tab-picker-menu" role="listbox" aria-label="열린 탭">
             {tabs.map((tab) => (
               <div key={tab.id} className="menu-thread" data-selected={tab.id === shown.id || undefined} {...tabDragSource(project, tab.id, leaf)}>
                 <button
@@ -592,7 +604,7 @@ function TabPicker({
                 </button>
               </div>
             ))}
-          </div>
+          </Leaving>
         </>
       )}
     </span>
@@ -659,7 +671,7 @@ function BackCard({ column }: { column: Column }) {
   const status = projectStatus(summary)
   const name = summary.project.name
   return (
-    <button type="button" className="back-card" aria-label={`${tab ? `${name} / ${tab.title}` : name} 앞으로 가져오기`} onClick={() => focus(column)}>
+    <button type="button" className="back-card" data-back-key={columnKey(column)} aria-label={`${tab ? `${name} / ${tab.title}` : name} 앞으로 가져오기`} onClick={() => focus(column)}>
       <span className="back-name">
         <span className="dot" data-tone={status.tone} aria-hidden="true" />
         {name}
