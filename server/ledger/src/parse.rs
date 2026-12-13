@@ -55,10 +55,10 @@ struct Patterns {
 impl Patterns {
     fn new() -> Option<Self> {
         Some(Self {
-            when: Regex::new(r"(\d{1,2})\s*[/.]\s*(\d{1,2})\s+(\d{1,2})\s*[:;.]\s*(\d{2})").ok()?,
+            when: Regex::new(r"(\d{1,2})\s*[/.]\s*(\d{1,2})\s+(\d{1,2})\s*[:;.]?\s*(\d{2})").ok()?,
             amount: Regex::new(r"([0-9][0-9,.\s]*)\s*원").ok()?,
             installment: Regex::new(r"일시불|\d{1,2}\s*개월").ok()?,
-            card: Regex::new(r"\(\s*(\d{4})\s*\)").ok()?,
+            card: Regex::new(r"삼성\s*\(?\s*(\d{4})\s*\)?|\(\s*(\d{4})\s*\)").ok()?,
         })
     }
 }
@@ -73,7 +73,7 @@ fn digits(text: &str) -> Option<i64> {
 }
 
 fn is_noise(line: &str) -> bool {
-    ["누적", "잔여", "한도", "승인번호", "삼성카드", "해외", "안내", "알림"]
+    ["누적", "잔여", "한도", "승인번호", "삼성", "해외", "안내", "알림", "모바일"]
         .iter()
         .any(|word| line.contains(word))
 }
@@ -124,7 +124,7 @@ pub fn parse_lines(lines: &[String]) -> Parse {
         let card = head
             .iter()
             .find_map(|line| pattern.card.captures(line))
-            .and_then(|captures| captures.get(1))
+            .and_then(|captures| captures.get(1).or_else(|| captures.get(2)))
             .map(|m| m.as_str().to_string());
         let cumulative = tail.iter().find_map(|line| {
             if !line.contains("누적") {
@@ -132,11 +132,16 @@ pub fn parse_lines(lines: &[String]) -> Parse {
             }
             digits(pattern.amount.captures(line)?.get(1)?.as_str())
         });
-        let merchant = tail
-            .iter()
-            .find(|line| !is_noise(line) && !pattern.amount.is_match(line))
-            .map(|line| (*line).to_string())
-            .unwrap_or_default();
+        // 가맹점은 날짜·시각과 같은 줄 뒤쪽에 오거나(`12/14 00:07 가맹점`), 다음 줄에 온다.
+        let same_line = when.get(0).map(|m| lines[at][m.end()..].trim().to_string()).unwrap_or_default();
+        let merchant = if same_line.is_empty() {
+            tail.iter()
+                .find(|line| !is_noise(line) && !pattern.amount.is_match(line))
+                .map(|line| (*line).to_string())
+                .unwrap_or_default()
+        } else {
+            same_line
+        };
         out.items.push(Parsed {
             month,
             day,
@@ -181,6 +186,20 @@ mod tests {
         assert_eq!(second.kind, Kind::Cancel);
         assert_eq!(second.amount, 5_500);
         assert_eq!(second.merchant, "GS25");
+    }
+
+    #[test]
+    fn reads_real_layout_with_merchant_on_time_line() {
+        let parsed = parse_lines(&lines(
+            "삼성카드\n홍*동 님\n삼성1234승인 홍*동\n12,000원 일시불\n12/14 00:07 테스트상점\n누적150,000원\n모바일에서 확인이 주세요.\n\
+             삼성카드\n홍*동 님\n삼성1234승인\n30,000원 일시불\n12/14 0234 샘플마트\n누적180,000원\n모바일에서 확인이 주세요.\n오전 1207\n오전 234",
+        ));
+        assert_eq!(parsed.items.len(), 2);
+        assert_eq!(parsed.items[0].merchant, "테스트상점");
+        assert_eq!(parsed.items[0].card.as_deref(), Some("1234"));
+        assert_eq!(parsed.items[0].cumulative, Some(150_000));
+        assert_eq!((parsed.items[1].hour, parsed.items[1].minute), (2, 34));
+        assert_eq!(parsed.items[1].amount, 30_000);
     }
 
     #[test]

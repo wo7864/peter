@@ -367,8 +367,8 @@ fn year_for(month: u32, today: NaiveDate) -> i32 {
 }
 
 fn key(occurred_at: &str, item: &Parsed) -> String {
-    let merchant: String = item.merchant.chars().filter(|c| !c.is_whitespace()).collect();
-    let text = format!("{occurred_at}|{merchant}|{}|{}", item.amount, item.kind.as_str());
+    // 가맹점 글자는 OCR이 읽을 때마다 달라질 수 있어 키에 넣지 않는다.
+    let text = format!("{occurred_at}|{}|{}", item.amount, item.kind.as_str());
     let digest = Sha256::digest(text.as_bytes());
     digest.iter().take(10).map(|byte| format!("{byte:02x}")).collect()
 }
