@@ -111,6 +111,7 @@ const HEAVY_WORDS: &[&str] = &[
 ];
 
 const DIRECT: &str = "직접 지정";
+const DEFAULT: &str = "기본";
 
 /// `(경로, 앞의 명령어를 뗀 글, 이유)`.
 pub fn classify(text: &str, default: Route) -> (Route, String, &'static str) {
@@ -136,7 +137,7 @@ pub fn classify(text: &str, default: Route) -> (Route, String, &'static str) {
     if text.chars().count() > LONG_REQUEST_CHARS {
         return (Route::Think, text.to_owned(), "긴 요청");
     }
-    (default, text.to_owned(), "기본")
+    (default, text.to_owned(), DEFAULT)
 }
 
 /// 턴의 글 묶음을 분류한다. 세션이 맨 앞에 현재 시각 줄을 붙이므로, 접두어는 글마다 맨 앞에서 찾는다.
@@ -253,6 +254,8 @@ impl RouterControl for Shared {
 pub struct RouterBackend {
     shared: Arc<Shared>,
     default: Route,
+    /// [`HEAVY_WORDS`]에 더해 생각 역할로 보낼 말(이 라우터에서만).
+    heavy: &'static [&'static str],
 }
 
 impl RouterBackend {
@@ -324,7 +327,14 @@ impl RouterBackend {
         Ok(Self {
             shared: Arc::new(shared),
             default,
+            heavy: &[],
         })
+    }
+
+    /// 이 말이 들어간 요청도 생각 역할로 보낸다(예: 가계부의 상담).
+    pub fn with_heavy_words(mut self, words: &'static [&'static str]) -> Self {
+        self.heavy = words;
+        self
     }
 
     /// 실행 중에 역할의 모델을 바꾸는 손잡이.
@@ -365,6 +375,7 @@ impl RouterBackend {
             exchanges: Vec::new(),
             seen: [0, 0],
             default: self.default,
+            heavy: self.heavy,
         }
     }
 }
@@ -494,6 +505,7 @@ struct RoutedConversation {
     /// 각 모델이 이미 아는 대화 수(`exchanges` 기준).
     seen: [usize; 2],
     default: Route,
+    heavy: &'static [&'static str],
     health: [Arc<Health>; 2],
 }
 
@@ -602,6 +614,9 @@ impl Conversation for RoutedConversation {
         let options = TurnOptions::merged(&messages);
         let images: Vec<AttachedImage> = messages.into_iter().flat_map(|m| m.images).collect();
         let (mut route, text, mut reason) = classify_texts(&texts, self.default);
+        if reason == DEFAULT && self.heavy.iter().any(|word| text.contains(word)) {
+            (route, reason) = (Route::Think, "생각·계획 요청");
+        }
         // 고른 모델이 한도에 걸려 있으면 처음부터 다른 모델로 보낸다.
         if self.health[route.index()].is_unavailable()
             && !self.health[route.other().index()].is_unavailable()
@@ -633,6 +648,8 @@ impl Conversation for RoutedConversation {
         let fallback = end == TurnEndReason::Error
             && !collect.visible.load(Ordering::Relaxed)
             && !context.cancel.is_cancelled()
+            // 두 역할이 같은 모델이면 넘길 곳이 없다.
+            && self.chosen[0] != self.chosen[1]
             && !self.health[route.other().index()].is_unavailable();
         let mut assistant = std::mem::take(&mut *lock(&collect.text));
         if fallback {
@@ -861,6 +878,7 @@ mod tests {
             exchanges: Vec::new(),
             seen: [0, 0],
             default: Route::Code,
+            heavy: &[],
             health: [Arc::default(), Arc::default()],
         }
     }

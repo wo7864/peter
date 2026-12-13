@@ -1,4 +1,4 @@
-//! 가계부 REST API: 월별 내역, 내역 수정·삭제, 지금 읽기, 읽기 상태.
+//! 가계부 REST API: 월별 내역, 내역 수정·삭제, 지금 읽기, 읽기 상태, 달 요약, 변경 묶음과 되돌리기, 대화와 모델 선택.
 
 use axum::{
     Json,
@@ -6,9 +6,11 @@ use axum::{
     http::StatusCode,
     response::{IntoResponse, Response},
 };
-use chrono::Local;
 use ::ledger::Update;
-use serde::Deserialize;
+use agent::{RoleOption, RouterControl};
+use chrono::Local;
+use domain::ids::SessionId;
+use serde::{Deserialize, Serialize};
 
 use crate::AppState;
 
@@ -59,6 +61,114 @@ pub async fn update(
 pub async fn delete(State(state): State<AppState>, Path(id): Path<String>) -> Response {
     match state.ledger.delete(&id) {
         Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(message) => bad(message),
+    }
+}
+
+pub async fn summary(State(state): State<AppState>, Query(query): Query<MonthQuery>) -> Response {
+    let month = query.month.unwrap_or_else(|| Local::now().format("%Y-%m").to_string());
+    match state.ledger.summary(&month) {
+        Ok(summary) => Json(summary).into_response(),
+        Err(message) => bad(message),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct IdsQuery {
+    /// 쉼표로 이은 내역 id(줄여 써도 된다).
+    ids: String,
+}
+
+pub async fn transactions(State(state): State<AppState>, Query(query): Query<IdsQuery>) -> Response {
+    let ids: Vec<&str> = query.ids.split(',').collect();
+    match state.ledger.by_ids(&ids) {
+        Ok(items) => Json(items).into_response(),
+        Err(message) => bad(message),
+    }
+}
+
+/// 한 번에 저장한 변경 묶음(고치기 전후).
+pub async fn batch(State(state): State<AppState>, Path(id): Path<String>) -> Response {
+    match state.ledger.batch(&id) {
+        Ok(batch) => Json(batch).into_response(),
+        Err(message) => (StatusCode::NOT_FOUND, message).into_response(),
+    }
+}
+
+pub async fn undo(State(state): State<AppState>, Path(id): Path<String>) -> Response {
+    match state.ledger.undo(&id) {
+        Ok(undone) => Json(undone).into_response(),
+        Err(message) => bad(message),
+    }
+}
+
+#[derive(Serialize)]
+struct Talk {
+    session_id: SessionId,
+}
+
+/// 가계부 대화를 새로 연다.
+pub async fn talk(State(state): State<AppState>) -> Response {
+    match state.sessions.create_ledger() {
+        Ok(session) => {
+            session.set_title("가계부 대화");
+            Json(Talk { session_id: session.id().clone() }).into_response()
+        }
+        Err(error) => {
+            tracing::error!(%error, "failed to start the ledger talk");
+            (StatusCode::SERVICE_UNAVAILABLE, error.to_string()).into_response()
+        }
+    }
+}
+
+/// 고치기는 Hydrogen, 상담은 Neon이 맡는 기본 조합.
+const AUTO: &str = "auto";
+const AUTO_THINK: &str = "gemini:gemini-4-neon-medium";
+const AUTO_CODE: &str = "gemini:gemini-4-hydrogen-medium";
+
+#[derive(Serialize)]
+struct Models {
+    /// `auto` 또는 고른 모델의 id.
+    choice: String,
+    options: Vec<RoleOption>,
+}
+
+fn models(control: &dyn RouterControl) -> Models {
+    let roles = control.roles();
+    Models {
+        choice: if roles.think == AUTO_THINK && roles.code == AUTO_CODE {
+            AUTO.into()
+        } else {
+            roles.think
+        },
+        options: roles.options,
+    }
+}
+
+pub async fn model(State(state): State<AppState>) -> Response {
+    match &state.ledger_model {
+        Some(control) => Json(models(control.as_ref())).into_response(),
+        None => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+pub struct ModelChoice {
+    choice: String,
+}
+
+/// 대화에 쓸 모델을 고른다. 다음 메시지부터 적용된다.
+pub async fn set_model(State(state): State<AppState>, Json(input): Json<ModelChoice>) -> Response {
+    let Some(control) = &state.ledger_model else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let (think, code) = if input.choice == AUTO {
+        (AUTO_THINK, AUTO_CODE)
+    } else {
+        (input.choice.as_str(), input.choice.as_str())
+    };
+    match control.select("think", think).and_then(|_| control.select("code", code)) {
+        Ok(_) => Json(models(control.as_ref())).into_response(),
         Err(message) => bad(message),
     }
 }

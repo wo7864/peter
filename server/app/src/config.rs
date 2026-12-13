@@ -173,7 +173,7 @@ impl Role {
         }
     }
 
-    fn copy(&self) -> Self {
+    pub(crate) fn copy(&self) -> Self {
         match self {
             Self::Claude(config) => Self::Claude(config.clone()),
             Self::Gemini(config) => Self::Gemini(config.clone()),

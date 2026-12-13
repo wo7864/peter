@@ -62,6 +62,8 @@ pub struct Services {
     pub calendar: Arc<CalendarService>,
     /// 가계부(삼성카드 카톡 알림 OCR).
     pub ledger: Arc<::ledger::Ledger>,
+    /// 가계부 대화의 모델 선택. 없으면 대화 없이 내역만 보여 준다.
+    pub ledger_model: Option<Arc<dyn agent::RouterControl>>,
     pub devices: Arc<dyn DeviceCatalog>,
     pub emulators: Arc<dyn EmulatorControl>,
     /// 내장 브라우저. `browser` 툴셋을 켜지 않았으면 `None`.
@@ -190,6 +192,15 @@ pub fn router(guard: GuardConfig, services: Services) -> Router {
         .route("/api/schedules/{id}/run", post(schedules::run))
         .route("/api/ledger", get(ledger::month))
         .route("/api/ledger/status", get(ledger::status))
+        .route("/api/ledger/summary", get(ledger::summary))
+        .route("/api/ledger/transactions", get(ledger::transactions))
+        .route("/api/ledger/batches/{id}", get(ledger::batch))
+        .route("/api/ledger/batches/{id}/undo", post(ledger::undo))
+        .route("/api/ledger/talk", post(ledger::talk))
+        .route(
+            "/api/ledger/model",
+            get(ledger::model).put(ledger::set_model),
+        )
         .route("/api/ledger/scan", post(ledger::scan))
         .route(
             "/api/ledger/transactions/{id}",

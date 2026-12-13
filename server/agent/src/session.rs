@@ -16,7 +16,7 @@ use domain::{
     event::{AgentEvent, EventSink, ImageAttachment, MessageFrom, SessionEvent, TurnEndReason},
     game::GAME_BACKEND,
     ids::SessionId,
-    session::{SessionMeta, SessionStore, StoreError, StoredAttachment},
+    session::{LEDGER_BACKEND, SessionMeta, SessionStore, StoreError, StoredAttachment},
 };
 use tokio::sync::{broadcast, mpsc};
 use tokio_util::sync::CancellationToken;
@@ -373,6 +373,8 @@ pub struct SessionManager {
     factory: Box<dyn ConversationFactory>,
     /// 게임존 세션 전용 백엔드. 없으면 게임 세션을 만들거나 되살리지 않는다.
     game: Option<Box<dyn ConversationFactory>>,
+    /// 가계부 대화 전용 백엔드(가계부 도구만 있다).
+    ledger: Option<Box<dyn ConversationFactory>>,
     store: Arc<dyn SessionStore>,
     live: Mutex<HashMap<SessionId, Arc<Session>>>,
     clock: Option<Clock>,
@@ -397,6 +399,7 @@ impl SessionManager {
         Self {
             factory: Box::new(factory),
             game: None,
+            ledger: None,
             store,
             live: Mutex::new(HashMap::new()),
             clock: None,
@@ -489,14 +492,27 @@ impl SessionManager {
 
     /// 게임존 세션을 만든다. 기본 백엔드(라우터 등)로는 대신하지 않는다.
     pub fn create_game(&self) -> Result<Arc<Session>, StoreError> {
-        if self.game.is_none() {
-            return Err(StoreError("game backend is not configured".into()));
-        }
         self.create_with(
             SessionId::new(uuid::Uuid::new_v4().to_string()),
             ConversationOptions::default(),
             None,
-            true,
+            Some(GAME_BACKEND),
+        )
+    }
+
+    /// 가계부 대화를 돌릴 백엔드를 붙인다.
+    pub fn with_ledger_factory(mut self, factory: impl ConversationFactory + 'static) -> Self {
+        self.ledger = Some(Box::new(factory));
+        self
+    }
+
+    /// 가계부 대화를 만든다. 기본 백엔드로는 대신하지 않는다(가계부 도구가 없다).
+    pub fn create_ledger(&self) -> Result<Arc<Session>, StoreError> {
+        self.create_with(
+            SessionId::new(uuid::Uuid::new_v4().to_string()),
+            ConversationOptions::default(),
+            None,
+            Some(LEDGER_BACKEND),
         )
     }
 
@@ -505,11 +521,11 @@ impl SessionManager {
         matches!(self.store.get(id), Ok(Some(meta)) if meta.backend == GAME_BACKEND)
     }
 
-    fn factory_for(&self, game: bool) -> Option<&dyn ConversationFactory> {
-        if game {
-            self.game.as_deref()
-        } else {
-            Some(self.factory.as_ref())
+    fn factory_for(&self, backend: &str) -> Option<&dyn ConversationFactory> {
+        match backend {
+            GAME_BACKEND => self.game.as_deref(),
+            LEDGER_BACKEND => self.ledger.as_deref(),
+            _ => Some(self.factory.as_ref()),
         }
     }
 
@@ -550,7 +566,7 @@ impl SessionManager {
             SessionId::new(uuid::Uuid::new_v4().to_string()),
             options,
             None,
-            false,
+            None,
         )
     }
 
@@ -579,7 +595,7 @@ impl SessionManager {
         let options = ConversationOptions {
             work_dir: Some(work_dir),
         };
-        self.create_with(id, options, made.clone(), false)
+        self.create_with(id, options, made.clone(), None)
             .map_err(|error| {
                 if let Some(made) = &made {
                     let _ = git::remove_worktree(made, true);
@@ -593,14 +609,15 @@ impl SessionManager {
         id: SessionId,
         options: ConversationOptions,
         worktree: Option<Worktree>,
-        game: bool,
+        special: Option<&str>,
     ) -> Result<Arc<Session>, StoreError> {
+        let name = special.unwrap_or_default();
         let factory = self
-            .factory_for(game)
-            .ok_or_else(|| StoreError("game backend is not configured".into()))?;
+            .factory_for(name)
+            .ok_or_else(|| StoreError(format!("{name} backend is not configured")))?;
         let mut info = factory.info();
-        if game {
-            info.backend = GAME_BACKEND.into();
+        if special.is_some() {
+            info.backend = name.into();
         }
         let meta = SessionMeta {
             id,
@@ -670,7 +687,7 @@ impl SessionManager {
         let options = ConversationOptions {
             work_dir: meta.work_dir.as_ref().map(PathBuf::from),
         };
-        let Some(factory) = self.factory_for(meta.backend == GAME_BACKEND) else {
+        let Some(factory) = self.factory_for(&meta.backend) else {
             return Ok(None);
         };
         let conversation = match self.store.load_state(id)? {
@@ -819,7 +836,7 @@ impl SessionManager {
             }
         }
         if let Some(state) = self.store.load_state(id)?
-            && let Some(factory) = self.factory_for(meta.backend == GAME_BACKEND)
+            && let Some(factory) = self.factory_for(&meta.backend)
         {
             factory.discard(&state);
         }

@@ -3,6 +3,7 @@
 
 pub mod config;
 mod devices;
+mod ledger_chat;
 mod tailscale;
 
 use std::{
@@ -146,6 +147,9 @@ pub async fn start(config: Config) -> anyhow::Result<RunningServer> {
     let browser = Arc::new(Browser::new(config.browser.clone()));
     let calendar = build_calendar(&config, &db, &store)?;
     let ledger = build_ledger(&config)?;
+    // `LEDGER_AUTO_LABEL=0`이면 새 가맹점을 저절로 분류하지 않는다.
+    let auto_label = !std::env::var("LEDGER_AUTO_LABEL")
+        .is_ok_and(|value| matches!(value.trim(), "0" | "false" | "off"));
     let traces = build_tracing(&config);
     let projects = Arc::new(
         ProjectService::new(Arc::clone(&db) as _)
@@ -222,9 +226,21 @@ pub async fn start(config: Config) -> anyhow::Result<RunningServer> {
         _ => config.db.with_file_name("codex-home"),
     };
 
+    let (ledger_backend, ledger_model) = {
+        let mut roles = ledger_chat::gemini_roles(&config.game);
+        if let Backend::Router { options, .. } = &config.backend {
+            roles.extend(options.iter().map(Role::copy));
+        }
+        ledger_chat::backend(
+            roles,
+            ::ledger::toolset(&ledger),
+            &config.db.with_file_name("ledger-chat"),
+            &traces,
+        )?
+    };
     let (sessions, usage, router) =
         build_sessions(config, tools, Arc::clone(&store), Arc::clone(&traces)).await?;
-    let sessions = Arc::new(sessions);
+    let sessions = Arc::new(sessions.with_ledger_factory(ledger_backend));
     let _ = game_sessions.set(Arc::downgrade(&sessions));
     projects.attach(Arc::clone(&sessions));
     let maintaining = Arc::clone(&projects);
@@ -289,6 +305,12 @@ pub async fn start(config: Config) -> anyhow::Result<RunningServer> {
     );
     let sync_loop = tokio::spawn(Arc::clone(&calendar).run_sync());
     let ledger_loop = tokio::spawn(Arc::clone(&ledger).run());
+    let label_loop = auto_label.then(|| {
+        tokio::spawn(ledger_chat::label_daily(
+            Arc::clone(&ledger),
+            Arc::clone(&sessions),
+        ))
+    });
     let push_client = match WebPushClient::load_or_create(
         &remote.vapid_file,
         remote
@@ -323,6 +345,7 @@ pub async fn start(config: Config) -> anyhow::Result<RunningServer> {
     let drain_schedules = Arc::clone(&schedules);
     let services = api::Services {
         ledger,
+        ledger_model: Some(ledger_model),
         calendar,
         sessions,
         projects,
@@ -377,6 +400,9 @@ pub async fn start(config: Config) -> anyhow::Result<RunningServer> {
         relay_loop.abort();
         sync_loop.abort();
         ledger_loop.abort();
+        if let Some(label_loop) = label_loop {
+            label_loop.abort();
+        }
         reminder_loop.abort();
         tailnet_loop.abort();
         if let Some(turn_push_loop) = turn_push_loop {

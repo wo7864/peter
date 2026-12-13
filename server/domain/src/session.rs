@@ -8,6 +8,9 @@ use crate::{
     ids::SessionId,
 };
 
+/// 가계부 대화의 백엔드 이름(`SessionMeta::backend`). 가계부 도구만 가진 전용 백엔드로 돈다.
+pub const LEDGER_BACKEND: &str = "ledger";
+
 /// 세션 메타데이터.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SessionMeta {

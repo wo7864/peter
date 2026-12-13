@@ -2019,8 +2019,10 @@ checksum = "20870f649af7073d53e38067b2a84312175d56ea15217e1b15bc83506ec50afb"
 name = "ledger"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
  "base64 0.22.1",
  "chrono",
+ "domain",
  "regex",
  "rusqlite",
  "serde",
@@ -2028,6 +2030,7 @@ dependencies = [
  "sha2 0.10.9",
  "tokio",
  "tracing",
+ "uuid",
 ]
 
 [[package]]

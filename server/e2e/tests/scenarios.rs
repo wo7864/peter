@@ -124,6 +124,7 @@ async fn serve_with(
     projects.attach(Arc::clone(&sessions));
     let services = Services {
         ledger: Arc::new(ledger::Ledger::in_memory(ledger::Config::default()).unwrap()),
+        ledger_model: None,
         calendar,
         projects,
         schedules: Arc::new(Scheduler::new(Arc::clone(&sessions), store)),

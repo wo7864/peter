@@ -4,7 +4,11 @@
 //! 알림에 적힌 `누적` 금액으로 검산하고, 안 맞거나 비정상적으로 크면 `suspect`로 표시해 사용자가 고치게 한다.
 
 mod capture;
+mod edit;
 mod parse;
+mod report;
+mod review;
+mod tools;
 
 use std::{
     path::Path,
@@ -18,7 +22,11 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 pub use capture::Capture;
+pub use edit::{Batch, CATEGORIES, Change, Edit, Undone, Unlabeled};
 pub use parse::{Kind, Parse, Parsed, parse_lines};
+pub use report::{CategorySum, Filter, Summary};
+pub use review::{Guess, Review};
+pub use tools::{toolset, won};
 
 /// 지난 기록을 한 번 훑을 때 올라갈 최대 쪽 수. 맨 위에 닿으면 거기서 멈춘다.
 pub const BACKFILL_PAGES: u32 = 300;
@@ -66,6 +74,22 @@ pub struct Transaction {
     pub memo: Option<String>,
 }
 
+impl Transaction {
+    /// 지출에 더할 값. 취소는 뺀다.
+    pub fn signed(&self) -> i64 {
+        if self.kind == "cancel" { -self.amount } else { self.amount }
+    }
+
+    /// 대화에서 쓰는 줄인 id.
+    pub fn short_id(&self) -> &str {
+        self.id.get(..8).unwrap_or(&self.id)
+    }
+}
+
+/// [`row`]가 읽는 열.
+const COLUMNS: &str =
+    "id, occurred_at, merchant, amount, kind, card, installment, cumulative, suspect, category, memo";
+
 /// 내역을 고치는 요청. 금액을 고치면 확인 표시가 풀린다.
 #[derive(Debug, Default, Deserialize)]
 pub struct Update {
@@ -104,6 +128,8 @@ pub struct Status {
     pub last_result: Option<String>,
     pub last_message: Option<String>,
     pub last_added: usize,
+    /// 새 가맹점 자동 분류가 실패한 이유. 성공하면 비운다.
+    pub label_error: Option<String>,
 }
 
 /// 한 번 읽은 결과.
@@ -160,9 +186,42 @@ impl Ledger {
                 created_at TEXT NOT NULL
             );
             CREATE INDEX IF NOT EXISTS ledger_tx_time ON ledger_tx(occurred_at);
-            CREATE TABLE IF NOT EXISTS ledger_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);",
+            CREATE TABLE IF NOT EXISTS ledger_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+            -- 가맹점 분류 규칙(`rule`)과 상담에 쓸 사용자 정보(`profile`).
+            CREATE TABLE IF NOT EXISTS ledger_note (
+                kind TEXT NOT NULL,
+                target TEXT NOT NULL,
+                value TEXT NOT NULL,
+                PRIMARY KEY (kind, target)
+            );
+            -- 되돌리기용 변경 기록. `before`·`after`는 JSON이다.
+            CREATE TABLE IF NOT EXISTS ledger_batch (
+                id TEXT PRIMARY KEY,
+                created_at TEXT NOT NULL,
+                actor TEXT NOT NULL,
+                undone_at TEXT
+            );
+            CREATE TABLE IF NOT EXISTS ledger_edit (
+                batch TEXT NOT NULL,
+                seq INTEGER NOT NULL,
+                kind TEXT NOT NULL,
+                target TEXT NOT NULL,
+                before TEXT NOT NULL,
+                after TEXT NOT NULL,
+                reason TEXT,
+                PRIMARY KEY (batch, seq)
+            );",
         )
         .map_err(db)?;
+        let has_deleted = conn
+            .prepare("SELECT 1 FROM pragma_table_info('ledger_tx') WHERE name='deleted_at'")
+            .map_err(db)?
+            .exists([])
+            .map_err(db)?;
+        if !has_deleted {
+            conn.execute("ALTER TABLE ledger_tx ADD COLUMN deleted_at TEXT", []).map_err(db)?;
+        }
+        recheck(&conn)?;
         let status = Status {
             chat_title: config.chat_title.clone(),
             auto_interval_secs: config.interval.as_secs(),
@@ -175,17 +234,23 @@ impl Ledger {
         })
     }
 
-    fn backfilled(&self) -> bool {
+    /// 서버를 껐다 켜도 남길 작은 값.
+    pub fn meta(&self, key: &str) -> Option<String> {
         lock(&self.conn)
-            .query_row("SELECT 1 FROM ledger_meta WHERE key='backfilled'", [], |_| Ok(()))
+            .query_row("SELECT value FROM ledger_meta WHERE key=?1", [key], |row| row.get(0))
             .optional()
             .ok()
             .flatten()
-            .is_some()
     }
 
-    fn mark_backfilled(&self) {
-        let _ = lock(&self.conn).execute("INSERT OR REPLACE INTO ledger_meta (key, value) VALUES ('backfilled', '1')", []);
+    pub fn set_meta(&self, key: &str, value: &str) {
+        if let Err(error) = lock(&self.conn).execute("INSERT OR REPLACE INTO ledger_meta (key, value) VALUES (?1, ?2)", [key, value]) {
+            tracing::warn!(%error, key, "failed to save a ledger value");
+        }
+    }
+
+    pub fn set_label_error(&self, error: Option<String>) {
+        lock(&self.status).label_error = error;
     }
 
     pub fn status(&self) -> Status {
@@ -199,18 +264,17 @@ impl Ledger {
         }
         let conn = lock(&self.conn);
         let mut statement = conn
-            .prepare(
-                "SELECT id, occurred_at, merchant, amount, kind, card, installment, cumulative, suspect, category, memo
-                 FROM ledger_tx WHERE substr(occurred_at, 1, 7) = ?1 ORDER BY occurred_at DESC, id",
-            )
+            .prepare(&format!(
+                "SELECT {COLUMNS} FROM ledger_tx
+                 WHERE substr(occurred_at, 1, 7) = ?1 AND deleted_at IS NULL ORDER BY occurred_at DESC, id"
+            ))
             .map_err(db)?;
         let items = statement
             .query_map([month], row)
             .map_err(db)?
             .collect::<std::result::Result<Vec<_>, _>>()
             .map_err(db)?;
-        let signed = |item: &Transaction| if item.kind == "cancel" { -item.amount } else { item.amount };
-        let spent = items.iter().map(signed).sum();
+        let spent = items.iter().map(Transaction::signed).sum();
         let suspect_count = items.iter().filter(|item| item.suspect.is_some()).count();
         let count = items.len();
         let mut days: Vec<Day> = Vec::new();
@@ -218,12 +282,12 @@ impl Ledger {
             let date = item.occurred_at.chars().take(10).collect::<String>();
             match days.last_mut() {
                 Some(day) if day.date == date => {
-                    day.spent += signed(&item);
+                    day.spent += item.signed();
                     day.items.push(item);
                 }
                 _ => days.push(Day {
                     date,
-                    spent: signed(&item),
+                    spent: item.signed(),
                     items: vec![item],
                 }),
             }
@@ -238,40 +302,25 @@ impl Ledger {
     }
 
     pub fn update(&self, id: &str, update: Update) -> Result<Transaction> {
-        let conn = lock(&self.conn);
-        let mut item = get(&conn, id)?.ok_or("내역을 찾을 수 없습니다")?;
-        if let Some(amount) = update.amount {
-            if amount <= 0 {
-                return Err("금액은 0보다 커야 합니다".into());
-            }
-            item.amount = amount;
-            // 사용자가 직접 확인한 금액이다.
-            item.suspect = None;
-        }
-        if let Some(merchant) = update.merchant {
-            item.merchant = merchant.trim().to_string();
-        }
-        if let Some(category) = update.category {
-            item.category = Some(category.trim().to_string()).filter(|text| !text.is_empty());
-        }
-        if let Some(memo) = update.memo {
-            item.memo = Some(memo.trim().to_string()).filter(|text| !text.is_empty());
-        }
-        conn.execute(
-            "UPDATE ledger_tx SET amount=?2, merchant=?3, suspect=?4, category=?5, memo=?6 WHERE id=?1",
-            params![item.id, item.amount, item.merchant, item.suspect, item.category, item.memo],
-        )
-        .map_err(db)?;
-        Ok(item)
+        self.apply(
+            "user",
+            &[Change::Update {
+                ids: vec![id.to_owned()],
+                amount: update.amount,
+                merchant: update.merchant,
+                category: update.category,
+                memo: update.memo,
+                occurred_at: None,
+                kind: None,
+                reason: None,
+            }],
+        )?;
+        get(&lock(&self.conn), id)?.map(|(item, _)| item).ok_or_else(|| "내역을 찾을 수 없습니다".into())
     }
 
+    /// 지운 것으로 표시한다. 되돌릴 수 있고, 채팅방을 다시 읽어도 되살아나지 않는다.
     pub fn delete(&self, id: &str) -> Result<()> {
-        let removed = lock(&self.conn)
-            .execute("DELETE FROM ledger_tx WHERE id=?1", [id])
-            .map_err(db)?;
-        if removed == 0 {
-            return Err("내역을 찾을 수 없습니다".into());
-        }
+        self.apply("user", &[Change::Delete { ids: vec![id.to_owned()], reason: None }])?;
         Ok(())
     }
 
@@ -366,11 +415,11 @@ impl Ledger {
             return;
         }
         // 처음 한 번은 지난 기록까지 훑는다.
-        if !self.backfilled() {
+        if self.meta("backfilled").is_none() {
             let report = self.scan(BACKFILL_PAGES).await;
             tracing::info!(result = %report.result, added = report.added, "ledger backfill");
             if report.result == "ok" {
-                self.mark_backfilled();
+                self.set_meta("backfilled", "1");
             }
         }
         let mut tick = tokio::time::interval(self.config.interval);
@@ -411,12 +460,12 @@ fn row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Transaction> {
     })
 }
 
-fn get(conn: &Connection, id: &str) -> Result<Option<Transaction>> {
+/// 내역과, 지우지 않은 것인지.
+fn get(conn: &Connection, id: &str) -> Result<Option<(Transaction, bool)>> {
     conn.query_row(
-        "SELECT id, occurred_at, merchant, amount, kind, card, installment, cumulative, suspect, category, memo
-         FROM ledger_tx WHERE id=?1",
+        &format!("SELECT {COLUMNS}, deleted_at IS NULL FROM ledger_tx WHERE id=?1"),
         [id],
-        row,
+        |found| Ok((row(found)?, found.get(11)?)),
     )
     .optional()
     .map_err(db)
@@ -427,49 +476,94 @@ fn year_for(month: u32, today: NaiveDate) -> i32 {
     if month > today.month() { today.year() - 1 } else { today.year() }
 }
 
-fn key(occurred_at: &str, item: &Parsed) -> String {
+fn key(occurred_at: &str, amount: i64, kind: &str) -> String {
     // 가맹점 글자는 OCR이 읽을 때마다 달라질 수 있어 키에 넣지 않는다.
-    let text = format!("{occurred_at}|{}|{}", item.amount, item.kind.as_str());
+    let text = format!("{occurred_at}|{amount}|{kind}");
     let digest = Sha256::digest(text.as_bytes());
     digest.iter().take(10).map(|byte| format!("{byte:02x}")).collect()
 }
 
 /// 새 알림이면 넣고 `true`. 이미 있으면 `false`.
-fn insert(conn: &Connection, item: &Parsed, today: NaiveDate, created_at: &str) -> Result<bool> {
+fn insert(conn: &Connection, parsed: &Parsed, today: NaiveDate, created_at: &str) -> Result<bool> {
     let occurred_at = format!(
         "{:04}-{:02}-{:02} {:02}:{:02}",
-        year_for(item.month, today),
-        item.month,
-        item.day,
-        item.hour,
-        item.minute
+        year_for(parsed.month, today),
+        parsed.month,
+        parsed.day,
+        parsed.hour,
+        parsed.minute
     );
-    let id = key(&occurred_at, item);
-    let suspect = check(conn, item, &occurred_at, &id)?;
-    if let Some(existing) = get(conn, &id)? {
+    let kind = parsed.kind.as_str().to_owned();
+    let mut item = Transaction {
+        id: key(&occurred_at, parsed.amount, &kind),
+        occurred_at,
+        merchant: parsed.merchant.clone(),
+        amount: parsed.amount,
+        kind,
+        card: parsed.card.clone(),
+        installment: parsed.installment.clone(),
+        cumulative: parsed.cumulative,
+        suspect: None,
+        category: None,
+        memo: None,
+    };
+    item.suspect = check(conn, &item)?;
+    if let Some((existing, live)) = get(conn, &item.id)? {
         // 가장자리에 잘려 누적 금액 없이 저장됐던 내역이 온전히 읽히면 채워 넣는다.
-        if existing.cumulative.is_none() && item.cumulative.is_some() {
-            conn.execute(
-                "UPDATE ledger_tx SET merchant=?2, card=?3, installment=?4, cumulative=?5, suspect=?6 WHERE id=?1",
-                params![id, item.merchant, item.card, item.installment, item.cumulative, suspect],
-            )
-            .map_err(db)?;
+        if live && existing.cumulative.is_none() && item.cumulative.is_some() {
+            // 사람이나 대화가 고친 내역은 이름과 확인 표시를 그대로 둔다.
+            let edited = conn
+                .prepare("SELECT 1 FROM ledger_edit WHERE kind='tx' AND target=?1")
+                .map_err(db)?
+                .exists([&item.id])
+                .map_err(db)?;
+            let filled = Transaction {
+                card: item.card,
+                installment: item.installment,
+                cumulative: item.cumulative,
+                merchant: if edited { existing.merchant.clone() } else { item.merchant },
+                suspect: if edited { existing.suspect.clone() } else { item.suspect },
+                ..existing
+            };
+            edit::save(conn, &filled, true)?;
         }
         return Ok(false);
     }
+    // 금액을 고친 내역, 또는 같은 알림을 다른 숫자로 잘못 읽었던 내역.
+    let same = conn
+        .query_row(
+            &format!(
+                "SELECT {COLUMNS}, deleted_at IS NULL FROM ledger_tx
+                 WHERE occurred_at=?1 AND kind=?2 AND (amount=?3 OR cumulative=?4) ORDER BY amount=?3 DESC LIMIT 1"
+            ),
+            params![item.occurred_at, item.kind, item.amount, item.cumulative],
+            |found| Ok((row(found)?, found.get::<_, bool>(11)?)),
+        )
+        .optional()
+        .map_err(db)?;
+    if let Some((existing, live)) = same {
+        // 이번에는 누적 금액과 맞게 읽혔으면 바로잡는다.
+        if live && existing.suspect.is_some() && existing.amount != item.amount && item.suspect.is_none() {
+            let fixed = Transaction { amount: item.amount, suspect: None, ..existing.clone() };
+            edit::correct(conn, &existing, &fixed, "다시 읽은 금액")?;
+        }
+        return Ok(false);
+    }
+    item.category = edit::category_for(conn, &item)?;
     conn.execute(
-        "INSERT INTO ledger_tx (id, occurred_at, merchant, amount, kind, card, installment, cumulative, suspect, created_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+        "INSERT INTO ledger_tx (id, occurred_at, merchant, amount, kind, card, installment, cumulative, suspect, category, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
         params![
-            id,
-            occurred_at,
+            item.id,
+            item.occurred_at,
             item.merchant,
             item.amount,
-            item.kind.as_str(),
+            item.kind,
             item.card,
             item.installment,
             item.cumulative,
-            suspect,
+            item.suspect,
+            item.category,
             created_at
         ],
     )
@@ -477,74 +571,38 @@ fn insert(conn: &Connection, item: &Parsed, today: NaiveDate, created_at: &str) 
     Ok(true)
 }
 
-/// 나중에 빠졌던 앞 내역이 채워지면 누적 검산 때문에 붙었던 확인 표시를 다시 따져 푼다.
-/// 사용자가 금액을 고친 내역(표시 없음)은 건드리지 않는다.
-fn recheck(conn: &Connection) -> Result<()> {
-    let mut statement = conn
-        .prepare("SELECT id, occurred_at, merchant, amount, kind, card, installment, cumulative, suspect, category, memo FROM ledger_tx WHERE suspect LIKE '앞 내역과 누적%' OR suspect LIKE '누적 금액과%' ORDER BY occurred_at")
+/// 누적 검산 때문에 확인 표시가 붙었지만, 빠졌던 앞 내역이 채워지는 등 이제는 맞는 내역.
+/// 사용자가 금액을 고친 내역(표시 없음)은 보지 않는다.
+fn proved(conn: &Connection) -> Result<Vec<Transaction>> {
+    let rows = conn
+        .prepare(&format!(
+            "SELECT {COLUMNS} FROM ledger_tx WHERE deleted_at IS NULL
+               AND (suspect LIKE '앞 내역과 누적%' OR suspect LIKE '누적 금액%') ORDER BY occurred_at"
+        ))
+        .map_err(db)?
+        .query_map([], row)
+        .map_err(db)?
+        .collect::<std::result::Result<Vec<_>, _>>()
         .map_err(db)?;
-    let rows = statement.query_map([], row).map_err(db)?.collect::<std::result::Result<Vec<_>, _>>().map_err(db)?;
+    let mut proved = Vec::new();
     for item in rows {
-        let parsed = Parsed {
-            month: 0,
-            day: 0,
-            hour: 0,
-            minute: 0,
-            merchant: item.merchant.clone(),
-            amount: item.amount,
-            kind: if item.kind == "cancel" { Kind::Cancel } else { Kind::Approval },
-            card: item.card.clone(),
-            installment: None,
-            cumulative: item.cumulative,
-        };
-        let suspect = check(conn, &parsed, &item.occurred_at, &item.id)?;
-        if suspect.is_none() {
-            conn.execute("UPDATE ledger_tx SET suspect=NULL WHERE id=?1", [&item.id]).map_err(db)?;
+        if check(conn, &item)?.is_none() {
+            proved.push(item);
         }
+    }
+    Ok(proved)
+}
+
+fn recheck(conn: &Connection) -> Result<()> {
+    for item in proved(conn)? {
+        conn.execute("UPDATE ledger_tx SET suspect=NULL WHERE id=?1", [&item.id]).map_err(db)?;
     }
     Ok(())
 }
 
 /// OCR 오독 검산. 이상하면 이유를 돌려준다.
-fn check(conn: &Connection, item: &Parsed, occurred_at: &str, id: &str) -> Result<Option<String>> {
-    if item.amount <= 0 {
-        return Ok(Some("금액이 0 이하로 읽혔습니다".into()));
-    }
-    if item.amount >= SUSPECT_AMOUNT {
-        return Ok(Some("금액이 너무 큽니다. 숫자를 확인해 주세요".into()));
-    }
-    if item.merchant.is_empty() {
-        return Ok(Some("가맹점을 읽지 못했습니다".into()));
-    }
-    let Some(cumulative) = item.cumulative else {
-        return Ok(None);
-    };
-    let signed = if item.kind == Kind::Cancel { -item.amount } else { item.amount };
-    // 바로 앞 내역의 누적 금액에 이번 금액을 더한 값과 맞는지 본다.
-    let previous: Option<i64> = conn
-        .query_row(
-            "SELECT cumulative FROM ledger_tx
-             WHERE cumulative IS NOT NULL AND occurred_at <= ?1 AND id != ?3
-               AND (?2 IS NULL OR card IS ?2)
-             ORDER BY occurred_at DESC LIMIT 1",
-            params![occurred_at, item.card, id],
-            |row| row.get(0),
-        )
-        .optional()
-        .map_err(db)?;
-    Ok(match previous {
-        Some(previous) if previous + signed == cumulative => None,
-        // 누적이 줄었다면 새 집계 기간이 시작된 것이다. 이번 금액보다 작지만 않으면 받아들인다.
-        Some(previous) if cumulative < previous => (cumulative < item.amount && item.kind == Kind::Approval)
-            .then(|| "누적 금액이 결제 금액보다 작습니다. 숫자를 확인해 주세요".to_string()),
-        Some(previous) => Some(format!(
-            "앞 내역과 누적 금액이 이어지지 않습니다(앞 누적 {previous} {signed:+} ≠ {cumulative}). 빠진 알림이거나 숫자 오독입니다"
-        )),
-        None if cumulative < item.amount && item.kind == Kind::Approval => {
-            Some("누적 금액이 결제 금액보다 작습니다. 숫자를 확인해 주세요".to_string())
-        }
-        None => None,
-    })
+fn check(conn: &Connection, item: &Transaction) -> Result<Option<String>> {
+    Ok(review::review(conn, item)?.map(|found| found.reason))
 }
 
 #[cfg(test)]
@@ -597,5 +655,168 @@ mod tests {
         let view = ledger.month(&month).unwrap();
         assert_eq!(view.spent, 42_000);
         assert_eq!(view.suspect_count, 0);
+    }
+
+    fn at(date: &str, merchant: &str, amount: &str, total: &str) -> String {
+        format!("승인\n{amount}원 일시불\n{date}\n{merchant}\n누적 {total}원\n")
+    }
+
+    fn all(ledger: &Ledger) -> Vec<Transaction> {
+        ledger.search(&Filter::default()).unwrap()
+    }
+
+    fn one(ledger: &Ledger, merchant: &str) -> Transaction {
+        all(ledger).into_iter().find(|item| item.merchant == merchant).unwrap()
+    }
+
+    fn change(value: serde_json::Value) -> Change {
+        serde_json::from_value(value).unwrap()
+    }
+
+    #[test]
+    fn deleted_rows_stay_deleted_after_a_rescan_and_can_come_back() {
+        let ledger = ledger();
+        ledger.ingest(&lines(SAMPLE)).unwrap();
+        let before = all(&ledger);
+        ledger.delete(&one(&ledger, "CU").id).unwrap();
+        ledger.ingest(&lines(SAMPLE)).unwrap();
+        assert_eq!(all(&ledger).len(), 1);
+        let batch = ledger.recent_batches(1).unwrap().remove(0);
+        ledger.undo(&batch).unwrap();
+        assert_eq!(all(&ledger), before);
+        assert!(ledger.undo(&batch).is_err());
+    }
+
+    #[test]
+    fn rescans_do_not_duplicate_or_overwrite_edited_rows() {
+        let ledger = ledger();
+        let wrong = SAMPLE.replace("30,000원", "3,000원");
+        ledger.ingest(&lines(&wrong)).unwrap();
+        ledger.update(&one(&ledger, "CU").id, Update { amount: Some(30_000), merchant: Some("편의점".into()), ..Update::default() }).unwrap();
+        // 같은 알림을 잘못된 숫자로도, 맞는 숫자로도 다시 읽는다.
+        ledger.ingest(&lines(&wrong)).unwrap();
+        ledger.ingest(&lines(SAMPLE)).unwrap();
+        let items = all(&ledger);
+        assert_eq!(items.len(), 2);
+        assert_eq!((items[0].merchant.as_str(), items[0].amount), ("편의점", 30_000));
+    }
+
+    #[test]
+    fn a_better_rescan_corrects_a_flagged_amount() {
+        let ledger = ledger();
+        ledger.ingest(&lines(&SAMPLE.replace("30,000원", "3,000원"))).unwrap();
+        ledger.ingest(&lines(SAMPLE)).unwrap();
+        let item = one(&ledger, "CU");
+        assert_eq!((all(&ledger).len(), item.amount, item.suspect), (2, 30_000, None));
+    }
+
+    #[test]
+    fn suggests_the_amount_from_the_totals_and_accepts_it() {
+        let ledger = ledger();
+        let text = [at("12/01 10:00", "가게", "10,000", "10,000"), at("12/02 10:00", "마트", "1,860", "28,600"), at("12/03 10:00", "서점", "5,000", "33,600")].concat();
+        ledger.ingest(&lines(&text)).unwrap();
+        let (item, found) = ledger.suspects().unwrap().remove(0);
+        let found = found.unwrap();
+        assert_eq!((found.guess, found.expected, found.confirmed), (Guess::Misread, Some(18_600), true));
+        let batch = ledger.apply("agent", &[change(serde_json::json!({"op": "accept", "ids": [item.short_id()]}))]).unwrap().unwrap();
+        assert_eq!(batch.delta, 16_740);
+        assert_eq!(one(&ledger, "마트").amount, 18_600);
+        ledger.undo(&batch.id).unwrap();
+        assert_eq!(one(&ledger, "마트"), item);
+    }
+
+    #[test]
+    fn a_misread_total_or_unknown_card_is_not_flagged() {
+        let ledger = ledger();
+        // 가운데 알림은 누적만 틀렸다. 앞뒤를 이으면 금액은 맞다.
+        let text = [at("12/01 10:00", "가게", "10,000", "10,000"), at("12/02 10:00", "마트", "5,000", "75,000"), at("12/03 10:00", "서점", "5,000", "20,000")].concat();
+        ledger.ingest(&lines(&text)).unwrap();
+        assert_eq!(ledger.suspects().unwrap().len(), 0);
+        let card = "승인 삼성1234\n1,000원 일시불\n12/04 10:00\n약국\n누적 21,000원";
+        ledger.ingest(&lines(card)).unwrap();
+        assert_eq!(one(&ledger, "약국").card.as_deref(), Some("1234"));
+        assert_eq!(ledger.suspects().unwrap().len(), 0);
+    }
+
+    #[test]
+    fn adding_the_missing_payment_clears_the_next_flag() {
+        let ledger = ledger();
+        let text = [at("12/01 10:00", "가게", "10,000", "10,000"), at("12/02 10:00", "마트", "5,000", "95,000")].concat();
+        ledger.ingest(&lines(&text)).unwrap();
+        assert_eq!(ledger.suspects().unwrap()[0].1.as_ref().unwrap().guess, Guess::Missing);
+        let when = format!("{}-12-01 12:00", &one(&ledger, "가게").occurred_at[..4]);
+        let add = change(serde_json::json!({"op": "add", "occurred_at": when, "merchant": "알 수 없음", "amount": 80000}));
+        ledger.apply("agent", std::slice::from_ref(&add)).unwrap();
+        assert_eq!(ledger.suspects().unwrap().len(), 0);
+        assert!(ledger.apply("agent", &[add]).is_err());
+        assert_eq!(all(&ledger).len(), 3);
+        // 되돌리면 풀렸던 확인 표시도 돌아온다.
+        ledger.undo(&ledger.recent_batches(1).unwrap()[0]).unwrap();
+        assert_eq!((all(&ledger).len(), ledger.suspects().unwrap().len()), (2, 1));
+    }
+
+    #[test]
+    fn labels_cover_old_and_new_rows_and_undo_restores_the_rule() {
+        let ledger = ledger();
+        ledger.ingest(&lines(&at("12/01 10:00", "한솔 마트", "10,000", "10,000"))).unwrap();
+        let label = |category: &str| [change(serde_json::json!({"op": "label", "merchant": "한솔마트", "category": category}))];
+        assert!(ledger.apply("agent", &label("없는분류")).is_err());
+        let batch = ledger.apply("agent", &label("장보기")).unwrap().unwrap();
+        ledger.ingest(&lines(&at("12/02 10:00", "한솔마트", "2,000", "12,000"))).unwrap();
+        assert!(all(&ledger).iter().all(|item| item.category.as_deref() == Some("장보기")));
+        assert_eq!(ledger.unlabeled().unwrap().len(), 0);
+        ledger.undo(&batch.id).unwrap();
+        ledger.ingest(&lines(&at("12/03 10:00", "한솔마트", "3,000", "15,000"))).unwrap();
+        assert_eq!(all(&ledger)[0].category, None);
+    }
+
+    #[test]
+    fn a_failed_change_saves_nothing() {
+        let ledger = ledger();
+        ledger.ingest(&lines(SAMPLE)).unwrap();
+        let before = all(&ledger);
+        let changes = [
+            change(serde_json::json!({"op": "delete", "ids": [before[0].id]})),
+            change(serde_json::json!({"op": "delete", "ids": ["abcdef"]})),
+        ];
+        assert!(ledger.apply("agent", &changes).unwrap_err().contains("2번째"));
+        assert_eq!(all(&ledger), before);
+        assert!(ledger.recent_batches(5).unwrap().is_empty());
+    }
+
+    #[test]
+    fn undo_keeps_values_changed_later() {
+        let ledger = ledger();
+        ledger.ingest(&lines(SAMPLE)).unwrap();
+        let id = one(&ledger, "CU").id;
+        let first = ledger.apply("agent", &[change(serde_json::json!({"op": "update", "ids": [id], "amount": 1000, "memo": "간식"}))]).unwrap().unwrap();
+        ledger.update(&id, Update { amount: Some(2_000), ..Update::default() }).unwrap();
+        let undone = ledger.undo(&first.id).unwrap();
+        assert_eq!((undone.restored, undone.kept), (0, 1));
+        let item = one(&ledger, "CU");
+        assert_eq!((item.amount, item.memo), (2_000, None));
+    }
+
+    #[test]
+    fn summary_matches_the_month_total() {
+        let ledger = ledger();
+        let add = |when: &str, merchant: &str, amount: i64, kind: &str| {
+            change(serde_json::json!({"op": "add", "occurred_at": when, "merchant": merchant, "amount": amount, "kind": kind}))
+        };
+        let changes = [
+            add("2026-11-10 10:00", "가게", 7_000, "approval"),
+            add("2026-11-20 10:00", "가게", 9_000, "approval"),
+            add("2026-12-05 10:00", "가게", 10_000, "approval"),
+            add("2026-12-06 10:00", "마트", 4_000, "cancel"),
+            change(serde_json::json!({"op": "label", "merchant": "가게", "category": "쇼핑"})),
+        ];
+        ledger.apply("agent", &changes).unwrap();
+        let month = "2026-12";
+        let today = NaiveDate::from_ymd_opt(2026, 12, 14).unwrap();
+        let summary = ledger.summary_at(month, today).unwrap();
+        assert_eq!(summary.spent, ledger.month(month).unwrap().spent);
+        assert_eq!((summary.spent, summary.previous, summary.through), (6_000, 7_000, 14));
+        assert_eq!(summary.categories.iter().map(|sum| sum.spent).sum::<i64>(), summary.spent);
+        assert_eq!(summary.categories.last().unwrap().category, None);
     }
 }

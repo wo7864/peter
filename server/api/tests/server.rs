@@ -149,6 +149,7 @@ async fn spawn_server_extras(
         projects,
         calendar,
         ledger: Arc::new(ledger::Ledger::in_memory(ledger::Config::default()).unwrap()),
+        ledger_model: None,
         schedules: Arc::new(Scheduler::new(Arc::clone(&sessions), store)),
         sessions,
         devices: Arc::clone(&devices) as _,

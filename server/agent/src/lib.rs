@@ -32,7 +32,7 @@ pub use projects::{
     ProjectService, Publish, ThreadLimits, ThreadSummary, artifact_tab, folders_text,
     search_config,
 };
-pub use prompt::{SYSTEM_PROMPT, system_prompt};
+pub use prompt::{A2UI_PROMPT, SYSTEM_PROMPT, system_prompt};
 pub use push::PushService;
 pub use registry::{RegistryError, ToolRegistry};
 pub use router_control::{RoleOption, RouterControl, RouterRoles};
