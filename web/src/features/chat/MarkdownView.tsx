@@ -1,8 +1,23 @@
-import { useState, type ReactNode } from 'react'
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { enter } from '../../shared/ui/motion'
 import { parseMarkdown, type Block, type Inline } from './markdown'
 
 export function Markdown({ text }: { text: string }) {
-  return <div className="markdown">{parseMarkdown(text).map(renderBlock)}</div>
+  const blocks = parseMarkdown(text)
+  const root = useRef<HTMLDivElement>(null)
+  const shown = useRef<number | null>(null)
+  // 답이 이어지며 문단이 하나씩 늘 때만 새 문단을 흐리게 시작한다. 글자와 종류가 바뀐 문단은 그대로 둔다.
+  useLayoutEffect(() => {
+    const before = shown.current
+    shown.current = blocks.length
+    if (before === null || blocks.length <= before || blocks.length - before > 2) return
+    for (const block of [...(root.current?.children ?? [])].slice(before)) enter(block as HTMLElement, { opacity: 0 }, 'fast')
+  }, [blocks.length])
+  return (
+    <div className="markdown" ref={root}>
+      {blocks.map(renderBlock)}
+    </div>
+  )
 }
 
 /** 코드 블록. 마우스를 올리면 오른쪽 위에 복사 버튼이 뜬다. */

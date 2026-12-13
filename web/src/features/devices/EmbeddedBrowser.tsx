@@ -57,7 +57,10 @@ function covered(slot: HTMLElement): boolean {
     [left + inset, bottom - inset],
     [right - inset, bottom - inset],
   ]
+  // 닫히는 중인 대화상자·메뉴는 누를 수 없어 `elementFromPoint`에 잡히지 않는다. 다 사라진 뒤에 웹뷰를 올린다.
+  const closing = [...document.querySelectorAll('.motion-ghost')].map((ghost) => ghost.getBoundingClientRect())
   return points.some(([x, y]) => {
+    if (closing.some((rect) => x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom)) return true
     const hit = document.elementFromPoint(x, y)
     return hit === null || !slot.contains(hit)
   })

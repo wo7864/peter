@@ -884,6 +884,7 @@ button.link {
   border-radius: 10px;
   background: var(--panel);
   box-shadow: 0 6px 20px rgb(0 0 0 / 0.14);
+  animation: mo-up var(--dur-base) var(--ease-out);
 }
 
 .reminder p {
@@ -1244,7 +1245,7 @@ button.link {
     border: none;
     border-radius: 0;
     font-size: calc(15 / 14 * var(--fs));
-    animation: cal-sheet-up 0.22s cubic-bezier(0.2, 0.8, 0.2, 1);
+    animation: mo-sheet var(--dur-screen) var(--ease-out);
   }
 
   .cal-modal .modal-head {
@@ -1360,14 +1361,3 @@ button.link {
   }
 }
 
-@keyframes cal-sheet-up {
-  from {
-    transform: translateY(100%);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .modal.cal-modal {
-    animation: none;
-  }
-}

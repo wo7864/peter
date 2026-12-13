@@ -154,15 +154,15 @@ function DesktopShell({ schedules, usage }: { schedules: ReturnType<typeof useSc
         usage={usage}
       />
       {route.page === 'calendar' ? (
-        <div className="page">
+        <div key="calendar" className="page">
           <CalendarPage onOpenSession={showSession} />
         </div>
       ) : route.page === 'ledger' ? (
-        <div className="page">
+        <div key="ledger" className="page">
           <LedgerPage />
         </div>
       ) : route.page === 'games' ? (
-        <div className="page">
+        <div key="games" className="page">
           <GameZone route={route} onNavigate={navigate} schedules={schedules} onOpenSession={showSession} />
         </div>
       ) : (

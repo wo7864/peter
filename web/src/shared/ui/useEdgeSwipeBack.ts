@@ -49,11 +49,12 @@ export function useEdgeSwipeBack(target: RefObject<HTMLElement | null>, onBack: 
       if (!start) return
       start = null
       if (horizontal && dx > BACK_PX) {
-        reset()
+        // 화면이 바뀌는 순간(`ScreenTransition`) 손을 뗀 자리에서 이어서 넘긴다. 바뀌지 않으면 되돌린다.
         latest.current?.()
+        window.setTimeout(reset, 300)
         return
       }
-      element.style.transition = 'transform 0.18s ease'
+      element.style.transition = 'transform var(--dur-base) var(--ease-out)'
       element.style.transform = ''
       window.setTimeout(reset, 200)
     }

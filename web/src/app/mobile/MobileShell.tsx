@@ -15,7 +15,7 @@ import { useLayout } from '../../features/workspace/layout'
 import { findSession, useSessionLinks } from '../../features/workspace/openSession'
 import { postJson } from '../../shared/api/http'
 import { usePolled } from '../../shared/api/usePolled'
-import { goBack, pushHash, switchHash } from '../../shared/navigation/history'
+import { goBack, markOwnNavigation, pushHash, switchHash } from '../../shared/navigation/history'
 import { isStandalone } from '../../shared/platform/viewport'
 import type { AccountUsage } from '../../shared/types/AccountUsage'
 import type { ProjectDetailInfo } from '../../shared/types/ProjectDetailInfo'
@@ -25,6 +25,7 @@ import { BottomSheet } from '../../shared/ui/BottomSheet'
 import { ConfirmHost } from '../../shared/ui/ConfirmHost'
 import { EmptyState, SkeletonList } from '../../shared/ui/EmptyState'
 import { Icon } from '../../shared/ui/icons'
+import { scrollBehavior } from '../../shared/ui/motion'
 import { PullToRefresh } from '../../shared/ui/PullToRefresh'
 import { ToastHost } from '../../shared/ui/Toast'
 import { showToast } from '../../shared/ui/toastStore'
@@ -32,6 +33,7 @@ import { IconButton, TopBar } from '../../shared/ui/TopBar'
 import { useEdgeSwipeBack } from '../../shared/ui/useEdgeSwipeBack'
 import { ConnectionBanner } from './ConnectionBanner'
 import { MoreScreen } from './MoreScreen'
+import { ScreenTransition } from './ScreenTransition'
 import { TabBar, type MobileTab } from './TabBar'
 import '../../shared/ui/ui.css'
 import './mobile.css'
@@ -73,6 +75,20 @@ function tabOf(route: Route): MobileTab {
   }
 }
 
+/** 화면을 가리키는 값과 단계(목록 0, 대화·더보기 안쪽 1, 스레드 2). 화면이 넘어가는 방향을 정한다. */
+function screenOf(route: Route, chat: OpenChat | null): { id: string; depth: number } {
+  switch (route.page) {
+    case 'sessions':
+      return { id: 'sessions', depth: 0 }
+    case 'work':
+      return { id: `chat:${chat?.session}`, depth: chat?.thread ? 2 : 1 }
+    case 'more':
+      return { id: `more:${route.section ?? ''}`, depth: route.section ? 1 : 0 }
+    default:
+      return { id: route.page, depth: 1 }
+  }
+}
+
 /** 각 탭을 처음 누를 때 여는 화면. 프로젝트 탭은 프로젝트 목록에서 시작한다. */
 const TAB_HOME: Record<MobileTab, string> = { chat: '#sessions', more: '#more' }
 
@@ -92,6 +108,7 @@ export function MobileShell({ schedules, usage }: Props) {
   }, [active, route])
 
   const openChat = (next: OpenChat) => {
+    if (next.session !== chat?.session) markOwnNavigation()
     setChat(next)
     try {
       sessionStorage.setItem(CHAT_KEY, JSON.stringify(next))
@@ -130,7 +147,7 @@ export function MobileShell({ schedules, usage }: Props) {
 
   const scrollToTop = () => {
     const target = screen.current?.querySelector<HTMLElement>('.m-scroll, .messages')
-    target?.scrollTo({ top: 0, behavior: 'smooth' })
+    target?.scrollTo({ top: 0, behavior: scrollBehavior() })
   }
 
   const selectTab = (tab: MobileTab) => {
@@ -159,7 +176,7 @@ export function MobileShell({ schedules, usage }: Props) {
 
   return (
     <div className="m-shell" data-tab={active}>
-      <main className="m-screen" ref={screen}>
+      <ScreenTransition screen={screen} tab={active} {...screenOf(route, chat)}>
         {route.page === 'sessions' && <ProjectHome scrollRef={scroller} onOpen={openProject} />}
         {route.page === 'work' && chat && (
           <ChatStoreProvider sessionId={chat.session}>
@@ -202,7 +219,7 @@ export function MobileShell({ schedules, usage }: Props) {
           />
         )}
         {route.page !== 'work' && <ConnectionBanner watchChat={false} />}
-      </main>
+      </ScreenTransition>
       <TabBar active={active} working={working} onSelect={selectTab} />
       <ReminderCenter />
       <ConfirmHost />

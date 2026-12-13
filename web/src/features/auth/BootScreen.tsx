@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useNarrowScreen } from '../../shared/platform/viewport'
+import { useLeave } from '../../shared/ui/motion'
 import './boot.css'
 
 /** 이 시간이 지나도 연결되지 않으면 로딩 대신 연결 오류로 본다. */
@@ -23,9 +24,13 @@ export function BootScreen() {
     }
   }, [])
 
+  // 연결되면 작업 화면 위에서 흐려진다.
+  const root = useRef<HTMLElement>(null)
+  useLeave(root, 'boot')
+
   const failed = slow || !online
   return (
-    <main className="boot" data-failed={failed || undefined}>
+    <main ref={root} className="boot" data-failed={failed || undefined}>
       <PeterMark />
       {failed ? (
         <div className="boot-error" role="alert">

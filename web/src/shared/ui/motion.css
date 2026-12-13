@@ -1,0 +1,90 @@
+/* 화면 움직임의 공통 값과 나타나는 모습. 사라지는 모습과 자리 이동은 `motion.ts`가 맡는다. */
+:root {
+  --dur-press: 90ms;
+  --dur-fast: 140ms;
+  --dur-base: 200ms;
+  --dur-screen: 280ms;
+  --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --ease-in: cubic-bezier(0.4, 0, 1, 1);
+  --ease-move: cubic-bezier(0.3, 0.7, 0.1, 1);
+  /* 움직이는 거리의 배율. 움직임을 줄인 기기에서는 0이라 흐려짐만 남는다. */
+  --move: 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --dur-press: 0ms;
+    --dur-fast: 80ms;
+    --dur-base: 80ms;
+    --dur-screen: 80ms;
+    --move: 0;
+  }
+}
+
+button {
+  transition:
+    background-color var(--dur-press) var(--ease-out),
+    border-color var(--dur-press) var(--ease-out),
+    color var(--dur-press) var(--ease-out),
+    transform var(--dur-press) var(--ease-out);
+}
+
+/* 사라지는 복사본. 나타나는 애니메이션이 다시 돌지 않게 끈다. */
+.motion-ghost {
+  pointer-events: none !important;
+}
+
+.motion-ghost:not([data-running]),
+.motion-ghost:not([data-running]) *,
+.motion-ghost:not([data-running]) *::before,
+.motion-ghost:not([data-running]) *::after {
+  animation: none !important;
+  transition: none !important;
+}
+
+@keyframes mo-fade {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes mo-menu {
+  from {
+    opacity: 0;
+    transform: translateY(calc(-4px * var(--move))) scale(calc(1 - 0.02 * var(--move)));
+  }
+}
+
+@keyframes mo-dialog {
+  from {
+    opacity: 0;
+    transform: translateY(calc(8px * var(--move))) scale(calc(1 - 0.015 * var(--move)));
+  }
+}
+
+@keyframes mo-up {
+  from {
+    opacity: 0;
+    transform: translateY(calc(6px * var(--move)));
+  }
+}
+
+@keyframes mo-drop {
+  from {
+    opacity: 0;
+    transform: translateY(calc(-12px * var(--move)));
+  }
+}
+
+@keyframes mo-side {
+  from {
+    opacity: 0;
+    transform: translateX(calc(24px * var(--move)));
+  }
+}
+
+@keyframes mo-sheet {
+  from {
+    transform: translateY(calc(100% * var(--move)));
+  }
+}

@@ -10,6 +10,12 @@
   text-align: center;
 }
 
+/* 사라지는 복사본은 새 화면을 덮은 채 흐려진다. */
+.boot.motion-ghost {
+  z-index: 100;
+  background: var(--bg);
+}
+
 .boot-mark {
   width: 148px;
   overflow: visible;

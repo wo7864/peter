@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import { withSidebarMotion } from './sidebarMotion'
 
 /** 사이드바를 접어 두었는지(`hidden`). */
 const KEY = 'peter.sidebar'
@@ -14,8 +15,10 @@ export const useSidebar = create<SidebarState>((set) => ({
   hidden: localStorage.getItem(KEY) === 'hidden',
   mounted: false,
   toggle: () =>
-    set((state) => {
-      localStorage.setItem(KEY, state.hidden ? 'full' : 'hidden')
-      return { hidden: !state.hidden }
-    }),
+    withSidebarMotion(() =>
+      set((state) => {
+        localStorage.setItem(KEY, state.hidden ? 'full' : 'hidden')
+        return { hidden: !state.hidden }
+      }),
+    ),
 }))

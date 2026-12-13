@@ -1,4 +1,5 @@
 import { useEffect, useRef, type ReactNode } from 'react'
+import { useLeave } from './motion'
 import './ui.css'
 
 /** 열려 있는 대화상자들. Esc는 맨 위(마지막으로 연) 것만 닫는다. */
@@ -22,6 +23,8 @@ interface Props {
  */
 export function Modal({ title, onClose, children, className, backdropClassName, header = true }: Props) {
   const panel = useRef<HTMLDivElement>(null)
+  const backdrop = useRef<HTMLDivElement>(null)
+  useLeave(backdrop, 'dialog')
   // 부모가 매번 새 함수를 넘겨도 초점을 다시 옮기지 않도록 최신 값만 기억한다.
   const close = useRef(onClose)
   useEffect(() => {
@@ -49,6 +52,7 @@ export function Modal({ title, onClose, children, className, backdropClassName, 
 
   return (
     <div
+      ref={backdrop}
       className={backdropClassName ? `modal-backdrop ${backdropClassName}` : 'modal-backdrop'}
       role="presentation"
       onMouseDown={(event) => {
