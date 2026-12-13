@@ -20,6 +20,11 @@ use sha2::{Digest, Sha256};
 pub use capture::Capture;
 pub use parse::{Kind, Parse, Parsed, parse_lines};
 
+/// 지난 기록을 한 번 훑을 때 올라갈 최대 쪽 수. 맨 위에 닿으면 거기서 멈춘다.
+pub const BACKFILL_PAGES: u32 = 40;
+/// 한 번에 새 내역이 여럿이면 더 읽는 쪽 수.
+const ADAPTIVE_PAGES: u32 = 6;
+
 /// 한 건이 이 금액을 넘으면 OCR 오독일 수 있어 확인을 요청한다.
 const SUSPECT_AMOUNT: i64 = 3_000_000;
 
@@ -154,7 +159,8 @@ impl Ledger {
                 memo TEXT,
                 created_at TEXT NOT NULL
             );
-            CREATE INDEX IF NOT EXISTS ledger_tx_time ON ledger_tx(occurred_at);",
+            CREATE INDEX IF NOT EXISTS ledger_tx_time ON ledger_tx(occurred_at);
+            CREATE TABLE IF NOT EXISTS ledger_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);",
         )
         .map_err(db)?;
         let status = Status {
@@ -167,6 +173,19 @@ impl Ledger {
             status: Mutex::new(status),
             config,
         })
+    }
+
+    fn backfilled(&self) -> bool {
+        lock(&self.conn)
+            .query_row("SELECT 1 FROM ledger_meta WHERE key='backfilled'", [], |_| Ok(()))
+            .optional()
+            .ok()
+            .flatten()
+            .is_some()
+    }
+
+    fn mark_backfilled(&self) {
+        let _ = lock(&self.conn).execute("INSERT OR REPLACE INTO ledger_meta (key, value) VALUES ('backfilled', '1')", []);
     }
 
     pub fn status(&self) -> Status {
@@ -256,17 +275,34 @@ impl Ledger {
         Ok(())
     }
 
-    /// OCR 줄에서 알림을 읽어 새 것만 넣는다.
+    /// OCR 줄에서 알림을 읽어 새 것만 넣는다(한 쪽).
     pub fn ingest(&self, lines: &[String]) -> Result<ScanReport> {
-        let parse = parse_lines(lines);
+        self.ingest_pages(std::slice::from_ref(&lines.to_vec()))
+    }
+
+    /// 화면 여러 쪽(첫 쪽이 최신)에서 알림을 읽어 새 것만 넣는다. 오래된 것부터 넣어야 누적 검산이 앞 내역을 본다.
+    pub fn ingest_pages(&self, pages: &[Vec<String>]) -> Result<ScanReport> {
         let now = Local::now();
         let conn = lock(&self.conn);
-        let mut parsed = parse.items;
-        parsed.sort_by_key(|item| (item.month, item.day, item.hour, item.minute));
+        let mut parsed = Vec::new();
+        let mut skipped = 0;
+        for page in pages {
+            let parse = parse_lines(page);
+            skipped += parse.skipped;
+            parsed.extend(parse.items);
+        }
+        let today = now.date_naive();
+        parsed.sort_by_key(|item| (year_for(item.month, today), item.month, item.day, item.hour, item.minute));
         let found = parsed.len();
         let mut added = 0;
+        let created_at = now.format("%Y-%m-%d %H:%M:%S").to_string();
         for item in parsed {
-            if insert(&conn, &item, now.date_naive(), &now.format("%Y-%m-%d %H:%M:%S").to_string())? {
+            // 화면 가장자리에 잘린 알림은 가맹점이 비어 있다. 다음 쪽·다음 읽기에서 온전히 읽히면 그때 넣는다.
+            if item.merchant.is_empty() {
+                skipped += 1;
+                continue;
+            }
+            if insert(&conn, &item, today, &created_at)? {
                 added += 1;
             }
         }
@@ -275,14 +311,36 @@ impl Ledger {
             message: None,
             found,
             added,
-            skipped: parse.skipped,
+            skipped,
         })
     }
 
-    /// 채팅방 창을 지금 읽는다.
-    pub async fn scan(&self) -> ScanReport {
-        let report = match capture::read_chat(&self.config.chat_title).await {
-            Ok(Capture::Lines(lines)) => self.ingest(&lines).unwrap_or_else(failed),
+    /// 채팅방 창을 지금 읽는다. `pages`쪽만큼 위로 스크롤하며 읽는다(1이면 맨 아래 화면만).
+    /// 한 번에 새 내역이 여럿 들어오면 더 위쪽도 이어서 읽는다.
+    pub async fn scan(&self, pages: u32) -> ScanReport {
+        let mut report = self.scan_pages(pages.max(1)).await;
+        if pages <= 1 && report.result == "ok" && report.found >= 2 && report.added >= 2 {
+            let deeper = self.scan_pages(ADAPTIVE_PAGES).await;
+            if deeper.result == "ok" {
+                report = ScanReport {
+                    added: report.added + deeper.added,
+                    found: deeper.found,
+                    skipped: deeper.skipped,
+                    ..deeper
+                };
+            }
+        }
+        let mut status = lock(&self.status);
+        status.last_scan_at = Some(Local::now().format("%Y-%m-%d %H:%M:%S").to_string());
+        status.last_result = Some(report.result.clone());
+        status.last_message = report.message.clone();
+        status.last_added = report.added;
+        report
+    }
+
+    async fn scan_pages(&self, pages: u32) -> ScanReport {
+        match capture::read_chat(&self.config.chat_title, pages).await {
+            Ok(Capture::Pages(pages)) => self.ingest_pages(&pages).unwrap_or_else(failed),
             Ok(Capture::NotFound) => ScanReport {
                 result: "not_found".into(),
                 message: Some(format!("'{}' 채팅방 창이 열려 있지 않습니다", self.config.chat_title)),
@@ -298,13 +356,7 @@ impl Ledger {
                 skipped: 0,
             },
             Err(message) => failed(message),
-        };
-        let mut status = lock(&self.status);
-        status.last_scan_at = Some(Local::now().format("%Y-%m-%d %H:%M:%S").to_string());
-        status.last_result = Some(report.result.clone());
-        status.last_message = report.message.clone();
-        status.last_added = report.added;
-        report
+        }
     }
 
     /// 간격마다 채팅방을 읽는다. 간격이 0이면 곧바로 끝난다.
@@ -312,11 +364,19 @@ impl Ledger {
         if self.config.interval.is_zero() {
             return;
         }
+        // 처음 한 번은 지난 기록까지 훑는다.
+        if !self.backfilled() {
+            let report = self.scan(BACKFILL_PAGES).await;
+            tracing::info!(result = %report.result, added = report.added, "ledger backfill");
+            if report.result == "ok" {
+                self.mark_backfilled();
+            }
+        }
         let mut tick = tokio::time::interval(self.config.interval);
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             tick.tick().await;
-            let report = self.scan().await;
+            let report = self.scan(1).await;
             if report.added > 0 || report.result == "error" {
                 tracing::info!(result = %report.result, added = report.added, message = ?report.message, "ledger scan");
             }
@@ -384,10 +444,18 @@ fn insert(conn: &Connection, item: &Parsed, today: NaiveDate, created_at: &str) 
         item.minute
     );
     let id = key(&occurred_at, item);
-    if get(conn, &id)?.is_some() {
+    let suspect = check(conn, item, &occurred_at)?;
+    if let Some(existing) = get(conn, &id)? {
+        // 가장자리에 잘려 누적 금액 없이 저장됐던 내역이 온전히 읽히면 채워 넣는다.
+        if existing.cumulative.is_none() && item.cumulative.is_some() {
+            conn.execute(
+                "UPDATE ledger_tx SET merchant=?2, card=?3, installment=?4, cumulative=?5, suspect=?6 WHERE id=?1",
+                params![id, item.merchant, item.card, item.installment, item.cumulative, suspect],
+            )
+            .map_err(db)?;
+        }
         return Ok(false);
     }
-    let suspect = check(conn, item, &occurred_at)?;
     conn.execute(
         "INSERT INTO ledger_tx (id, occurred_at, merchant, amount, kind, card, installment, cumulative, suspect, created_at)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",

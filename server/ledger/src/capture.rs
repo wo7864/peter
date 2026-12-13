@@ -9,13 +9,16 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use serde::Deserialize;
 
 const SCRIPT: &str = include_str!("chat.ps1");
-const TIMEOUT: Duration = Duration::from_secs(60);
+/// 쪽마다 OCR이 1~2초 걸리고 스크롤도 기다리므로 쪽 수에 비례해 늘린다.
+fn timeout(pages: u32) -> Duration {
+    Duration::from_secs(30 + u64::from(pages) * 4)
+}
 
 /// 채팅방 창을 읽은 결과.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Capture {
-    /// OCR 줄(위에서 아래).
-    Lines(Vec<String>),
+    /// 화면 쪽마다 OCR 줄(위에서 아래). 첫 쪽이 맨 아래(최신)이고 뒤로 갈수록 과거다.
+    Pages(Vec<Vec<String>>),
     /// 제목이 맞는 채팅방 창이 없다.
     NotFound,
     /// 창이 최소화돼 있어 찍을 수 없다.
@@ -26,34 +29,35 @@ pub enum Capture {
 struct Output {
     status: String,
     #[serde(default)]
-    lines: Vec<String>,
+    pages: Vec<Vec<String>>,
     #[serde(default)]
     message: Option<String>,
 }
 
 /// 제목에 `title`이 들어 있는 카카오톡 채팅방 창을 읽는다.
-pub async fn read_chat(title: &str) -> Result<Capture, String> {
-    run(title).await
+pub async fn read_chat(title: &str, pages: u32) -> Result<Capture, String> {
+    run(title, pages).await
 }
 
 #[cfg(not(windows))]
-async fn run(_title: &str) -> Result<Capture, String> {
+async fn run(_title: &str, _pages: u32) -> Result<Capture, String> {
     Err("가계부 캡처는 Windows에서만 됩니다".into())
 }
 
 #[cfg(windows)]
-async fn run(title: &str) -> Result<Capture, String> {
+async fn run(title: &str, pages: u32) -> Result<Capture, String> {
     let utf16: Vec<u8> = SCRIPT.encode_utf16().flat_map(u16::to_le_bytes).collect();
     let encoded = STANDARD.encode(utf16);
     let mut command = tokio::process::Command::new("powershell.exe");
     command
         .args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", &encoded])
         .env("LEDGER_TITLE", title)
+        .env("LEDGER_PAGES", pages.max(1).to_string())
         .stdin(std::process::Stdio::null())
         .kill_on_drop(true)
         // CREATE_NO_WINDOW: 콘솔 창이 깜빡이며 포커스를 뺏지 않게 한다.
         .creation_flags(0x0800_0000);
-    let output = tokio::time::timeout(TIMEOUT, command.output())
+    let output = tokio::time::timeout(timeout(pages), command.output())
         .await
         .map_err(|_| "OCR 시간이 초과됐습니다".to_string())?
         .map_err(|error| format!("PowerShell을 실행할 수 없습니다: {error}"))?;
@@ -64,7 +68,7 @@ async fn run(title: &str) -> Result<Capture, String> {
         format!("OCR 결과를 읽을 수 없습니다: {}", stderr.trim().chars().take(200).collect::<String>())
     })?;
     match parsed.status.as_str() {
-        "ok" => Ok(Capture::Lines(parsed.lines)),
+        "ok" => Ok(Capture::Pages(parsed.pages)),
         "not_found" => Ok(Capture::NotFound),
         "minimized" => Ok(Capture::Minimized),
         _ => Err(parsed.message.unwrap_or_else(|| "알 수 없는 오류".into())),

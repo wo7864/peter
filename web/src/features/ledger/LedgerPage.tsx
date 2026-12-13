@@ -18,11 +18,11 @@ export function LedgerPage() {
   const line = statusLine(status.data)
   const refresh = () => Promise.all([view.refresh(), status.refresh()])
 
-  const scan = async () => {
+  const scan = async (pages = 1) => {
     setScanning(true)
     setError(null)
     try {
-      const report = await postJson<ScanReport>('/api/ledger/scan')
+      const report = await postJson<ScanReport>(`/api/ledger/scan?pages=${pages}`)
       if (report && report.result !== 'ok') setError(report.message ?? '읽지 못했습니다')
     } catch (cause) {
       setError(String(cause))
@@ -51,6 +51,9 @@ export function LedgerPage() {
         </div>
         <div className="ledger-actions">
           <span className={line.warn ? 'ledger-status warn' : 'ledger-status'}>{line.text}</span>
+          <button type="button" className="ghost" onClick={() => void scan(40)} disabled={scanning} title="채팅방을 위로 스크롤하며 지난 알림까지 읽습니다(포커스는 옮기지 않습니다)">
+            지난 기록 읽기
+          </button>
           <button type="button" onClick={() => void scan()} disabled={scanning}>
             {scanning ? '읽는 중…' : '지금 읽기'}
           </button>

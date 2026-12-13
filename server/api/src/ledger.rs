@@ -18,6 +18,12 @@ pub struct MonthQuery {
     month: Option<String>,
 }
 
+#[derive(Debug, Deserialize)]
+pub struct ScanQuery {
+    /// 위로 스크롤하며 읽을 쪽 수(기본 1).
+    pages: Option<u32>,
+}
+
 fn bad(message: String) -> Response {
     (StatusCode::BAD_REQUEST, message).into_response()
 }
@@ -35,8 +41,8 @@ pub async fn status(State(state): State<AppState>) -> Response {
 }
 
 /// 채팅방을 지금 읽는다(수십 초 걸릴 수 있다).
-pub async fn scan(State(state): State<AppState>) -> Response {
-    Json(state.ledger.scan().await).into_response()
+pub async fn scan(State(state): State<AppState>, Query(query): Query<ScanQuery>) -> Response {
+    Json(state.ledger.scan(query.pages.unwrap_or(1).clamp(1, ledger::BACKFILL_PAGES)).await).into_response()
 }
 
 pub async fn update(
