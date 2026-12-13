@@ -21,7 +21,7 @@ pub use capture::Capture;
 pub use parse::{Kind, Parse, Parsed, parse_lines};
 
 /// 지난 기록을 한 번 훑을 때 올라갈 최대 쪽 수. 맨 위에 닿으면 거기서 멈춘다.
-pub const BACKFILL_PAGES: u32 = 40;
+pub const BACKFILL_PAGES: u32 = 80;
 /// 한 번에 새 내역이 여럿이면 더 읽는 쪽 수.
 const ADAPTIVE_PAGES: u32 = 6;
 
@@ -306,6 +306,7 @@ impl Ledger {
                 added += 1;
             }
         }
+        recheck(&conn)?;
         Ok(ScanReport {
             result: "ok".into(),
             message: None,
@@ -444,7 +445,7 @@ fn insert(conn: &Connection, item: &Parsed, today: NaiveDate, created_at: &str) 
         item.minute
     );
     let id = key(&occurred_at, item);
-    let suspect = check(conn, item, &occurred_at)?;
+    let suspect = check(conn, item, &occurred_at, &id)?;
     if let Some(existing) = get(conn, &id)? {
         // 가장자리에 잘려 누적 금액 없이 저장됐던 내역이 온전히 읽히면 채워 넣는다.
         if existing.cumulative.is_none() && item.cumulative.is_some() {
@@ -476,8 +477,36 @@ fn insert(conn: &Connection, item: &Parsed, today: NaiveDate, created_at: &str) 
     Ok(true)
 }
 
+/// 나중에 빠졌던 앞 내역이 채워지면 누적 검산 때문에 붙었던 확인 표시를 다시 따져 푼다.
+/// 사용자가 금액을 고친 내역(표시 없음)은 건드리지 않는다.
+fn recheck(conn: &Connection) -> Result<()> {
+    let mut statement = conn
+        .prepare("SELECT id, occurred_at, merchant, amount, kind, card, installment, cumulative, suspect, category, memo FROM ledger_tx WHERE suspect LIKE '누적 금액과%' ORDER BY occurred_at")
+        .map_err(db)?;
+    let rows = statement.query_map([], row).map_err(db)?.collect::<std::result::Result<Vec<_>, _>>().map_err(db)?;
+    for item in rows {
+        let parsed = Parsed {
+            month: 0,
+            day: 0,
+            hour: 0,
+            minute: 0,
+            merchant: item.merchant.clone(),
+            amount: item.amount,
+            kind: if item.kind == "cancel" { Kind::Cancel } else { Kind::Approval },
+            card: item.card.clone(),
+            installment: None,
+            cumulative: item.cumulative,
+        };
+        let suspect = check(conn, &parsed, &item.occurred_at, &item.id)?;
+        if suspect.is_none() {
+            conn.execute("UPDATE ledger_tx SET suspect=NULL WHERE id=?1", [&item.id]).map_err(db)?;
+        }
+    }
+    Ok(())
+}
+
 /// OCR 오독 검산. 이상하면 이유를 돌려준다.
-fn check(conn: &Connection, item: &Parsed, occurred_at: &str) -> Result<Option<String>> {
+fn check(conn: &Connection, item: &Parsed, occurred_at: &str, id: &str) -> Result<Option<String>> {
     if item.amount <= 0 {
         return Ok(Some("금액이 0 이하로 읽혔습니다".into()));
     }
@@ -495,17 +524,17 @@ fn check(conn: &Connection, item: &Parsed, occurred_at: &str) -> Result<Option<S
     let previous: Option<i64> = conn
         .query_row(
             "SELECT cumulative FROM ledger_tx
-             WHERE cumulative IS NOT NULL AND substr(occurred_at, 1, 7) = substr(?1, 1, 7) AND occurred_at <= ?1
+             WHERE cumulative IS NOT NULL AND substr(occurred_at, 1, 7) = substr(?1, 1, 7) AND occurred_at <= ?1 AND id != ?3
                AND (?2 IS NULL OR card IS ?2)
              ORDER BY occurred_at DESC LIMIT 1",
-            params![occurred_at, item.card],
+            params![occurred_at, item.card, id],
             |row| row.get(0),
         )
         .optional()
         .map_err(db)?;
     match previous {
         Some(previous) if previous + signed != cumulative => Ok(Some(format!(
-            "누적 금액과 맞지 않습니다(앞 누적 {previous} {signed:+} ≠ {cumulative})"
+            "누적 금액과 맞지 않습니다(앞 누적 {previous} {signed:+} ≠ {cumulative}). 빠진 알림이거나 숫자 오독입니다"
         ))),
         None if cumulative < item.amount && item.kind == Kind::Approval => {
             Ok(Some("누적 금액이 결제 금액보다 작습니다".into()))

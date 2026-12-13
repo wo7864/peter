@@ -51,7 +51,7 @@ export function LedgerPage() {
         </div>
         <div className="ledger-actions">
           <span className={line.warn ? 'ledger-status warn' : 'ledger-status'}>{line.text}</span>
-          <button type="button" className="ghost" onClick={() => void scan(40)} disabled={scanning} title="채팅방을 위로 스크롤하며 지난 알림까지 읽습니다(포커스는 옮기지 않습니다)">
+          <button type="button" className="ghost" onClick={() => void scan(80)} disabled={scanning} title="채팅방을 위로 스크롤하며 지난 알림까지 읽습니다(포커스는 옮기지 않습니다)">
             지난 기록 읽기
           </button>
           <button type="button" onClick={() => void scan()} disabled={scanning}>

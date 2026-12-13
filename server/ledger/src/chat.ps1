@@ -116,7 +116,7 @@ $list = [LedgerWin]::MessageList($top)
 $pages = 1
 if ($env:LEDGER_PAGES) { $pages = [Math]::Max(1, [int]$env:LEDGER_PAGES) }
 # 한 번에 올리는 칸 수. 화면이 겹치게 넉넉히 작게 잡는다(겹친 알림은 저장할 때 중복 제거).
-$step = 4
+$step = 2
 
 $out = New-Object System.Collections.ArrayList
 $scrolled = 0
@@ -136,7 +136,17 @@ try {
     $bitmap.Dispose()
   }
 } finally {
-  # 읽던 자리로 돌려 놓는다: 맨 아래로.
-  if ($scrolled -gt 0) { [LedgerWin]::Wheel($list, -($scrolled + 10)) }
+  # 읽던 자리로 돌려 놓는다: 화면이 더 안 바뀔 때까지(맨 아래) 내린다. 위로 갈수록 이전 대화를 더 불러오므로 넉넉히 내린다.
+  if ($scrolled -gt 0) {
+    [LedgerWin]::Wheel($list, -($scrolled + 10))
+    $last = ''
+    for ($k = 0; $k -lt 60; $k++) {
+      Start-Sleep -Milliseconds 300
+      $b = [LedgerWin]::Shot($top, $list, 1); $s = [LedgerWin]::Sig($b); $b.Dispose()
+      if ($s -eq $last) { break }
+      $last = $s
+      [LedgerWin]::Wheel($list, -20)
+    }
+  }
 }
 Done @{ status = 'ok'; pages = @($out | ForEach-Object { , @($_) }) }
