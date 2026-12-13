@@ -2,6 +2,7 @@
 
 mod browser;
 mod calendar;
+mod ledger;
 mod devices;
 mod error;
 mod fs;
@@ -59,6 +60,8 @@ pub struct Services {
     pub schedules: Arc<Scheduler>,
     /// 캘린더(로컬 + Google 동기화)와 비서 알림.
     pub calendar: Arc<CalendarService>,
+    /// 가계부(삼성카드 카톡 알림 OCR).
+    pub ledger: Arc<::ledger::Ledger>,
     pub devices: Arc<dyn DeviceCatalog>,
     pub emulators: Arc<dyn EmulatorControl>,
     /// 내장 브라우저. `browser` 툴셋을 켜지 않았으면 `None`.
@@ -185,6 +188,13 @@ pub fn router(guard: GuardConfig, services: Services) -> Router {
             patch(schedules::update).delete(schedules::delete),
         )
         .route("/api/schedules/{id}/run", post(schedules::run))
+        .route("/api/ledger", get(ledger::month))
+        .route("/api/ledger/status", get(ledger::status))
+        .route("/api/ledger/scan", post(ledger::scan))
+        .route(
+            "/api/ledger/transactions/{id}",
+            patch(ledger::update).delete(ledger::delete),
+        )
         .route("/api/calendar/calendars", get(calendar::calendars))
         .route(
             "/api/calendar/calendars/{id}",

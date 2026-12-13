@@ -17,6 +17,7 @@ members = [
     "self-heal",
     "gmail",
     "calendar",
+    "ledger",
     "google-calendar",
     "web-push",
     "embed-local",
@@ -47,6 +48,7 @@ dynamic-tools = { path = "dynamic-tools" }
 self-heal = { path = "self-heal" }
 gmail = { path = "gmail" }
 calendar = { path = "calendar" }
+ledger = { path = "ledger" }
 google-calendar = { path = "google-calendar" }
 google-oauth = { path = "google-oauth" }
 web-push = { path = "web-push" }

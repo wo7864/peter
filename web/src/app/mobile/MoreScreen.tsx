@@ -82,6 +82,7 @@ export function MoreScreen({ section, schedules, usage, scrollRef, panelProject,
       <div className="m-scroll more-root" ref={scrollRef}>
         <ul className="m-list more-list">
           <MoreRow icon="calendar" label="캘린더" onClick={() => pushHash(CALENDAR_PREFIX)} />
+          <MoreRow icon="ledger" label="가계부" onClick={() => pushHash('#ledger')} />
           <MoreRow icon="games" label="게임존" onClick={() => pushHash('#games')} />
           <MoreRow icon="clock" label="예약 실행" detail={`${schedules.list.length}개`} onClick={() => pushHash('#more/schedules')} />
           <MoreRow icon="screen" label="에뮬레이터 화면" onClick={() => onOpenPanel('emulator')} />

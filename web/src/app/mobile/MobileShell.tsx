@@ -4,6 +4,7 @@ import { ReminderCenter } from '../../features/calendar/ReminderCenter'
 import { parseCalendarHash } from '../../features/calendar/route'
 import { ChatView } from '../../features/chat/ChatView'
 import { ChatStoreProvider } from '../../features/chat/store'
+import { LedgerPage } from '../../features/ledger/LedgerPage'
 import { GameZone } from '../../features/games/GameZone'
 import { routeHash, useRoute, type Route } from '../../features/games/route'
 import { createBrowserTab, createDiffTab, createEmulatorTab } from '../../features/panels/tabs'
@@ -65,6 +66,7 @@ function tabOf(route: Route): MobileTab {
     case 'sessions':
       return 'chat'
     case 'calendar':
+    case 'ledger':
     case 'games':
     case 'more':
       return 'more'
@@ -120,6 +122,7 @@ export function MobileShell({ schedules, usage }: Props) {
       ? () => goBack('#sessions')
       : (route.page === 'more' && route.section) ||
           route.page === 'games' ||
+          route.page === 'ledger' ||
           (route.page === 'calendar' && !parseCalendarHash(window.location.hash).event)
         ? () => goBack('#more')
         : null
@@ -137,7 +140,7 @@ export function MobileShell({ schedules, usage }: Props) {
     }
     // 지금 탭을 다시 누르면 그 탭의 첫 화면으로, 이미 첫 화면이면 맨 위로.
     if (route.page === 'work') switchHash('#sessions')
-    else if ((route.page === 'more' && route.section) || route.page === 'calendar' || route.page === 'games') switchHash('#more')
+    else if ((route.page === 'more' && route.section) || route.page === 'calendar' || route.page === 'ledger' || route.page === 'games') switchHash('#more')
     else scrollToTop()
   }
 
@@ -165,6 +168,14 @@ export function MobileShell({ schedules, usage }: Props) {
           </ChatStoreProvider>
         )}
         {route.page === 'calendar' && <CalendarPage onOpenSession={showSession} />}
+        {route.page === 'ledger' && (
+          <>
+            <TopBar title="가계부" back={{ label: '더보기', onBack: () => goBack('#more') }} />
+            <div className="m-scroll">
+              <LedgerPage />
+            </div>
+          </>
+        )}
         {route.page === 'games' && (
           <>
             <TopBar title="게임존" back={{ label: '더보기', onBack: () => goBack('#more') }} />

@@ -10,6 +10,8 @@ export type Route =
   | { page: 'games'; game: string | null; panel: GamePanel | null; doc: string | null }
   /** 캘린더 페이지. 보기·날짜는 캘린더 기능이 `#calendar/...` 해시에서 직접 읽는다. */
   | { page: 'calendar' }
+  /** 가계부 페이지. */
+  | { page: 'ledger' }
   /** 휴대폰의 대화 목록 화면. 넓은 화면은 작업 공간으로 보여 준다. */
   | { page: 'sessions' }
   /** 휴대폰의 더보기 화면과 그 하위 화면. 넓은 화면은 작업 공간으로 보여 준다. */
@@ -22,12 +24,14 @@ const MORE_SECTIONS: MoreSection[] = ['schedules', 'panel', 'notify']
 
 const GAMES_PREFIX = '#games'
 const CALENDAR_PREFIX = '#calendar'
+const LEDGER_PREFIX = '#ledger'
 const SESSIONS_HASH = '#sessions'
 const MORE_PREFIX = '#more'
 
 /** `#games/<게임>/<서랍>/<문서>` 해시를 읽는다. 다른 해시(`#token=` 등)는 작업 공간이다. */
 export function parseRoute(hash: string): Route {
   if (hash.startsWith(CALENDAR_PREFIX)) return { page: 'calendar' }
+  if (hash.startsWith(LEDGER_PREFIX)) return { page: 'ledger' }
   if (hash === SESSIONS_HASH) return { page: 'sessions' }
   if (hash === MORE_PREFIX || hash.startsWith(`${MORE_PREFIX}/`)) {
     const section = hash.slice(MORE_PREFIX.length + 1)
@@ -50,6 +54,7 @@ export function parseRoute(hash: string): Route {
 export function routeHash(route: Route): string {
   if (route.page === 'work') return ''
   if (route.page === 'calendar') return CALENDAR_PREFIX
+  if (route.page === 'ledger') return LEDGER_PREFIX
   if (route.page === 'sessions') return SESSIONS_HASH
   if (route.page === 'more') return route.section ? `${MORE_PREFIX}/${route.section}` : MORE_PREFIX
   const panel = route.game ? route.panel : null

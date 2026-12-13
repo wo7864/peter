@@ -23,6 +23,7 @@ async-trait.workspace = true
 chrono-tz.workspace = true
 cli-agents.workspace = true
 domain.workspace = true
+ledger.workspace = true
 futures-util.workspace = true
 reqwest.workspace = true
 store-sqlite.workspace = true

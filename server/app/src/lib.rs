@@ -145,6 +145,7 @@ pub async fn start(config: Config) -> anyhow::Result<RunningServer> {
     tracing::info!(path = %config.db.display(), "session db");
     let browser = Arc::new(Browser::new(config.browser.clone()));
     let calendar = build_calendar(&config, &db, &store)?;
+    let ledger = build_ledger(&config)?;
     let traces = build_tracing(&config);
     let projects = Arc::new(
         ProjectService::new(Arc::clone(&db) as _)
@@ -287,6 +288,7 @@ pub async fn start(config: Config) -> anyhow::Result<RunningServer> {
         "self-heal watchdog ready"
     );
     let sync_loop = tokio::spawn(Arc::clone(&calendar).run_sync());
+    let ledger_loop = tokio::spawn(Arc::clone(&ledger).run());
     let push_client = match WebPushClient::load_or_create(
         &remote.vapid_file,
         remote
@@ -320,6 +322,7 @@ pub async fn start(config: Config) -> anyhow::Result<RunningServer> {
     let drain_sessions = Arc::clone(&sessions);
     let drain_schedules = Arc::clone(&schedules);
     let services = api::Services {
+        ledger,
         calendar,
         sessions,
         projects,
@@ -373,6 +376,7 @@ pub async fn start(config: Config) -> anyhow::Result<RunningServer> {
         schedule_loop.abort();
         relay_loop.abort();
         sync_loop.abort();
+        ledger_loop.abort();
         reminder_loop.abort();
         tailnet_loop.abort();
         if let Some(turn_push_loop) = turn_push_loop {
@@ -627,6 +631,26 @@ fn gemini_cli(config: cli_agents::GeminiConfig, instructions: &str) -> anyhow::R
 }
 
 /// 캘린더. `GOOGLE_*` 인증값이 있으면 Google과 동기화하고, 없으면 로컬 캘린더로만 동작한다.
+/// 가계부. 세션 DB 옆 `ledger.db`에 둔다.
+/// `LEDGER_CHAT_TITLE`(기본 `삼성카드`)은 읽을 카카오톡 채팅방 창 제목, `LEDGER_INTERVAL_SECS`(기본 180, 0이면 자동 읽기 끔)는 읽는 간격이다.
+fn build_ledger(config: &Config) -> anyhow::Result<Arc<ledger::Ledger>> {
+    let mut settings = ledger::Config::default();
+    if let Ok(title) = std::env::var("LEDGER_CHAT_TITLE") {
+        if !title.trim().is_empty() {
+            settings.chat_title = title.trim().to_owned();
+        }
+    }
+    if let Some(seconds) = std::env::var("LEDGER_INTERVAL_SECS").ok().and_then(|value| value.trim().parse::<u64>().ok()) {
+        settings.interval = Duration::from_secs(seconds);
+    }
+    let path = config.db.with_file_name("ledger.db");
+    tracing::info!(path = %path.display(), title = %settings.chat_title, "ledger");
+    let ledger = ledger::Ledger::open(&path, settings)
+        .map_err(|message| anyhow::anyhow!(message))
+        .with_context(|| format!("failed to open the ledger {}", path.display()))?;
+    Ok(Arc::new(ledger))
+}
+
 fn build_calendar(
     config: &Config,
     db: &Arc<SqliteStore>,

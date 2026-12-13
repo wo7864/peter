@@ -1,12 +1,13 @@
 import {
   ArrowDown, ArrowUp, Bell, Calendar, Check, ChevronDown, ChevronLeft, ChevronRight, Clock, Columns2, Ellipsis, FileText, Folder, Gamepad2, GitCompare, Globe, Layers, Minus, Pin, Search, ArrowUpToLine,
-  Copy, MessageCircle, MessagesSquare, PanelLeft, Plus, RotateCw, Settings, Smartphone, Square, SquarePen, TriangleAlert, Wrench, X, type LucideIcon,
+  Copy, Wallet, MessageCircle, MessagesSquare, PanelLeft, Plus, RotateCw, Settings, Smartphone, Square, SquarePen, TriangleAlert, Wrench, X, type LucideIcon,
 } from 'lucide-react'
 
 /** 탭·동작 아이콘(Lucide). 모두 장식이므로 `aria-hidden`이고, 이름은 버튼의 `aria-label`이 맡는다. */
 const ICONS = {
   chat: MessageCircle,
   calendar: Calendar,
+  ledger: Wallet,
   games: Gamepad2,
   more: Ellipsis,
   back: ChevronLeft,

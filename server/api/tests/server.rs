@@ -148,6 +148,7 @@ async fn spawn_server_extras(
     let services = Services {
         projects,
         calendar,
+        ledger: Arc::new(ledger::Ledger::in_memory(ledger::Config::default()).unwrap()),
         schedules: Arc::new(Scheduler::new(Arc::clone(&sessions), store)),
         sessions,
         devices: Arc::clone(&devices) as _,

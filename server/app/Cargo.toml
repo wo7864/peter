@@ -21,6 +21,7 @@ device-browser.workspace = true
 store-sqlite.workspace = true
 cli-agents.workspace = true
 playbooks.workspace = true
+ledger.workspace = true
 rankingdak.workspace = true
 inflation-rpg.workspace = true
 dynamic-tools.workspace = true

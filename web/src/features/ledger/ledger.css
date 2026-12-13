@@ -1,0 +1,68 @@
+/* 가계부 페이지: 한 열, 날짜별 목록. 색은 Peter 기본 토큰만 쓴다. */
+.ledger {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  max-width: 760px;
+  width: 100%;
+  margin: 0 auto;
+  padding: 28px 24px 0;
+  font-size: calc(14 / 14 * var(--fs));
+}
+.ledger-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 16px 28px;
+  padding-bottom: 18px;
+  border-bottom: 1px solid var(--border);
+}
+.ledger-month { display: flex; align-items: center; gap: 6px; }
+.ledger-month h1 { margin: 0; font-size: calc(18 / 14 * var(--fs)); font-weight: 600; min-width: 7.5em; text-align: center; }
+.ledger-nav { padding: 4px 6px; background: none; border: none; color: var(--muted); }
+.ledger-nav:hover:not(:disabled) { color: var(--text); }
+.ledger-nav:disabled { opacity: 0.3; }
+.ledger-next svg { transform: rotate(180deg); }
+.ledger-total { display: flex; flex-direction: column; gap: 2px; }
+.ledger-total-label, .ledger-total-sub { color: var(--muted); font-size: calc(12 / 14 * var(--fs)); }
+.ledger-total strong { font-size: calc(24 / 14 * var(--fs)); font-weight: 600; font-variant-numeric: tabular-nums; }
+.ledger-actions { margin-left: auto; display: flex; align-items: center; gap: 12px; }
+.ledger-status { color: var(--muted); font-size: calc(12 / 14 * var(--fs)); }
+.ledger-status.warn { color: var(--error); }
+.ledger-body { flex: 1; min-height: 0; overflow-y: auto; padding: 8px 0 32px; }
+.ledger-empty { color: var(--muted); line-height: 1.6; padding: 32px 0; }
+.ledger-day { margin-top: 18px; }
+.ledger-day h2 {
+  display: flex;
+  justify-content: space-between;
+  margin: 0 0 4px;
+  font-size: calc(12 / 14 * var(--fs));
+  font-weight: 500;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.ledger-day ul { list-style: none; margin: 0; padding: 0; }
+.ledger-row {
+  display: grid;
+  grid-template-columns: 3.2em minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  padding: 9px 0;
+  border-bottom: 1px solid var(--border);
+}
+.ledger-time { color: var(--muted); font-size: calc(12 / 14 * var(--fs)); font-variant-numeric: tabular-nums; }
+.ledger-merchant { display: flex; flex-direction: column; min-width: 0; }
+.ledger-merchant > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ledger-meta { color: var(--muted); font-size: calc(12 / 14 * var(--fs)); }
+.ledger-flag { color: var(--error); }
+.ledger-row.suspect .ledger-amount { color: var(--error); }
+.ledger-amount { font-variant-numeric: tabular-nums; font-weight: 500; }
+.ledger-amount.cancel { color: var(--muted); }
+.ledger-amount-wrap { display: flex; align-items: center; gap: 10px; }
+.ledger-row-actions { display: none; gap: 2px; }
+.ledger-row:hover .ledger-row-actions, .ledger-row:focus-within .ledger-row-actions { display: flex; }
+.ledger-row-actions button, .ledger-edit .ghost { padding: 2px 6px; background: none; border: none; color: var(--muted); font-size: calc(12 / 14 * var(--fs)); }
+.ledger-row-actions button:hover, .ledger-edit .ghost:hover { color: var(--text); }
+.ledger-edit { display: flex; align-items: center; gap: 6px; }
+.ledger-edit input { width: 8em; text-align: right; font-variant-numeric: tabular-nums; }
