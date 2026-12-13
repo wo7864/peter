@@ -102,6 +102,16 @@ function Row({ item, onChanged, onError }: { item: Transaction; onChanged: () =>
     }
   }
 
+  /** 금액이 맞다고 확인한다(확인 필요 표시를 푼다). */
+  const confirmAmount = async () => {
+    try {
+      await patchJson(`/api/ledger/transactions/${item.id}`, { amount: item.amount })
+      await onChanged()
+    } catch (cause) {
+      onError(String(cause))
+    }
+  }
+
   const remove = async () => {
     if (!(await confirmDialog(`${item.merchant || '이 내역'} ${money(item.amount)}을(를) 지울까요?`, '지우기'))) return
     try {
@@ -132,6 +142,7 @@ function Row({ item, onChanged, onError }: { item: Transaction; onChanged: () =>
         <span className="ledger-amount-wrap">
           <span className={cancel ? 'ledger-amount cancel' : 'ledger-amount'}>{cancel ? '−' : ''}{money(item.amount)}</span>
           <span className="ledger-row-actions">
+            {item.suspect && <button type="button" className="ghost" onClick={() => void confirmAmount()}>맞아요</button>}
             <button type="button" className="ghost" onClick={() => { setAmount(String(item.amount)); setEditing(true) }}>금액 고치기</button>
             <button type="button" className="ghost" onClick={() => void remove()}>지우기</button>
           </span>

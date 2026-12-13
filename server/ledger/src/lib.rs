@@ -481,7 +481,7 @@ fn insert(conn: &Connection, item: &Parsed, today: NaiveDate, created_at: &str) 
 /// 사용자가 금액을 고친 내역(표시 없음)은 건드리지 않는다.
 fn recheck(conn: &Connection) -> Result<()> {
     let mut statement = conn
-        .prepare("SELECT id, occurred_at, merchant, amount, kind, card, installment, cumulative, suspect, category, memo FROM ledger_tx WHERE suspect LIKE '누적 금액과%' ORDER BY occurred_at")
+        .prepare("SELECT id, occurred_at, merchant, amount, kind, card, installment, cumulative, suspect, category, memo FROM ledger_tx WHERE suspect LIKE '앞 내역과 누적%' OR suspect LIKE '누적 금액과%' ORDER BY occurred_at")
         .map_err(db)?;
     let rows = statement.query_map([], row).map_err(db)?.collect::<std::result::Result<Vec<_>, _>>().map_err(db)?;
     for item in rows {
@@ -520,11 +520,11 @@ fn check(conn: &Connection, item: &Parsed, occurred_at: &str, id: &str) -> Resul
         return Ok(None);
     };
     let signed = if item.kind == Kind::Cancel { -item.amount } else { item.amount };
-    // 같은 달에서 바로 앞 내역의 누적 금액에 이번 금액을 더한 값과 맞는지 본다.
+    // 바로 앞 내역의 누적 금액에 이번 금액을 더한 값과 맞는지 본다.
     let previous: Option<i64> = conn
         .query_row(
             "SELECT cumulative FROM ledger_tx
-             WHERE cumulative IS NOT NULL AND substr(occurred_at, 1, 7) = substr(?1, 1, 7) AND occurred_at <= ?1 AND id != ?3
+             WHERE cumulative IS NOT NULL AND occurred_at <= ?1 AND id != ?3
                AND (?2 IS NULL OR card IS ?2)
              ORDER BY occurred_at DESC LIMIT 1",
             params![occurred_at, item.card, id],
@@ -532,15 +532,19 @@ fn check(conn: &Connection, item: &Parsed, occurred_at: &str, id: &str) -> Resul
         )
         .optional()
         .map_err(db)?;
-    match previous {
-        Some(previous) if previous + signed != cumulative => Ok(Some(format!(
-            "누적 금액과 맞지 않습니다(앞 누적 {previous} {signed:+} ≠ {cumulative}). 빠진 알림이거나 숫자 오독입니다"
-        ))),
+    Ok(match previous {
+        Some(previous) if previous + signed == cumulative => None,
+        // 누적이 줄었다면 새 집계 기간이 시작된 것이다. 이번 금액보다 작지만 않으면 받아들인다.
+        Some(previous) if cumulative < previous => (cumulative < item.amount && item.kind == Kind::Approval)
+            .then(|| "누적 금액이 결제 금액보다 작습니다. 숫자를 확인해 주세요".to_string()),
+        Some(previous) => Some(format!(
+            "앞 내역과 누적 금액이 이어지지 않습니다(앞 누적 {previous} {signed:+} ≠ {cumulative}). 빠진 알림이거나 숫자 오독입니다"
+        )),
         None if cumulative < item.amount && item.kind == Kind::Approval => {
-            Ok(Some("누적 금액이 결제 금액보다 작습니다".into()))
+            Some("누적 금액이 결제 금액보다 작습니다. 숫자를 확인해 주세요".to_string())
         }
-        _ => Ok(None),
-    }
+        None => None,
+    })
 }
 
 #[cfg(test)]
