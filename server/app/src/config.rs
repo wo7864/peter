@@ -150,6 +150,7 @@ impl Role {
             "gpt-5.6-luna" => "Codex GPT-5.6 Luna".into(),
             "gpt-6.2-sol" => self.paid_label("Codex GPT-6.2 Sol"),
             "gpt-6.2-astra" => self.paid_label("Codex GPT-6.2 Astra"),
+            "gpt-6.3-astra" => self.paid_label("Codex GPT-6.3 Astra"),
             other => other.to_owned(),
         }
     }
@@ -505,7 +506,12 @@ fn backend_from_env() -> anyhow::Result<Backend> {
                     None,
                     codex.clone(),
                 )?),
-                Role::Codex(codex_from_env(Some("gpt-6.2-astra".into()), None, codex)?),
+                Role::Codex(codex_from_env(
+                    Some("gpt-6.2-astra".into()),
+                    None,
+                    codex.clone(),
+                )?),
+                Role::Codex(codex_from_env(Some("gpt-6.3-astra".into()), None, codex)?),
             ];
             // 환경 변수로 정한 역할이 위 목록에 없으면 목록에 더한다.
             for role in [&think, &code] {
