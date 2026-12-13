@@ -138,6 +138,7 @@ function Talk({
 
   // 맨 아래를 보고 있을 때만 따라 내려간다. 내가 보낸 말은 늘 보여 준다.
   const stick = useRef(true)
+  const scrolled = useRef(0)
   const last = items.at(-1)
   useEffect(() => {
     if (last?.kind === 'user') stick.current = true
@@ -164,7 +165,10 @@ function Talk({
         ref={scroller}
         onScroll={(event) => {
           const { scrollTop, scrollHeight, clientHeight } = event.currentTarget
-          stick.current = scrollHeight - scrollTop - clientHeight < 48
+          // 카드가 커져서 아래가 늘어난 것은 사용자가 올린 것이 아니다.
+          if (scrollHeight - scrollTop - clientHeight < 48) stick.current = true
+          else if (scrollTop < scrolled.current) stick.current = false
+          scrolled.current = scrollTop
         }}
       >
         <div className="lt-items" ref={content} style={loaded ? undefined : { visibility: 'hidden' }}>
