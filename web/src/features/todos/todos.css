@@ -85,9 +85,18 @@
 
 .todo-panel li[data-status='completed'] .mark {
   color: var(--ok);
+  animation: todo-check var(--dur-base) var(--ease-out);
 }
 
 .todo-panel li[data-status='completed'] .content {
   color: var(--muted);
   text-decoration: line-through;
+}
+
+/* 체크 표시가 왼쪽부터 그려진다. */
+@keyframes todo-check {
+  from {
+    opacity: calc(var(--move));
+    clip-path: inset(0 calc(100% * var(--move)) 0 0);
+  }
 }

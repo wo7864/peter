@@ -1,11 +1,11 @@
 import { useLayoutEffect, useRef } from 'react'
 
 /**
- * 화면 움직임의 공통 도구. 시간과 곡선은 `motion.css`의 토큰과 같다.
+ * 화면 움직임의 공통 도구. 시간과 곡선은 `motion.css`의 토큰과 같고, 닫기용 두 값만 더 짧다.
  * 나타날 때는 CSS 애니메이션을 쓰고, 사라질 때는 React가 요소를 지우기 직전에 만든 복사본이 대신 사라진다.
  * 그래서 닫는 쪽 코드(초점·Esc·상태)는 기다리지 않고 바로 끝난다.
  */
-const DURATION = { fast: 140, base: 200, screen: 280 }
+const DURATION = { menuClose: 100, fast: 140, sheetClose: 180, base: 200, screen: 280 }
 const EASE = {
   out: 'cubic-bezier(0.2, 0.8, 0.2, 1)',
   in: 'cubic-bezier(0.4, 0, 1, 1)',
@@ -34,11 +34,13 @@ export function enter(
   return element.animate([{ ...from }, {}], { duration: DURATION[duration], easing: EASE[ease] })
 }
 
-/** `from` 높이에서 지금 높이까지 펼친다. */
-export function openHeight(element: HTMLElement, from: number): void {
-  if (reduced.matches) return
-  const height = element.offsetHeight
-  element.animate([{ height: `${from}px`, overflow: 'hidden' }, { height: `${height}px`, overflow: 'hidden' }], { duration: DURATION.base, easing: EASE.out })
+/** `from`(px) 아래쪽만 흐리게 시작해 나타나게 한다. 위쪽은 그대로 보인다. */
+export function revealBelow(element: HTMLElement, from: number): void {
+  element.style.maskImage = `linear-gradient(#000 ${from}px, rgb(0 0 0 / var(--reveal)) ${from}px)`
+  const animation = element.animate([{ '--reveal': 0 }, { '--reveal': 1 }] as Keyframe[], { duration: reduced.matches ? REDUCED_MS : DURATION.fast, easing: EASE.out })
+  animation.onfinish = animation.oncancel = () => {
+    element.style.maskImage = ''
+  }
 }
 
 interface LeaveOptions {
@@ -139,18 +141,18 @@ const FADE = { opacity: 0 }
 
 /** 사라지는 모습. 나타나는 모습은 `motion.css`에 있다. */
 const LEAVE = {
-  menu: (element: HTMLElement) => leave(element, { opacity: 0, transform: 'scale(0.98)' }),
+  menu: (element: HTMLElement) => leave(element, { opacity: 0, transform: 'scale(0.98)' }, { duration: 'menuClose' }),
   fade: (element: HTMLElement) => leave(element, FADE),
   toast: (element: HTMLElement) => leave(element, { opacity: 0, transform: 'translateY(-8px)' }, { pin: true }),
   drawer: (element: HTMLElement) => leave(element, { opacity: 0, transform: 'translateX(24px)' }),
   boot: (element: HTMLElement) => leave(element, FADE, { pin: true, keepRunning: true }),
   sheet: (element: HTMLElement) =>
-    leave(element, FADE, { duration: 'base', part: { selector: '.m-sheet', to: { transform: 'translateY(100%)' } } }),
+    leave(element, FADE, { duration: 'sheetClose', part: { selector: '.m-sheet', to: { transform: 'translateY(100%)' } } }),
   // 휴대폰에서 화면을 다 덮는 대화상자는 시트처럼 내려간다.
   dialog: (element: HTMLElement) => {
     const full = (element.querySelector<HTMLElement>('.modal')?.offsetHeight ?? 0) >= element.offsetHeight
     return leave(element, FADE, {
-      duration: full ? 'base' : 'fast',
+      duration: full ? 'sheetClose' : 'fast',
       part: { selector: '.modal', to: { transform: full ? 'translateY(100%)' : 'scale(0.985)' } },
     })
   },

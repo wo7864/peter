@@ -9,8 +9,8 @@ import type { PaneNode } from './layout'
 interface Box {
   element: HTMLElement
   rect: DOMRect
-  /** 대화의 스크롤 위치. 닫힌 칸을 사라지게 할 때 되살린다. */
-  scroll: number
+  /** 대화에서 지금 보이는 항목들과 첫 항목의 위치. 닫힌 칸을 사라지게 할 때 이것만 다시 그린다. */
+  seen: { items: Element[]; top: number } | null
 }
 
 const moving = new WeakMap<HTMLElement, Animation>()
@@ -21,9 +21,20 @@ export function readBoxes(root: HTMLElement): Map<string, Box> {
   for (const element of root.querySelectorAll<HTMLElement>('[data-col-key], [data-back-key], [data-leaf-key]')) {
     const { colKey, backKey, leafKey, attached } = element.dataset
     const key = colKey ? `col:${colKey}${attached ? '#pane' : ''}` : backKey ? `back:${backKey}` : `leaf:${leafKey}`
-    boxes.set(key, { element, rect: element.getBoundingClientRect(), scroll: element.querySelector('.messages')?.scrollTop ?? 0 })
+    boxes.set(key, { element, rect: element.getBoundingClientRect(), seen: colKey ? seenItems(element) : null })
   }
   return boxes
+}
+
+function seenItems(column: HTMLElement): Box['seen'] {
+  const messages = column.querySelector('.messages')
+  if (!messages) return null
+  const view = messages.getBoundingClientRect()
+  const items = [...messages.children].filter((item) => {
+    const rect = item.getBoundingClientRect()
+    return rect.bottom > view.top && rect.top < view.bottom
+  })
+  return { items, top: items.length > 0 ? items[0].getBoundingClientRect().top - view.top : 0 }
 }
 
 /** 옮기면 안 되는 칸: 네이티브 웹뷰가 따로 따라다니거나, 안에서 연 대화상자·메뉴의 기준점이 바뀐다. */
@@ -65,7 +76,7 @@ export function playBoxes(root: HTMLElement, before: Map<string, Box>): void {
 }
 
 /** React가 뗀 칸을 있던 자리에 잠깐 다시 놓고 흐린다. */
-function fadeOut(root: HTMLElement, { element, rect, scroll }: Box, base: DOMRect): void {
+function fadeOut(root: HTMLElement, { element, rect, seen }: Box, base: DOMRect): void {
   for (const frame of element.querySelectorAll('iframe, video, .modal-backdrop, .menu-backdrop, .ctx-menu, .menu')) frame.remove()
   markGhost(element)
   Object.assign(element.style, {
@@ -77,9 +88,16 @@ function fadeOut(root: HTMLElement, { element, rect, scroll }: Box, base: DOMRec
     height: `${rect.height}px`,
     margin: '0',
   })
+  // 긴 대화를 통째로 다시 배치하면 첫 프레임이 늦어지므로 보이던 항목만 남긴다.
+  const messages = element.querySelector<HTMLElement>('.messages')
+  if (messages && seen) {
+    messages.replaceChildren(...seen.items)
+    messages.style.overflow = 'hidden'
+    messages.style.paddingTop = '0'
+    const first = seen.items[0] as HTMLElement | undefined
+    if (first) first.style.marginTop = `${seen.top}px`
+  }
   root.append(element)
-  const messages = element.querySelector('.messages')
-  if (messages) messages.scrollTop = scroll
   dismiss(element, { opacity: '1', transform: 'none' }, { opacity: 0, transform: 'translateX(12px)' })
 }
 

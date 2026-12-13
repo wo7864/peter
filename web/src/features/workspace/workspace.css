@@ -540,7 +540,17 @@
 .pane-body > * {
   flex: 1;
   min-height: 0;
-  animation: mo-fade var(--dur-fast) var(--ease-out);
+}
+
+/* 실시간 화면(에뮬레이터·브라우저)은 움직이지 않는다. */
+.pane-body > *:not(.device-panel) {
+  animation: mo-fade var(--dur-press) var(--ease-out);
+}
+
+.side-count,
+.badge-wait,
+.col-badge {
+  animation: mo-fade var(--dur-press) var(--ease-out);
 }
 
 .col .chat {

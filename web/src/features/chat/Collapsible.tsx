@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState } from 'react'
-import { openHeight } from '../../shared/ui/motion'
+import { revealBelow } from '../../shared/ui/motion'
 import { UserContent } from '../a2ui/ChatA2ui'
 
 /** 코디네이터·Peter가 보낸 긴 글. 몇 줄만 보이고 "더보기"로 펼친다. */
@@ -15,8 +15,11 @@ export function Collapsible({ text }: { text: string }) {
   }, [text, open])
 
   useLayoutEffect(() => {
-    if (open && body.current && closedHeight.current !== null) openHeight(body.current, closedHeight.current)
+    const from = closedHeight.current
     closedHeight.current = null
+    if (!open || !body.current || from === null) return
+    // 높이는 움직이지 않고, 새로 드러난 아랫부분만 나타난다.
+    revealBelow(body.current, from)
   }, [open])
 
   const toggle = () => {

@@ -42,6 +42,13 @@ button {
   transition: none !important;
 }
 
+/* `revealBelow`가 새로 드러난 부분의 불투명도로 쓴다. */
+@property --reveal {
+  syntax: '<number>';
+  inherits: false;
+  initial-value: 1;
+}
+
 @keyframes mo-fade {
   from {
     opacity: 0;
