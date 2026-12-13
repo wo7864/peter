@@ -1,22 +1,34 @@
-import { useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { deleteRequest, patchJson, postJson } from '../../shared/api/http'
 import { usePolled } from '../../shared/api/usePolled'
+import { useNarrowScreen } from '../../shared/platform/viewport'
 import { Icon } from '../../shared/ui/icons'
 import { confirmDialog } from '../../shared/ui/confirmStore'
 import { dayLabel, money, monthLabel, shiftMonth, statusLine, thisMonth, type LedgerStatus, type MonthView, type ScanReport, type Transaction } from './model'
+import { LedgerTalk } from './LedgerTalk'
+import { useLedgerRev } from './talk'
 import './ledger.css'
 
 const POLL_MS = 15_000
 
-/** 가계부: 삼성카드 카카오톡 알림을 읽어 쌓은 월별 결제 내역. */
+/** 가계부: 삼성카드 카카오톡 알림을 읽어 쌓은 월별 결제 내역. 오른쪽 대화로 고치고 정리한다. */
 export function LedgerPage() {
   const [month, setMonth] = useState(thisMonth())
   const [scanning, setScanning] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const view = usePolled<MonthView>(`/api/ledger?month=${month}`, { intervalMs: POLL_MS, errorLabel: '가계부를 불러올 수 없습니다' })
+  const [talking, setTalking] = useState(false)
+  const [request, setRequest] = useState<string | null>(null)
+  const [pickedId, setPickedId] = useState<string | null>(null)
+  const rev = useLedgerRev((state) => state.rev)
+  const bump = useLedgerRev((state) => state.bump)
+  const view = usePolled<MonthView>(`/api/ledger?month=${month}`, { intervalMs: POLL_MS, errorLabel: '가계부를 불러올 수 없습니다', reloadKey: rev })
   const status = usePolled<LedgerStatus>('/api/ledger/status', { intervalMs: POLL_MS })
   const line = statusLine(status.data)
-  const refresh = () => Promise.all([view.refresh(), status.refresh()])
+  const refresh = async () => {
+    bump()
+    await Promise.all([view.refresh(), status.refresh()])
+  }
+  const openTalk = useTalkHistory(talking, setTalking)
 
   const scan = async (pages = 1) => {
     setScanning(true)
@@ -32,60 +44,148 @@ export function LedgerPage() {
   }
 
   const data = view.data
+  const picked = data?.days.flatMap((day) => day.items).find((item) => item.id === pickedId) ?? null
+  const unpick = useCallback(() => setPickedId(null), [])
+  const requestSent = useCallback(() => setRequest(null), [])
   return (
-    <div className="ledger">
-      <header className="ledger-head">
-        <div className="ledger-month">
-          <button type="button" className="ledger-nav" aria-label="이전 달" onClick={() => setMonth(shiftMonth(month, -1))}>
-            <Icon name="back" size={16} />
-          </button>
-          <h1>{monthLabel(month)}</h1>
-          <button type="button" className="ledger-nav ledger-next" aria-label="다음 달" disabled={month >= thisMonth()} onClick={() => setMonth(shiftMonth(month, 1))}>
-            <Icon name="back" size={16} />
-          </button>
+    <div className="ledger-page">
+      <div className="ledger">
+        <header className="ledger-head">
+          <div className="ledger-month">
+            <button type="button" className="ledger-nav" aria-label="이전 달" onClick={() => setMonth(shiftMonth(month, -1))}>
+              <Icon name="back" size={16} />
+            </button>
+            <h1>{monthLabel(month)}</h1>
+            <button type="button" className="ledger-nav ledger-next" aria-label="다음 달" disabled={month >= thisMonth()} onClick={() => setMonth(shiftMonth(month, 1))}>
+              <Icon name="back" size={16} />
+            </button>
+          </div>
+          <div className="ledger-total">
+            <span className="ledger-total-label">{month === thisMonth() ? '이번 달 지출' : '한 달 지출'}</span>
+            <strong>{money(data?.spent ?? 0)}</strong>
+            <span className="ledger-total-sub">{data?.count ?? 0}건</span>
+          </div>
+          <div className="ledger-actions">
+            {data && data.suspect_count > 0 && (
+              <button
+                type="button"
+                className="ledger-chip"
+                title="대화로 정리합니다"
+                onClick={() => {
+                  setPickedId(null)
+                setRequest(`${monthLabel(month)} 확인 필요한 것부터 정리해줘`)
+                  openTalk()
+                }}
+              >
+                확인 필요 {data.suspect_count}건
+              </button>
+            )}
+            <button type="button" className="ledger-icon ledger-talk-toggle" aria-label="가계부 대화" title="가계부 대화" aria-pressed={talking} onClick={() => (talking ? setTalking(false) : openTalk())}>
+              <Icon name="chat" size={18} />
+            </button>
+            <ScanMenu scanning={scanning} onScan={(pages) => void scan(pages)} />
+          </div>
+        </header>
+        {(line.warn || scanning) && <p className="ledger-status">{scanning ? '채팅방을 읽는 중…' : line.text}</p>}
+        {(error || view.error) && <p className="hint error">{error ?? view.error}</p>}
+        <div className="ledger-body">
+          {data && data.days.length === 0 && (
+            <p className="ledger-empty">
+              이 달 내역이 없습니다.
+              {month === thisMonth() && ` 카카오톡에서 '${status.data?.chat_title ?? '삼성카드'}' 채팅방을 열어 두면 결제 알림을 읽어 옵니다(최소화는 안 됩니다).`}
+            </p>
+          )}
+          {data?.days.map((day) => (
+            <section key={day.date} className="ledger-day">
+              <h2>
+                <span>{dayLabel(day.date)}</span>
+                <span>{money(day.spent)}</span>
+              </h2>
+              <ul>
+                {day.items.map((item) => (
+                  <Row key={item.id} item={item} picked={item.id === pickedId} onPick={() => setPickedId(item.id === pickedId ? null : item.id)} onChanged={refresh} onError={setError} />
+                ))}
+              </ul>
+            </section>
+          ))}
         </div>
-        <div className="ledger-total">
-          <span className="ledger-total-label">이번 달 지출</span>
-          <strong>{money(data?.spent ?? 0)}</strong>
-          <span className="ledger-total-sub">{data?.count ?? 0}건{data && data.suspect_count > 0 ? ` · 확인 필요 ${data.suspect_count}건` : ''}</span>
-        </div>
-        <div className="ledger-actions">
-          <span className={line.warn ? 'ledger-status warn' : 'ledger-status'}>{line.text}</span>
-          <button type="button" className="ghost" onClick={() => void scan(300)} disabled={scanning} title="채팅방을 위로 스크롤하며 지난 알림까지 읽습니다(포커스는 옮기지 않습니다)">
-            지난 기록 읽기
+        {!talking && (
+          <button type="button" className="ledger-ask" onClick={openTalk}>
+            <Icon name="chat" size={18} />
+            {picked ? `${picked.merchant || '고른 내역'}에 대해 말하기` : '가계부에 대해 말하기'}
           </button>
-          <button type="button" onClick={() => void scan()} disabled={scanning}>
-            {scanning ? '읽는 중…' : '지금 읽기'}
-          </button>
-        </div>
-      </header>
-      {(error || view.error) && <p className="hint error">{error ?? view.error}</p>}
-      <div className="ledger-body">
-        {data && data.days.length === 0 && (
-          <p className="ledger-empty">
-            이 달 내역이 없습니다.
-            {month === thisMonth() && ` 카카오톡에서 '${status.data?.chat_title ?? '삼성카드'}' 채팅방을 열어 두면 결제 알림을 읽어 옵니다(최소화는 안 됩니다).`}
-          </p>
         )}
-        {data?.days.map((day) => (
-          <section key={day.date} className="ledger-day">
-            <h2>
-              <span>{dayLabel(day.date)}</span>
-              <span>{money(day.spent)}</span>
-            </h2>
-            <ul>
-              {day.items.map((item) => (
-                <Row key={item.id} item={item} onChanged={refresh} onError={setError} />
-              ))}
-            </ul>
-          </section>
-        ))}
       </div>
+      {talking && <LedgerTalk month={month} picked={picked} onUnpick={unpick} request={request} onRequestSent={requestSent} onClose={() => setTalking(false)} />}
     </div>
   )
 }
 
-function Row({ item, onChanged, onError }: { item: Transaction; onChanged: () => Promise<unknown>; onError: (message: string) => void }) {
+/** 휴대폰에서는 대화가 화면을 다 덮으므로 뒤로 가기로 닫히게 한다. */
+function useTalkHistory(open: boolean, setOpen: (open: boolean) => void): () => void {
+  const narrow = useNarrowScreen()
+  const pushed = open && narrow
+  useEffect(() => {
+    if (!pushed) return
+    let popped = false
+    window.history.pushState({ ledgerTalk: true }, '')
+    const onPop = () => {
+      popped = true
+      setOpen(false)
+    }
+    window.addEventListener('popstate', onPop)
+    return () => {
+      window.removeEventListener('popstate', onPop)
+      if (!popped && (window.history.state as { ledgerTalk?: boolean } | null)?.ledgerTalk) window.history.back()
+    }
+  }, [pushed, setOpen])
+  return useCallback(() => setOpen(true), [setOpen])
+}
+
+/** 채팅방 읽기 메뉴. */
+function ScanMenu({ scanning, onScan }: { scanning: boolean; onScan: (pages: number) => void }) {
+  const [open, setOpen] = useState(false)
+  const root = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!open) return
+    const onDown = (event: PointerEvent) => {
+      if (!root.current?.contains(event.target as Node)) setOpen(false)
+    }
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setOpen(false)
+    }
+    window.addEventListener('pointerdown', onDown)
+    window.addEventListener('keydown', onKey)
+    return () => {
+      window.removeEventListener('pointerdown', onDown)
+      window.removeEventListener('keydown', onKey)
+    }
+  }, [open])
+  const run = (pages: number) => {
+    setOpen(false)
+    onScan(pages)
+  }
+  return (
+    <div className="ledger-menu" ref={root}>
+      <button type="button" className="ledger-icon" aria-label="더 보기" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}>
+        <Icon name="more" size={18} />
+      </button>
+      {open && (
+        <div role="menu">
+          <button type="button" role="menuitem" disabled={scanning} onClick={() => run(1)}>
+            지금 읽기
+          </button>
+          <button type="button" role="menuitem" disabled={scanning} onClick={() => run(300)}>
+            지난 기록 읽기
+            <i>채팅방을 위로 올리며 빠진 알림까지 찾아요</i>
+          </button>
+        </div>
+      )}
+    </div>
+  )
+}
+
+function Row({ item, picked, onPick, onChanged, onError }: { item: Transaction; picked: boolean; onPick: () => void; onChanged: () => Promise<unknown>; onError: (message: string) => void }) {
   const [editing, setEditing] = useState(false)
   const [amount, setAmount] = useState(String(item.amount))
   const cancel = item.kind === 'cancel'
@@ -123,15 +223,19 @@ function Row({ item, onChanged, onError }: { item: Transaction; onChanged: () =>
   }
 
   return (
-    <li className={item.suspect ? 'ledger-row suspect' : 'ledger-row'}>
+    <li className={['ledger-row', item.suspect && 'suspect', picked && 'picked'].filter(Boolean).join(' ')}>
       <span className="ledger-time">{item.occurred_at.slice(11)}</span>
-      <span className="ledger-merchant">
-        <span>{item.merchant || '(가맹점 미확인)'}</span>
+      <button type="button" className="ledger-merchant" aria-pressed={picked} title="고르면 대화에서 이 내역을 가리킵니다" onClick={onPick}>
+        <span className="ledger-name">
+          <b>{item.merchant || '(가맹점 미확인)'}</b>
+          {item.category && <i>{item.category}</i>}
+        </span>
         <span className="ledger-meta">
           {[cancel ? '취소' : null, item.installment && item.installment !== '일시불' ? item.installment : null, item.card ? `카드 ${item.card}` : null].filter(Boolean).join(' · ')}
-          {item.suspect && <span className="ledger-flag" title={item.suspect}> 확인 필요 — {item.suspect}</span>}
+          {item.suspect && <span className="ledger-flag" title={item.suspect}> 확인 필요</span>}
+          {item.memo && <span> {item.memo}</span>}
         </span>
-      </span>
+      </button>
       {editing ? (
         <span className="ledger-edit">
           <input aria-label="금액" inputMode="numeric" value={amount} onChange={(event) => setAmount(event.target.value)} onKeyDown={(event) => event.key === 'Enter' && void save()} autoFocus />

@@ -1,6 +1,7 @@
 import { Modal } from '../../shared/ui/Modal'
 import { createContext, useContext, useState, type CSSProperties, type ReactNode } from 'react'
 import { Markdown } from '../chat/MarkdownView'
+import { LedgerChanges, LedgerList, LedgerSummary } from '../ledger/LedgerCards'
 import {
   applyMessages,
   bindingPath,
@@ -191,6 +192,14 @@ function renderComponent(c: A2uiComponent, scope: Scope, depth: number): ReactNo
       return <StepsView c={c} scope={scope} aria={aria} />
     case 'Callout':
       return <CalloutView c={c} scope={scope} depth={depth} aria={aria} />
+    case 'LedgerChanges':
+      return <LedgerChanges batch={resolveString(c.batch, scope)} />
+    case 'LedgerSummary':
+      return <LedgerSummary month={resolveString(c.month, scope)} />
+    case 'LedgerList': {
+      const ids = resolve(c.ids, scope)
+      return <LedgerList title={resolveString(c.title, scope)} ids={Array.isArray(ids) ? ids.map(String) : []} />
+    }
     default:
       return <span className="a2ui-unsupported">지원하지 않는 컴포넌트: {c.component}</span>
   }

@@ -167,8 +167,8 @@ pub fn review(conn: &Connection, item: &Transaction) -> Result<Option<Review>> {
 /// 숫자 한 글자(다섯 자리부터는 두 글자)를 틀리거나 빠뜨려 생길 만한 차이인지.
 fn looks_alike(left: i64, right: i64) -> bool {
     let (left, right) = (left.to_string(), right.to_string());
-    // 앞자리가 통째로 빠진 것(5,000 → 85,000)은 빠진 알림과 구별할 수 없어 오독으로 보지 않는다.
-    if left.len() != right.len() && left.as_bytes()[0] != right.as_bytes()[0] {
+    // 맨 앞자리가 다르면(5,000 → 85,000, 24,900 → 65,900) 빠진 알림과 구별할 수 없어 오독으로 보지 않는다.
+    if left.as_bytes()[0] != right.as_bytes()[0] {
         return false;
     }
     let allowed = if left.len().min(right.len()) >= 5 { 2 } else { 1 };

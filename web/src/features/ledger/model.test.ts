@@ -13,7 +13,7 @@ describe('ledger model', () => {
   })
 
   it('warns when the chat window is missing', () => {
-    const status = { chat_title: '삼성카드', auto_interval_secs: 180, last_scan_at: '2026-12-13 20:30:00', last_result: 'not_found' as const, last_message: '창 없음', last_added: 0 }
+    const status = { chat_title: '삼성카드', auto_interval_secs: 180, last_scan_at: '2026-12-13 20:30:00', last_result: 'not_found' as const, last_message: '창 없음', last_added: 0, label_error: null }
     expect(statusLine(status)).toEqual({ text: '20:30 창 없음', warn: true })
   })
 })

@@ -171,9 +171,7 @@ export function MobileShell({ schedules, usage }: Props) {
         {route.page === 'ledger' && (
           <>
             <TopBar title="가계부" back={{ label: '더보기', onBack: () => goBack('#more') }} />
-            <div className="m-scroll">
-              <LedgerPage />
-            </div>
+            <LedgerPage />
           </>
         )}
         {route.page === 'games' && (
