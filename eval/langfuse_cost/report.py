@@ -74,34 +74,62 @@ def iso(at: datetime) -> str:
     return at.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
 
 
+FIELDS = "core,basic,time,metadata,model,usage,metrics"
+V2_LIMIT = 1000
+
+
+def _get(url, token, what):
+    request = urllib.request.Request(url, headers={"Authorization": f"Basic {token}"})
+    try:
+        with urllib.request.urlopen(request, timeout=60) as response:
+            return json.load(response)
+    except urllib.error.HTTPError as error:
+        raise SystemExit(f"Langfuse API 오류 {error.code} ({what})") from None
+    except urllib.error.URLError as error:
+        raise SystemExit(f"Langfuse에 연결하지 못했다: {error.reason}") from None
+
+
 def fetch_observations(base_url, public_key, secret_key, kind, start, end):
-    """`GET /api/public/observations`를 끝까지 넘겨 가며 받는다."""
+    """v2 관찰 API(`/api/public/v2/observations`)를 커서로 끝까지 넘겨 가며 받는다.
+
+    Langfuse Cloud·v4는 v1(`/api/public/observations`)을 없앴다(410). v2가 없는 옛 자체 호스팅(404)만 v1로 받는다.
+    """
     token = base64.b64encode(f"{public_key}:{secret_key}".encode()).decode()
+    base = base_url.rstrip("/")
+    out, cursor = [], None
+    while True:
+        params = {
+            "type": kind,
+            "fromStartTime": iso(start),
+            "toStartTime": iso(end),
+            "limit": V2_LIMIT,
+            "fields": FIELDS,
+        }
+        if cursor:
+            params["cursor"] = cursor
+        url = f"{base}/api/public/v2/observations?{urllib.parse.urlencode(params)}"
+        try:
+            body = _get(url, token, f"v2 {kind}")
+        except SystemExit as stop:
+            if "404" in str(stop) and not out:
+                return fetch_observations_v1(base, token, kind, start, end)
+            raise
+        out.extend(body.get("data", []))
+        cursor = (body.get("meta") or {}).get("cursor")
+        if not cursor:
+            return out
+
+
+def fetch_observations_v1(base, token, kind, start, end):
+    """옛 자체 호스팅(v3)용 `GET /api/public/observations`(쪽 번호)."""
     out, page = [], 1
     while True:
         query = urllib.parse.urlencode(
-            {
-                "type": kind,
-                "fromStartTime": iso(start),
-                "toStartTime": iso(end),
-                "page": page,
-                "limit": PAGE,
-            }
+            {"type": kind, "fromStartTime": iso(start), "toStartTime": iso(end), "page": page, "limit": PAGE}
         )
-        request = urllib.request.Request(
-            f"{base_url.rstrip('/')}/api/public/observations?{query}",
-            headers={"Authorization": f"Basic {token}"},
-        )
-        try:
-            with urllib.request.urlopen(request, timeout=60) as response:
-                body = json.load(response)
-        except urllib.error.HTTPError as error:
-            raise SystemExit(f"Langfuse API 오류 {error.code} ({kind}, page {page})") from None
-        except urllib.error.URLError as error:
-            raise SystemExit(f"Langfuse에 연결하지 못했다: {error.reason}") from None
+        body = _get(f"{base}/api/public/observations?{query}", token, f"v1 {kind}, page {page}")
         out.extend(body.get("data", []))
-        pages = body.get("meta", {}).get("totalPages", 1)
-        if page >= pages:
+        if page >= (body.get("meta") or {}).get("totalPages", 1):
             return out
         page += 1
 
@@ -148,8 +176,9 @@ def cost_of(observation: dict):
     details = observation.get("costDetails") or observation.get("cost_details") or {}
     if "total" in details:
         return number(details["total"])
-    if observation.get("calculatedTotalCost") is not None:
-        return number(observation["calculatedTotalCost"])
+    for key in ("totalCost", "calculatedTotalCost"):
+        if observation.get(key) is not None:
+            return number(observation[key])
     return None
 
 
