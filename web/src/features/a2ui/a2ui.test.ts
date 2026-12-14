@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { actionText, parseActionText, parseJsonValues, splitA2ui } from './extract'
-import { progressModel, stepsModel, tableModel, toneOf } from './catalog'
+import { arcPath, chartKindOf, chartModel, chartSlices, niceTicks, progressModel, stepsModel, tableModel, toneOf } from './catalog'
 import { applyMessages, getPointer, resolve, setPointer, removePointer } from './protocol'
 
 describe('splitA2ui', () => {
@@ -148,5 +148,31 @@ describe('Peter 표시 컴포넌트 값 정리', () => {
     const surface = set.surfaces.r
     expect(surface.components.root.component).toBe('Callout')
     expect(resolve(surface.components.s.value, { data: surface.dataModel, base: '/' })).toBe(829)
+  })
+})
+
+describe('차트 모델', () => {
+  it('종류 별칭과 stacked 옵션을 읽는다', () => {
+    expect(chartKindOf('Doughnut')).toBe('donut')
+    expect(chartKindOf('stacked-bar')).toBe('stacked')
+    expect(chartKindOf('bar', true)).toBe('stacked')
+    expect(chartKindOf('모름')).toBe('bar')
+  })
+
+  it('파이는 첫 계열을 비중으로 바꾸고 8개를 넘으면 기타로 묶는다', () => {
+    const model = chartModel({ type: 'pie', labels: ['a', 'b', 'c'], series: [{ name: '지출', values: [30, 0, '70'] }] })
+    expect(chartSlices(model).map((slice) => [slice.label, slice.percent])).toEqual([['a', 30], ['c', 70]])
+    const many = chartModel({ type: 'donut', labels: 'abcdefghij'.split(''), series: [{ name: '', values: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] }] })
+    const slices = chartSlices(many)
+    expect(slices).toHaveLength(8)
+    expect(slices[7]).toMatchObject({ label: '기타', value: 1 + 2 + 3 })
+  })
+
+  it('눈금은 최대값을 덮고, 호는 한 바퀴를 넘지 않는다', () => {
+    const ticks = niceTicks(87_000)
+    expect(ticks[0]).toBe(0)
+    expect(ticks[ticks.length - 1]).toBeGreaterThanOrEqual(87_000)
+    expect(niceTicks(0)).toEqual([0, 1])
+    expect(arcPath(80, 80, 78, 48, 0, 1)).toContain('Z')
   })
 })

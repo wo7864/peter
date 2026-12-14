@@ -337,7 +337,93 @@
   height: auto;
 }
 
+.a2ui-chart-readout {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 10px;
+  min-height: 20px;
+  margin-bottom: 2px;
+  font-size: calc(12 / 14 * var(--fs));
+  font-variant-numeric: tabular-nums;
+}
+
+.a2ui-chart-readout span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.a2ui-chart-readout i {
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+}
+
+.a2ui-chart-total {
+  color: var(--muted);
+}
+
+.a2ui-chart-empty {
+  padding: 16px 0;
+  color: var(--muted);
+  font-size: calc(12 / 14 * var(--fs));
+}
+
+.a2ui-chart-round {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 20px;
+}
+
+.a2ui-chart-round svg {
+  flex: 0 0 auto;
+  width: min(160px, 100%);
+}
+
+.a2ui-chart-slices {
+  flex: 1 1 160px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: calc(13 / 14 * var(--fs));
+}
+
+.a2ui-chart-slices li {
+  display: grid;
+  grid-template-columns: 10px minmax(0, 1fr) auto 3.4em;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 4px;
+  border-radius: 6px;
+  font-variant-numeric: tabular-nums;
+}
+
+.a2ui-chart-slices li.active {
+  background: var(--surface);
+}
+
+.a2ui-chart-slices i {
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+}
+
+.a2ui-chart-slices .name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.a2ui-chart-slices .pct {
+  color: var(--muted);
+  text-align: right;
+}
+
 .a2ui-legend {
+  margin-top: 6px;
   display: flex;
   flex-wrap: wrap;
   gap: 10px;
