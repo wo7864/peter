@@ -16,7 +16,8 @@ import {
   type Scope,
   type Surface,
 } from './protocol'
-import { progressModel, stepsModel, tableModel, toneOf } from './catalog'
+import { chartModel, progressModel, stepsModel, tableModel, toneOf } from './catalog'
+import { ChartView } from './ChartView'
 import { effectiveData, useA2uiInputStore } from './store'
 import './a2ui.css'
 
@@ -179,7 +180,7 @@ function renderComponent(c: A2uiComponent, scope: Scope, depth: number): ReactNo
     case 'Slider':
       return <SliderView c={c} scope={scope} />
     case 'Chart':
-      return <ChartView c={c} scope={scope} aria={aria} />
+      return <ChartCard c={c} scope={scope} aria={aria} />
     case 'Stat':
       return <StatView c={c} scope={scope} aria={aria} />
     case 'Badge':
@@ -650,71 +651,16 @@ function SliderView({ c, scope }: { c: A2uiComponent; scope: Scope }) {
 
 // ── Peter 확장: 차트 ──
 
-const CHART_COLORS = ['var(--accent)', '#f59e0b', '#10b981', '#ef4444', '#8b5cf6', '#06b6d4']
-
-function ChartView({ c, scope, aria }: { c: A2uiComponent; scope: Scope; aria?: string }) {
-  const kind = resolveString(c.type ?? c.chartType, scope) === 'line' ? 'line' : 'bar'
-  const labelsRaw = resolve(c.labels, scope)
-  const seriesRaw = resolve(c.series, scope)
-  const labels = Array.isArray(labelsRaw) ? labelsRaw.map((label) => String(label)) : []
-  const series = (Array.isArray(seriesRaw) ? (seriesRaw as unknown[]).filter(isObject) : []).map((item) => ({
-    name: String(item.name ?? ''),
-    values: Array.isArray(item.values) ? item.values.map(Number) : [],
-  }))
-  const title = resolveString(c.title, scope)
-  const count = Math.max(labels.length, ...series.map((item) => item.values.length), 1)
-  const peak = Math.max(1e-9, ...series.flatMap((item) => item.values.filter(Number.isFinite)))
-  const width = 320
-  const height = 160
-  const left = 8
-  const bottom = 18
-  const plot = height - bottom - 6
-  const slot = (width - left * 2) / count
-  const y = (value: number) => 6 + plot - (Math.max(0, value) / peak) * plot
-  return (
-    <figure className="a2ui-chart" aria-label={aria ?? title}>
-      {title && <figcaption>{title}</figcaption>}
-      <svg viewBox={`0 0 ${width} ${height}`} role="img">
-        <line x1={left} x2={width - left} y1={6 + plot} y2={6 + plot} stroke="var(--border-strong)" />
-        {series.map((item, s) =>
-          kind === 'bar' ? (
-            item.values.map((value, i) => {
-              const barWidth = (slot * 0.7) / series.length
-              const x = left + i * slot + slot * 0.15 + s * barWidth
-              return (
-                <rect key={`${s}-${i}`} x={x} y={y(value)} width={barWidth} height={6 + plot - y(value)} rx={2} fill={CHART_COLORS[s % CHART_COLORS.length]}>
-                  <title>{`${item.name ? `${item.name} · ` : ''}${labels[i] ?? i}: ${value}`}</title>
-                </rect>
-              )
-            })
-          ) : (
-            <polyline
-              key={s}
-              fill="none"
-              stroke={CHART_COLORS[s % CHART_COLORS.length]}
-              strokeWidth={2}
-              points={item.values.map((value, i) => `${left + i * slot + slot / 2},${y(value)}`).join(' ')}
-            />
-          ),
-        )}
-        {labels.map((label, i) => (
-          <text key={i} x={left + i * slot + slot / 2} y={height - 4} textAnchor="middle" fontSize={10} fill="var(--muted)">
-            {label}
-          </text>
-        ))}
-      </svg>
-      {series.length > 1 && (
-        <div className="a2ui-legend">
-          {series.map((item, s) => (
-            <span key={s}>
-              <i style={{ background: CHART_COLORS[s % CHART_COLORS.length] }} />
-              {item.name}
-            </span>
-          ))}
-        </div>
-      )}
-    </figure>
-  )
+function ChartCard({ c, scope, aria }: { c: A2uiComponent; scope: Scope; aria?: string }) {
+  const model = chartModel({
+    type: resolve(c.type ?? c.chartType, scope),
+    stacked: resolve(c.stacked, scope),
+    labels: resolve(c.labels, scope),
+    series: resolve(c.series, scope),
+    values: resolve(c.values, scope),
+    unit: resolve(c.unit, scope),
+  })
+  return <ChartView model={model} title={resolveString(c.title, scope)} aria={aria} />
 }
 
 /** 메시지 목록만으로 화면들을 그린다. 아티팩트 패널처럼 채팅 밖에서 A2UI를 띄울 때 쓴다. */
