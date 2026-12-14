@@ -70,6 +70,14 @@ const HOME_VAR: &str = "USERPROFILE";
 #[cfg(not(windows))]
 const HOME_VAR: &str = "HOME";
 
+/// agy가 마지막 업데이트 확인을 15분 안에 했다고 보게 기록을 새로 쓴다. 기록이 없거나 오래되면 agy가 `--bg-updater`를
+/// 띄우고, 그 프로세스가 콘솔 없이 실행하는 `agy --version`이 보이는 콘솔 창을 연다. 대화마다 홈이 새로라 매 실행 전에 쓴다.
+fn touch_update_stamp(home: &Path) {
+    let dir = home.join(".gemini").join("antigravity-cli");
+    let _ = std::fs::create_dir_all(&dir)
+        .and_then(|()| std::fs::write(dir.join("last_check.timestamp"), b""));
+}
+
 impl GeminiCli {
     pub fn new(config: GeminiConfig, instructions: &str) -> std::io::Result<Self> {
         let workspace = config.root.join("workspace");
@@ -126,11 +134,7 @@ impl Cli for GeminiCli {
         let config_dir = home.join(".gemini").join("config");
         std::fs::create_dir_all(&config_dir)
             .map_err(|error| format!("agy 홈 폴더를 만들지 못했습니다: {error}"))?;
-        // 대화마다 홈이 새로라 마지막 업데이트 확인 기록이 없다. 비워 두면 agy가 매번 `--bg-updater`를 띄우고,
-        // 그 프로세스가 콘솔 없이 실행하는 `agy --version`이 보이는 콘솔 창을 연다. 15분 안의 기록을 남겨 건너뛰게 한다.
-        let app_dir = home.join(".gemini").join("antigravity-cli");
-        let _ = std::fs::create_dir_all(&app_dir)
-            .and_then(|()| std::fs::write(app_dir.join("last_check.timestamp"), b""));
+        touch_update_stamp(&home);
         let mcp = json!({ "mcpServers": { SERVER_NAME: { "serverUrl": input.url } } });
         std::fs::write(config_dir.join("mcp_config.json"), mcp.to_string())
             .map_err(|error| format!("agy MCP 설정을 쓰지 못했습니다: {error}"))?;
@@ -207,6 +211,9 @@ impl Cli for GeminiCli {
             && at.elapsed() < QUOTA_REFRESH
         {
             return quota.clone();
+        }
+        if let Some(home) = &self.user_home {
+            touch_update_stamp(home);
         }
         let mut command = tokio::process::Command::new(&self.config.program);
         command.arg("usage").kill_on_drop(true);
