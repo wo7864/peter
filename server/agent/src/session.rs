@@ -539,6 +539,10 @@ impl SessionManager {
         matches!(self.store.get(id), Ok(Some(meta)) if meta.backend == GAME_BACKEND)
     }
 
+    pub fn is_ledger(&self, id: &SessionId) -> bool {
+        matches!(self.store.get(id), Ok(Some(meta)) if meta.backend == LEDGER_BACKEND)
+    }
+
     fn factory_for(&self, backend: &str) -> Option<&dyn ConversationFactory> {
         match backend {
             GAME_BACKEND => self.game.as_deref(),

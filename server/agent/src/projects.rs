@@ -839,7 +839,14 @@ impl ProjectService {
         from: Option<MessageFrom>,
         attachments: Vec<StoredAttachment>,
     ) {
-        let Some(link) = self.link(session.id()) else {
+        // 가계부 대화는 프로젝트에 속하지 않는다. 예전 연결이 남았어도 스레드 역할을 달지 않는다.
+        let link = self.link(session.id()).filter(|_| {
+            !self
+                .sessions
+                .get()
+                .is_some_and(|sessions| sessions.is_ledger(session.id()))
+        });
+        let Some(link) = link else {
             session.send_as_with_attachments(shown, text, from, attachments);
             return;
         };

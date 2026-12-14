@@ -88,6 +88,44 @@ class ReportTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             report.parse_period("last week", now)
 
+    def test_old_gemini_cumulative_usage_is_diffed_per_session(self):
+        def gem(trace, at, kind, fresh, read, out, session="s1", **meta):
+            o = call(trace, "ledger", "g", fresh, read, 0, out, None, 1.0, provider="gemini", turn_kind=kind, **meta)
+            o.update({"sessionId": session, "startTime": at})
+            return o
+
+        calls = [
+            gem("t3", "2026-12-14T03:00:00Z", "resumed", 300, 900, 30),  # 일부러 순서를 섞는다
+            gem("t1", "2026-12-14T01:00:00Z", "fresh", 100, 200, 10),
+            gem("t2", "2026-12-14T02:00:00Z", "resumed", 180, 500, 20),
+            gem("t4", "2026-12-14T04:00:00Z", "resumed", 50, 0, 5, session="s2"),
+            gem("t5", "2026-12-14T05:00:00Z", "resumed", 40, 60, 4, usage_mode="delta"),
+        ]
+        by_trace = {o["traceId"]: o["usageDetails"] for o in report.decumulate(calls, "call")}
+        self.assertEqual((by_trace["t1"]["input"], by_trace["t1"]["cache_read_input_tokens"]), (100, 200))
+        self.assertEqual((by_trace["t2"]["input"], by_trace["t2"]["cache_read_input_tokens"], by_trace["t2"]["output"]), (80, 300, 10))
+        self.assertEqual((by_trace["t3"]["input"], by_trace["t3"]["cache_read_input_tokens"], by_trace["t3"]["output"]), (120, 400, 10))
+        self.assertEqual(by_trace["t4"]["input"], 50)  # 다른 세션의 첫 기록
+        self.assertEqual(by_trace["t5"]["input"], 40)  # 이미 턴 몫
+        # 원자료는 건드리지 않는다.
+        self.assertEqual(calls[0]["usageDetails"]["input"], 300)
+
+    def test_other_providers_are_not_diffed(self):
+        calls = [call("a", "thread", "opus", 100, 0, 0, 10, 1.0, 1.0), call("b", "thread", "opus", 200, 0, 0, 20, 1.0, 1.0)]
+        self.assertEqual([o["usageDetails"]["input"] for o in report.decumulate(calls, "call")], [100, 200])
+
+    def test_turns_are_diffed_too(self):
+        def turn(trace, at, kind, prompt, read, fresh, out):
+            return {"traceId": trace, "sessionId": "s1", "startTime": at, "metadata": {
+                "role": "ledger", "provider": "gemini", "turn_kind": kind, "input_tokens": fresh,
+                "cache_read_tokens": read, "output_tokens": out, "prompt_tokens": prompt, "cache_write_tokens": 0}}
+
+        turns = report.decumulate([
+            turn("a", "2026-12-14T01:00:00Z", "fresh", 300, 200, 100, 10),
+            turn("b", "2026-12-14T02:00:00Z", "resumed", 680, 500, 180, 25),
+        ], "turn")
+        self.assertEqual((turns[1]["metadata"]["prompt_tokens"], turns[1]["metadata"]["output_tokens"]), (380, 15))
+
 
 if __name__ == "__main__":
     unittest.main()
