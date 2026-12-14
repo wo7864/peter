@@ -177,6 +177,7 @@ impl<C: Cli> CliBackend<C> {
             last_run_ms: None,
             context_tokens: 0,
             base_tokens: 0,
+            turns: 0,
         }
     }
 }
@@ -197,6 +198,7 @@ impl<C: Cli> ConversationFactory for CliBackend<C> {
         conversation.last_run_ms = state["last_run_ms"].as_u64();
         conversation.context_tokens = state["context_tokens"].as_u64().unwrap_or(0);
         conversation.base_tokens = state["base_tokens"].as_u64().unwrap_or(0);
+        conversation.turns = state["turns"].as_u64().unwrap_or(0);
         Ok(Box::new(conversation))
     }
 
@@ -264,6 +266,8 @@ pub struct CliConversation<C> {
     context_tokens: u64,
     /// 지금 CLI 세션의 첫 호출이 읽은 맥락 크기. CLI 기본·머리말 몫을 대화와 나눠 볼 때 쓴다.
     base_tokens: u64,
+    /// 지금 CLI 세션에서 끝낸 실행 수. 새 세션을 시작하면 0부터 다시 센다.
+    turns: u64,
 }
 
 /// 한 번의 `attempts`에 넘기는 추적 속성.
@@ -497,6 +501,9 @@ impl<C: Cli> CliConversation<C> {
         if refresh.max_context_tokens > 0 && self.context_tokens > refresh.max_context_tokens {
             return Some("대화 맥락이 커져");
         }
+        if refresh.max_turns > 0 && self.turns >= refresh.max_turns {
+            return Some("대화가 길어져");
+        }
         let idle = self
             .last_run_ms
             .map(|last| now_millis().saturating_sub(last))?;
@@ -542,7 +549,9 @@ impl<C: Cli> CliConversation<C> {
                 state: context.state,
             };
             // 이어 하는 세션이면 CLI가 이미 들고 있는 맥락(바탕 + 대화 기록)을 덩어리에 더한다.
-            let carried = session.is_some().then(|| {
+            // 맥락 크기를 알려 주지 않는 CLI(Gemini·Codex는 한 턴 안의 모델 단계 사용량을 합쳐 보낸다)는
+            // 0으로 채우지 않고 뺀다.
+            let carried = (session.is_some() && self.context_tokens > 0).then(|| {
                 (
                     self.base_tokens,
                     self.context_tokens.saturating_sub(self.base_tokens),
@@ -771,6 +780,7 @@ impl<C: Cli> CliConversation<C> {
         }
         shared.meter.record(&result.usage);
         self.last_run_ms = Some(now_millis());
+        self.turns = if fresh { 1 } else { self.turns + 1 };
         if result.usage.context_tokens > 0 {
             self.context_tokens = result.usage.context_tokens;
             if fresh {
@@ -897,6 +907,7 @@ impl<C: Cli> Conversation for CliConversation<C> {
         state["last_run_ms"] = json!(self.last_run_ms);
         state["context_tokens"] = json!(self.context_tokens);
         state["base_tokens"] = json!(self.base_tokens);
+        state["turns"] = json!(self.turns);
         state["input_tokens"] = json!(self.last_usage.input_tokens);
         state["cache_read_tokens"] = json!(self.last_usage.cache_read_tokens);
         state
@@ -1084,6 +1095,7 @@ mod tests {
             refresh: Some(Refresh {
                 idle_ms: 60_000,
                 max_context_tokens: 1000,
+                max_turns: 0,
                 preface: "RECAP".into(),
             }),
             ..TurnOptions::default()
@@ -1124,6 +1136,34 @@ mod tests {
         prompts.lock().map(|p| p[0].clone()).unwrap_or_default()
     }
 
+    #[test]
+    fn a_session_with_enough_turns_is_replaced() {
+        let backend = CliBackend::new(
+            Denying {
+                denials: 0,
+                runs: AtomicUsize::new(0),
+                prompts: Arc::default(),
+            },
+            Arc::new(ToolBridge::new(ToolRegistry::new())),
+        );
+        let mut conversation = backend.conversation(
+            "k".into(),
+            Some("old".into()),
+            &ConversationOptions::default(),
+        );
+        let refresh = Refresh {
+            max_turns: 8,
+            ..Refresh::default()
+        };
+        conversation.turns = 7;
+        assert_eq!(conversation.stale(&refresh), None);
+        conversation.turns = 8;
+        assert_eq!(conversation.stale(&refresh), Some("대화가 길어져"));
+        // 세션이 없으면 버릴 것도 없다.
+        conversation.session = None;
+        assert_eq!(conversation.stale(&refresh), None);
+    }
+
     #[derive(Default)]
     struct Collected(Mutex<Vec<Span>>);
 
@@ -1162,6 +1202,7 @@ mod tests {
             refresh: Some(Refresh {
                 idle_ms: 60_000,
                 max_context_tokens: 0,
+                max_turns: 0,
                 preface: agent::Preface::lazy_sized(|| {
                     ("RECAP".into(), vec![("memory".into(), 40)])
                 }),
@@ -1220,6 +1261,71 @@ mod tests {
                 .as_deref()
                 .is_some_and(|i| i.starts_with("hash="))
         );
+    }
+
+    async fn resumed_sections(context_tokens: u64, base_tokens: u64) -> Vec<(String, String)> {
+        let collected = Arc::new(Collected::default());
+        let backend = CliBackend::new(
+            Denying {
+                denials: 0,
+                runs: AtomicUsize::new(0),
+                prompts: Arc::default(),
+            },
+            Arc::new(ToolBridge::new(ToolRegistry::new())),
+        )
+        .with_tracing(Arc::new(Tracing::new(
+            Arc::clone(&collected) as _,
+            agent::trace::ContentMode::Off,
+        )));
+        let mut conversation = backend.conversation(
+            "k".into(),
+            Some("old".into()),
+            &ConversationOptions::default(),
+        );
+        conversation.context_tokens = context_tokens;
+        conversation.base_tokens = base_tokens;
+        conversation
+            .run_turn(
+                vec![TurnMessage::text("다음 질문")],
+                TurnContext {
+                    inbox: &mut NoInbox,
+                    sink: &Events::default(),
+                    cancel: &tokio_util::sync::CancellationToken::new(),
+                    session_id: &domain::ids::SessionId::new("s"),
+                    state: &agent::testing::DiscardState,
+                },
+            )
+            .await;
+        collected
+            .0
+            .lock()
+            .map(|spans| {
+                spans
+                    .iter()
+                    .find(|span| span.kind == SpanKind::Generation)
+                    .map(|span| span.metadata.clone())
+                    .unwrap_or_default()
+            })
+            .unwrap_or_default()
+    }
+
+    #[tokio::test]
+    async fn a_resumed_turn_splits_the_carried_context_only_when_the_cli_reports_it() {
+        let value = |meta: &[(String, String)], key: &str| {
+            meta.iter().find(|(k, _)| k == key).map(|(_, v)| v.clone())
+        };
+        let known = resumed_sections(5000, 1200).await;
+        assert_eq!(value(&known, "turn_kind").as_deref(), Some("resumed"));
+        assert_eq!(
+            value(&known, "est_tokens_session_base").as_deref(),
+            Some("1200")
+        );
+        assert_eq!(value(&known, "est_tokens_history").as_deref(), Some("3800"));
+        let unknown = resumed_sections(0, 0).await;
+        assert_eq!(value(&unknown, "turn_kind").as_deref(), Some("resumed"));
+        assert_eq!(value(&unknown, "est_tokens_session_base"), None);
+        assert_eq!(value(&unknown, "est_tokens_history"), None);
+        assert!(value(&unknown, "est_tokens_message").is_some());
     }
 
     #[tokio::test]

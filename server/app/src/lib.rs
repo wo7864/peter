@@ -272,7 +272,9 @@ pub async fn start(config: Config) -> anyhow::Result<RunningServer> {
     let db_path = config.db.clone();
     let (sessions, usage, router) =
         build_sessions(config, tools, Arc::clone(&store), Arc::clone(&traces)).await?;
-    let sessions = sessions.with_ledger_factory(ledger_backend);
+    let sessions = sessions
+        .with_ledger_factory(ledger_backend)
+        .with_ledger_context(Arc::new(ledger_chat::MonthNotes(Arc::clone(&ledger))));
     let sessions = Arc::new(match tokens_backend {
         Some(backend) => sessions.with_tokens_factory(backend),
         None => sessions,

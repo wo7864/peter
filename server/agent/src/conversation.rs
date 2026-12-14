@@ -110,6 +110,8 @@ pub struct Refresh {
     pub idle_ms: u64,
     /// 마지막 모델 호출의 맥락이 이 토큰 수를 넘었으면 새로 시작한다.
     pub max_context_tokens: u64,
+    /// 지금 CLI 세션에서 이만큼 턴을 했으면 새로 시작한다(0이면 보지 않는다). 쌓인 기록을 매 모델 단계마다 다시 읽는 비용을 끊는다.
+    pub max_turns: u64,
     /// 새 대화의 첫 입력 앞에 붙일 글(역할·메모리·최근 대화 요약).
     pub preface: Preface,
 }

@@ -74,34 +74,62 @@ def iso(at: datetime) -> str:
     return at.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
 
 
+FIELDS = "core,basic,time,metadata,model,usage,metrics"
+V2_LIMIT = 1000
+
+
+def _get(url, token, what):
+    request = urllib.request.Request(url, headers={"Authorization": f"Basic {token}"})
+    try:
+        with urllib.request.urlopen(request, timeout=60) as response:
+            return json.load(response)
+    except urllib.error.HTTPError as error:
+        raise SystemExit(f"Langfuse API 오류 {error.code} ({what})") from None
+    except urllib.error.URLError as error:
+        raise SystemExit(f"Langfuse에 연결하지 못했다: {error.reason}") from None
+
+
 def fetch_observations(base_url, public_key, secret_key, kind, start, end):
-    """`GET /api/public/observations`를 끝까지 넘겨 가며 받는다."""
+    """v2 관찰 API(`/api/public/v2/observations`)를 커서로 끝까지 넘겨 가며 받는다.
+
+    Langfuse Cloud·v4는 v1(`/api/public/observations`)을 없앴다(410). v2가 없는 옛 자체 호스팅(404)만 v1로 받는다.
+    """
     token = base64.b64encode(f"{public_key}:{secret_key}".encode()).decode()
+    base = base_url.rstrip("/")
+    out, cursor = [], None
+    while True:
+        params = {
+            "type": kind,
+            "fromStartTime": iso(start),
+            "toStartTime": iso(end),
+            "limit": V2_LIMIT,
+            "fields": FIELDS,
+        }
+        if cursor:
+            params["cursor"] = cursor
+        url = f"{base}/api/public/v2/observations?{urllib.parse.urlencode(params)}"
+        try:
+            body = _get(url, token, f"v2 {kind}")
+        except SystemExit as stop:
+            if "404" in str(stop) and not out:
+                return fetch_observations_v1(base, token, kind, start, end)
+            raise
+        out.extend(body.get("data", []))
+        cursor = (body.get("meta") or {}).get("cursor")
+        if not cursor:
+            return out
+
+
+def fetch_observations_v1(base, token, kind, start, end):
+    """옛 자체 호스팅(v3)용 `GET /api/public/observations`(쪽 번호)."""
     out, page = [], 1
     while True:
         query = urllib.parse.urlencode(
-            {
-                "type": kind,
-                "fromStartTime": iso(start),
-                "toStartTime": iso(end),
-                "page": page,
-                "limit": PAGE,
-            }
+            {"type": kind, "fromStartTime": iso(start), "toStartTime": iso(end), "page": page, "limit": PAGE}
         )
-        request = urllib.request.Request(
-            f"{base_url.rstrip('/')}/api/public/observations?{query}",
-            headers={"Authorization": f"Basic {token}"},
-        )
-        try:
-            with urllib.request.urlopen(request, timeout=60) as response:
-                body = json.load(response)
-        except urllib.error.HTTPError as error:
-            raise SystemExit(f"Langfuse API 오류 {error.code} ({kind}, page {page})") from None
-        except urllib.error.URLError as error:
-            raise SystemExit(f"Langfuse에 연결하지 못했다: {error.reason}") from None
+        body = _get(f"{base}/api/public/observations?{query}", token, f"v1 {kind}, page {page}")
         out.extend(body.get("data", []))
-        pages = body.get("meta", {}).get("totalPages", 1)
-        if page >= pages:
+        if page >= (body.get("meta") or {}).get("totalPages", 1):
             return out
         page += 1
 
@@ -148,8 +176,9 @@ def cost_of(observation: dict):
     details = observation.get("costDetails") or observation.get("cost_details") or {}
     if "total" in details:
         return number(details["total"])
-    if observation.get("calculatedTotalCost") is not None:
-        return number(observation["calculatedTotalCost"])
+    for key in ("totalCost", "calculatedTotalCost"):
+        if observation.get(key) is not None:
+            return number(observation[key])
     return None
 
 
@@ -200,13 +229,67 @@ def normalize_turn(observation: dict) -> dict:
         "trace": observation.get("traceId") or "",
         "role": str(meta.get("role") or "unknown"),
         "turn_kind": str(meta.get("turn_kind") or "unknown"),
-        "prompt": number(meta.get("prompt_tokens")),
-        "output": number(meta.get("output_tokens")),
+        # 속성이 없는 옛 턴(재시작 전)은 None으로 두고 모델 호출 합으로 채운다.
+        "prompt": number(meta["prompt_tokens"]) if "prompt_tokens" in meta else None,
+        "output": number(meta["output_tokens"]) if "output_tokens" in meta else None,
         "calls": number(meta.get("model_calls"), 1),
         "retry": str(meta.get("retry")).lower() == "true",
         "failover": flag(meta.get("failover")),
         "latency": latency_s(observation),
     }
+
+
+# ---------------------------------------------------------------- 누적값 보정
+
+
+def _usage_fields(observation: dict, kind: str):
+    """보정할 숫자가 든 dict와 (입력, 캐시읽기, 출력) 키. 호출은 usageDetails, 턴은 metadata."""
+    if kind == "call":
+        target = observation.get("usageDetails") or observation.get("usage_details")
+        keys = ("input", "cache_read_input_tokens", "output")
+    else:
+        target = observation.get("metadata")
+        keys = ("input_tokens", "cache_read_tokens", "output_tokens")
+    return (target, keys) if isinstance(target, dict) else (None, keys)
+
+
+def decumulate(observations: list, kind: str) -> list:
+    """agy(Gemini)가 대화 누적으로 기록한 옛 사용량을 턴 몫으로 바꾼 사본을 돌려준다.
+
+    메타데이터에 `usage_mode: delta`가 있는 것(수정 뒤 기록)과 다른 제공자는 그대로 둔다. 나머지 Gemini 기록은
+    Langfuse 세션 id별로 시작 시각 순으로 늘어놓고 직전 누적을 뺀다. 새 CLI 대화로 시작한 턴(`fresh`)이나 값이
+    줄어든 턴은 누적이 초기화된 것이라 그대로 쓴다. `kind`는 `call`(GENERATION)이나 `turn`(AGENT)."""
+    out = [json.loads(json.dumps(o)) for o in observations]
+    old = [
+        o for o in out
+        if meta_of(o).get("provider") == "gemini"
+        and str(meta_of(o).get("usage_mode")) != "delta"
+        and (o.get("sessionId") or meta_of(o).get("attributes.langfuse.session.id"))
+        and _usage_fields(o, kind)[0] is not None
+    ]
+    sessions = defaultdict(list)
+    for o in old:
+        sessions[o.get("sessionId") or meta_of(o).get("attributes.langfuse.session.id")].append(o)
+    for items in sessions.values():
+        items.sort(key=lambda o: o.get("startTime") or "")
+        prev = None
+        for o in items:
+            target, keys = _usage_fields(o, kind)
+            now = [number(target.get(k)) for k in keys]
+            fresh = str(meta_of(o).get("turn_kind")) == "fresh"
+            if prev is not None and not fresh and all(a >= b for a, b in zip(now, prev)):
+                delta = [a - b for a, b in zip(now, prev)]
+                for key, value in zip(keys, delta):
+                    target[key] = value
+                if "total" in target:
+                    target["total"] = delta[0] + delta[1] + delta[2]
+                meta = o.get("metadata")
+                if kind == "turn" and isinstance(meta, dict):
+                    meta["prompt_tokens"] = delta[0] + delta[1] + number(meta.get("cache_write_tokens"))
+                if kind == "call" and isinstance(o.get("metadata"), dict) and "prompt_tokens" in o["metadata"]:
+                    o["metadata"]["prompt_tokens"] = delta[0] + delta[1]
+            prev = now
+    return out
 
 
 # ---------------------------------------------------------------- 집계
@@ -255,6 +338,15 @@ def summarize(generations, turns, role=None) -> dict:
     by_model = {name: totals(calls) for name, calls in group(generations, lambda c: c["model"]).items()}
 
     # 턴당 평균 입력: 턴(AGENT) 요약이 있으면 그것을, 없으면 호출을 추적 id로 묶어 쓴다.
+    by_trace = group(generations, lambda c: c["trace"])
+    for turn in turns:
+        calls = by_trace.get(turn["trace"], [])
+        if turn["prompt"] is None:
+            turn["prompt"] = sum(c["usage"]["prompt"] for c in calls)
+        if turn["output"] is None:
+            turn["output"] = sum(c["usage"]["output"] for c in calls)
+        if turn["role"] == "unknown" and calls:
+            turn["role"], turn["turn_kind"] = calls[0]["role"], calls[0]["turn_kind"]
     per_turn_source = turns or [
         {
             "role": calls[0]["role"],
@@ -403,6 +495,15 @@ def render(result: dict, label: str) -> str:
         for name, v in sorted(result["reliability"].items())
     ]
     out.append(table("재시도·페일오버·오류 비율(호출 기준)", ["역할", "호출", "재시도", "페일오버", "오류"], rows))
+    if "unknown" in result["by_role"]:
+        out.append(
+            "\n주: 역할 `unknown`은 속성을 붙이기 전(서버 재시작 전)의 추적이거나 역할이 안 붙은 호출이다."
+        )
+    out.append(
+        "\n주: Gemini·Codex의 사용량은 한 턴 안의 모델 단계를 합한 값이라, 이어 한 턴의 입력은 맥락 크기가 아니라 "
+        "단계마다 다시 읽은 양의 합이다. 이 CLI들은 맥락 크기를 알려 주지 않아 session_base·history 덩어리가 없다. "
+        "Gemini의 input은 캐시 읽기를 포함하지 않으며 그대로 더해도 이중 계산이 아니다."
+    )
     out.append(
         "\n주: 덩어리 비중은 글자 수로 센 추정이다(영문 4자=1토큰, 한글 1자=1토큰). "
         "이어 하는 세션의 바탕·기록은 직전 호출이 읽은 맥락 크기로 센 값이며 대부분 캐시에서 읽힌다."
@@ -448,8 +549,8 @@ def main(argv=None) -> int:
                     ensure_ascii=False,
                 )
 
-    generations = [normalize_call(o) for o in generations_raw]
-    turns = [normalize_turn(o) for o in turns_raw]
+    generations = [normalize_call(o) for o in decumulate(generations_raw, "call")]
+    turns = [normalize_turn(o) for o in decumulate(turns_raw, "turn")]
     result = summarize(generations, turns, args.role)
     if args.json:
         printable = dict(result)

@@ -135,6 +135,10 @@ impl CallAttrs<'_> {
                 self.tags.failover.clone().unwrap_or_else(|| "false".into()),
             ),
         ];
+        // agy는 사용량을 대화 누적으로 주는데, 지금은 턴 몫으로 바꿔 기록한다. 이 표시가 없는 Gemini 기록은 누적값이다.
+        if self.provider == "gemini" {
+            out.push(("usage_mode".to_owned(), "delta".to_owned()));
+        }
         if let Some(reason) = self.fresh_reason.filter(|_| !self.resumed) {
             out.push(("fresh_reason".into(), reason.to_owned()));
         }

@@ -202,8 +202,11 @@ impl Cli for GeminiCli {
         })
     }
 
-    fn parser(&self, _key: &str) -> Box<dyn CliParser> {
-        Box::new(GeminiParser::default())
+    fn parser(&self, key: &str) -> Box<dyn CliParser> {
+        Box::new(GeminiParser {
+            usage_file: Some(self.home(key).join(USAGE_FILE)),
+            ..GeminiParser::default()
+        })
     }
 
     async fn read_quota(&self) -> Option<Quota> {
@@ -257,8 +260,56 @@ impl Cli for GeminiCli {
     }
 }
 
+/// 이 홈에서 마지막으로 본 agy 누적 사용량을 적어 두는 파일. 턴마다 프로세스가 새로 떠서 파서가 기억하지 못한다.
+const USAGE_FILE: &str = "usage_prev.json";
+
+/// agy가 `result.usage`로 주는 값은 `--conversation` 전체의 누적이다(턴마다 늘어난다). 대화 하나의 누적 합계.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct Cumulative {
+    conversation: String,
+    input: u64,
+    output: u64,
+    cache_read: u64,
+}
+
+impl Cumulative {
+    fn to_json(&self) -> Value {
+        json!({"conversation": self.conversation, "input": self.input, "output": self.output, "cache_read": self.cache_read})
+    }
+
+    fn from_json(value: &Value) -> Option<Self> {
+        Some(Self {
+            conversation: value["conversation"].as_str()?.to_owned(),
+            input: value["input"].as_u64()?,
+            output: value["output"].as_u64()?,
+            cache_read: value["cache_read"].as_u64()?,
+        })
+    }
+
+    /// 이번 턴 몫 = 이번 누적 − 같은 대화의 이전 누적. 이전 기록이 없거나 다른 대화이거나 누적이 줄었으면(초기화) 그대로 쓴다.
+    fn delta_from(&self, prev: Option<&Self>) -> (u64, u64, u64) {
+        match prev {
+            Some(p)
+                if p.conversation == self.conversation
+                    && self.input >= p.input
+                    && self.output >= p.output
+                    && self.cache_read >= p.cache_read =>
+            {
+                (
+                    self.input - p.input,
+                    self.output - p.output,
+                    self.cache_read - p.cache_read,
+                )
+            }
+            _ => (self.input, self.output, self.cache_read),
+        }
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct GeminiParser {
+    /// 이전 누적을 적어 두는 파일. 없으면 누적을 그대로 쓴다.
+    usage_file: Option<PathBuf>,
     result: TurnResult,
     conversation: String,
     /// 마지막으로 글을 낸 단계. 단계가 바뀌면 빈 줄을 넣는다.
@@ -340,16 +391,35 @@ impl GeminiParser {
         }
     }
 
+    /// 사용량은 한 턴 안의 모든 모델 단계의 합이다. `input_tokens`는 캐시에서 읽은 몫을 포함하지 않는다
+    /// (실측: 캐시 읽기가 입력보다 몇 배 크고 턴마다 늘어난다). 그래서 맥락 크기(`context_tokens`)는 알 수 없다.
     fn finish_line(&mut self, result: &Value, sink: &dyn EventSink) {
         if let Some(id) = result["conversation_id"].as_str() {
             self.result.session_id = Some(id.to_owned());
         }
         let usage = &result["usage"];
         let n = |value: &Value| value.as_u64().unwrap_or(0);
+        // agy의 usage는 대화 전체 누적이다. 이전 누적을 빼서 이번 턴 몫만 기록한다.
+        let now = Cumulative {
+            conversation: self.result.session_id.clone().unwrap_or_default(),
+            input: n(&usage["input_tokens"]),
+            output: n(&usage["output_tokens"]),
+            cache_read: n(&usage["cache_read_tokens"]),
+        };
+        let prev = self
+            .usage_file
+            .as_ref()
+            .and_then(|file| std::fs::read_to_string(file).ok())
+            .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+            .and_then(|value| Cumulative::from_json(&value));
+        let (input, output, cache_read) = now.delta_from(prev.as_ref());
+        if let Some(file) = &self.usage_file {
+            let _ = std::fs::write(file, now.to_json().to_string());
+        }
         self.result.usage = TurnUsage {
-            input_tokens: n(&usage["input_tokens"]),
-            output_tokens: n(&usage["output_tokens"]),
-            cache_read_tokens: n(&usage["cache_read_tokens"]),
+            input_tokens: input,
+            output_tokens: output,
+            cache_read_tokens: cache_read,
             cache_write_tokens: 0,
             cost_usd: None,
             context_tokens: 0,
@@ -472,6 +542,45 @@ mod tests {
                 events.push(event);
             }
         }
+    }
+
+    #[test]
+    fn agy_usage_is_turned_from_cumulative_into_per_turn() {
+        let cum = |conversation: &str, input, output, cache_read| Cumulative {
+            conversation: conversation.into(),
+            input,
+            output,
+            cache_read,
+        };
+        let first = cum("c1", 100, 10, 50);
+        assert_eq!(first.delta_from(None), (100, 10, 50));
+        let second = cum("c1", 250, 30, 120);
+        assert_eq!(second.delta_from(Some(&first)), (150, 20, 70));
+        // 다른 대화이거나 누적이 줄었으면 그대로 쓴다.
+        assert_eq!(cum("c2", 40, 5, 0).delta_from(Some(&second)), (40, 5, 0));
+        assert_eq!(cum("c1", 90, 5, 0).delta_from(Some(&second)), (90, 5, 0));
+    }
+
+    #[test]
+    fn the_previous_cumulative_survives_a_new_parser() {
+        let dir = std::env::temp_dir().join(format!("agy-usage-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join(USAGE_FILE);
+        let run = |input: u64| {
+            let mut parser = GeminiParser {
+                usage_file: Some(file.clone()),
+                ..GeminiParser::default()
+            };
+            parser.line(&json!({"event":"init","conversation_id":"c1"}), &Collect::default());
+            parser.line(
+                &json!({"event":"result","result":{"conversation_id":"c1","status":"SUCCESS","usage":{"input_tokens":input,"output_tokens":0,"cache_read_tokens":0}}}),
+                &Collect::default(),
+            );
+            parser.finish().usage.input_tokens
+        };
+        assert_eq!(run(100), 100);
+        assert_eq!(run(250), 150);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
