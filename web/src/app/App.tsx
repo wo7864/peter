@@ -3,6 +3,7 @@ import { AuthGate } from '../features/auth/AuthGate'
 import { BootScreen } from '../features/auth/BootScreen'
 import { CalendarPage } from '../features/calendar/CalendarPage'
 import { LedgerPage } from '../features/ledger/LedgerPage'
+import { TokensPage } from '../features/tokens/TokensPage'
 import { ReminderCenter } from '../features/calendar/ReminderCenter'
 import { GameZone } from '../features/games/GameZone'
 import { useRoute } from '../features/games/route'
@@ -120,7 +121,7 @@ function DesktopShell({ schedules, usage }: { schedules: ReturnType<typeof useSc
     useSidebar.setState({ mounted: true })
     return () => useSidebar.setState({ mounted: false })
   }, [])
-  const page: SidePage = route.page === 'calendar' || route.page === 'ledger' || route.page === 'games' ? route.page : 'work'
+  const page: SidePage = route.page === 'calendar' || route.page === 'ledger' || route.page === 'tokens' || route.page === 'games' ? route.page : 'work'
 
   useSessionLinks((id) => {
     navigate({ page: 'work' })
@@ -160,6 +161,10 @@ function DesktopShell({ schedules, usage }: { schedules: ReturnType<typeof useSc
       ) : route.page === 'ledger' ? (
         <div key="ledger" className="page">
           <LedgerPage />
+        </div>
+      ) : route.page === 'tokens' ? (
+        <div key="tokens" className="page">
+          <TokensPage />
         </div>
       ) : route.page === 'games' ? (
         <div key="games" className="page">

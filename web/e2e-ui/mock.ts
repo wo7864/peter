@@ -1,6 +1,7 @@
 // UI 시험용 가짜 백엔드. `/api`와 `/ws`를 브라우저 안에서 가로채 답하므로 Peter 서버도, 어떤 CLI(agy 포함)도 뜨지 않는다.
 // 응답 모양은 `src/shared/types`(ts-rs가 만든 서버 타입)를 따른다.
 import type { Page, Route, WebSocketRoute } from '@playwright/test'
+import { TOKEN_REPORT } from './token-fixture'
 
 /** 화면에 찍히는 시각을 고정한다(상대 시간 표시 때문). */
 export const NOW = Date.UTC(2026, 11, 14, 3, 0, 0)
@@ -35,6 +36,8 @@ export class Backend {
   sessions = new Map<string, MockSession>()
   /** 서버가 받은 `POST /api/sessions/:id/messages` 본문. */
   sent: { session: string; text: string }[] = []
+  /** `GET /api/tokens/summary`로 들어온 쿼리 문자열. */
+  tokenRequests: string[] = []
   /** 모의하지 않은 요청. 시험이 끝나면 비어 있어야 한다. */
   unhandled: string[] = []
   private sockets = new Map<string, Set<WebSocketRoute>>()
@@ -169,6 +172,16 @@ export class Backend {
 
     if (path === '/api/token' && method === 'POST') return this.respond(route, { token: 'mock-token' })
     if (path === '/api/health') return this.respond(route, { ok: true })
+    if (path === '/api/tokens/summary') {
+      this.tokenRequests.push(url.search)
+      return this.respond(route, { ...TOKEN_REPORT, range: url.searchParams.get('range') ?? '7d' })
+    }
+    if (path === '/api/tokens/model') return this.respond(route, { choice: 'auto', options: [{ id: 'gemini:gemini-4-neon-medium', label: 'Gemini Neon' }, { id: 'claude:opus', label: 'Opus 5.5' }] })
+    if (path === '/api/tokens/talk' && method === 'POST') {
+      const id = this.id('tok-')
+      this.sessions.set(id, { id, title: '토큰 상담', project: '', role: 'thread', events: [] })
+      return this.respond(route, { session_id: id })
+    }
     if (path === '/api/projects' && method === 'GET') return this.respond(route, this.projects.map((p) => this.summary(p)))
     if (path === '/api/projects' && method === 'POST') {
       const project = this.addProject({ name: String(body().name) })

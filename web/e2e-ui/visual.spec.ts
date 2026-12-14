@@ -52,6 +52,23 @@ test.describe('데스크톱', () => {
     await expect(page).toHaveScreenshot('settings.png')
   })
 
+  test('토큰 화면', async ({ page }) => {
+    await page.goto('/')
+    await page.getByRole('navigation', { name: '프로젝트' }).getByRole('button', { name: '토큰' }).click()
+    await expect(page.getByText('18.4M')).toBeVisible()
+    await settle(page)
+    await expect(page).toHaveScreenshot('tokens.png')
+  })
+
+  test('토큰 상담을 연 화면', async ({ page }) => {
+    await page.goto('/')
+    await page.getByRole('navigation', { name: '프로젝트' }).getByRole('button', { name: '토큰' }).click()
+    await page.getByRole('row', { name: /스레드/ }).click()
+    await expect(page.getByRole('complementary', { name: '토큰 상담' })).toBeVisible()
+    await settle(page)
+    await expect(page).toHaveScreenshot('tokens-talk.png')
+  })
+
   test('사이드바를 접은 화면', async ({ page }) => {
     await page.goto('/')
     await page.getByRole('button', { name: '사이드바 접기' }).click()
@@ -89,6 +106,15 @@ test.describe('모바일', () => {
     await expect(page.getByRole('button', { name: /새 스레드/ })).toBeVisible()
     await settle(page)
     await expect(page).toHaveScreenshot('threads-sheet.png')
+  })
+
+  test('토큰 화면', async ({ page }) => {
+    await page.goto('/')
+    await page.getByRole('navigation', { name: '탭' }).getByRole('button', { name: '더보기' }).click()
+    await page.getByText('토큰', { exact: true }).click()
+    await expect(page.getByText('18.4M')).toBeVisible()
+    await settle(page)
+    await expect(page).toHaveScreenshot('tokens.png')
   })
 
   test('더보기 화면', async ({ page }) => {

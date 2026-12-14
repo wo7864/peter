@@ -125,6 +125,8 @@ async fn serve_with(
     let services = Services {
         ledger: Arc::new(ledger::Ledger::in_memory(ledger::Config::default()).unwrap()),
         ledger_model: None,
+        tokens: None,
+        tokens_model: None,
         calendar,
         projects,
         schedules: Arc::new(Scheduler::new(Arc::clone(&sessions), store)),

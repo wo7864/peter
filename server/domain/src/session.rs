@@ -11,6 +11,9 @@ use crate::{
 /// 가계부 대화의 백엔드 이름(`SessionMeta::backend`). 가계부 도구만 가진 전용 백엔드로 돈다.
 pub const LEDGER_BACKEND: &str = "ledger";
 
+/// 토큰 상담의 백엔드 이름. 토큰 도구만 가진 전용 백엔드로 돌고, 프로젝트·스레드 목록에 나오지 않는다.
+pub const TOKENS_BACKEND: &str = "tokens";
+
 /// 세션 메타데이터.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SessionMeta {

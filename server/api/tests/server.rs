@@ -113,6 +113,7 @@ struct Extras {
     web_dist: Option<std::path::PathBuf>,
     push: Option<Arc<agent::PushService>>,
     tailnet: Option<api::Tailnet>,
+    tokens: Option<Arc<langfuse::service::TokenStats>>,
 }
 
 async fn spawn_server_extras(
@@ -150,6 +151,8 @@ async fn spawn_server_extras(
         calendar,
         ledger: Arc::new(ledger::Ledger::in_memory(ledger::Config::default()).unwrap()),
         ledger_model: None,
+        tokens: extras.tokens,
+        tokens_model: None,
         schedules: Arc::new(Scheduler::new(Arc::clone(&sessions), store)),
         sessions,
         devices: Arc::clone(&devices) as _,
@@ -473,6 +476,60 @@ async fn ledger_reports_list_is_empty_and_only_finished_days_can_be_settled() {
             .status();
         assert_eq!(status, 400, "{date}");
     }
+}
+
+/// 토큰 집계는 Langfuse 키가 없으면 404, 있으면 기간별 집계를 주고 키도 기록 본문도 담지 않는다.
+#[tokio::test]
+async fn token_summary_needs_langfuse_and_never_leaks_bodies() {
+    struct Source;
+
+    #[async_trait::async_trait]
+    impl langfuse::service::Source for Source {
+        async fn observations(
+            &self,
+            kind: &str,
+            _: chrono::DateTime<chrono::Utc>,
+            _: chrono::DateTime<chrono::Utc>,
+        ) -> Result<Vec<serde_json::Value>, String> {
+            if kind != "GENERATION" {
+                return Ok(Vec::new());
+            }
+            let at = (chrono::Utc::now() - chrono::Duration::minutes(30)).format("%Y-%m-%dT%H:%M:%S.000Z").to_string();
+            Ok(vec![serde_json::json!({
+                "traceId": "t", "startTime": at, "model": "gemini-4-neon-medium",
+                "input": "비밀 본문", "output": "비밀 답",
+                "usageDetails": {"input": 100, "cache_read_input_tokens": 900, "output": 7},
+                "metadata": {"role": "thread", "provider": "gemini", "turn_kind": "fresh"},
+            })])
+        }
+    }
+
+    let http = reqwest::Client::new();
+    let none = spawn_server().await;
+    let status = http.get(format!("http://{none}/api/tokens/summary")).bearer_auth(TOKEN).send().await.unwrap().status();
+    assert_eq!(status, 404);
+
+    let address = spawn_server_extras(
+        Arc::new(FakeDevices::default()),
+        Arc::default(),
+        Extras { tokens: Some(Arc::new(langfuse::service::TokenStats::with_source(Arc::new(Source)))), ..Extras::default() },
+    )
+    .await;
+    let response = http.get(format!("http://{address}/api/tokens/summary?range=7d")).bearer_auth(TOKEN).send().await.unwrap();
+    assert_eq!(response.status(), 200);
+    let text = response.text().await.unwrap();
+    assert!(!text.contains("비밀"), "{text}");
+    let body: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(body["range"], "7d");
+    assert_eq!(body["totals"]["prompt"], 1000);
+    assert_eq!(body["totals"]["output"], 7);
+    assert_eq!(body["roles"][0]["role"], "thread");
+    assert!(body["totals"]["cost"].is_null());
+    let bad = http.get(format!("http://{address}/api/tokens/summary?range=1y")).bearer_auth(TOKEN).send().await.unwrap().status();
+    assert_eq!(bad, 400);
+    // 상담은 상담 모델이 붙어 있어야 열린다.
+    let talk = http.post(format!("http://{address}/api/tokens/talk")).bearer_auth(TOKEN).send().await.unwrap().status();
+    assert_eq!(talk, 404);
 }
 
 #[tokio::test]

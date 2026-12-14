@@ -16,7 +16,7 @@ use domain::{
     event::{AgentEvent, EventSink, ImageAttachment, MessageFrom, SessionEvent, TurnEndReason},
     game::GAME_BACKEND,
     ids::SessionId,
-    session::{LEDGER_BACKEND, SessionMeta, SessionStore, StoreError, StoredAttachment},
+    session::{LEDGER_BACKEND, SessionMeta, TOKENS_BACKEND, SessionStore, StoreError, StoredAttachment},
 };
 use tokio::sync::{broadcast, mpsc};
 use tokio_util::sync::CancellationToken;
@@ -297,6 +297,7 @@ async fn run_actor(mut actor: Actor, mut inbox: mpsc::UnboundedReceiver<TurnMess
         let default_role = match actor.meta_backend().as_str() {
             GAME_BACKEND => "game_zone",
             LEDGER_BACKEND => "ledger",
+            TOKENS_BACKEND => "tokens",
             _ => "chat",
         };
         if let Some(head) = messages.first_mut() {
@@ -393,6 +394,7 @@ pub struct SessionManager {
     game: Option<Box<dyn ConversationFactory>>,
     /// 가계부 대화 전용 백엔드(가계부 도구만 있다).
     ledger: Option<Box<dyn ConversationFactory>>,
+    tokens: Option<Box<dyn ConversationFactory>>,
     store: Arc<dyn SessionStore>,
     live: Mutex<HashMap<SessionId, Arc<Session>>>,
     clock: Option<Clock>,
@@ -418,6 +420,7 @@ impl SessionManager {
             factory: Box::new(factory),
             game: None,
             ledger: None,
+            tokens: None,
             store,
             live: Mutex::new(HashMap::new()),
             clock: None,
@@ -534,6 +537,22 @@ impl SessionManager {
         )
     }
 
+    /// 토큰 상담을 돌릴 백엔드를 붙인다.
+    pub fn with_tokens_factory(mut self, factory: impl ConversationFactory + 'static) -> Self {
+        self.tokens = Some(Box::new(factory));
+        self
+    }
+
+    /// 토큰 상담을 만든다. 기본 백엔드로는 대신하지 않는다(토큰 도구가 없다).
+    pub fn create_tokens(&self) -> Result<Arc<Session>, StoreError> {
+        self.create_with(
+            SessionId::new(uuid::Uuid::new_v4().to_string()),
+            ConversationOptions::default(),
+            None,
+            Some(TOKENS_BACKEND),
+        )
+    }
+
     /// 게임존 세션인지.
     pub fn is_game(&self, id: &SessionId) -> bool {
         matches!(self.store.get(id), Ok(Some(meta)) if meta.backend == GAME_BACKEND)
@@ -543,6 +562,7 @@ impl SessionManager {
         match backend {
             GAME_BACKEND => self.game.as_deref(),
             LEDGER_BACKEND => self.ledger.as_deref(),
+            TOKENS_BACKEND => self.tokens.as_deref(),
             _ => Some(self.factory.as_ref()),
         }
     }

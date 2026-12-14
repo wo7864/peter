@@ -166,6 +166,7 @@ dependencies = [
  "chrono-tz",
  "domain",
  "futures-util",
+ "langfuse",
  "ledger",
  "playbooks",
  "reqwest",
@@ -1999,11 +2000,13 @@ dependencies = [
 name = "langfuse"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
  "axum",
  "base64 0.22.1",
  "chrono",
  "domain",
  "reqwest",
+ "serde",
  "serde_json",
  "tokio",
  "tracing",

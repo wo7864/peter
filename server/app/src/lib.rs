@@ -4,6 +4,7 @@
 pub mod config;
 mod devices;
 mod ledger_chat;
+mod tokens_chat;
 mod tailscale;
 
 use std::{
@@ -238,10 +239,44 @@ pub async fn start(config: Config) -> anyhow::Result<RunningServer> {
             &traces,
         )?
     };
+    // Langfuse 키가 있을 때만 토큰 화면과 상담을 연다.
+    let token_stats = match &config.langfuse {
+        Some(langfuse) => match langfuse::service::TokenStats::new(langfuse.clone()) {
+            Ok(stats) => Some(Arc::new(stats)),
+            Err(error) => {
+                tracing::warn!(%error, "token dashboard disabled");
+                None
+            }
+        },
+        None => None,
+    };
+    let tokens_chat = match &token_stats {
+        Some(stats) => {
+            let mut roles = tokens_chat::gemini_roles(&config.game);
+            if let Backend::Router { options, .. } = &config.backend {
+                roles.extend(options.iter().map(Role::copy));
+            }
+            Some(tokens_chat::backend(
+                roles,
+                langfuse::tool::toolset(stats),
+                &config.db.with_file_name("tokens-chat"),
+                &traces,
+            )?)
+        }
+        None => None,
+    };
+    let (tokens_backend, tokens_model) = match tokens_chat {
+        Some((backend, control)) => (Some(backend), Some(control)),
+        None => (None, None),
+    };
     let db_path = config.db.clone();
     let (sessions, usage, router) =
         build_sessions(config, tools, Arc::clone(&store), Arc::clone(&traces)).await?;
-    let sessions = Arc::new(sessions.with_ledger_factory(ledger_backend));
+    let sessions = sessions.with_ledger_factory(ledger_backend);
+    let sessions = Arc::new(match tokens_backend {
+        Some(backend) => sessions.with_tokens_factory(backend),
+        None => sessions,
+    });
     let _ = game_sessions.set(Arc::downgrade(&sessions));
     projects.attach(Arc::clone(&sessions));
     backup_before_ledger_unlink(&db_path, &projects);
@@ -353,6 +388,8 @@ pub async fn start(config: Config) -> anyhow::Result<RunningServer> {
     let services = api::Services {
         ledger,
         ledger_model: Some(ledger_model),
+        tokens: token_stats,
+        tokens_model,
         calendar,
         sessions,
         projects,

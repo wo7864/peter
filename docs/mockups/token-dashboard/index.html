@@ -1,0 +1,234 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>토큰 대시보드 시안 (예시 데이터)</title>
+<style>
+:root{--bg:#1b1b1a;--panel:#242423;--surface:#2b2b29;--rail:#151514;--border:#2a2a28;--bs:#3a3a37;--text:#ecebe7;--muted:#96948d;--acc:#7fd3e6;--wait:#f0b35a;--ok:#8fd6a8;
+--s1:#338ced;--s2:#e76624;--s3:#00a888;--s4:#d28e05;--s5:#9887ef;--fs:14px}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--text);font:14px/1.5 "Pretendard","Noto Sans CJK KR","Noto Sans KR",system-ui,sans-serif;font-variant-numeric:tabular-nums}
+button{font:inherit;color:inherit;cursor:pointer}
+.app{display:flex;height:100vh}
+/* 사이드바 */
+.side{width:232px;flex:none;background:var(--rail);border-right:1px solid var(--border);padding:14px 10px;display:flex;flex-direction:column;gap:2px}
+.side .new{color:var(--muted);padding:8px 10px;font-size:13px}
+.side .row{display:flex;align-items:center;gap:10px;padding:7px 10px;border-radius:8px;color:var(--muted);font-size:13.5px}
+.side .row i{width:18px;height:18px;border-radius:5px;flex:none;display:grid;place-items:center;font-style:normal;font-size:11px;color:#111}
+.side .row.on{background:var(--surface);color:var(--text)}
+.side .sep{height:1px;background:var(--border);margin:10px 6px}
+.side svg{width:16px;height:16px;stroke:currentColor;fill:none;stroke-width:1.7}
+/* 본문 */
+.page{flex:1;min-width:0;display:flex;overflow:hidden}
+.dash{flex:1;min-width:0;overflow-y:auto;padding:26px 34px 40px}
+.wrap{max-width:900px;margin:0 auto}
+.head{display:flex;align-items:center;gap:18px;padding-bottom:16px;border-bottom:1px solid var(--border)}
+.head h1{margin:0;font-size:18px;font-weight:600}
+.seg{display:flex;padding:3px;border-radius:10px;background:var(--panel);border:1px solid var(--border)}
+.seg b{padding:4px 12px;border-radius:7px;font-weight:500;font-size:12.5px;color:var(--muted)}
+.seg b.on{background:var(--surface);color:var(--text)}
+.head .upd{color:var(--muted);font-size:12px}
+.head .act{margin-left:auto;display:flex;gap:4px}
+.ib{width:34px;height:34px;display:grid;place-items:center;border-radius:8px;border:none;background:none;color:var(--muted)}
+.ib.on{background:var(--surface);color:var(--text)}
+.ib svg{width:18px;height:18px;stroke:currentColor;fill:none;stroke-width:1.7}
+.kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:0;margin:18px 0 6px}
+.kpi{padding:2px 18px;border-left:1px solid var(--border)}
+.kpi:first-child{padding-left:0;border-left:none}
+.kpi span{display:block;color:var(--muted);font-size:12px}
+.kpi strong{display:block;font-size:24px;font-weight:600;letter-spacing:-.01em;margin:2px 0}
+.kpi em{font-style:normal;color:var(--muted);font-size:12px}
+.note{color:var(--muted);font-size:12px;margin:10px 0 0}
+.sec{margin-top:26px}
+.sec h2{margin:0 0 10px;font-size:13px;font-weight:500;color:var(--muted);display:flex;align-items:center;gap:8px}
+.sec h2 .r{margin-left:auto;font-weight:400}
+.insight{display:flex;flex-direction:column;gap:2px}
+.ins{display:flex;gap:12px;align-items:flex-start;padding:10px 12px;margin:0 -12px;border-radius:10px}
+.ins:hover{background:var(--panel)}
+.ins .dot{width:8px;height:8px;border-radius:50%;margin-top:7px;flex:none}
+.ins p{margin:0;flex:1;word-break:keep-all}
+.ins p small{display:block;color:var(--muted);font-size:12px}
+.ins .ask{flex:none;border:1px solid var(--bs);background:none;border-radius:99px;padding:3px 10px;font-size:12px;color:var(--muted)}
+.card{background:var(--panel);border:1px solid var(--border);border-radius:14px;padding:16px 18px}
+.legend{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:12px;color:var(--muted);margin-bottom:8px}
+.legend i{display:inline-block;width:9px;height:9px;border-radius:3px;margin-right:6px;vertical-align:-1px}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th{font-weight:400;color:var(--muted);font-size:12px;text-align:right;padding:6px 8px;border-bottom:1px solid var(--border)}
+td{padding:9px 8px;border-bottom:1px solid var(--border);text-align:right}
+th:first-child,td:first-child{text-align:left;padding-left:0}
+td .nm{display:flex;align-items:center;gap:8px}
+td .nm i{width:9px;height:9px;border-radius:3px}
+td .bar{height:6px;border-radius:3px;background:var(--surface);position:relative;min-width:90px}
+td .bar b{position:absolute;inset:0 auto 0 0;border-radius:3px}
+tr.pick td{background:var(--surface)}
+tr.pick td:first-child{box-shadow:-12px 0 0 var(--surface)}
+.warn{color:var(--wait)}
+.hbar{display:grid;grid-template-columns:96px 1fr 64px;align-items:center;gap:10px;margin:7px 0;font-size:12.5px}
+.hbar .t{height:14px;display:flex;gap:2px}
+.hbar .t b{height:100%;border-radius:3px}
+.hbar .v{text-align:right;color:var(--muted)}
+.lat{display:grid;grid-template-columns:1fr auto auto;gap:4px 14px;font-size:12.5px;margin-top:12px;padding-top:10px;border-top:1px solid var(--border)}
+.lat span{color:var(--muted)}
+.ok{color:var(--ok)}
+/* 대화 칸 */
+.talk{width:420px;flex:none;border-left:1px solid var(--border);display:flex;flex-direction:column;background:var(--bg);font-size:13.5px;line-height:1.6;position:relative}
+.talk .grip{position:absolute;inset:0 auto 0 -4px;width:9px}
+.th{display:flex;align-items:center;gap:6px;padding:14px 14px 8px 22px}
+.th b{flex:1;font-weight:600}
+.chip{font-size:12px;color:var(--muted);border:1px solid var(--bs);border-radius:99px;padding:2px 10px}
+.tb{flex:1;overflow-y:auto;padding:8px 22px 12px;display:flex;flex-direction:column;gap:18px}
+.me{align-self:flex-end;max-width:85%;padding:8px 14px;border-radius:14px;background:var(--surface)}
+.me small{display:block;color:var(--muted);font-size:12px}
+.ai p{margin:0 0 8px}
+.ai ol{margin:0;padding-left:18px}
+.ai li{margin-bottom:6px}
+.mini{border:1px solid var(--border);border-radius:12px;padding:12px 14px;margin:10px 0;background:var(--panel)}
+.mini h4{margin:0 0 8px;font-size:12px;color:var(--muted);font-weight:500}
+.mrow{display:grid;grid-template-columns:76px 1fr 54px;gap:8px;align-items:center;font-size:12px;margin:5px 0}
+.mrow .b{height:10px;border-radius:3px}
+.mrow span:last-child{text-align:right;color:var(--muted)}
+.tf{padding:8px 18px 18px}
+.compose{padding:11px 11px 9px 15px;border:1px solid var(--bs);border-radius:14px;background:var(--panel)}
+.picked{display:inline-flex;gap:6px;align-items:center;margin-bottom:8px;padding:2px 10px;border-radius:8px;background:var(--surface);font-size:12.5px}
+.compose .ph{color:var(--muted)}
+.compose .send{display:flex;justify-content:space-between;align-items:center;margin-top:6px;color:var(--muted);font-size:12px}
+.compose .send i{width:28px;height:28px;border-radius:50%;background:var(--text);display:grid;place-items:center}
+.compose .send svg{width:14px;height:14px;stroke:#1b1b1a;fill:none;stroke-width:2.2}
+.sample{position:fixed;right:10px;bottom:8px;font-size:11px;color:var(--muted);opacity:.7}
+.tip{position:absolute;background:var(--surface);border:1px solid var(--bs);border-radius:8px;padding:6px 10px;font-size:12px;pointer-events:none;box-shadow:0 6px 20px rgb(0 0 0/.3)}
+/* 휴대폰 */
+body.phone .side,body.phone .talk{display:none}
+body.phone .dash{padding:14px 16px 90px}
+body.phone .head{flex-wrap:wrap;gap:10px;border:none;padding-bottom:4px}
+body.phone .head .upd{display:none}
+body.phone .seg{order:3;width:100%}
+body.phone .seg b{flex:1;text-align:center}
+body.phone .kpis{grid-template-columns:1fr 1fr;gap:14px 0}
+body.phone .kpi:nth-child(3){padding-left:0;border-left:none}
+body.phone .kpi strong{font-size:21px}
+body.phone .grid2{grid-template-columns:1fr}
+body.phone .hide-p{display:none}
+body.phone .ins .ask{display:none}
+.fab{display:none}
+body.phone .fab{display:flex;position:fixed;left:16px;right:16px;bottom:18px;align-items:center;gap:10px;padding:12px 16px;border-radius:16px;background:var(--panel);border:1px solid var(--bs);color:var(--muted);box-shadow:0 8px 28px rgb(0 0 0/.4)}
+.fab svg{width:18px;height:18px;stroke:currentColor;fill:none;stroke-width:1.7}
+body.phonetalk .side,body.phonetalk .dash{display:none}
+body.phonetalk .talk{width:100%;border:none}
+body.phonetalk .th{padding:12px 10px 8px 6px}
+body.phonetalk .tb{padding:8px 16px}
+body.phonetalk .tf{padding:8px 12px 16px}
+</style></head>
+<body>
+<div class="app">
+  <nav class="side">
+    <div class="new">+ 새 프로젝트</div>
+    <div class="row"><i style="background:#7fd3e6">P</i>peter</div>
+    <div class="row"><i style="background:#b4c6ff">기</i>기본</div>
+    <div class="row"><i style="background:#f0b35a">I</i>inflation-rpg</div>
+    <div class="sep"></div>
+    <div class="row"><svg viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 3v4M15 3v4"/></svg>캘린더</div>
+    <div class="row"><svg viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="13" rx="2"/><path d="M3 10h18M7 15h4"/></svg>가계부</div>
+    <div class="row on"><svg viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>토큰</div>
+    <div class="row"><svg viewBox="0 0 24 24"><rect x="3" y="7" width="18" height="11" rx="4"/><path d="M8 11v3M6.5 12.5h3M15 12h.01M17 14h.01"/></svg>게임존</div>
+  </nav>
+
+  <main class="page">
+    <section class="dash"><div class="wrap">
+      <header class="head">
+        <h1>토큰</h1>
+        <div class="seg"><b>오늘</b><b class="on">7일</b><b>30일</b></div>
+        <span class="upd">Langfuse · 3분 전</span>
+        <div class="act">
+          <button class="ib on" title="토큰 상담"><svg viewBox="0 0 24 24"><path d="M4 5h16v11H9l-5 4z"/></svg></button>
+          <button class="ib" title="더보기"><svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg></button>
+        </div>
+      </header>
+
+      <div class="kpis">
+        <div class="kpi"><span>입력 토큰</span><strong>18.4M</strong><em>캐시 읽기 74%</em></div>
+        <div class="kpi"><span>출력 토큰</span><strong>486K</strong><em>입력의 2.6%</em></div>
+        <div class="kpi"><span>턴 · 모델 호출</span><strong>142</strong><em>호출 151 · 재시도 0</em></div>
+        <div class="kpi"><span>응답 시간</span><strong>18.9s</strong><em>p95 27.4s</em></div>
+      </div>
+      <p class="note">모두 구독 CLI 호출이라 Langfuse에 비용이 없습니다. 토큰으로 봅니다.</p>
+
+      <div class="sec">
+        <h2>눈에 띄는 것</h2>
+        <div class="insight">
+          <div class="ins"><span class="dot" style="background:var(--wait)"></span><p>가계부 대화의 이어 하는 턴이 평균 <b>11.8만</b> 토큰을 읽습니다<small>새로 시작한 턴(2.6만)의 4.5배, 그중 90%는 캐시. 전체 입력의 71%가 가계부 대화입니다</small></p><button class="ask">물어보기</button></div>
+          <div class="ins"><span class="dot" style="background:var(--wait)"></span><p>스레드 프롬프트의 <b>95%</b>가 도구 결과입니다<small>지난 7일 평균. 그 전 7일은 61%</small></p><button class="ask">물어보기</button></div>
+          <div class="ins"><span class="dot" style="background:var(--ok)"></span><p>재시도·페일오버·오류 없음</p></div>
+        </div>
+      </div>
+
+      <div class="sec">
+        <h2>하루 입력 토큰<span class="r">역할별</span></h2>
+        <div class="card" style="position:relative">
+          <div class="legend" id="lg"></div>
+          <svg id="daily" width="100%" height="210"></svg>
+        </div>
+      </div>
+
+      <div class="sec">
+        <h2>역할별</h2>
+        <table id="roles"><thead><tr><th>역할</th><th>턴</th><th>입력</th><th class="hide-p" style="text-align:left;padding-left:16px">비중</th><th class="hide-p">캐시</th><th>턴당 새로</th><th>턴당 이어</th></tr></thead><tbody></tbody></table>
+      </div>
+
+      <div class="sec grid2">
+        <div><h2>프롬프트 구성<span class="r">추정</span></h2>
+          <div class="card"><div class="legend" id="lg2"></div><div id="chunks"></div></div></div>
+        <div><h2>모델별</h2>
+          <div class="card"><div id="models"></div>
+            <div class="lat"><span>응답 시간</span><span>p50</span><span>p95</span>
+              <span>Hydrogen</span><b>18.7s</b><b>28.1s</b>
+              <span>Neon</span><b>19.6s</b><b>23.4s</b>
+              <span>Opus 5.5</span><b>14.2s</b><b>31.0s</b></div></div></div>
+      </div>
+    </div></section>
+
+    <aside class="talk">
+      <div class="grip"></div>
+      <div class="th"><button class="ib backp" style="display:none"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button><b>토큰 상담</b><span class="chip">Gemini Neon</span><button class="ib"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button><button class="ib closep"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+      <div class="tb">
+        <div class="me"><small>가계부 대화 · 이어 하는 턴</small>이거 왜 이렇게 많이 먹어? RAG 넣으면 줄어?</div>
+        <div class="ai">
+          <p>대부분 <b>대화 기록</b>이고, 그중 90%는 캐시로 읽혀요.</p>
+          <div class="mini"><h4>이어 하는 턴 한 번의 입력 (평균)</h4>
+            <div class="mrow"><span>대화 기록</span><b class="b" style="background:var(--s1);width:92%"></b><span>10.9만</span></div>
+            <div class="mrow"><span>도구 결과</span><b class="b" style="background:var(--s3);width:6%"></b><span>0.7만</span></div>
+            <div class="mrow"><span>이번 메시지</span><b class="b" style="background:var(--s4);width:1%"></b><span>0.5만</span></div>
+          </div>
+          <p>세션을 이어 하면 앞 대화를 다시 읽어서 턴이 길어질수록 커집니다. 도구 결과는 6%라 RAG로 줄일 몫은 작아요.</p>
+          <ol><li>대화가 20턴을 넘으면 요약 한 단락으로 새 세션 시작</li><li>그 다음에 내역 검색(RAG)으로 도구 결과를 줄이기</li></ol>
+          <p>1번이 먼저예요. 효과는 다음 주 이 화면에서 바로 보입니다.</p>
+        </div>
+      </div>
+      <div class="tf"><div class="compose"><span class="picked">스레드 · 프롬프트 구성 ✕</span><div class="ph">토큰에 대해 물어보세요</div><div class="send"><span>Enter 보내기</span><i><svg viewBox="0 0 24 24"><path d="M12 19V5M5 12l7-7 7 7"/></svg></i></div></div></div>
+    </aside>
+  </main>
+</div>
+<div class="fab"><svg viewBox="0 0 24 24"><path d="M4 5h16v11H9l-5 4z"/></svg>토큰에 대해 물어보기</div>
+<div class="sample">예시 데이터</div>
+<script>
+const q=new URLSearchParams(location.search).get('v');
+if(q==='phone')document.body.classList.add('phone');
+if(q==='phonetalk'){document.body.classList.add('phonetalk');document.querySelector('.backp').style.display='grid';document.querySelector('.closep').style.display='none'}
+const R=[['가계부 대화','var(--s1)'],['스레드','var(--s2)'],['코디네이터','var(--s3)'],['게임존','var(--s4)'],['예약·기타','var(--s5)']];
+const days=['12/08','12/09','12/10','12/11','12/12','12/13','12/14'];
+const D=[[0.9,0.6,0.3,0.4,0.1],[1.2,0.5,0.2,0.3,0.1],[0.8,0.7,0.3,0.2,0.1],[2.1,0.4,0.2,0.3,0.1],[2.6,0.3,0.1,0.2,0.1],[1.9,0.4,0.2,0.1,0.1],[3.6,0.8,0.1,0.2,0.1]];
+const lg=R.map(r=>`<span><i style="background:${r[1]}"></i>${r[0]}</span>`).join('');document.getElementById('lg').innerHTML=lg;
+const sv=document.getElementById('daily');const W=document.body.classList.contains("phone")?340:820,H=210;sv.setAttribute("viewBox",`0 0 ${W} ${H}`),pl=34,pb=22,max=5;
+let s='';for(let g=0;g<=5;g++){const y=H-pb-(H-pb-8)*g/max;s+=`<line x1="${pl}" x2="${W}" y1="${y}" y2="${y}" stroke="#2f2f2d"/><text x="${pl-8}" y="${y+4}" fill="#96948d" font-size="11" text-anchor="end">${g?g+'M':'0'}</text>`}
+const bw=Math.min(44,(W-pl)/7*0.55);
+D.forEach((d,i)=>{const cx=pl+(W-pl)*(i+.5)/7;let y=H-pb;d.forEach((v,j)=>{const h=(H-pb-8)*v/max;const top=j===d.length-1||d.slice(j+1).every(x=>!x);s+=`<rect x="${cx-bw/2}" y="${y-h+ (j?1:0)}" width="${bw}" height="${Math.max(h-(j?2:0),1)}" rx="${top?4:1}" fill="${R[j][1]}"/>`;y-=h});
+s+=`<text x="${cx}" y="${H-6}" fill="#96948d" font-size="11" text-anchor="middle">${days[i]}</text>`});
+sv.innerHTML=s;
+const roles=[['가계부 대화',16*6,13.1,76,'2.6만','11.8만',true],['스레드',21,3.4,75,'4.1만','9.2만'],['코디네이터',18,1.1,60,'6.9만','—'],['게임존',12,0.9,58,'5.0만','9.8만'],['예약·기타',9,0.4,12,'2.4만','—']];
+document.querySelector('#roles tbody').innerHTML=roles.map((r,i)=>`<tr class="${i==1?'pick':''}"><td><span class="nm"><i style="background:${R[i][1]}"></i>${r[0]}</span></td><td>${r[1]}</td><td>${r[2]}M</td><td class="hide-p" style="padding-left:16px"><div class="bar"><b style="width:${r[2]/18.9*100}%;background:${R[i][1]}"></b></div></td><td class="hide-p">${r[3]}%</td><td>${r[4]}</td><td class="${r[6]?'warn':''}">${r[5]}</td></tr>`).join('');
+const C=[['지침','var(--s5)'],['메모리·검색','var(--s3)'],['대화 기록','var(--s1)'],['도구 결과','var(--s2)'],['메시지','var(--s4)']];
+document.getElementById('lg2').innerHTML=C.map(r=>`<span><i style="background:${r[1]}"></i>${r[0]}</span>`).join('');
+const ch=[['가계부 대화',[1,1,96,3,1]],['스레드',[1,1,2,95,1]],['코디네이터',[15,4,78,1,2]],['게임존',[8,10,52,26,4]]];
+document.getElementById('chunks').innerHTML=ch.map(([n,v])=>`<div class="hbar"><span>${n}</span><span class="t">${v.map((x,j)=>x?`<b style="width:${x}%;background:${C[j][1]}"></b>`:'').join('')}</span><span class="v">${Math.max(...v)}%</span></div>`).join('');
+const M=[['Hydrogen',14.2,'var(--s1)'],['Neon',2.9,'var(--s1)'],['Opus 5.5',1.2,'var(--s1)'],['Sonnet 5.5',0.1,'var(--s1)']];
+document.getElementById('models').innerHTML=M.map(([n,v])=>`<div class="hbar"><span>${n}</span><span class="t"><b style="width:${v/14.2*100}%;background:var(--s1)"></b></span><span class="v">${v}M</span></div>`).join('');
+</script>
+</body></html>

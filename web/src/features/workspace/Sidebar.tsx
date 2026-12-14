@@ -16,7 +16,7 @@ import { openSession } from './openSession'
 import { useProjectMenu } from './ProjectMenu'
 import { SettingsDialog } from './SettingsDialog'
 
-export type SidePage = 'work' | 'calendar' | 'ledger' | 'games'
+export type SidePage = 'work' | 'calendar' | 'ledger' | 'tokens' | 'games'
 
 interface Props {
   /** 접으면 사이드바를 통째로 숨기고 펼치기 단추만 남긴다. */
@@ -49,6 +49,7 @@ export function Sidebar({ hidden, onToggle, open, page, onPage, schedules, usage
   const nav: { icon: IconName; label: string; active?: boolean; alert?: boolean; onClick: () => void }[] = [
     { icon: 'calendar', label: '캘린더', active: page === 'calendar', onClick: () => onPage(page === 'calendar' ? 'work' : 'calendar') },
     { icon: 'ledger', label: '가계부', active: page === 'ledger', onClick: () => onPage(page === 'ledger' ? 'work' : 'ledger') },
+    { icon: 'tokens', label: '토큰', active: page === 'tokens', onClick: () => onPage(page === 'tokens' ? 'work' : 'tokens') },
     { icon: 'games', label: '게임존', active: page === 'games', onClick: () => onPage(page === 'games' ? 'work' : 'games') },
     { icon: 'clock', label: '예약', onClick: () => setScheduling(true) },
     { icon: 'gear', label: '설정', alert: trouble, onClick: () => setSettings(true) },
