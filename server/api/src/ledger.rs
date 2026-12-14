@@ -47,6 +47,14 @@ pub async fn scan(State(state): State<AppState>, Query(query): Query<ScanQuery>)
     Json(state.ledger.scan(query.pages.unwrap_or(1).clamp(1, ledger::BACKFILL_PAGES)).await).into_response()
 }
 
+/// 삼성카드 방을 연다. 가계부 화면의 "열기" 버튼에서만 부른다(포커스가 카카오톡으로 넘어간다).
+pub async fn open_chat(State(state): State<AppState>) -> Response {
+    match state.ledger.open_chat().await {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(message) => bad(message),
+    }
+}
+
 pub async fn update(
     State(state): State<AppState>,
     Path(id): Path<String>,

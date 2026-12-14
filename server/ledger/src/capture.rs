@@ -20,9 +20,11 @@ pub enum Capture {
     /// 화면 쪽마다 OCR 줄(위에서 아래). 첫 쪽이 맨 아래(최신)이고 뒤로 갈수록 과거다.
     Pages(Vec<Vec<String>>),
     /// 제목이 맞는 채팅방 창이 없다.
-    NotFound,
+    NotFound(Option<String>),
     /// 창이 최소화돼 있고 활성화 없이 되살리지도 못했다.
-    Minimized,
+    Minimized(Option<String>),
+    /// (열기 요청에서만) 방이 열려 있다.
+    Opened,
 }
 
 #[derive(Deserialize)]
@@ -39,13 +41,38 @@ pub async fn read_chat(title: &str, pages: u32) -> Result<Capture, String> {
     run(title, pages).await
 }
 
+/// 사용자가 "열기"를 눌렀을 때만 쓴다: 카카오톡 메인 창 목록에서 `title` 방을 찾아 연다.
+/// 카카오톡이 새 채팅창을 스스로 활성화하므로 포커스가 카카오톡으로 넘어간다. 이미 열려 있으면 그대로 둔다.
+pub async fn open_chat(title: &str) -> Result<(), String> {
+    match exec(title, 1, true).await? {
+        Capture::Opened => Ok(()),
+        Capture::NotFound(reason) | Capture::Minimized(reason) => Err(open_failure(reason.as_deref())),
+        Capture::Pages(_) => Err("알 수 없는 응답입니다".into()),
+    }
+}
+
+fn open_failure(reason: Option<&str>) -> String {
+    match reason {
+        Some("KakaoTalk main window not found") => "카카오톡 메인 창을 찾을 수 없습니다. 카카오톡을 켜 주세요".into(),
+        Some("chat list tab is not shown") => "카카오톡에서 채팅 탭을 열어 주세요".into(),
+        Some("chat room is not in the list") => "카카오톡 채팅 목록에서 방을 찾지 못했습니다".into(),
+        Some("the chat window did not open") => "방을 열지 못했습니다. 카카오톡에서 직접 열어 주세요".into(),
+        Some(other) => format!("방을 열지 못했습니다: {other}"),
+        None => "방을 열지 못했습니다".into(),
+    }
+}
+
+async fn run(title: &str, pages: u32) -> Result<Capture, String> {
+    exec(title, pages, false).await
+}
+
 #[cfg(not(windows))]
-async fn run(_title: &str, _pages: u32) -> Result<Capture, String> {
+async fn exec(_title: &str, _pages: u32, _open_now: bool) -> Result<Capture, String> {
     Err("가계부 캡처는 Windows에서만 됩니다".into())
 }
 
 #[cfg(windows)]
-async fn run(title: &str, pages: u32) -> Result<Capture, String> {
+async fn exec(title: &str, pages: u32, open_now: bool) -> Result<Capture, String> {
     let utf16: Vec<u8> = SCRIPT.encode_utf16().flat_map(u16::to_le_bytes).collect();
     let encoded = STANDARD.encode(utf16);
     let mut command = tokio::process::Command::new("powershell.exe");
@@ -53,6 +80,7 @@ async fn run(title: &str, pages: u32) -> Result<Capture, String> {
         .args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", &encoded])
         .env("LEDGER_TITLE", title)
         .env("LEDGER_PAGES", pages.max(1).to_string())
+        .env("LEDGER_OPEN_NOW", if open_now { "1" } else { "0" })
         .stdin(std::process::Stdio::null())
         .kill_on_drop(true)
         // CREATE_NO_WINDOW: 콘솔 창이 깜빡이며 포커스를 뺏지 않게 한다.
@@ -69,8 +97,9 @@ async fn run(title: &str, pages: u32) -> Result<Capture, String> {
     })?;
     match parsed.status.as_str() {
         "ok" => Ok(Capture::Pages(parsed.pages)),
-        "not_found" => Ok(Capture::NotFound),
-        "minimized" => Ok(Capture::Minimized),
+        "opened" => Ok(Capture::Opened),
+        "not_found" => Ok(Capture::NotFound(parsed.message)),
+        "minimized" => Ok(Capture::Minimized(parsed.message)),
         _ => Err(parsed.message.unwrap_or_else(|| "알 수 없는 오류".into())),
     }
 }

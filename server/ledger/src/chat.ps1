@@ -22,7 +22,10 @@ public static class LedgerWin {
   [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
   [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr h, int c);
   [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint f);
+  [DllImport("user32.dll")] static extern bool GetLastInputInfo(ref LASTINPUT i);
+  [DllImport("kernel32.dll")] static extern uint GetTickCount();
   [StructLayout(LayoutKind.Sequential)] public struct RECT { public int L, T, R, B; }
+  [StructLayout(LayoutKind.Sequential)] struct LASTINPUT { public uint cb; public uint t; }
   static string Cls(IntPtr h) { var c = new StringBuilder(256); GetClassName(h, c, 256); return c.ToString(); }
   public static IntPtr Find(string title) {
     IntPtr found = IntPtr.Zero;
@@ -34,10 +37,48 @@ public static class LedgerWin {
     }, IntPtr.Zero);
     return found;
   }
-  /// 활성화하지 않고 최소화를 풀어 원래 크기로 보인 뒤 다른 창 뒤로 보낸다(PrintWindow는 가려져도 찍힌다).
-  public static void RestoreQuiet(IntPtr h) {
+  /// 사용자가 키보드·마우스를 마지막으로 만진 뒤 지난 시간(ms).
+  public static long IdleMs() {
+    var i = new LASTINPUT(); i.cb = 8;
+    if (!GetLastInputInfo(ref i)) return 0;
+    return (long)(uint)(GetTickCount() - i.t);
+  }
+  public static bool Visible(IntPtr h) { return IsWindowVisible(h); }
+  /// 카카오톡 메인 창(보이지 않거나 최소화돼 있어도 찾는다).
+  public static IntPtr FindMain() {
+    IntPtr found = IntPtr.Zero;
+    EnumWindows(delegate (IntPtr h, IntPtr l) {
+      if (Cls(h) != "EVA_Window_Dblclk") return true;
+      var t = new StringBuilder(256); GetWindowText(h, t, 256);
+      if (t.ToString() == "카카오톡") { found = h; return false; }
+      return true;
+    }, IntPtr.Zero);
+    return found;
+  }
+  public static IntPtr ChildByTitle(IntPtr top, string prefix) {
+    IntPtr found = IntPtr.Zero;
+    EnumChildWindows(top, delegate (IntPtr h, IntPtr l) {
+      var t = new StringBuilder(256); GetWindowText(h, t, 256);
+      if (t.ToString().StartsWith(prefix)) { found = h; return false; }
+      return true;
+    }, IntPtr.Zero);
+    return found;
+  }
+  /// 활성화하지 않고 창을 원래 크기로 보인다(최소화돼 있어도). 다른 창 위로 올라오지 않게 맨 뒤로 보낸다.
+  public static void ShowQuiet(IntPtr h) {
     ShowWindow(h, 4);                                            // SW_SHOWNOACTIVATE
     SetWindowPos(h, (IntPtr)1, 0, 0, 0, 0, 0x0013);              // HWND_BOTTOM, NOSIZE|NOMOVE|NOACTIVATE
+  }
+  public static void MinimizeQuiet(IntPtr h) { ShowWindow(h, 7); }   // SW_SHOWMINNOACTIVE
+  public static void HideQuiet(IntPtr h) { ShowWindow(h, 0); }       // SW_HIDE
+  /// 목록 컨트롤에 마우스 메시지만 보내 (x,y)(컨트롤 안 좌표)를 더블클릭한다. 실제 커서는 움직이지 않는다.
+  public static void DoubleClick(IntPtr list, int x, int y) {
+    IntPtr lp = (IntPtr)(((y & 0xFFFF) << 16) | (x & 0xFFFF));
+    PostMessage(list, 0x0200, IntPtr.Zero, lp);
+    System.Threading.Thread.Sleep(60);
+    PostMessage(list, 0x0201, (IntPtr)1, lp); PostMessage(list, 0x0202, IntPtr.Zero, lp);
+    System.Threading.Thread.Sleep(40);
+    PostMessage(list, 0x0203, (IntPtr)1, lp); PostMessage(list, 0x0202, IntPtr.Zero, lp);
   }
   /// 메시지 목록 컨트롤(스크롤하는 곳).
   public static IntPtr MessageList(IntPtr top) {
@@ -113,12 +154,85 @@ function Read-Bitmap($bitmap) {
   }
 }
 
+
+# 화면을 OCR해 줄마다 글자와 위치(비트맵 픽셀)를 돌려준다.
+function Read-Lines($bitmap) {
+  $path = Join-Path $env:TEMP ("ledger-" + [guid]::NewGuid().ToString('N') + ".png")
+  try {
+    $bitmap.Save($path, [System.Drawing.Imaging.ImageFormat]::Png)
+    $file = Await ([Windows.Storage.StorageFile]::GetFileFromPathAsync($path)) ([Windows.Storage.StorageFile])
+    $stream = Await ($file.OpenAsync([Windows.Storage.FileAccessMode]::Read)) ([Windows.Storage.Streams.IRandomAccessStream])
+    $dec = Await ([Windows.Graphics.Imaging.BitmapDecoder]::CreateAsync($stream)) ([Windows.Graphics.Imaging.BitmapDecoder])
+    $bmp = Await ($dec.GetSoftwareBitmapAsync()) ([Windows.Graphics.Imaging.SoftwareBitmap])
+    $res = Await ($engine.RecognizeAsync($bmp)) ([Windows.Media.Ocr.OcrResult])
+    $stream.Dispose()
+    foreach ($l in $res.Lines) {
+      $w = @($l.Words)
+      if ($w.Count -eq 0) { continue }
+      $r = $w[0].BoundingRect
+      [pscustomobject]@{ Text = $l.Text; X = [double]$r.X; Y = [double]$r.Y; H = [double]$r.Height }
+    }
+  } finally {
+    Remove-Item $path -ErrorAction SilentlyContinue
+  }
+}
+
+# 카카오톡 메인 창의 채팅 목록에서 방을 찾아 더블클릭 메시지로 연다. 마우스·포커스는 건드리지 않는다.
+# 열었으면 $true. 못 열면 사유를 $script:openNote에 남기고 $false.
+$script:openNote = ''
+function Open-Chat($title) {
+  $main = [LedgerWin]::FindMain()
+  if ($main -eq [IntPtr]::Zero) { $script:openNote = 'KakaoTalk main window not found'; return $false }
+  $hidden = (-not [LedgerWin]::Visible($main))
+  $mini = [LedgerWin]::IsIconic($main)
+  if ($hidden -or $mini) { [LedgerWin]::ShowQuiet($main); Start-Sleep -Milliseconds 500 }
+  $scale = 2
+  try {
+    $list = [LedgerWin]::ChildByTitle($main, 'ChatRoomListCtrl')
+    if ($list -eq [IntPtr]::Zero -or -not [LedgerWin]::Visible($list)) { $script:openNote = 'chat list tab is not shown'; return $false }
+    $needle = ($title -replace '\s', '')
+    [LedgerWin]::Wheel($list, 60)                     # 맨 위로
+    Start-Sleep -Milliseconds 500
+    $clicked = $false
+    for ($i = 0; $i -lt 25 -and -not $clicked; $i++) {
+      if ($i -gt 0) { [LedgerWin]::Wheel($list, -3); Start-Sleep -Milliseconds 450 }
+      $bitmap = [LedgerWin]::Shot($main, $list, $scale)
+      try { $lines = @(Read-Lines $bitmap) } finally { $bitmap.Dispose() }
+      # 방 이름은 목록 왼쪽 열(프로필 사진 오른쪽)에 있다. 미리보기 글이 아니라 이름 줄만 본다.
+      $hit = $lines | Where-Object { $_.X -lt 240 -and (($_.Text -replace '\s', '') -eq $needle) } | Select-Object -First 1
+      if ($hit) {
+        $x = [int](($hit.X + 40) / $scale)
+        $y = [int](($hit.Y + $hit.H / 2) / $scale)
+        [LedgerWin]::DoubleClick($list, $x, $y)
+        $clicked = $true
+      }
+    }
+    if (-not $clicked) { $script:openNote = 'chat room is not in the list'; return $false }
+    $opened = $false
+    for ($k = 0; $k -lt 30; $k++) {
+      Start-Sleep -Milliseconds 200
+      if ([LedgerWin]::Find($title) -ne [IntPtr]::Zero) { $opened = $true; break }
+    }
+    if (-not $opened) { $script:openNote = 'the chat window did not open'; return $false }
+    return $true
+  } finally {
+    if ($list -ne [IntPtr]::Zero) { [LedgerWin]::Wheel($list, 60) }   # 목록을 맨 위로 되돌려 놓는다
+    if ($hidden) { [LedgerWin]::HideQuiet($main) } elseif ($mini) { [LedgerWin]::MinimizeQuiet($main) }
+  }
+}
+
 $top = [LedgerWin]::Find($env:LEDGER_TITLE)
+# 방 열기는 사용자가 가계부 화면의 "열기"를 눌렀을 때만(LEDGER_OPEN_NOW=1) 한다. 수집기·정산은 절대 열지 않는다.
+# 카카오톡이 새 채팅창을 스스로 활성화하므로 포커스가 카카오톡으로 넘어간다.
+if ($env:LEDGER_OPEN_NOW -eq '1') {
+  if ($top -ne [IntPtr]::Zero) { if ([LedgerWin]::IsIconic($top)) { [LedgerWin]::ShowQuiet($top) }; Done @{ status = 'opened' } }
+  if (Open-Chat $env:LEDGER_TITLE) { Done @{ status = 'opened' } }
+  Done @{ status = 'not_found'; message = $script:openNote }
+}
 if ($top -eq [IntPtr]::Zero) { Done @{ status = 'not_found' } }
+# 최소화돼 있으면 활성화 없이 되살려 맨 뒤에 둔다(PrintWindow는 가려져도 찍힌다).
 if ([LedgerWin]::IsIconic($top)) {
-  # 포커스·마우스를 건드리지 않고 되살린다. 그래도 최소화 상태면 포기한다.
-  [LedgerWin]::RestoreQuiet($top)
-  Start-Sleep -Milliseconds 400
+  [LedgerWin]::ShowQuiet($top); Start-Sleep -Milliseconds 400
   if ([LedgerWin]::IsIconic($top)) { Done @{ status = 'minimized' } }
 }
 $r = New-Object LedgerWin+RECT

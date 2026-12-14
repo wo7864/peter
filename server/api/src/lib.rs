@@ -207,6 +207,7 @@ pub fn router(guard: GuardConfig, services: Services) -> Router {
         .route("/api/ledger/reports", get(ledger::reports))
         .route("/api/ledger/reports/generate", post(ledger::generate_report))
         .route("/api/ledger/scan", post(ledger::scan))
+        .route("/api/ledger/open-chat", post(ledger::open_chat))
         .route(
             "/api/ledger/transactions/{id}",
             patch(ledger::update).delete(ledger::delete),

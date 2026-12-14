@@ -397,17 +397,22 @@ impl Ledger {
         report
     }
 
+    /// 사용자가 "열기"를 눌렀을 때만 부른다. 수집기·정산은 부르지 않는다.
+    pub async fn open_chat(&self) -> std::result::Result<(), String> {
+        capture::open_chat(&self.config.chat_title).await
+    }
+
     async fn scan_pages(&self, pages: u32) -> ScanReport {
         match capture::read_chat(&self.config.chat_title, pages).await {
             Ok(Capture::Pages(pages)) => self.ingest_pages(&pages).unwrap_or_else(failed),
-            Ok(Capture::NotFound) => ScanReport {
+            Ok(Capture::NotFound(_)) => ScanReport {
                 result: "not_found".into(),
                 message: Some(format!("'{}' 채팅방 창이 열려 있지 않습니다", self.config.chat_title)),
                 found: 0,
                 added: 0,
                 skipped: 0,
             },
-            Ok(Capture::Minimized) => ScanReport {
+            Ok(Capture::Minimized(_) | Capture::Opened) => ScanReport {
                 result: "minimized".into(),
                 message: Some("채팅방 창이 최소화돼 있습니다".into()),
                 found: 0,
