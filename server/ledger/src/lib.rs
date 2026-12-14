@@ -8,6 +8,7 @@ mod edit;
 mod parse;
 mod report;
 mod review;
+mod settle;
 mod tools;
 
 use std::{
@@ -22,10 +23,11 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 pub use capture::Capture;
-pub use edit::{Batch, CATEGORIES, Change, Edit, Undone, Unlabeled};
+pub use edit::{Batch, Change, FALLBACK_CATEGORY, Edit, Undone, Unlabeled};
 pub use parse::{Kind, Parse, Parsed, parse_lines};
 pub use report::{CategorySum, Filter, Summary};
 pub use review::{Guess, Review};
+pub use settle::{Analyst, CategoryLine, Facts, Notable, Report, plain_analysis, seoul_today};
 pub use tools::{toolset, won};
 
 /// 지난 기록을 한 번 훑을 때 올라갈 최대 쪽 수. 맨 위에 닿으면 거기서 멈춘다.
@@ -194,6 +196,11 @@ impl Ledger {
                 value TEXT NOT NULL,
                 PRIMARY KEY (kind, target)
             );
+            -- 쓸 수 있는 분류. 대화로 더하고 고치고 지운다.
+            CREATE TABLE IF NOT EXISTS ledger_category (
+                name TEXT PRIMARY KEY,
+                position INTEGER NOT NULL
+            );
             -- 되돌리기용 변경 기록. `before`·`after`는 JSON이다.
             CREATE TABLE IF NOT EXISTS ledger_batch (
                 id TEXT PRIMARY KEY,
@@ -221,6 +228,8 @@ impl Ledger {
         if !has_deleted {
             conn.execute("ALTER TABLE ledger_tx ADD COLUMN deleted_at TEXT", []).map_err(db)?;
         }
+        settle::init(&conn)?;
+        edit::seed_categories(&conn)?;
         recheck(&conn)?;
         let status = Status {
             chat_title: config.chat_title.clone(),
@@ -388,17 +397,22 @@ impl Ledger {
         report
     }
 
+    /// 사용자가 "열기"를 눌렀을 때만 부른다. 수집기·정산은 부르지 않는다.
+    pub async fn open_chat(&self) -> std::result::Result<(), String> {
+        capture::open_chat(&self.config.chat_title).await
+    }
+
     async fn scan_pages(&self, pages: u32) -> ScanReport {
         match capture::read_chat(&self.config.chat_title, pages).await {
             Ok(Capture::Pages(pages)) => self.ingest_pages(&pages).unwrap_or_else(failed),
-            Ok(Capture::NotFound) => ScanReport {
+            Ok(Capture::NotFound(_)) => ScanReport {
                 result: "not_found".into(),
                 message: Some(format!("'{}' 채팅방 창이 열려 있지 않습니다", self.config.chat_title)),
                 found: 0,
                 added: 0,
                 skipped: 0,
             },
-            Ok(Capture::Minimized) => ScanReport {
+            Ok(Capture::Minimized(_) | Capture::Opened) => ScanReport {
                 result: "minimized".into(),
                 message: Some("채팅방 창이 최소화돼 있습니다".into()),
                 found: 0,
@@ -768,6 +782,34 @@ mod tests {
         ledger.undo(&batch.id).unwrap();
         ledger.ingest(&lines(&at("12/03 10:00", "한솔마트", "3,000", "15,000"))).unwrap();
         assert_eq!(all(&ledger)[0].category, None);
+    }
+
+    #[test]
+    fn categories_can_be_added_renamed_removed_and_undone() {
+        let ledger = ledger();
+        ledger.ingest(&lines(&at("12/01 10:00", "한솔 마트", "10,000", "10,000"))).unwrap();
+        let names = |ledger: &Ledger| ledger.categories().unwrap().into_iter().map(|(name, _)| name).collect::<Vec<_>>();
+        assert_eq!(names(&ledger).len(), 10);
+        let run = |value: serde_json::Value| ledger.apply("agent", &[change(value)]);
+        run(serde_json::json!({"op": "add_category", "name": "놀이"})).unwrap();
+        assert!(run(serde_json::json!({"op": "add_category", "name": "놀이"})).is_err());
+        assert!(run(serde_json::json!({"op": "add_category", "name": "미분류"})).is_err());
+        assert_eq!(names(&ledger).last().unwrap(), "놀이");
+        run(serde_json::json!({"op": "label", "merchant": "한솔마트", "category": "놀이"})).unwrap();
+        let renamed = run(serde_json::json!({"op": "rename_category", "name": "놀이", "to": "오락"})).unwrap().unwrap();
+        assert_eq!(all(&ledger)[0].category.as_deref(), Some("오락"));
+        ledger.ingest(&lines(&at("12/02 10:00", "한솔마트", "2,000", "12,000"))).unwrap();
+        assert!(all(&ledger).iter().all(|item| item.category.as_deref() == Some("오락")));
+        let removed = run(serde_json::json!({"op": "remove_category", "name": "오락"})).unwrap().unwrap();
+        assert!(all(&ledger).iter().all(|item| item.category.as_deref() == Some("기타")));
+        assert!(!names(&ledger).contains(&"오락".to_owned()));
+        assert!(run(serde_json::json!({"op": "remove_category", "name": "기타"})).is_err());
+        assert!(run(serde_json::json!({"op": "rename_category", "name": "기타", "to": "나머지"})).is_err());
+        ledger.undo(&removed.id).unwrap();
+        assert!(names(&ledger).contains(&"오락".to_owned()));
+        assert!(all(&ledger).iter().filter(|item| item.category.as_deref() == Some("오락")).count() >= 1);
+        ledger.undo(&renamed.id).unwrap();
+        assert!(names(&ledger).contains(&"놀이".to_owned()) && !names(&ledger).contains(&"오락".to_owned()));
     }
 
     #[test]

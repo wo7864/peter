@@ -3,6 +3,7 @@
 mod browser;
 mod calendar;
 mod ledger;
+mod ledger_settle;
 mod devices;
 mod error;
 mod fs;
@@ -83,6 +84,8 @@ pub struct Services {
     /// 3단계 셀프힐링(Watchdog + Maintainer + 드레인 재시작). 테스트에서는 `None`.
     pub self_heal: Option<Arc<::self_heal::SelfHealService>>,
 }
+
+pub use ledger_settle::run_daily as run_ledger_settlements;
 
 type AppState = Services;
 
@@ -201,7 +204,10 @@ pub fn router(guard: GuardConfig, services: Services) -> Router {
             "/api/ledger/model",
             get(ledger::model).put(ledger::set_model),
         )
+        .route("/api/ledger/reports", get(ledger::reports))
+        .route("/api/ledger/reports/generate", post(ledger::generate_report))
         .route("/api/ledger/scan", post(ledger::scan))
+        .route("/api/ledger/open-chat", post(ledger::open_chat))
         .route(
             "/api/ledger/transactions/{id}",
             patch(ledger::update).delete(ledger::delete),

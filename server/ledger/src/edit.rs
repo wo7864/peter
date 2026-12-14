@@ -13,10 +13,16 @@ use crate::{
     row,
 };
 
-/// 분류. 새 이름은 받지 않는다(요약이 흩어지지 않게).
-pub const CATEGORIES: [&str; 10] = [
+/// 처음 깔아 두는 분류. 이 뒤로는 `ledger_category` 표가 기준이다.
+const DEFAULT_CATEGORIES: [&str; 10] = [
     "식비", "카페", "장보기", "교통", "쇼핑", "구독", "의료", "문화", "생활", "기타",
 ];
+
+/// 지운 분류의 내역이 옮겨 가는 분류. 지우거나 이름을 바꿀 수 없다.
+pub const FALLBACK_CATEGORY: &str = "기타";
+
+/// 분류 이름의 최대 글자 수.
+const MAX_CATEGORY_CHARS: usize = 12;
 
 /// 한 번에 할 수 있는 변경 수.
 const MAX_CHANGES: usize = 400;
@@ -73,6 +79,16 @@ pub enum Change {
     },
     /// 상담에 쓸 사용자 정보(수입, 다른 카드, 목표)를 통째로 바꿔 적는다.
     Profile { text: String },
+    /// 새 분류를 만든다.
+    AddCategory { name: String, reason: Option<String> },
+    /// 분류 이름을 바꾼다. 그 분류의 내역과 가맹점 규칙도 새 이름을 따른다.
+    RenameCategory {
+        name: String,
+        to: String,
+        reason: Option<String>,
+    },
+    /// 분류를 지운다. 그 분류의 내역과 가맹점 규칙은 "기타"로 옮긴다.
+    RemoveCategory { name: String, reason: Option<String> },
 }
 
 /// 바뀐 내역 하나. 없던 내역이면 `before`가, 지운 내역이면 `after`가 없다.
@@ -263,18 +279,67 @@ fn find(conn: &Connection, id: &str) -> Result<Transaction> {
         .ok_or_else(|| format!("내역을 찾을 수 없습니다: {id}"))
 }
 
-fn category(text: &str) -> Result<Option<String>> {
+/// 처음이면 기본 분류를 깐다.
+pub(crate) fn seed_categories(conn: &Connection) -> Result<()> {
+    let count: i64 = conn
+        .query_row("SELECT COUNT(*) FROM ledger_category", [], |row| row.get(0))
+        .map_err(db)?;
+    if count == 0 {
+        for (position, name) in DEFAULT_CATEGORIES.iter().enumerate() {
+            conn.execute(
+                "INSERT INTO ledger_category (name, position) VALUES (?1, ?2)",
+                params![name, position as i64],
+            )
+            .map_err(db)?;
+        }
+    }
+    Ok(())
+}
+
+/// 쓸 수 있는 분류(순서대로).
+pub(crate) fn category_names(conn: &Connection) -> Result<Vec<String>> {
+    conn.prepare("SELECT name FROM ledger_category ORDER BY position, name")
+        .map_err(db)?
+        .query_map([], |row| row.get(0))
+        .map_err(db)?
+        .collect::<std::result::Result<Vec<_>, _>>()
+        .map_err(db)
+}
+
+fn category_position(conn: &Connection, name: &str) -> Result<Option<i64>> {
+    conn.query_row(
+        "SELECT position FROM ledger_category WHERE name=?1",
+        [name],
+        |row| row.get(0),
+    )
+    .optional()
+    .map_err(db)
+}
+
+fn category(conn: &Connection, text: &str) -> Result<Option<String>> {
     let text = text.trim();
     if text.is_empty() {
         return Ok(None);
     }
-    if CATEGORIES.contains(&text) {
+    if category_position(conn, text)?.is_some() {
         return Ok(Some(text.to_owned()));
     }
     Err(format!(
-        "없는 분류입니다: {text} (쓸 수 있는 분류: {})",
-        CATEGORIES.join(", ")
+        "없는 분류입니다: {text} (쓸 수 있는 분류: {}. 새 분류는 add_category로 먼저 만든다)",
+        category_names(conn)?.join(", ")
     ))
+}
+
+/// 새 분류 이름. 앞뒤 공백을 떼고, 비었거나 너무 길거나 "미분류"이면 거절한다.
+fn category_name(text: &str) -> Result<String> {
+    let text = text.trim();
+    if text.is_empty() || text.chars().count() > MAX_CATEGORY_CHARS || text.chars().any(char::is_control) {
+        return Err(format!("분류 이름은 1~{MAX_CATEGORY_CHARS}자입니다: {text}"));
+    }
+    if text == "미분류" {
+        return Err("\"미분류\"는 분류가 없다는 뜻이라 이름으로 쓸 수 없습니다".into());
+    }
+    Ok(text.to_owned())
 }
 
 fn when(text: &str) -> Result<String> {
@@ -364,6 +429,52 @@ impl Draft<'_> {
         self.record(kind, target, &before.into(), &value.into(), reason)
     }
 
+    /// 분류 표를 바꾼다. `before`·`after`는 자리 번호이고, 없으면 `None`(없던 분류·지운 분류).
+    fn category_row(
+        &mut self,
+        name: &str,
+        before: Option<i64>,
+        after: Option<i64>,
+        reason: Option<&str>,
+    ) -> Result<()> {
+        match after {
+            Some(position) => self.conn.execute(
+                "INSERT OR REPLACE INTO ledger_category (name, position) VALUES (?1, ?2)",
+                params![name, position],
+            ),
+            None => self
+                .conn
+                .execute("DELETE FROM ledger_category WHERE name=?1", [name]),
+        }
+        .map_err(db)?;
+        self.record("category", name, &before.into(), &after.into(), reason)
+    }
+
+    /// 한 분류의 내역과 가맹점 규칙을 다른 분류로 옮긴다.
+    fn move_category(&mut self, from: &str, to: &str, reason: Option<&str>) -> Result<()> {
+        for before in live_rows(self.conn)? {
+            if before.category.as_deref() == Some(from) {
+                let after = Transaction {
+                    category: Some(to.to_owned()),
+                    ..before.clone()
+                };
+                self.tx(Some(&before), Some(&after), reason)?;
+            }
+        }
+        let targets = self
+            .conn
+            .prepare("SELECT target FROM ledger_note WHERE kind='rule' AND value=?1")
+            .map_err(db)?
+            .query_map([from], |row| row.get::<_, String>(0))
+            .map_err(db)?
+            .collect::<std::result::Result<Vec<_>, _>>()
+            .map_err(db)?;
+        for target in targets {
+            self.note("rule", &target, Some(to), reason)?;
+        }
+        Ok(())
+    }
+
     /// 이름이 같은 가맹점의 내역.
     fn same_merchant(&self, merchant: &str) -> Result<Vec<Transaction>> {
         let wanted = merchant_key(merchant);
@@ -400,7 +511,7 @@ impl Draft<'_> {
                         after.merchant = merchant.trim().to_owned();
                     }
                     if let Some(label) = label {
-                        after.category = category(label)?;
+                        after.category = category(conn, label)?;
                     }
                     if let Some(memo) = memo {
                         after.memo = filled(memo);
@@ -419,7 +530,7 @@ impl Draft<'_> {
                 category: label,
                 reason,
             } => {
-                let label = category(label)?;
+                let label = category(conn, label)?;
                 let wanted = merchant_key(merchant);
                 let previous = kept(conn, "rule", &wanted)?;
                 for before in self.same_merchant(merchant)? {
@@ -504,7 +615,7 @@ impl Draft<'_> {
                     installment: None,
                     cumulative: None,
                     suspect: None,
-                    category: label.as_deref().map(category).transpose()?.flatten(),
+                    category: label.as_deref().map(|label| category(conn, label)).transpose()?.flatten(),
                     memo: memo.as_deref().and_then(filled),
                 };
                 if let Some(twin) = live_rows(conn)?.into_iter().find(|row| {
@@ -535,6 +646,44 @@ impl Draft<'_> {
             }
             Change::Profile { text } => {
                 self.note("profile", "", filled(text).as_deref(), None)?;
+            }
+            Change::AddCategory { name, reason } => {
+                let name = category_name(name)?;
+                if category_position(conn, &name)?.is_some() {
+                    return Err(format!("이미 있는 분류입니다: {name}"));
+                }
+                let last: Option<i64> = conn
+                    .query_row("SELECT MAX(position) FROM ledger_category", [], |row| row.get(0))
+                    .map_err(db)?;
+                self.category_row(&name, None, Some(last.map_or(0, |last| last + 1)), reason.as_deref())?;
+            }
+            Change::RenameCategory { name, to, reason } => {
+                let name = name.trim();
+                let position = category_position(conn, name)?
+                    .ok_or_else(|| format!("없는 분류입니다: {name}"))?;
+                if name == FALLBACK_CATEGORY {
+                    return Err(format!("\"{FALLBACK_CATEGORY}\"는 이름을 바꿀 수 없습니다"));
+                }
+                let to = category_name(to)?;
+                if to == name {
+                    return Ok(());
+                }
+                if category_position(conn, &to)?.is_some() {
+                    return Err(format!("이미 있는 분류입니다: {to}"));
+                }
+                self.category_row(name, Some(position), None, reason.as_deref())?;
+                self.category_row(&to, None, Some(position), reason.as_deref())?;
+                self.move_category(name, &to, reason.as_deref())?;
+            }
+            Change::RemoveCategory { name, reason } => {
+                let name = name.trim();
+                let position = category_position(conn, name)?
+                    .ok_or_else(|| format!("없는 분류입니다: {name}"))?;
+                if name == FALLBACK_CATEGORY {
+                    return Err(format!("\"{FALLBACK_CATEGORY}\"는 지울 수 없습니다. 어디에도 안 맞는 내역이 가는 곳입니다"));
+                }
+                self.category_row(name, Some(position), None, reason.as_deref())?;
+                self.move_category(name, FALLBACK_CATEGORY, reason.as_deref())?;
             }
         }
         Ok(())
@@ -713,6 +862,21 @@ impl Ledger {
             let (before, after) = (parse(&before)?, parse(&after)?);
             let restored = if kind == "tx" {
                 undo_tx(&transaction, &target, &before, &after)?
+            } else if kind == "category" {
+                // 지운 분류는 제자리에 되살리고, 만든 분류는 뺀다.
+                if let Some(position) = before.as_i64() {
+                    transaction
+                        .execute(
+                            "INSERT OR IGNORE INTO ledger_category (name, position) VALUES (?1, ?2)",
+                            params![target, position],
+                        )
+                        .map_err(db)?;
+                } else {
+                    transaction
+                        .execute("DELETE FROM ledger_category WHERE name=?1", [&target])
+                        .map_err(db)?;
+                }
+                continue;
             } else {
                 if kept(&transaction, &kind, &target)?.as_deref() == after.as_str() {
                     keep(&transaction, &kind, &target, before.as_str())?;
@@ -727,6 +891,22 @@ impl Ledger {
         }
         transaction.commit().map_err(db)?;
         Ok(undone)
+    }
+
+    /// 쓸 수 있는 분류와 각 분류의 내역 수(순서대로).
+    pub fn categories(&self) -> Result<Vec<(String, usize)>> {
+        let conn = lock(&self.conn);
+        let rows = live_rows(&conn)?;
+        Ok(category_names(&conn)?
+            .into_iter()
+            .map(|name| {
+                let count = rows
+                    .iter()
+                    .filter(|row| row.category.as_deref() == Some(name.as_str()))
+                    .count();
+                (name, count)
+            })
+            .collect())
     }
 
     /// 상담에 쓸 사용자 정보.

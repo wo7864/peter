@@ -10,7 +10,7 @@ use domain::{
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::{Batch, CATEGORIES, Change, Filter, Guess, Ledger, Transaction, edit::Edit};
+use crate::{Batch, Change, Filter, Guess, Ledger, Transaction, edit::Edit};
 
 /// 한 번에 보여 주는 내역 수의 기본값과 최댓값.
 const DEFAULT_ROWS: usize = 60;
@@ -88,6 +88,7 @@ impl ReadTool {
             "transactions" => self.transactions(input),
             "suspects" => self.suspects(input.month.as_deref()),
             "unlabeled" => self.unlabeled(),
+            "categories" => self.categories(),
             "history" => self.history(),
             other => Err(format!("없는 what입니다: {other}")),
         }
@@ -201,6 +202,14 @@ impl ReadTool {
         Ok(out)
     }
 
+    fn categories(&self) -> Result<String, String> {
+        let mut out = String::from("쓸 수 있는 분류\n");
+        for (name, count) in self.0.categories()? {
+            let _ = writeln!(out, "- {name}: {count}건");
+        }
+        Ok(out)
+    }
+
     fn unlabeled(&self) -> Result<String, String> {
         let items = self.0.unlabeled()?;
         let mut out = format!("분류 안 된 가맹점 {}곳\n", items.len());
@@ -244,16 +253,16 @@ impl Tool for ReadTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: "ledger_read".into(),
-            description: "가계부를 읽는다. what: summary(한 달 합계·분류별 합계·지난달 비교·사용자 정보), transactions(내역 찾기와 합계), suspects(확인 필요 내역과 누적 금액으로 셈한 값), unlabeled(분류 안 된 가맹점), history(최근 변경 묶음). 합계는 직접 더하지 말고 이 도구의 값을 쓴다.".into(),
+            description: "가계부를 읽는다. what: summary(한 달 합계·분류별 합계·지난달 비교·사용자 정보), transactions(내역 찾기와 합계), suspects(확인 필요 내역과 누적 금액으로 셈한 값), unlabeled(분류 안 된 가맹점), categories(쓸 수 있는 분류와 건수), history(최근 변경 묶음). 합계는 직접 더하지 말고 이 도구의 값을 쓴다.".into(),
             input_schema: json!({
                 "type": "object",
                 "properties": {
-                    "what": {"type": "string", "enum": ["summary", "transactions", "suspects", "unlabeled", "history"]},
+                    "what": {"type": "string", "enum": ["summary", "transactions", "suspects", "unlabeled", "categories", "history"]},
                     "month": {"type": "string", "description": "YYYY-MM. summary는 비우면 이번 달"},
                     "from": {"type": "string", "description": "transactions: YYYY-MM-DD부터"},
                     "to": {"type": "string", "description": "transactions: YYYY-MM-DD까지"},
                     "merchant": {"type": "string", "description": "transactions: 가맹점 이름 일부"},
-                    "category": {"type": "string", "enum": CATEGORIES},
+                    "category": {"type": "string", "description": "transactions: 이 분류만. 쓸 수 있는 분류는 what=categories"},
                     "uncategorized": {"type": "boolean", "description": "transactions: 분류 안 된 것만"},
                     "limit": {"type": "integer", "description": "transactions: 보일 줄 수(기본 60, 최대 200)"}
                 },
@@ -299,7 +308,7 @@ fn saved(batch: &Batch) -> String {
         };
     }
     if batch.edits.is_empty() {
-        out.push_str("내역은 그대로고 기억할 것만 적었다. 카드는 넣지 않는다.\n");
+        let _ = writeln!(out, "내역은 그대로고 기억할 것만 적었다. 카드는 넣지 않는다. 되돌리려면 ledger_undo batch {}.", batch.id);
         return out;
     }
     out.push_str(
@@ -318,7 +327,7 @@ impl Tool for WriteTool {
         let ids = json!({"type": "array", "items": {"type": "string"}, "description": "내역 id(# 뒤 여덟 글자)"});
         ToolSpec {
             name: "ledger_write".into(),
-            description: "가계부를 고치고 바로 저장한다. 묶음 하나로 저장되어 ledger_undo로 되돌릴 수 있다. 하나라도 틀리면 전부 저장되지 않는다. op: update(적은 값만 고침), label(가맹점 전체를 분류하고 앞으로도 적용), rename(같은 이름의 가맹점을 모두 바꿈), confirm(금액이 맞다고 보고 확인 표시를 풂), accept(suspects가 셈한 금액으로 고침), add, delete, profile(수입·다른 카드·목표 같은 사용자 정보를 통째로 바꿔 적음). 여러 건은 한 번에 보낸다.".into(),
+            description: "가계부를 고치고 바로 저장한다. 묶음 하나로 저장되어 ledger_undo로 되돌릴 수 있다. 하나라도 틀리면 전부 저장되지 않는다. op: update(적은 값만 고침), label(가맹점 전체를 분류하고 앞으로도 적용), rename(같은 이름의 가맹점을 모두 바꿈), confirm(금액이 맞다고 보고 확인 표시를 풂), accept(suspects가 셈한 금액으로 고침), add, delete, profile(수입·다른 카드·목표 같은 사용자 정보를 통째로 바꿔 적음), add_category(새 분류), rename_category(분류 이름 바꿈, 내역도 따라감), remove_category(분류 삭제, 내역은 \"기타\"로 옮김, 기타는 못 지움). 여러 건은 한 번에 보낸다.".into(),
             input_schema: json!({
                 "type": "object",
                 "properties": {
@@ -327,12 +336,13 @@ impl Tool for WriteTool {
                         "items": {
                             "type": "object",
                             "properties": {
-                                "op": {"type": "string", "enum": ["update", "label", "rename", "confirm", "accept", "add", "delete", "profile"]},
+                                "op": {"type": "string", "enum": ["update", "label", "rename", "confirm", "accept", "add", "delete", "profile", "add_category", "rename_category", "remove_category"]},
                                 "ids": ids,
                                 "merchant": {"type": "string", "description": "label·rename: 지금 이름. update·add: 저장할 이름"},
-                                "to": {"type": "string", "description": "rename: 새 이름"},
+                                "to": {"type": "string", "description": "rename·rename_category: 새 이름"},
                                 "amount": {"type": "integer", "description": "원. 늘 양수"},
-                                "category": {"type": "string", "description": format!("{} 중 하나. 빈 글자면 지움", CATEGORIES.join(", "))},
+                                "category": {"type": "string", "description": format!("지금 있는 분류 중 하나({}). 빈 글자면 지움. 없는 분류는 add_category로 먼저 만든다", self.0.categories().map_or_else(|_| String::new(), |list| list.into_iter().map(|(name, _)| name).collect::<Vec<_>>().join(", ")))},
+                                "name": {"type": "string", "description": "add_category·rename_category·remove_category: 대상 분류 이름"},
                                 "memo": {"type": "string"},
                                 "occurred_at": {"type": "string", "description": "YYYY-MM-DD HH:MM"},
                                 "kind": {"type": "string", "enum": ["approval", "cancel"]},

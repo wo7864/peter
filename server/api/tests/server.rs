@@ -449,6 +449,33 @@ async fn unknown_session_is_not_found() {
 }
 
 #[tokio::test]
+async fn ledger_reports_list_is_empty_and_only_finished_days_can_be_settled() {
+    let address = spawn_server().await;
+    let http = reqwest::Client::new();
+    let list: serde_json::Value = http
+        .get(format!("http://{address}/api/ledger/reports"))
+        .bearer_auth(TOKEN)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(list, serde_json::json!([]));
+    let future = ledger::seoul_today().to_string();
+    for date in [future.as_str(), "nope"] {
+        let status = http
+            .post(format!("http://{address}/api/ledger/reports/generate?date={date}"))
+            .bearer_auth(TOKEN)
+            .send()
+            .await
+            .unwrap()
+            .status();
+        assert_eq!(status, 400, "{date}");
+    }
+}
+
+#[tokio::test]
 async fn router_roles_are_absent_without_a_router_backend() {
     let address = spawn_server().await;
     let client = reqwest::Client::new();

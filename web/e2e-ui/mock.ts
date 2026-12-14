@@ -1,0 +1,277 @@
+// UI 시험용 가짜 백엔드. `/api`와 `/ws`를 브라우저 안에서 가로채 답하므로 Peter 서버도, 어떤 CLI(agy 포함)도 뜨지 않는다.
+// 응답 모양은 `src/shared/types`(ts-rs가 만든 서버 타입)를 따른다.
+import type { Page, Route, WebSocketRoute } from '@playwright/test'
+
+/** 화면에 찍히는 시각을 고정한다(상대 시간 표시 때문). */
+export const NOW = Date.UTC(2026, 11, 14, 3, 0, 0)
+const MIN = 60_000
+
+type Json = Record<string, unknown>
+type AgentEvent = Json
+
+export interface MockProject {
+  id: string
+  name: string
+  is_default?: boolean
+  color?: string
+  icon?: string
+  coordinator: string
+  threads: string[]
+  last_title?: string | null
+  question?: string | null
+}
+
+export interface MockSession {
+  id: string
+  title: string | null
+  project: string
+  role: 'coordinator' | 'thread'
+  events: { seq: number; event: AgentEvent }[]
+  running?: boolean
+}
+
+export class Backend {
+  projects: MockProject[] = []
+  sessions = new Map<string, MockSession>()
+  /** 서버가 받은 `POST /api/sessions/:id/messages` 본문. */
+  sent: { session: string; text: string }[] = []
+  /** 모의하지 않은 요청. 시험이 끝나면 비어 있어야 한다. */
+  unhandled: string[] = []
+  private sockets = new Map<string, Set<WebSocketRoute>>()
+  private counter = 0
+  /** 사용자 메시지에 대한 가짜 답. 기본은 입력을 되풀이한다. */
+  reply: (text: string) => string = (text) => `**가짜 답변** — “${text}”을(를) 받았습니다.\n\n- 첫째 항목\n- 둘째 항목`
+
+  private id(prefix: string): string {
+    this.counter += 1
+    return `${prefix}${String(this.counter).padStart(4, '0')}`
+  }
+
+  addProject(input: { name: string; is_default?: boolean; color?: string; last_title?: string | null; question?: string | null }): MockProject {
+    const id = this.id('prj-')
+    const coordinator = this.id('ses-')
+    const project: MockProject = { id, coordinator, threads: [], ...input }
+    this.projects.push(project)
+    this.sessions.set(coordinator, { id: coordinator, title: null, project: id, role: 'coordinator', events: [] })
+    return project
+  }
+
+  addThread(projectId: string, title: string | null): MockSession {
+    const project = this.projects.find((item) => item.id === projectId)
+    if (!project) throw new Error(`없는 프로젝트: ${projectId}`)
+    const id = this.id('ses-')
+    const session: MockSession = { id, title, project: projectId, role: 'thread', events: [] }
+    this.sessions.set(id, session)
+    project.threads.push(id)
+    return session
+  }
+
+  /** 세션에 대화 한 쌍(사용자 + 답)을 기록으로 심는다. */
+  seedTurn(sessionId: string, user: string, answer: string): void {
+    const session = this.mustSession(sessionId)
+    for (const event of turnEvents(user, answer)) this.append(session, event, false)
+  }
+
+  /** 세션에 이벤트를 더하고, 구독 중인 화면에 보낸다. */
+  private append(session: MockSession, event: AgentEvent, push = true): void {
+    const seq = session.events.length + 1
+    session.events.push({ seq, event })
+    if (push) {
+      const frame = JSON.stringify({ type: 'event', seq, at_ms: NOW, event })
+      for (const socket of this.sockets.get(session.id) ?? []) socket.send(frame)
+    }
+  }
+
+  private mustSession(id: string): MockSession {
+    const session = this.sessions.get(id)
+    if (!session) throw new Error(`없는 세션: ${id}`)
+    return session
+  }
+
+  private summary(project: MockProject) {
+    return {
+      project: this.projectJson(project),
+      running: 0,
+      queued: 0,
+      coordinator_running: false,
+      activity: null,
+      question: project.question ?? null,
+      waiting: project.question ? 1 : 0,
+      last_title: project.last_title ?? null,
+      last_at: project.last_title ? NOW - 5 * MIN : null,
+    }
+  }
+
+  private projectJson(project: MockProject) {
+    return {
+      id: project.id,
+      name: project.name,
+      folders: [],
+      instructions: '',
+      memory: '',
+      coordinator: project.coordinator,
+      is_default: project.is_default ?? false,
+      icon: project.icon ?? null,
+      color: project.color ?? null,
+      created_at: NOW - 86_400_000,
+    }
+  }
+
+  private thread(id: string) {
+    const session = this.mustSession(id)
+    return {
+      id,
+      title: session.title,
+      running: false,
+      resolved: false,
+      queued: false,
+      branch: null,
+      work_dir: null,
+      activity: null,
+      last_at: NOW - 10 * MIN,
+      created_at: NOW - 60 * MIN,
+    }
+  }
+
+  private sessionInfo(id: string) {
+    const session = this.mustSession(id)
+    return {
+      id,
+      title: session.title,
+      created_at: NOW - 60 * MIN,
+      backend: 'claude',
+      model: 'mock-model',
+      work_dir: null,
+      repo: null,
+      branch: null,
+      running: false,
+      project: session.project,
+      role: session.role,
+    }
+  }
+
+  async install(page: Page): Promise<void> {
+    await page.route(/^https?:\/\/[^/]+\/api\//, (route) => this.api(route))
+    await page.routeWebSocket((url) => url.pathname.startsWith('/ws/'), (socket) => this.ws(socket))
+  }
+
+  private respond(route: Route, body: unknown, status = 200): Promise<void> {
+    return route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) })
+  }
+
+  private async api(route: Route): Promise<void> {
+    const request = route.request()
+    const url = new URL(request.url())
+    const path = url.pathname
+    const method = request.method()
+    const body = (): Json => (request.postData() ? (JSON.parse(request.postData()!) as Json) : {})
+    let m: RegExpMatchArray | null
+
+    if (path === '/api/token' && method === 'POST') return this.respond(route, { token: 'mock-token' })
+    if (path === '/api/health') return this.respond(route, { ok: true })
+    if (path === '/api/projects' && method === 'GET') return this.respond(route, this.projects.map((p) => this.summary(p)))
+    if (path === '/api/projects' && method === 'POST') {
+      const project = this.addProject({ name: String(body().name) })
+      return this.respond(route, this.projectJson(project))
+    }
+    if ((m = path.match(/^\/api\/projects\/([^/]+)$/))) {
+      const project = this.projects.find((item) => item.id === m![1])
+      if (!project) return this.respond(route, 'not found', 404)
+      if (method === 'PATCH') {
+        Object.assign(project, { name: String(body().name ?? project.name) })
+        return this.respond(route, this.projectJson(project))
+      }
+      return this.respond(route, {
+        project: this.projectJson(project),
+        coordinator_running: false,
+        threads: project.threads.map((id) => this.thread(id)),
+        artifacts: [],
+      })
+    }
+    if ((m = path.match(/^\/api\/projects\/([^/]+)\/threads$/)) && method === 'POST') {
+      const session = this.addThread(m[1], (body().title as string | undefined) ?? null)
+      return this.respond(route, { id: session.id })
+    }
+    if ((m = path.match(/^\/api\/sessions\/([^/]+)$/))) return this.respond(route, this.sessionInfo(m[1]))
+    if ((m = path.match(/^\/api\/sessions\/([^/]+)\/messages$/)) && method === 'POST') {
+      const text = String(body().text)
+      this.sent.push({ session: m[1], text })
+      this.converse(m[1], text)
+      return route.fulfill({ status: 202 })
+    }
+    if (path.match(/^\/api\/sessions\/[^/]+\/cancel$/)) return route.fulfill({ status: 202 })
+
+    // 설정·사이드 화면이 부팅할 때 읽는 목록들: 빈 값으로 답한다.
+    const empty: Record<string, unknown> = {
+      '/api/schedules': [],
+      '/api/calendar/reminders/missed': [],
+      '/api/usages': [],
+      '/api/status': [],
+      '/api/router': { think: 'mock-think', code: 'mock-code', options: [{ id: 'mock-think', label: 'Mock Think' }, { id: 'mock-code', label: 'Mock Code' }] },
+      '/api/toolsets': [],
+      '/api/sessions': [],
+      '/api/playbooks': [],
+      '/api/devices': [],
+      '/api/emulators': [],
+      '/api/games': [],
+      '/api/push/subscriptions': [],
+      '/api/self-heal/status': { enabled: false },
+    }
+    if (method === 'GET' && path in empty) return this.respond(route, empty[path])
+
+    this.unhandled.push(`${method} ${path}`)
+    return this.respond(route, 'mock: 모의하지 않은 요청', 501)
+  }
+
+  private converse(sessionId: string, text: string): void {
+    const session = this.mustSession(sessionId)
+    this.append(session, { type: 'user_message', text, queued: false })
+    this.append(session, { type: 'turn_started' })
+    const answer = this.reply(text)
+    this.append(session, { type: 'text_delta', text: answer })
+    this.append(session, { type: 'response_finished', stop: 'end_turn', usage: { input_tokens: 10, output_tokens: 20, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } })
+    this.append(session, { type: 'turn_finished', reason: 'completed' })
+  }
+
+  private ws(socket: WebSocketRoute): void {
+    const url = new URL(socket.url())
+    if (url.pathname !== '/ws/events') return // 캘린더·화면 소켓은 열어 두기만 한다.
+    socket.send(JSON.stringify({ type: 'hello', server_version: 'mock' }))
+    const id = url.searchParams.get('session')
+    if (!id || !this.sessions.has(id)) return
+    const last = Number(url.searchParams.get('last_seq') ?? 0)
+    const session = this.mustSession(id)
+    for (const { seq, event } of session.events) {
+      if (seq > last) socket.send(JSON.stringify({ type: 'event', seq, at_ms: NOW - 20 * MIN, event }))
+    }
+    const set = this.sockets.get(id) ?? new Set()
+    set.add(socket)
+    this.sockets.set(id, set)
+    socket.onMessage((message) => {
+      const parsed = JSON.parse(String(message)) as { type?: string; nonce?: number }
+      if (parsed.type === 'ping') socket.send(JSON.stringify({ type: 'pong', nonce: parsed.nonce }))
+    })
+    socket.onClose(() => set.delete(socket))
+  }
+}
+
+function turnEvents(user: string, answer: string): AgentEvent[] {
+  return [
+    { type: 'user_message', text: user, queued: false },
+    { type: 'turn_started' },
+    { type: 'text_delta', text: answer },
+    { type: 'response_finished', stop: 'end_turn', usage: { input_tokens: 10, output_tokens: 20, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } },
+    { type: 'turn_finished', reason: 'completed' },
+  ]
+}
+
+/** 기본 시나리오: 기본 프로젝트 하나와 이름 있는 프로젝트 둘, 대화가 있는 스레드 하나. */
+export function seedDefault(backend: Backend): void {
+  const inbox = backend.addProject({ name: '받은 대화', is_default: true })
+  const shop = backend.addProject({ name: '쇼핑몰 리뉴얼', color: '#9db4ff', last_title: '결제 화면 개편' })
+  backend.addProject({ name: '가계부', color: '#8fd6a8', question: '이번 달 예산을 정할까요?' })
+  backend.seedTurn(inbox.coordinator, '안녕, Peter', '안녕하세요! 무엇을 도와드릴까요?')
+  backend.seedTurn(shop.coordinator, '결제 화면을 어떻게 바꿀까?', '**제안**입니다.\n\n1. 단계를 두 개로 줄입니다.\n2. 쿠폰 입력을 위로 올립니다.')
+  const thread = backend.addThread(shop.id, '결제 화면 개편')
+  backend.seedTurn(thread.id, '결제 화면 초안을 만들어줘', '초안을 만들었습니다. 변경 사항을 검토해 주세요.')
+}
