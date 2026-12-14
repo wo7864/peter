@@ -88,3 +88,57 @@ export function statusLine(status: LedgerStatus | null): { text: string; warn: b
   if (status.last_result === 'ok') return { text: `${at} 읽음${status.last_added ? ` · 새 내역 ${status.last_added}건` : ''}`, warn: false }
   return { text: `${at} ${status.last_message ?? '읽지 못했습니다'}`, warn: true }
 }
+
+export interface SettlementCategory {
+  category: string | null
+  spent: number
+  count: number
+}
+
+export interface SettlementNotable {
+  id: string
+  time: string
+  merchant: string
+  /** 취소는 음수. */
+  amount: number
+  category: string | null
+  why: string[]
+}
+
+/** 하루 정산에 쓴 숫자. */
+export interface SettlementFacts {
+  date: string
+  spent: number
+  count: number
+  cancelled: number
+  categories: SettlementCategory[]
+  notable: SettlementNotable[]
+  uncategorized_count: number
+  suspect_count: number
+  average: number | null
+  average_days: number
+  month_spent: number
+  month_day: number
+  previous_month_spent: number | null
+}
+
+/** 매일 자정에 남기는 하루 정산 보고서. */
+export interface SettlementReport {
+  date: string
+  created_at: string
+  spent: number
+  count: number
+  facts: SettlementFacts
+  analysis: string
+  /** `model` · `plain` */
+  source: string
+  notified: boolean
+}
+
+/** `base`보다 얼마나 많거나 적은지. 견줄 수 없으면 `null`. */
+export function versus(value: number, base: number | null): string | null {
+  if (base === null || base <= 0) return null
+  const percent = Math.round((Math.abs(value - base) / base) * 100)
+  if (percent === 0) return '같음'
+  return `${percent}% ${value > base ? '많음' : '적음'}`
+}
