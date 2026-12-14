@@ -238,11 +238,13 @@ pub async fn start(config: Config) -> anyhow::Result<RunningServer> {
             &traces,
         )?
     };
+    let db_path = config.db.clone();
     let (sessions, usage, router) =
         build_sessions(config, tools, Arc::clone(&store), Arc::clone(&traces)).await?;
     let sessions = Arc::new(sessions.with_ledger_factory(ledger_backend));
     let _ = game_sessions.set(Arc::downgrade(&sessions));
     projects.attach(Arc::clone(&sessions));
+    backup_before_ledger_unlink(&db_path, &projects);
     let maintaining = Arc::clone(&projects);
     tokio::task::spawn_blocking(move || {
         if let Err(error) = maintaining.maintain() {
@@ -959,5 +961,21 @@ mod preflight_tests {
         assert_eq!(pick_avd(&avds, Some("Pixel_Test")), "Pixel_Test");
         assert_eq!(pick_avd(&avds, None), "PersonalAI_Android");
         assert_eq!(pick_avd(&avds, Some("Missing")), "PersonalAI_Android");
+    }
+}
+
+/// 가계부 대화를 프로젝트에서 떼어 내기 전에(처음 한 번) DB를 복사해 둔다.
+fn backup_before_ledger_unlink(db: &std::path::Path, projects: &ProjectService) {
+    let count = projects.ledger_link_count();
+    if count == 0 {
+        return;
+    }
+    let backup = db.with_file_name("agent.db.bak-before-ledger-unlink");
+    if backup.exists() {
+        return;
+    }
+    match std::fs::copy(db, &backup) {
+        Ok(_) => tracing::info!(count, path = %backup.display(), "backed up the session DB before unlinking ledger chats"),
+        Err(error) => tracing::warn!(%error, "failed to back up the session DB"),
     }
 }
