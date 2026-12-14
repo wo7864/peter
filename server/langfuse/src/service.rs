@@ -15,8 +15,9 @@ use crate::{
 };
 
 /// 한 번에 받는 관찰 수와 한 종류당 받을 최대 쪽 수(그 이상은 잘라 낸다).
-const PAGE: u32 = 100;
-const MAX_PAGES: u32 = 400;
+const PAGE: u32 = 1000;
+const FIELDS: &str = "core,basic,time,metadata,model,usage,metrics";
+const MAX_PAGES: u32 = 100;
 /// 같은 기간을 다시 받지 않고 쓰는 시간.
 const FRESH_FOR: Duration = Duration::from_secs(5 * 60);
 const TIMEOUT: Duration = Duration::from_secs(60);
@@ -105,20 +106,26 @@ fn iso(at: DateTime<Utc>) -> String {
 #[async_trait]
 impl Source for HttpSource {
     async fn observations(&self, kind: &str, from: DateTime<Utc>, to: DateTime<Utc>) -> Result<Vec<Value>, String> {
-        let endpoint = format!("{}/api/public/observations", self.config.base_url.trim_end_matches('/'));
+        // v1(`/api/public/observations`)은 Langfuse Cloud에서 410으로 없어졌다. v2를 커서로 넘겨 받는다.
+        let endpoint = format!("{}/api/public/v2/observations", self.config.base_url.trim_end_matches('/'));
         let mut out = Vec::new();
+        let mut cursor: Option<String> = None;
         for page in 1..=MAX_PAGES {
+            let mut query = vec![
+                ("type", kind.to_owned()),
+                ("fromStartTime", iso(from)),
+                ("toStartTime", iso(to)),
+                ("limit", PAGE.to_string()),
+                ("fields", FIELDS.to_owned()),
+            ];
+            if let Some(cursor) = &cursor {
+                query.push(("cursor", cursor.clone()));
+            }
             let response = self
                 .client
                 .get(&endpoint)
                 .header("authorization", self.config.authorization())
-                .query(&[
-                    ("type", kind.to_owned()),
-                    ("fromStartTime", iso(from)),
-                    ("toStartTime", iso(to)),
-                    ("page", page.to_string()),
-                    ("limit", PAGE.to_string()),
-                ])
+                .query(&query)
                 .send()
                 .await
                 .map_err(|error| format!("Langfuse에 연결하지 못했습니다: {}", error.without_url()))?;
@@ -132,8 +139,8 @@ impl Source for HttpSource {
             if let Some(items) = body.get("data").and_then(Value::as_array) {
                 out.extend(items.iter().cloned());
             }
-            let pages = body.pointer("/meta/totalPages").and_then(Value::as_u64).unwrap_or(1);
-            if u64::from(page) >= pages {
+            cursor = body.pointer("/meta/cursor").and_then(Value::as_str).filter(|c| !c.is_empty()).map(str::to_owned);
+            if cursor.is_none() {
                 break;
             }
         }
@@ -253,5 +260,40 @@ mod tests {
         assert_eq!(fake.calls.load(Ordering::SeqCst), 4);
         stats.summary(Range::Month, false).await.unwrap();
         assert_eq!(fake.calls.load(Ordering::SeqCst), 6);
+    }
+
+    #[tokio::test]
+    async fn http_source_follows_v2_cursor() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let seen = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let log = Arc::clone(&seen);
+        tokio::spawn(async move {
+            loop {
+                let (mut sock, _) = listener.accept().await.unwrap();
+                let mut buf = vec![0u8; 8192];
+                let n = sock.read(&mut buf).await.unwrap();
+                let line = String::from_utf8_lossy(&buf[..n]).lines().next().unwrap_or("").to_owned();
+                let body = if line.contains("cursor=c2") {
+                    json!({"data": [{"id": "b", "usageDetails": {"input": 2}}], "meta": {}})
+                } else {
+                    json!({"data": [{"id": "a", "usageDetails": {"input": 1}}], "meta": {"cursor": "c2"}})
+                }
+                .to_string();
+                log.lock().unwrap().push(line);
+                let reply = format!("HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
+                sock.write_all(reply.as_bytes()).await.unwrap();
+            }
+        });
+        let config = LangfuseConfig { base_url: format!("http://127.0.0.1:{port}"), public_key: "pk".into(), secret_key: "sk".into() };
+        let source = HttpSource::new(config).unwrap();
+        let rows = source.observations("GENERATION", Utc::now() - Span::days(1), Utc::now()).await.unwrap();
+        assert_eq!(rows.len(), 2);
+        let lines = seen.lock().unwrap().clone();
+        assert_eq!(lines.len(), 2);
+        assert!(lines[0].starts_with("GET /api/public/v2/observations?"), "{}", lines[0]);
+        assert!(lines[0].contains("type=GENERATION") && lines[0].contains("fields="));
+        assert!(!lines[0].contains("cursor=") && lines[1].contains("cursor=c2"));
     }
 }
