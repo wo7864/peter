@@ -83,7 +83,7 @@ export function Sidebar({ hidden, onToggle, open, page, onPage, schedules, usage
       {error && <p className="hint error side-error">{error}</p>}
       <ul className="side-projects">
         {list.map((summary) => (
-          <ProjectRow key={summary.project.id} summary={summary} open={open.has(summary.project.id)} onPick={pick} />
+          <ProjectRow key={summary.project.id} summary={summary} open={page === 'work' && open.has(summary.project.id)} onPick={pick} />
         ))}
       </ul>
       <div className="side-nav">

@@ -5,7 +5,6 @@
 
 use std::time::Duration;
 
-use base64::{Engine, engine::general_purpose::STANDARD};
 use serde::Deserialize;
 
 const SCRIPT: &str = include_str!("chat.ps1");
@@ -73,11 +72,27 @@ async fn exec(_title: &str, _pages: u32, _open_now: bool) -> Result<Capture, Str
 
 #[cfg(windows)]
 async fn exec(title: &str, pages: u32, open_now: bool) -> Result<Capture, String> {
-    let utf16: Vec<u8> = SCRIPT.encode_utf16().flat_map(u16::to_le_bytes).collect();
-    let encoded = STANDARD.encode(utf16);
+    // 스크립트가 길어 -EncodedCommand로 주면 명령줄 한도(os error 206)를 넘는다. 임시 파일로 실행한다(PS 5.1은 BOM이 있어야 UTF-8로 읽는다).
+    static SEQ: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let file = std::env::temp_dir().join(format!(
+        "peter-ledger-{}-{}.ps1",
+        std::process::id(),
+        SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    ));
+    let mut bytes = vec![0xEF, 0xBB, 0xBF];
+    bytes.extend_from_slice(SCRIPT.as_bytes());
+    std::fs::write(&file, bytes).map_err(|error| format!("스크립트 파일을 쓸 수 없습니다: {error}"))?;
+    struct Cleanup(std::path::PathBuf);
+    impl Drop for Cleanup {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.0);
+        }
+    }
+    let _cleanup = Cleanup(file.clone());
     let mut command = tokio::process::Command::new("powershell.exe");
     command
-        .args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", &encoded])
+        .args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File"])
+        .arg(&file)
         .env("LEDGER_TITLE", title)
         .env("LEDGER_PAGES", pages.max(1).to_string())
         .env("LEDGER_OPEN_NOW", if open_now { "1" } else { "0" })
