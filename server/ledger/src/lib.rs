@@ -6,6 +6,7 @@
 mod capture;
 mod edit;
 mod parse;
+mod query;
 mod report;
 mod review;
 mod settle;

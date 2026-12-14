@@ -25,6 +25,7 @@ pub fn toolset(ledger: &Arc<Ledger>) -> Toolset {
         "카드 결제 내역을 읽고, 고치고, 분류하고, 되돌리는 도구.",
     )
     .with(ReadTool(Arc::clone(ledger)))
+    .with(QueryTool(Arc::clone(ledger)))
     .with(WriteTool(Arc::clone(ledger)))
     .with(UndoTool(Arc::clone(ledger)))
 }
@@ -286,6 +287,44 @@ impl Tool for ReadTool {
         match parse_input::<ReadInput>(input) {
             Ok(input) => self
                 .read(input)
+                .map_or_else(ToolOutput::error, ToolOutput::text),
+            Err(output) => output,
+        }
+    }
+}
+
+struct QueryTool(Arc<Ledger>);
+
+#[async_trait]
+impl Tool for QueryTool {
+    fn spec(&self) -> ToolSpec {
+        ToolSpec {
+            name: "ledger_query".into(),
+            description: "내역을 묶어 합계·건수를 한 번에 낸다. \"어디에 제일 많이 썼어\"(group_by=merchant), \"분류별 비중\"(category), \"월별·일별 추이\"(month·day), \"지난달보다 얼마 늘었어\"(compare)처럼 숫자를 묻는 질문은 내역을 나열해 읽지 말고 이 도구 한 번으로 답한다. 합계는 이 도구의 값을 쓴다. 근거 내역 목록이 필요할 때만 ledger_read transactions를 쓴다.".into(),
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "group_by": {"type": "string", "enum": ["merchant", "category", "month", "day"], "description": "묶는 기준. 비우면 전체 합계만"},
+                    "metric": {"type": "string", "enum": ["total", "count"], "description": "가맹점·분류를 늘어놓는 기준(기본 total=금액, count=건수)"},
+                    "month": {"type": "string", "description": "YYYY-MM 한 달"},
+                    "from": {"type": "string", "description": "YYYY-MM-DD부터(그날 포함)"},
+                    "to": {"type": "string", "description": "YYYY-MM-DD까지(그날 포함)"},
+                    "category": {"type": "string", "description": "이 분류만"},
+                    "merchant": {"type": "string", "description": "가맹점 이름 일부"},
+                    "top": {"type": "integer", "description": "큰 것부터 보일 개수(기본 10, 최대 50). 나머지는 한 줄로 합친다"},
+                    "compare": {"type": "boolean", "description": "바로 앞 같은 길이의 기간(month면 지난달)과 견준다. month나 from·to가 필요하다"}
+                }
+            }),
+        }
+    }
+
+    fn kind(&self) -> ToolKind {
+        ToolKind::Observe
+    }
+
+    async fn call(&self, input: Value, _: &ToolContext<'_>) -> ToolOutput {
+        match parse_input::<crate::query::QueryInput>(input) {
+            Ok(input) => crate::query::query(&self.0, &input)
                 .map_or_else(ToolOutput::error, ToolOutput::text),
             Err(output) => output,
         }
