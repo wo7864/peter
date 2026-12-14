@@ -74,34 +74,62 @@ def iso(at: datetime) -> str:
     return at.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
 
 
+FIELDS = "core,basic,time,metadata,model,usage,metrics"
+V2_LIMIT = 1000
+
+
+def _get(url, token, what):
+    request = urllib.request.Request(url, headers={"Authorization": f"Basic {token}"})
+    try:
+        with urllib.request.urlopen(request, timeout=60) as response:
+            return json.load(response)
+    except urllib.error.HTTPError as error:
+        raise SystemExit(f"Langfuse API 오류 {error.code} ({what})") from None
+    except urllib.error.URLError as error:
+        raise SystemExit(f"Langfuse에 연결하지 못했다: {error.reason}") from None
+
+
 def fetch_observations(base_url, public_key, secret_key, kind, start, end):
-    """`GET /api/public/observations`를 끝까지 넘겨 가며 받는다."""
+    """v2 관찰 API(`/api/public/v2/observations`)를 커서로 끝까지 넘겨 가며 받는다.
+
+    Langfuse Cloud·v4는 v1(`/api/public/observations`)을 없앴다(410). v2가 없는 옛 자체 호스팅(404)만 v1로 받는다.
+    """
     token = base64.b64encode(f"{public_key}:{secret_key}".encode()).decode()
+    base = base_url.rstrip("/")
+    out, cursor = [], None
+    while True:
+        params = {
+            "type": kind,
+            "fromStartTime": iso(start),
+            "toStartTime": iso(end),
+            "limit": V2_LIMIT,
+            "fields": FIELDS,
+        }
+        if cursor:
+            params["cursor"] = cursor
+        url = f"{base}/api/public/v2/observations?{urllib.parse.urlencode(params)}"
+        try:
+            body = _get(url, token, f"v2 {kind}")
+        except SystemExit as stop:
+            if "404" in str(stop) and not out:
+                return fetch_observations_v1(base, token, kind, start, end)
+            raise
+        out.extend(body.get("data", []))
+        cursor = (body.get("meta") or {}).get("cursor")
+        if not cursor:
+            return out
+
+
+def fetch_observations_v1(base, token, kind, start, end):
+    """옛 자체 호스팅(v3)용 `GET /api/public/observations`(쪽 번호)."""
     out, page = [], 1
     while True:
         query = urllib.parse.urlencode(
-            {
-                "type": kind,
-                "fromStartTime": iso(start),
-                "toStartTime": iso(end),
-                "page": page,
-                "limit": PAGE,
-            }
+            {"type": kind, "fromStartTime": iso(start), "toStartTime": iso(end), "page": page, "limit": PAGE}
         )
-        request = urllib.request.Request(
-            f"{base_url.rstrip('/')}/api/public/observations?{query}",
-            headers={"Authorization": f"Basic {token}"},
-        )
-        try:
-            with urllib.request.urlopen(request, timeout=60) as response:
-                body = json.load(response)
-        except urllib.error.HTTPError as error:
-            raise SystemExit(f"Langfuse API 오류 {error.code} ({kind}, page {page})") from None
-        except urllib.error.URLError as error:
-            raise SystemExit(f"Langfuse에 연결하지 못했다: {error.reason}") from None
+        body = _get(f"{base}/api/public/observations?{query}", token, f"v1 {kind}, page {page}")
         out.extend(body.get("data", []))
-        pages = body.get("meta", {}).get("totalPages", 1)
-        if page >= pages:
+        if page >= (body.get("meta") or {}).get("totalPages", 1):
             return out
         page += 1
 
@@ -148,8 +176,9 @@ def cost_of(observation: dict):
     details = observation.get("costDetails") or observation.get("cost_details") or {}
     if "total" in details:
         return number(details["total"])
-    if observation.get("calculatedTotalCost") is not None:
-        return number(observation["calculatedTotalCost"])
+    for key in ("totalCost", "calculatedTotalCost"):
+        if observation.get(key) is not None:
+            return number(observation[key])
     return None
 
 
@@ -200,8 +229,9 @@ def normalize_turn(observation: dict) -> dict:
         "trace": observation.get("traceId") or "",
         "role": str(meta.get("role") or "unknown"),
         "turn_kind": str(meta.get("turn_kind") or "unknown"),
-        "prompt": number(meta.get("prompt_tokens")),
-        "output": number(meta.get("output_tokens")),
+        # 속성이 없는 옛 턴(재시작 전)은 None으로 두고 모델 호출 합으로 채운다.
+        "prompt": number(meta["prompt_tokens"]) if "prompt_tokens" in meta else None,
+        "output": number(meta["output_tokens"]) if "output_tokens" in meta else None,
         "calls": number(meta.get("model_calls"), 1),
         "retry": str(meta.get("retry")).lower() == "true",
         "failover": flag(meta.get("failover")),
@@ -308,6 +338,15 @@ def summarize(generations, turns, role=None) -> dict:
     by_model = {name: totals(calls) for name, calls in group(generations, lambda c: c["model"]).items()}
 
     # 턴당 평균 입력: 턴(AGENT) 요약이 있으면 그것을, 없으면 호출을 추적 id로 묶어 쓴다.
+    by_trace = group(generations, lambda c: c["trace"])
+    for turn in turns:
+        calls = by_trace.get(turn["trace"], [])
+        if turn["prompt"] is None:
+            turn["prompt"] = sum(c["usage"]["prompt"] for c in calls)
+        if turn["output"] is None:
+            turn["output"] = sum(c["usage"]["output"] for c in calls)
+        if turn["role"] == "unknown" and calls:
+            turn["role"], turn["turn_kind"] = calls[0]["role"], calls[0]["turn_kind"]
     per_turn_source = turns or [
         {
             "role": calls[0]["role"],
@@ -456,6 +495,15 @@ def render(result: dict, label: str) -> str:
         for name, v in sorted(result["reliability"].items())
     ]
     out.append(table("재시도·페일오버·오류 비율(호출 기준)", ["역할", "호출", "재시도", "페일오버", "오류"], rows))
+    if "unknown" in result["by_role"]:
+        out.append(
+            "\n주: 역할 `unknown`은 속성을 붙이기 전(서버 재시작 전)의 추적이거나 역할이 안 붙은 호출이다."
+        )
+    out.append(
+        "\n주: Gemini·Codex의 사용량은 한 턴 안의 모델 단계를 합한 값이라, 이어 한 턴의 입력은 맥락 크기가 아니라 "
+        "단계마다 다시 읽은 양의 합이다. 이 CLI들은 맥락 크기를 알려 주지 않아 session_base·history 덩어리가 없다. "
+        "Gemini의 input은 캐시 읽기를 포함하지 않으며 그대로 더해도 이중 계산이 아니다."
+    )
     out.append(
         "\n주: 덩어리 비중은 글자 수로 센 추정이다(영문 4자=1토큰, 한글 1자=1토큰). "
         "이어 하는 세션의 바탕·기록은 직전 호출이 읽은 맥락 크기로 센 값이며 대부분 캐시에서 읽힌다."

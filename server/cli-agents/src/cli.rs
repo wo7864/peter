@@ -549,7 +549,9 @@ impl<C: Cli> CliConversation<C> {
                 state: context.state,
             };
             // 이어 하는 세션이면 CLI가 이미 들고 있는 맥락(바탕 + 대화 기록)을 덩어리에 더한다.
-            let carried = session.is_some().then(|| {
+            // 맥락 크기를 알려 주지 않는 CLI(Gemini·Codex는 한 턴 안의 모델 단계 사용량을 합쳐 보낸다)는
+            // 0으로 채우지 않고 뺀다.
+            let carried = (session.is_some() && self.context_tokens > 0).then(|| {
                 (
                     self.base_tokens,
                     self.context_tokens.saturating_sub(self.base_tokens),
@@ -1259,6 +1261,71 @@ mod tests {
                 .as_deref()
                 .is_some_and(|i| i.starts_with("hash="))
         );
+    }
+
+    async fn resumed_sections(context_tokens: u64, base_tokens: u64) -> Vec<(String, String)> {
+        let collected = Arc::new(Collected::default());
+        let backend = CliBackend::new(
+            Denying {
+                denials: 0,
+                runs: AtomicUsize::new(0),
+                prompts: Arc::default(),
+            },
+            Arc::new(ToolBridge::new(ToolRegistry::new())),
+        )
+        .with_tracing(Arc::new(Tracing::new(
+            Arc::clone(&collected) as _,
+            agent::trace::ContentMode::Off,
+        )));
+        let mut conversation = backend.conversation(
+            "k".into(),
+            Some("old".into()),
+            &ConversationOptions::default(),
+        );
+        conversation.context_tokens = context_tokens;
+        conversation.base_tokens = base_tokens;
+        conversation
+            .run_turn(
+                vec![TurnMessage::text("다음 질문")],
+                TurnContext {
+                    inbox: &mut NoInbox,
+                    sink: &Events::default(),
+                    cancel: &tokio_util::sync::CancellationToken::new(),
+                    session_id: &domain::ids::SessionId::new("s"),
+                    state: &agent::testing::DiscardState,
+                },
+            )
+            .await;
+        collected
+            .0
+            .lock()
+            .map(|spans| {
+                spans
+                    .iter()
+                    .find(|span| span.kind == SpanKind::Generation)
+                    .map(|span| span.metadata.clone())
+                    .unwrap_or_default()
+            })
+            .unwrap_or_default()
+    }
+
+    #[tokio::test]
+    async fn a_resumed_turn_splits_the_carried_context_only_when_the_cli_reports_it() {
+        let value = |meta: &[(String, String)], key: &str| {
+            meta.iter().find(|(k, _)| k == key).map(|(_, v)| v.clone())
+        };
+        let known = resumed_sections(5000, 1200).await;
+        assert_eq!(value(&known, "turn_kind").as_deref(), Some("resumed"));
+        assert_eq!(
+            value(&known, "est_tokens_session_base").as_deref(),
+            Some("1200")
+        );
+        assert_eq!(value(&known, "est_tokens_history").as_deref(), Some("3800"));
+        let unknown = resumed_sections(0, 0).await;
+        assert_eq!(value(&unknown, "turn_kind").as_deref(), Some("resumed"));
+        assert_eq!(value(&unknown, "est_tokens_session_base"), None);
+        assert_eq!(value(&unknown, "est_tokens_history"), None);
+        assert!(value(&unknown, "est_tokens_message").is_some());
     }
 
     #[tokio::test]

@@ -1,5 +1,8 @@
 """report.py 단위 시험. 아래 자료는 집계 식을 확인하려고 만든 가짜 값이며 실제 측정이 아니다."""
 
+import http.server
+import json
+import threading
 import unittest
 from datetime import datetime, timezone
 
@@ -45,6 +48,14 @@ class ReportTest(unittest.TestCase):
 
     def test_prompt_tokens_add_cache_read_and_write_to_input(self):
         self.assertEqual(report.usage_of(self.generations[0])["prompt"], 1000)
+
+    def test_a_turn_without_attributes_takes_the_sum_of_its_calls(self):
+        old_call = call("t9", "unknown", "gemini", 100, 50, 0, 10, None, 1.0)
+        old_call["metadata"] = {}
+        calls = [report.normalize_call(old_call)]
+        turns = [report.normalize_turn({"traceId": "t9", "metadata": {}})]
+        result = report.summarize(calls, turns)
+        self.assertEqual(result["per_turn"][("unknown", "unknown")]["avg_prompt"], 150)
 
     def test_totals_by_role_and_missing_cost(self):
         result = self.summary()
@@ -125,6 +136,63 @@ class ReportTest(unittest.TestCase):
             turn("b", "2026-12-14T02:00:00Z", "resumed", 680, 500, 180, 25),
         ], "turn")
         self.assertEqual((turns[1]["metadata"]["prompt_tokens"], turns[1]["metadata"]["output_tokens"]), (380, 15))
+
+
+class FetchTest(unittest.TestCase):
+    """로컬 가짜 서버로 v2 커서 넘김과 v1 대체를 확인한다."""
+
+    def serve(self, handler):
+        server = http.server.HTTPServer(("127.0.0.1", 0), handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.shutdown)
+        return f"http://127.0.0.1:{server.server_port}"
+
+    def run_fetch(self, base):
+        start = datetime(2026, 12, 14, tzinfo=timezone.utc)
+        return report.fetch_observations(base, "pk", "sk", "GENERATION", start, start.replace(day=15))
+
+    def test_v2_follows_the_cursor_and_sends_auth(self):
+        seen = []
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                seen.append((self.path, self.headers.get("Authorization")))
+                first = "cursor=" not in self.path
+                body = {"data": [{"traceId": "a" if first else "b"}], "meta": {"cursor": "c1"} if first else {}}
+                payload = json.dumps(body).encode()
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(payload)
+
+            def log_message(self, *args):
+                pass
+
+        rows = self.run_fetch(self.serve(Handler))
+        self.assertEqual([r["traceId"] for r in rows], ["a", "b"])
+        self.assertTrue(all(path.startswith("/api/public/v2/observations?") for path, _ in seen))
+        self.assertIn("fields=", seen[0][0])
+        self.assertIn("cursor=c1", seen[1][0])
+        self.assertEqual(seen[0][1], "Basic cGs6c2s=")
+
+    def test_falls_back_to_v1_only_when_v2_is_missing(self):
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                if "/v2/" in self.path:
+                    self.send_response(404)
+                    self.end_headers()
+                    return
+                payload = json.dumps({"data": [{"traceId": "v1"}], "meta": {"totalPages": 1}}).encode()
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(payload)
+
+            def log_message(self, *args):
+                pass
+
+        self.assertEqual(self.run_fetch(self.serve(Handler))[0]["traceId"], "v1")
+
+    def test_total_cost_field_of_v2_counts(self):
+        self.assertEqual(report.cost_of({"totalCost": 1.5}), 1.5)
 
 
 if __name__ == "__main__":
