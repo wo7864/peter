@@ -155,6 +155,18 @@ struct Outbox {
     due: Option<Instant>,
 }
 
+fn ledger_sessions(sessions: &SessionManager) -> HashSet<SessionId> {
+    sessions
+        .list()
+        .map(|list| {
+            list.into_iter()
+                .filter(|summary| summary.meta.backend == domain::session::LEDGER_BACKEND)
+                .map(|summary| summary.meta.id)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 /// 기본 프로젝트 이름.
 pub const DEFAULT_PROJECT_NAME: &str = "기본";
 
@@ -520,15 +532,39 @@ impl ProjectService {
         )
     }
 
+    /// 프로젝트에 묶여 있는 가계부 대화 수. 가계부 대화는 프로젝트에 속하지 않는다.
+    pub fn ledger_link_count(&self) -> usize {
+        let Ok(sessions) = self.sessions() else {
+            return 0;
+        };
+        let ledger = ledger_sessions(&sessions);
+        self.links()
+            .iter()
+            .filter(|link| ledger.contains(&link.session))
+            .count()
+    }
+
     /// 어느 프로젝트에도 속하지 않은 대화를 기본 프로젝트의 (해결된) 스레드로 넣는다. 돌려준 값은 옮긴 수.
+    /// 가계부 대화는 넣지 않고, 예전에 들어간 연결은 끊는다(가계부 화면에서만 보인다).
     pub fn adopt_orphans(&self) -> Result<usize, ProjectError> {
         let sessions = self.sessions()?;
+        let ledger = ledger_sessions(&sessions);
+        let linked: HashSet<SessionId> = self
+            .links()
+            .into_iter()
+            .map(|link| {
+                if ledger.contains(&link.session) {
+                    if let Err(error) = self.store.unlink_session(&link.session) {
+                        tracing::warn!(%error, session = %link.session, "failed to unlink a ledger chat");
+                    }
+                }
+                link.session
+            })
+            .collect();
         let default = self.default_project()?;
-        let linked: HashSet<SessionId> =
-            self.links().into_iter().map(|link| link.session).collect();
         let mut adopted = 0;
         for summary in sessions.list()? {
-            if linked.contains(&summary.meta.id) {
+            if linked.contains(&summary.meta.id) || ledger.contains(&summary.meta.id) {
                 continue;
             }
             self.store.link_session(&ProjectSession {
