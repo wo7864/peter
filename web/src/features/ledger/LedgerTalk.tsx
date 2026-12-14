@@ -266,7 +266,7 @@ function Talk({
 
 function busyText(last: ChatItem | undefined): string {
   if (last?.kind !== 'tool' || last.status === 'done' || last.status === 'error') return '생각하는 중…'
-  if (last.name === 'ledger_read') return '내역을 보는 중…'
+  if (last.name === 'ledger_read' || last.name === 'ledger_query') return '내역을 보는 중…'
   if (last.name === 'ledger_write') return '저장하는 중…'
   return last.name === 'ledger_undo' ? '되돌리는 중…' : '생각하는 중…'
 }

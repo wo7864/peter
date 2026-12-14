@@ -209,6 +209,59 @@ def normalize_turn(observation: dict) -> dict:
     }
 
 
+# ---------------------------------------------------------------- 누적값 보정
+
+
+def _usage_fields(observation: dict, kind: str):
+    """보정할 숫자가 든 dict와 (입력, 캐시읽기, 출력) 키. 호출은 usageDetails, 턴은 metadata."""
+    if kind == "call":
+        target = observation.get("usageDetails") or observation.get("usage_details")
+        keys = ("input", "cache_read_input_tokens", "output")
+    else:
+        target = observation.get("metadata")
+        keys = ("input_tokens", "cache_read_tokens", "output_tokens")
+    return (target, keys) if isinstance(target, dict) else (None, keys)
+
+
+def decumulate(observations: list, kind: str) -> list:
+    """agy(Gemini)가 대화 누적으로 기록한 옛 사용량을 턴 몫으로 바꾼 사본을 돌려준다.
+
+    메타데이터에 `usage_mode: delta`가 있는 것(수정 뒤 기록)과 다른 제공자는 그대로 둔다. 나머지 Gemini 기록은
+    Langfuse 세션 id별로 시작 시각 순으로 늘어놓고 직전 누적을 뺀다. 새 CLI 대화로 시작한 턴(`fresh`)이나 값이
+    줄어든 턴은 누적이 초기화된 것이라 그대로 쓴다. `kind`는 `call`(GENERATION)이나 `turn`(AGENT)."""
+    out = [json.loads(json.dumps(o)) for o in observations]
+    old = [
+        o for o in out
+        if meta_of(o).get("provider") == "gemini"
+        and str(meta_of(o).get("usage_mode")) != "delta"
+        and (o.get("sessionId") or meta_of(o).get("attributes.langfuse.session.id"))
+        and _usage_fields(o, kind)[0] is not None
+    ]
+    sessions = defaultdict(list)
+    for o in old:
+        sessions[o.get("sessionId") or meta_of(o).get("attributes.langfuse.session.id")].append(o)
+    for items in sessions.values():
+        items.sort(key=lambda o: o.get("startTime") or "")
+        prev = None
+        for o in items:
+            target, keys = _usage_fields(o, kind)
+            now = [number(target.get(k)) for k in keys]
+            fresh = str(meta_of(o).get("turn_kind")) == "fresh"
+            if prev is not None and not fresh and all(a >= b for a, b in zip(now, prev)):
+                delta = [a - b for a, b in zip(now, prev)]
+                for key, value in zip(keys, delta):
+                    target[key] = value
+                if "total" in target:
+                    target["total"] = delta[0] + delta[1] + delta[2]
+                meta = o.get("metadata")
+                if kind == "turn" and isinstance(meta, dict):
+                    meta["prompt_tokens"] = delta[0] + delta[1] + number(meta.get("cache_write_tokens"))
+                if kind == "call" and isinstance(o.get("metadata"), dict) and "prompt_tokens" in o["metadata"]:
+                    o["metadata"]["prompt_tokens"] = delta[0] + delta[1]
+            prev = now
+    return out
+
+
 # ---------------------------------------------------------------- 집계
 
 
@@ -448,8 +501,8 @@ def main(argv=None) -> int:
                     ensure_ascii=False,
                 )
 
-    generations = [normalize_call(o) for o in generations_raw]
-    turns = [normalize_turn(o) for o in turns_raw]
+    generations = [normalize_call(o) for o in decumulate(generations_raw, "call")]
+    turns = [normalize_turn(o) for o in decumulate(turns_raw, "turn")]
     result = summarize(generations, turns, args.role)
     if args.json:
         printable = dict(result)
