@@ -393,6 +393,8 @@ pub struct SessionManager {
     game: Option<Box<dyn ConversationFactory>>,
     /// 가계부 대화 전용 백엔드(가계부 도구만 있다).
     ledger: Option<Box<dyn ConversationFactory>>,
+    /// 가계부 대화 메시지에 보고 있는 달의 요약을 붙이는 공급자.
+    ledger_context: Option<Arc<dyn crate::LedgerContext>>,
     store: Arc<dyn SessionStore>,
     live: Mutex<HashMap<SessionId, Arc<Session>>>,
     clock: Option<Clock>,
@@ -418,6 +420,7 @@ impl SessionManager {
             factory: Box::new(factory),
             game: None,
             ledger: None,
+            ledger_context: None,
             store,
             live: Mutex::new(HashMap::new()),
             clock: None,
@@ -522,6 +525,16 @@ impl SessionManager {
     pub fn with_ledger_factory(mut self, factory: impl ConversationFactory + 'static) -> Self {
         self.ledger = Some(Box::new(factory));
         self
+    }
+
+    /// 가계부 대화 메시지에 월 요약을 붙이는 공급자를 정한다.
+    pub fn with_ledger_context(mut self, context: Arc<dyn crate::LedgerContext>) -> Self {
+        self.ledger_context = Some(context);
+        self
+    }
+
+    pub(crate) fn ledger_context(&self) -> Option<&dyn crate::LedgerContext> {
+        self.ledger_context.as_deref()
     }
 
     /// 가계부 대화를 만든다. 기본 백엔드로는 대신하지 않는다(가계부 도구가 없다).

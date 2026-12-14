@@ -66,38 +66,11 @@ fn line(item: &Transaction) -> String {
     text
 }
 
-struct ReadTool(Arc<Ledger>);
-
-#[derive(Debug, Deserialize)]
-struct ReadInput {
-    what: String,
-    month: Option<String>,
-    from: Option<String>,
-    to: Option<String>,
-    merchant: Option<String>,
-    category: Option<String>,
-    #[serde(default)]
-    uncategorized: bool,
-    limit: Option<usize>,
-}
-
-impl ReadTool {
-    fn read(&self, input: ReadInput) -> Result<String, String> {
-        match input.what.as_str() {
-            "summary" => self.summary(input.month),
-            "transactions" => self.transactions(input),
-            "suspects" => self.suspects(input.month.as_deref()),
-            "unlabeled" => self.unlabeled(),
-            "categories" => self.categories(),
-            "history" => self.history(),
-            other => Err(format!("없는 what입니다: {other}")),
-        }
-    }
-
-    fn summary(&self, month: Option<String>) -> Result<String, String> {
-        let month = month.unwrap_or_else(|| chrono::Local::now().format("%Y-%m").to_string());
-        let sum = self.0.summary(&month)?;
-        let mut out = format!(
+/// 한 달 요약 글(합계·건수·분류별·지난달과 비교·사용자 정보). 요약 카드 블록은 넣지 않는다.
+/// 도구 `summary`와, 대화 메시지에 미리 붙이는 요약이 같은 글을 쓴다.
+pub fn month_note(ledger: &Ledger, month: &str) -> Result<String, String> {
+    let sum = ledger.summary(month)?;
+    let mut out = format!(
             "{} 1~{}일 지출 {} ({}건, 확인 필요 {}건)\n",
             sum.month,
             sum.through,
@@ -133,12 +106,46 @@ impl ReadTool {
         let _ = writeln!(
             out,
             "사용자 정보: {}",
-            self.0.profile()?.as_deref().unwrap_or("적어 둔 것 없음")
+            ledger.profile()?.as_deref().unwrap_or("적어 둔 것 없음")
         );
+    Ok(out)
+}
+
+struct ReadTool(Arc<Ledger>);
+
+#[derive(Debug, Deserialize)]
+struct ReadInput {
+    what: String,
+    month: Option<String>,
+    from: Option<String>,
+    to: Option<String>,
+    merchant: Option<String>,
+    category: Option<String>,
+    #[serde(default)]
+    uncategorized: bool,
+    limit: Option<usize>,
+}
+
+impl ReadTool {
+    fn read(&self, input: ReadInput) -> Result<String, String> {
+        match input.what.as_str() {
+            "summary" => self.summary(input.month),
+            "transactions" => self.transactions(input),
+            "suspects" => self.suspects(input.month.as_deref()),
+            "unlabeled" => self.unlabeled(),
+            "categories" => self.categories(),
+            "history" => self.history(),
+            other => Err(format!("없는 what입니다: {other}")),
+        }
+    }
+
+    fn summary(&self, month: Option<String>) -> Result<String, String> {
+        let month = month.unwrap_or_else(|| chrono::Local::now().format("%Y-%m").to_string());
+        let mut out = month_note(&self.0, &month)?;
         out.push_str("화면에 요약 카드를 보이려면 답에 이 블록을 그대로 넣는다(숫자는 카드가 채운다):\n");
         out.push_str(&block(
-            &format!("sum-{}", sum.month),
-            &json!({"id": "root", "component": "LedgerSummary", "month": sum.month}),
+            &format!("sum-{month}"),
+            &json!({"id": "root", "component": "LedgerSummary", "month": month}),
         ));
         Ok(out)
     }

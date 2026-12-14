@@ -847,6 +847,15 @@ impl ProjectService {
                 .is_some_and(|sessions| sessions.is_ledger(session.id()))
         });
         let Some(link) = link else {
+            let sessions = self.sessions.get();
+            if sessions.is_some_and(|sessions| sessions.is_ledger(session.id())) {
+                // 가계부 대화: 보고 있는 달의 요약을 붙이고, 긴 대화는 CLI 대화만 새로 연다.
+                let (events, _) = session.log().subscribe(0);
+                let context = sessions.and_then(|sessions| sessions.ledger_context());
+                let (model_text, options) = crate::ledger_turn::prepare(context, &text, &events);
+                session.send_with_options(shown, model_text, from, attachments, options);
+                return;
+            }
             session.send_as_with_attachments(shown, text, from, attachments);
             return;
         };
@@ -1391,6 +1400,7 @@ impl ProjectService {
         let refresh = Some(Refresh {
             idle_ms: if forced { 1 } else { REFRESH_IDLE_MS },
             max_context_tokens: max_context(role),
+            max_turns: 0,
             preface,
         });
         let trace = TraceTags {
@@ -2337,7 +2347,7 @@ fn is_first_message(session: &Session) -> bool {
 }
 
 /// 사용자 메시지와 모델 글만 남긴 대화록.
-fn transcript(events: &[domain::event::SessionEvent]) -> String {
+pub(crate) fn transcript(events: &[domain::event::SessionEvent]) -> String {
     let mut out = String::new();
     let mut text = String::new();
     let mut tools = 0usize;
@@ -2372,7 +2382,7 @@ fn transcript(events: &[domain::event::SessionEvent]) -> String {
 }
 
 /// 뒤쪽 `max`글자만 남긴다(결론은 보통 끝에 있다).
-fn tail_chars(text: &str, max: usize) -> String {
+pub(crate) fn tail_chars(text: &str, max: usize) -> String {
     let count = text.chars().count();
     if count <= max {
         return text.to_owned();
