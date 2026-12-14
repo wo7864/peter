@@ -21,7 +21,7 @@ pub enum Capture {
     Pages(Vec<Vec<String>>),
     /// 제목이 맞는 채팅방 창이 없다.
     NotFound,
-    /// 창이 최소화돼 있어 찍을 수 없다.
+    /// 창이 최소화돼 있고 활성화 없이 되살리지도 못했다.
     Minimized,
 }
 

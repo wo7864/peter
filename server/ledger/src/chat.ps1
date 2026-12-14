@@ -20,6 +20,8 @@ public static class LedgerWin {
   [DllImport("user32.dll")] static extern bool PrintWindow(IntPtr h, IntPtr dc, uint f);
   [DllImport("user32.dll")] static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
   [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
+  [DllImport("user32.dll")] static extern bool ShowWindow(IntPtr h, int c);
+  [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint f);
   [StructLayout(LayoutKind.Sequential)] public struct RECT { public int L, T, R, B; }
   static string Cls(IntPtr h) { var c = new StringBuilder(256); GetClassName(h, c, 256); return c.ToString(); }
   public static IntPtr Find(string title) {
@@ -31,6 +33,11 @@ public static class LedgerWin {
       return true;
     }, IntPtr.Zero);
     return found;
+  }
+  /// 활성화하지 않고 최소화를 풀어 원래 크기로 보인 뒤 다른 창 뒤로 보낸다(PrintWindow는 가려져도 찍힌다).
+  public static void RestoreQuiet(IntPtr h) {
+    ShowWindow(h, 4);                                            // SW_SHOWNOACTIVATE
+    SetWindowPos(h, (IntPtr)1, 0, 0, 0, 0, 0x0013);              // HWND_BOTTOM, NOSIZE|NOMOVE|NOACTIVATE
   }
   /// 메시지 목록 컨트롤(스크롤하는 곳).
   public static IntPtr MessageList(IntPtr top) {
@@ -108,7 +115,12 @@ function Read-Bitmap($bitmap) {
 
 $top = [LedgerWin]::Find($env:LEDGER_TITLE)
 if ($top -eq [IntPtr]::Zero) { Done @{ status = 'not_found' } }
-if ([LedgerWin]::IsIconic($top)) { Done @{ status = 'minimized' } }
+if ([LedgerWin]::IsIconic($top)) {
+  # 포커스·마우스를 건드리지 않고 되살린다. 그래도 최소화 상태면 포기한다.
+  [LedgerWin]::RestoreQuiet($top)
+  Start-Sleep -Milliseconds 400
+  if ([LedgerWin]::IsIconic($top)) { Done @{ status = 'minimized' } }
+}
 $r = New-Object LedgerWin+RECT
 [void][LedgerWin]::GetWindowRect($top, [ref]$r)
 if (($r.R - $r.L) -lt 50 -or ($r.B - $r.T) -lt 50) { Done @{ status = 'minimized' } }
