@@ -58,6 +58,39 @@ use crate::{
 const SCHEDULE_CHECK_PERIOD: Duration = Duration::from_secs(30);
 /// 일정 알림 시각이 되었는지 확인하는 주기.
 const REMINDER_CHECK_PERIOD: Duration = Duration::from_secs(60);
+/// Langfuse API가 아직 읽히는지 보는 간격.
+const TOKEN_CHECK_PERIOD: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// 시작할 때와 하루마다 Langfuse를 한 번 물어, API가 바뀌어 못 읽게 되면 같은 문제로는 한 번만 푸시로 알린다.
+async fn watch_token_source(stats: Arc<langfuse::service::TokenStats>, push: Option<Arc<PushService>>) {
+    let mut announced: Option<String> = None;
+    loop {
+        match stats.check().await {
+            Ok(()) => announced = None,
+            Err(message) if langfuse::service::is_api_changed(&message) => {
+                if announced.as_deref() != Some(message.as_str()) {
+                    if let Some(push) = &push {
+                        let sent = push
+                            .notify(
+                                &domain::push::PushMessage {
+                                    title: "토큰 집계를 못 읽어요".to_owned(),
+                                    body: message.clone(),
+                                    tag: "token-source".to_owned(),
+                                    url: "/#tokens".to_owned(),
+                                },
+                                None,
+                            )
+                            .await;
+                        tracing::warn!(%message, sent, "sent the Langfuse API change push");
+                    }
+                    announced = Some(message);
+                }
+            }
+            Err(message) => tracing::info!(%message, "Langfuse check did not pass; will retry"),
+        }
+        tokio::time::sleep(TOKEN_CHECK_PERIOD).await;
+    }
+}
 
 /// 백그라운드에서 실행 중인 Peter 서버 핸들.
 pub struct RunningServer {
@@ -385,6 +418,9 @@ pub async fn start(config: Config) -> anyhow::Result<RunningServer> {
         push_client,
     ));
 
+    let token_watch_loop = token_stats
+        .clone()
+        .map(|stats| tokio::spawn(watch_token_source(stats, push.clone())));
     let drain_sessions = Arc::clone(&sessions);
     let drain_schedules = Arc::clone(&schedules);
     let services = api::Services {
@@ -452,6 +488,9 @@ pub async fn start(config: Config) -> anyhow::Result<RunningServer> {
         }
         reminder_loop.abort();
         tailnet_loop.abort();
+        if let Some(token_watch_loop) = token_watch_loop {
+            token_watch_loop.abort();
+        }
         if let Some(turn_push_loop) = turn_push_loop {
             turn_push_loop.abort();
         }

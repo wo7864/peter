@@ -2,6 +2,7 @@
 
 import http.server
 import json
+import pathlib
 import threading
 import unittest
 from datetime import datetime, timezone
@@ -194,6 +195,16 @@ class FetchTest(unittest.TestCase):
     def test_total_cost_field_of_v2_counts(self):
         self.assertEqual(report.cost_of({"totalCost": 1.5}), 1.5)
 
+
+class SharedFixtureTest(unittest.TestCase):
+    """Rust `langfuse` 크레이트(server/langfuse/src/service.rs 시험)와 같은 자료·같은 기대값을 읽는다. 어긋나면 둘 중 하나가 낡은 것이다."""
+
+    def test_reads_the_v2_page_like_the_rust_crate(self):
+        page = json.loads((pathlib.Path(__file__).parent / "fixtures" / "v2_page.json").read_text(encoding="utf-8"))
+        calls = [report.normalize_call(o) for o in page["data"]]
+        got = report.totals(calls)
+        for key, want in page["expect"].items():
+            self.assertAlmostEqual(got[key], want, msg=key)
 
 if __name__ == "__main__":
     unittest.main()

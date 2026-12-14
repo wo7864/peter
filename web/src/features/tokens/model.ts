@@ -58,6 +58,8 @@ export interface Insight {
 
 export interface TokenReport {
   range: Range
+  /** Langfuse API가 바뀌어 못 읽을 때의 안내. */
+  api_problem?: string | null
   generated_at_ms: number
   from_ms: number
   to_ms: number

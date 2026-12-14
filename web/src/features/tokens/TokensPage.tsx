@@ -103,6 +103,7 @@ export function TokensPage() {
           </div>
         </header>
         {error && <p className="hint error">{error}</p>}
+        {!error && data?.api_problem && <p className="hint error">{data.api_problem}</p>}
         <div className="tk-body">
           {!data && !view.error && <p className="tk-empty">불러오는 중…</p>}
           {data && data.totals.calls === 0 && <p className="tk-empty">이 기간에 기록된 모델 호출이 없습니다.</p>}

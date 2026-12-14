@@ -1,0 +1,13 @@
+{
+  "_note": "Langfuse v2 관찰 API 응답 모양의 가짜 값. report.py와 Rust langfuse 크레이트가 같은 숫자를 읽는지 시험한다. 실제 측정이 아니다.",
+  "expect": {"calls": 2, "fresh": 110, "cache_read": 1690, "cache_write": 200, "output": 70, "prompt": 2000, "cost": 0.6},
+  "data": [
+    {"id": "o1", "traceId": "t1", "type": "GENERATION", "startTime": "2026-12-10T01:00:00.000Z", "endTime": "2026-12-10T01:00:04.000Z",
+     "model": "claude-opus", "usageDetails": {"input": 100, "output": 50, "cache_read_input_tokens": 700, "cache_creation_input_tokens": 200},
+     "costDetails": {"total": 0.5}, "metadata": {"role": "thread", "provider": "claude", "turn_kind": "fresh"}},
+    {"id": "o2", "traceId": "t1", "type": "GENERATION", "startTime": "2026-12-10T01:00:05.000Z", "endTime": "2026-12-10T01:00:07.000Z",
+     "model": "claude-opus", "usageDetails": {"input": 10, "output": 20, "cache_read_input_tokens": 990},
+     "costDetails": {"total": 0.1}, "metadata": {"role": "thread", "provider": "claude", "turn_kind": "fresh"}}
+  ],
+  "meta": {"cursor": null}
+}
