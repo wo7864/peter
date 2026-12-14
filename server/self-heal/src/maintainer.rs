@@ -736,8 +736,21 @@ fn trace_tier3(
         error,
         metadata: vec![
             ("provider".into(), provider.into()),
+            ("role".into(), "self_heal".into()),
+            ("turn_kind".into(), "fresh".into()),
+            ("retry".into(), "false".into()),
+            ("failover".into(), "false".into()),
             ("incident".into(), bundle.incident_id.clone()),
             ("prompt_chars".into(), prompt.chars().count().to_string()),
+            (
+                "est_tokens_message".into(),
+                agent::estimate_tokens(prompt).to_string(),
+            ),
+        ],
+        tags: vec![
+            "role:self_heal".into(),
+            format!("cli:{provider}"),
+            "turn:fresh".into(),
         ],
         ..Span::default()
     });

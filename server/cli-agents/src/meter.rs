@@ -8,9 +8,12 @@ use domain::usage::{AccountUsage, TokenTally, UsageWindow};
 /// 턴 하나가 쓴 양.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct TurnUsage {
+    /// 입력 토큰. Claude는 캐시에 쓴 몫을 포함한다(`cache_write_tokens`).
     pub input_tokens: u64,
     pub output_tokens: u64,
     pub cache_read_tokens: u64,
+    /// `input_tokens` 가운데 캐시에 새로 쓴 몫. 알려 주지 않는 CLI는 0.
+    pub cache_write_tokens: u64,
     pub cost_usd: Option<f64>,
     /// 마지막 모델 호출이 읽은 맥락 크기(토큰). 알 수 없으면 0.
     pub context_tokens: u64,

@@ -1,0 +1,3 @@
+base*.json
+*.dump.json
+__pycache__/

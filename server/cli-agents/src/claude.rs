@@ -425,6 +425,7 @@ fn usage(result: &Value) -> TurnUsage {
         input_tokens: n(&usage["input_tokens"]) + n(&usage["cache_creation_input_tokens"]),
         output_tokens: n(&usage["output_tokens"]),
         cache_read_tokens: n(&usage["cache_read_input_tokens"]),
+        cache_write_tokens: n(&usage["cache_creation_input_tokens"]),
         cost_usd: result["total_cost_usd"].as_f64(),
         context_tokens: 0,
     }
@@ -552,6 +553,7 @@ mod tests {
                 input_tokens: 13,
                 output_tokens: 7,
                 cache_read_tokens: 100,
+                cache_write_tokens: 10,
                 cost_usd: Some(0.25),
                 context_tokens: 0,
             }

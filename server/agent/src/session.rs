@@ -277,6 +277,12 @@ struct Actor {
     notices: broadcast::Sender<TurnNotice>,
 }
 
+impl Actor {
+    fn meta_backend(&self) -> String {
+        lock(&self.meta).backend.clone()
+    }
+}
+
 async fn run_actor(mut actor: Actor, mut inbox: mpsc::UnboundedReceiver<TurnMessage>) {
     while let Some(first) = inbox.recv().await {
         let mut messages: Vec<TurnMessage> = actor
@@ -287,6 +293,18 @@ async fn run_actor(mut actor: Actor, mut inbox: mpsc::UnboundedReceiver<TurnMess
             .collect();
         messages.push(first);
         messages.extend(inbox.drain());
+        // 프로젝트 대화는 역할을 이미 달아 보낸다. 나머지는 백엔드로 정한다.
+        let default_role = match actor.meta_backend().as_str() {
+            GAME_BACKEND => "game_zone",
+            LEDGER_BACKEND => "ledger",
+            _ => "chat",
+        };
+        if let Some(head) = messages.first_mut() {
+            head.options
+                .trace
+                .role
+                .get_or_insert_with(|| default_role.to_owned());
+        }
 
         let cancel = CancellationToken::new();
         *lock(&actor.cancel_slot) = cancel.clone();

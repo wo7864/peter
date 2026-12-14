@@ -24,9 +24,10 @@ pub mod testing;
 
 pub use conversation::{
     AttachedImage, BackendInfo, Conversation, ConversationFactory, ConversationOptions, Inbox,
-    Preface, Refresh, StateSaver, TurnContext, TurnMessage, TurnOptions,
+    Preface, Refresh, StateSaver, TraceTags, TurnContext, TurnMessage, TurnOptions,
 };
 pub use event_log::EventLog;
+pub use knowledge::estimate_tokens;
 pub use projects::{
     DEFAULT_PROJECT_NAME, NewProject, ProjectDetail, ProjectError, ProjectOverview, ProjectPatch,
     ProjectService, Publish, ThreadLimits, ThreadSummary, artifact_tab, folders_text,

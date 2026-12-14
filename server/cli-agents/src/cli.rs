@@ -11,7 +11,7 @@ use std::{
 
 use agent::{
     AttachedImage, BackendInfo, Conversation, ConversationFactory, ConversationOptions, Refresh,
-    StateSaver, ToolRegistry, TurnContext, TurnMessage, TurnOptions,
+    StateSaver, ToolRegistry, TraceTags, TurnContext, TurnMessage, TurnOptions, estimate_tokens,
     trace::{Tracing, TurnTrace, new_span_id},
 };
 use async_trait::async_trait;
@@ -29,7 +29,7 @@ use crate::{
     check::{CheckSpec, check},
     health::{Failure, Health, RetryPolicy},
     meter::{Meter, Quota, TurnUsage},
-    observe::Observe,
+    observe::{CallAttrs, Observe, prompt_sections},
     run::{self, Launch, RunEnd, StreamParser},
 };
 
@@ -266,6 +266,100 @@ pub struct CliConversation<C> {
     base_tokens: u64,
 }
 
+/// 한 번의 `attempts`에 넘기는 추적 속성.
+struct Tagged<'a> {
+    tags: &'a TraceTags,
+    /// 새 CLI 세션으로 시작한 이유. 이어 하는 중이면 `None`.
+    fresh_reason: Option<&'static str>,
+}
+
+/// 이어 하던 세션을 버린 이유를 추적에 쓰는 짧은 말로.
+fn fresh_code(why: &str) -> &'static str {
+    if why.contains("맥락") {
+        "context"
+    } else {
+        "idle"
+    }
+}
+
+/// 턴 하나(모델 호출 여러 번)가 쓴 양. 추적의 뿌리 구간에 요약으로 남긴다.
+#[derive(Default)]
+struct TurnStats {
+    calls: u32,
+    retry: bool,
+    resumed: Option<bool>,
+    fresh_reason: Option<String>,
+    usage: SpanUsage,
+    cost: Option<f64>,
+    sections: Vec<(String, u64)>,
+}
+
+impl TurnStats {
+    fn add(
+        &mut self,
+        attrs: &CallAttrs<'_>,
+        usage: SpanUsage,
+        cost: Option<f64>,
+        sections: &[(String, u64)],
+    ) {
+        self.calls += 1;
+        self.retry |= attrs.retry;
+        if self.resumed.is_none() {
+            self.resumed = Some(attrs.resumed);
+            self.fresh_reason = attrs.fresh_reason.map(str::to_owned);
+            self.sections = sections.to_vec();
+        }
+        self.usage.input_tokens += usage.input_tokens;
+        self.usage.output_tokens += usage.output_tokens;
+        self.usage.cache_read_tokens += usage.cache_read_tokens;
+        self.usage.cache_write_tokens += usage.cache_write_tokens;
+        if let Some(cost) = cost {
+            *self.cost.get_or_insert(0.0) += cost;
+        }
+    }
+
+    /// 뿌리 구간(본문·시각은 부르는 쪽이 채운다).
+    fn root(&self, provider: &str, model: &str, tags: &TraceTags) -> Span {
+        let resumed = self.resumed.unwrap_or(false);
+        let attrs = CallAttrs {
+            provider,
+            tags,
+            attempt: self.calls.max(1),
+            resumed,
+            fresh_reason: self.fresh_reason.as_deref(),
+            retry: self.retry,
+            sections: &self.sections,
+        };
+        let mut metadata = attrs.metadata();
+        metadata.push(("model".into(), model.to_owned()));
+        metadata.push(("model_calls".into(), self.calls.to_string()));
+        metadata.push((
+            "prompt_tokens".into(),
+            self.usage.prompt_tokens().to_string(),
+        ));
+        metadata.push(("input_tokens".into(), self.usage.input_tokens.to_string()));
+        metadata.push(("output_tokens".into(), self.usage.output_tokens.to_string()));
+        metadata.push((
+            "cache_read_tokens".into(),
+            self.usage.cache_read_tokens.to_string(),
+        ));
+        metadata.push((
+            "cache_write_tokens".into(),
+            self.usage.cache_write_tokens.to_string(),
+        ));
+        if let Some(cost) = self.cost {
+            metadata.push(("cost_usd".into(), format!("{cost:.6}")));
+        }
+        Span {
+            name: format!("turn/{}", attrs.role()),
+            kind: SpanKind::Turn,
+            metadata,
+            tags: attrs.trace_tags(model),
+            ..Span::default()
+        }
+    }
+}
+
 /// 거부로 끊긴 턴을 한 요청 안에서 이어 주는 최대 횟수.
 const DENIED_FOLLOW_UPS: u32 = 2;
 
@@ -287,7 +381,13 @@ impl<C: Cli> CliConversation<C> {
         let mut input = messages;
         let mut follow_ups = 0;
         let mut options = TurnOptions::merged(&input);
+        // 추적 속성의 정체(역할·프로젝트·라우터 경로)는 처음 입력의 것을 이어 쓴다.
+        let mut identity = options.trace.clone();
+        identity.sections.clear();
         loop {
+            let mut tags = identity.clone();
+            tags.merge(&TurnOptions::merged(&input).trace);
+            let mut fresh_reason = self.session.is_none().then_some("new");
             let mut prompt = input
                 .iter()
                 .map(|m| m.text.as_str())
@@ -298,15 +398,19 @@ impl<C: Cli> CliConversation<C> {
                 && let Some(why) = self.stale(&refresh)
             {
                 tracing::info!(key = %self.key, why, "starting a fresh cli session with a recap");
+                fresh_reason = Some(fresh_code(why));
                 self.session = None;
                 context.state.save(&self.state());
                 context.sink.emit(AgentEvent::ThinkingDelta {
                     text: format!("{why} 요약을 붙여 새 세션으로 시작합니다.\n"),
                 });
                 let preface = refresh.preface;
-                let preface = tokio::task::spawn_blocking(move || preface.build())
+                let (preface, parts) = tokio::task::spawn_blocking(move || preface.build_sized())
                     .await
                     .unwrap_or_default();
+                for (name, tokens) in parts {
+                    tags.add_section(&name, tokens);
+                }
                 prompt = format!("{preface}\n\n{prompt}");
             }
             let images: Vec<AttachedImage> = input.into_iter().flat_map(|m| m.images).collect();
@@ -314,8 +418,21 @@ impl<C: Cli> CliConversation<C> {
             let start_ms = now_millis();
             let mut reply = String::new();
             let mut error = None;
+            let mut stats = TurnStats::default();
             let reason = match self
-                .attempts(&prompt, &images, &options, context, &turn, &mut reply)
+                .attempts(
+                    &prompt,
+                    &images,
+                    &options,
+                    context,
+                    &turn,
+                    &mut reply,
+                    &Tagged {
+                        tags: &tags,
+                        fresh_reason,
+                    },
+                    &mut stats,
+                )
                 .await
             {
                 Ok(reason) => reason,
@@ -327,19 +444,16 @@ impl<C: Cli> CliConversation<C> {
                     TurnEndReason::Error
                 }
             };
-            self.shared.tracing.record(Span {
-                trace_id: turn.trace_id,
-                id: turn.root_id,
-                name: "turn".into(),
-                kind: SpanKind::Turn,
-                start_ms,
-                end_ms: now_millis(),
-                session: Some(context.session_id.to_string()),
-                input: Some(prompt),
-                output: Some(reply),
-                error,
-                ..Span::default()
-            });
+            let mut root = stats.root(self.shared.cli.provider(), self.shared.cli.model(), &tags);
+            root.trace_id = turn.trace_id;
+            root.id = turn.root_id;
+            root.start_ms = start_ms;
+            root.end_ms = now_millis();
+            root.session = Some(context.session_id.to_string());
+            root.input = Some(prompt);
+            root.output = Some(reply);
+            root.error = error;
+            self.shared.tracing.record(root);
             if reason != TurnEndReason::Completed {
                 return reason;
             }
@@ -399,6 +513,8 @@ impl<C: Cli> CliConversation<C> {
         context: &mut TurnContext<'_>,
         turn: &TurnTrace,
         reply: &mut String,
+        tagged: &Tagged<'_>,
+        stats: &mut TurnStats,
     ) -> Result<TurnEndReason, Failure> {
         let shared = Arc::clone(&self.shared);
         let retries = if options.no_retry {
@@ -425,6 +541,15 @@ impl<C: Cli> CliConversation<C> {
                 session_id: context.session_id,
                 state: context.state,
             };
+            // 이어 하는 세션이면 CLI가 이미 들고 있는 맥락(바탕 + 대화 기록)을 덩어리에 더한다.
+            let carried = session.is_some().then(|| {
+                (
+                    self.base_tokens,
+                    self.context_tokens.saturating_sub(self.base_tokens),
+                )
+            });
+            let mut sections =
+                prompt_sections(&tagged.tags.sections, estimate_tokens(prompt), carried);
             let started = now_millis();
             let clock = std::time::Instant::now();
             self.last_usage = TurnUsage::default();
@@ -433,6 +558,34 @@ impl<C: Cli> CliConversation<C> {
                 .await;
             let visible = track.visible.load(Ordering::Relaxed);
             let (text, first_token_ms) = observe.finish();
+            let tool_tokens = observe.tool_result_tokens();
+            if tool_tokens > 0 {
+                sections.push(("tool_results".into(), tool_tokens));
+            }
+            let attrs = CallAttrs {
+                provider: shared.cli.provider(),
+                tags: tagged.tags,
+                attempt: tries + 1,
+                resumed: session.is_some(),
+                fresh_reason: if dropped_session {
+                    Some("missing_session")
+                } else {
+                    tagged.fresh_reason
+                },
+                retry: tries > 0 || dropped_session,
+                sections: &sections,
+            };
+            let usage = SpanUsage {
+                // Claude의 입력에는 캐시 쓰기가 들어 있어 따로 뺀다.
+                input_tokens: self
+                    .last_usage
+                    .input_tokens
+                    .saturating_sub(self.last_usage.cache_write_tokens),
+                output_tokens: self.last_usage.output_tokens,
+                cache_read_tokens: self.last_usage.cache_read_tokens,
+                cache_write_tokens: self.last_usage.cache_write_tokens,
+            };
+            stats.add(&attrs, usage, self.last_usage.cost_usd, &sections);
             let mut generation = Span {
                 trace_id: turn.trace_id.clone(),
                 id: span_id.clone(),
@@ -445,23 +598,28 @@ impl<C: Cli> CliConversation<C> {
                 input: Some(prompt.to_owned()),
                 output: Some(text.clone()),
                 model: Some(shared.cli.model().to_owned()),
-                usage: Some(SpanUsage {
-                    input_tokens: self.last_usage.input_tokens,
-                    output_tokens: self.last_usage.output_tokens,
-                    cache_read_tokens: self.last_usage.cache_read_tokens,
-                }),
+                usage: Some(usage),
                 cost_usd: self.last_usage.cost_usd,
                 first_token_ms,
                 error: outcome
                     .as_ref()
                     .err()
                     .map(|failure| first_line(failure.message())),
-                metadata: vec![
-                    ("provider".into(), shared.cli.provider().into()),
-                    ("attempt".into(), (tries + 1).to_string()),
-                    ("resumed".into(), session.is_some().to_string()),
-                ],
+                metadata: attrs.metadata(),
+                tags: Vec::new(),
             };
+            generation.metadata.push((
+                "cost_source".into(),
+                if self.last_usage.cost_usd.is_some() {
+                    "cli"
+                } else {
+                    "none"
+                }
+                .into(),
+            ));
+            generation
+                .metadata
+                .push(("prompt_tokens".into(), usage.prompt_tokens().to_string()));
             if matches!(outcome, Ok(TurnEndReason::Cancelled)) {
                 generation
                     .metadata
@@ -964,6 +1122,104 @@ mod tests {
             )
             .await;
         prompts.lock().map(|p| p[0].clone()).unwrap_or_default()
+    }
+
+    #[derive(Default)]
+    struct Collected(Mutex<Vec<Span>>);
+
+    impl domain::trace::Tracer for Collected {
+        fn record(&self, span: Span) {
+            if let Ok(mut spans) = self.0.lock() {
+                spans.push(span);
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn traces_carry_the_role_flags_and_prompt_sections() {
+        let collected = Arc::new(Collected::default());
+        let tracing = Arc::new(Tracing::new(
+            Arc::clone(&collected) as _,
+            agent::trace::ContentMode::Hash,
+        ));
+        let backend = CliBackend::new(
+            Denying {
+                denials: 0,
+                runs: AtomicUsize::new(0),
+                prompts: Arc::default(),
+            },
+            Arc::new(ToolBridge::new(ToolRegistry::new())),
+        )
+        .with_tracing(tracing);
+        let mut conversation = backend.conversation(
+            "k".into(),
+            Some("old".into()),
+            &ConversationOptions::default(),
+        );
+        conversation.last_run_ms = Some(now_millis().saturating_sub(120_000));
+        let mut message = TurnMessage::text("다음 질문");
+        message.options = TurnOptions {
+            refresh: Some(Refresh {
+                idle_ms: 60_000,
+                max_context_tokens: 0,
+                preface: agent::Preface::lazy_sized(|| {
+                    ("RECAP".into(), vec![("memory".into(), 40)])
+                }),
+            }),
+            trace: TraceTags {
+                role: Some("thread".into()),
+                project: Some("p1".into()),
+                route: Some("code".into()),
+                failover: Some("error".into()),
+                sections: Vec::new(),
+            },
+            ..TurnOptions::default()
+        };
+        conversation
+            .run_turn(
+                vec![message],
+                TurnContext {
+                    inbox: &mut NoInbox,
+                    sink: &Events::default(),
+                    cancel: &tokio_util::sync::CancellationToken::new(),
+                    session_id: &domain::ids::SessionId::new("s"),
+                    state: &agent::testing::DiscardState,
+                },
+            )
+            .await;
+        let spans = collected.0.lock().map(|s| s.clone()).unwrap_or_default();
+        let meta = |span: &Span, key: &str| {
+            span.metadata
+                .iter()
+                .find(|(name, _)| name == key)
+                .map(|(_, value)| value.clone())
+        };
+        let root = spans.iter().find(|s| s.kind == SpanKind::Turn);
+        let call = spans.iter().find(|s| s.kind == SpanKind::Generation);
+        let (Some(root), Some(call)) = (root, call) else {
+            panic!("expected a turn and a generation span");
+        };
+        assert_eq!(root.name, "turn/thread");
+        assert!(root.tags.iter().any(|t| t == "role:thread"));
+        assert!(root.tags.iter().any(|t| t == "failover"));
+        for span in [root, call] {
+            assert_eq!(meta(span, "role").as_deref(), Some("thread"));
+            assert_eq!(meta(span, "project_id").as_deref(), Some("p1"));
+            assert_eq!(meta(span, "route").as_deref(), Some("code"));
+            assert_eq!(meta(span, "failover").as_deref(), Some("error"));
+            assert_eq!(meta(span, "turn_kind").as_deref(), Some("fresh"));
+            assert_eq!(meta(span, "fresh_reason").as_deref(), Some("idle"));
+            assert_eq!(meta(span, "est_tokens_memory").as_deref(), Some("40"));
+        }
+        assert!(meta(call, "est_tokens_message").is_some());
+        assert_eq!(meta(call, "cost_source").as_deref(), Some("none"));
+        assert_eq!(meta(root, "model_calls").as_deref(), Some("1"));
+        // 본문은 해시로만 나간다.
+        assert!(
+            call.input
+                .as_deref()
+                .is_some_and(|i| i.starts_with("hash="))
+        );
     }
 
     #[tokio::test]

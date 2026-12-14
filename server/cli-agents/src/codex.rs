@@ -333,6 +333,7 @@ impl CodexParser {
             input_tokens: input.saturating_sub(cached),
             output_tokens: now.2 - base.2,
             cache_read_tokens: cached,
+            cache_write_tokens: 0,
             cost_usd: None,
             context_tokens: 0,
         }

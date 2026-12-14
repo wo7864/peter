@@ -20,7 +20,10 @@ use domain::{
     session::StoreError,
 };
 
-use crate::{conversation::ConversationOptions, session::SessionManager};
+use crate::{
+    conversation::{ConversationOptions, TraceTags, TurnOptions},
+    session::SessionManager,
+};
 
 /// 예약 목록에 붙이는 실행 상태.
 #[derive(Debug, Clone)]
@@ -338,7 +341,17 @@ impl Scheduler {
         } else {
             self.sessions.create(ConversationOptions::default())?
         };
-        session.send(prompt);
+        let shown = prompt.clone();
+        session.send_with_options(
+            shown,
+            prompt,
+            None,
+            Vec::new(),
+            TurnOptions {
+                trace: TraceTags::role("scheduled"),
+                ..TurnOptions::default()
+            },
+        );
         schedule.last_run_at = Some(now);
         schedule.last_session_id = Some(session.id().clone());
         schedule.next_run_at = next_run(schedule.interval_minutes, schedule.daily_at, now);

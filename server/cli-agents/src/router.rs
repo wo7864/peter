@@ -626,6 +626,11 @@ impl Conversation for RoutedConversation {
         }
         let model = &self.models[route.index()];
         tracing::info!(route = route.name(), %model, reason, images = images.len(), "routed turn");
+        let mut options = options;
+        options.trace.route = Some(route.name().to_owned());
+        if reason == "다른 모델 한도 초과" {
+            options.trace.failover = Some("quota".to_owned());
+        }
         let collect = Collect::new(context.sink, true);
         let saver = self.saver(route, context.state);
         let mut end = self.inner[route.index()]
@@ -679,9 +684,14 @@ impl Conversation for RoutedConversation {
                         text: self.with_recap(route, text.clone()),
                         images: images.clone(),
                         // 이미 한 번 실패한 요청이라 넘겨받은 모델은 다시 시도하지 않는다.
-                        options: TurnOptions {
-                            no_retry: true,
-                            ..options.clone()
+                        options: {
+                            let mut handed = TurnOptions {
+                                no_retry: true,
+                                ..options.clone()
+                            };
+                            handed.trace.route = Some(route.name().to_owned());
+                            handed.trace.failover = Some("error".to_owned());
+                            handed
                         },
                     }],
                     TurnContext {

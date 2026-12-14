@@ -154,10 +154,13 @@ fn otlp_span(span: &Span) -> Value {
         attributes.push(string("langfuse.observation.model.name", model));
     }
     if let Some(usage) = &span.usage {
+        // `input`은 캐시를 거치지 않은 입력이다. 캐시 읽기·쓰기는 따로 두어 `total`로 합친다.
         let details = json!({
             "input": usage.input_tokens,
             "output": usage.output_tokens,
             "cache_read_input_tokens": usage.cache_read_tokens,
+            "cache_creation_input_tokens": usage.cache_write_tokens,
+            "total": usage.total_tokens(),
         });
         attributes.push(string(
             "langfuse.observation.usage_details",
@@ -178,6 +181,18 @@ fn otlp_span(span: &Span) -> Value {
             &format!("langfuse.observation.metadata.{key}"),
             value,
         ));
+        // 추적의 뿌리면 같은 값을 추적 메타데이터로도 남겨 추적 단위로 거를 수 있게 한다.
+        if span.parent.is_none() {
+            attributes.push(string(&format!("langfuse.trace.metadata.{key}"), value));
+        }
+    }
+    if span.parent.is_none() && !span.tags.is_empty() {
+        attributes.push(json!({
+            "key": "langfuse.trace.tags",
+            "value": {"arrayValue": {"values": span.tags.iter()
+                .map(|tag| json!({"stringValue": tag}))
+                .collect::<Vec<_>>()}},
+        }));
     }
     let status = match &span.error {
         Some(message) => {
@@ -250,6 +265,7 @@ mod tests {
                 input_tokens: 120,
                 output_tokens: 30,
                 cache_read_tokens: 5,
+                cache_write_tokens: 7,
             }),
             cost_usd: Some(0.01),
             first_token_ms: Some(1_200),
@@ -287,6 +303,14 @@ mod tests {
         .unwrap_or_default();
         assert_eq!(usage["input"], 120);
         assert_eq!(usage["output"], 30);
+        assert_eq!(usage["cache_read_input_tokens"], 5);
+        assert_eq!(usage["cache_creation_input_tokens"], 7);
+        assert_eq!(usage["total"], 162);
+        let cost: Value = serde_json::from_str(
+            attribute(span, "langfuse.observation.cost_details").unwrap_or_default(),
+        )
+        .unwrap_or_default();
+        assert_eq!(cost["total"], 0.01);
         assert_eq!(
             attribute(span, "langfuse.observation.completion_start_time"),
             Some("1970-01-01T00:00:01.200Z")
@@ -311,6 +335,31 @@ mod tests {
         assert_eq!(attribute(span, "langfuse.trace.name"), Some("turn"));
         assert_eq!(attribute(span, "langfuse.observation.level"), Some("ERROR"));
         assert_eq!(span["status"]["code"], 2);
+    }
+
+    #[test]
+    fn the_root_carries_trace_metadata_and_tags() {
+        let body = payload(&[Span {
+            name: "turn/thread".into(),
+            metadata: vec![("role".into(), "thread".into())],
+            tags: vec!["role:thread".into(), "cli:claude".into()],
+            ..Span::default()
+        }]);
+        let span = &body["resourceSpans"][0]["scopeSpans"][0]["spans"][0];
+        assert_eq!(
+            attribute(span, "langfuse.trace.metadata.role"),
+            Some("thread")
+        );
+        let tags = span["attributes"]
+            .as_array()
+            .and_then(|all| all.iter().find(|a| a["key"] == "langfuse.trace.tags"))
+            .map(|tags| tags["value"]["arrayValue"]["values"].clone())
+            .unwrap_or_default();
+        assert_eq!(tags[1]["stringValue"], "cli:claude");
+        // 자식 구간에는 추적 속성을 붙이지 않는다.
+        let body = payload(&[generation()]);
+        let span = &body["resourceSpans"][0]["scopeSpans"][0]["spans"][0];
+        assert_eq!(attribute(span, "langfuse.trace.metadata.attempt"), None);
     }
 
     #[test]

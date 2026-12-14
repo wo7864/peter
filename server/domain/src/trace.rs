@@ -14,10 +14,23 @@ pub enum SpanKind {
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct SpanUsage {
-    /// 캐시에서 읽지 않은 입력 토큰.
+    /// 캐시에서 읽지도 쓰지도 않은 입력 토큰.
     pub input_tokens: u64,
     pub output_tokens: u64,
     pub cache_read_tokens: u64,
+    /// 캐시에 새로 쓴 입력 토큰(알려 주지 않는 CLI는 0).
+    pub cache_write_tokens: u64,
+}
+
+impl SpanUsage {
+    /// 모델이 읽은 입력 전체(새 입력 + 캐시 쓰기 + 캐시 읽기).
+    pub fn prompt_tokens(&self) -> u64 {
+        self.input_tokens + self.cache_write_tokens + self.cache_read_tokens
+    }
+
+    pub fn total_tokens(&self) -> u64 {
+        self.prompt_tokens() + self.output_tokens
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -44,6 +57,8 @@ pub struct Span {
     pub error: Option<String>,
     /// 본문이 아닌 부가 정보(id, 점수, 개수).
     pub metadata: Vec<(String, String)>,
+    /// 추적 전체에 붙일 태그(추적의 뿌리 구간에서만 쓴다).
+    pub tags: Vec<String>,
 }
 
 /// 끝난 구간을 받아 내보내는 쪽. 부르는 쪽을 기다리게 하지 않는다.

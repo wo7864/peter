@@ -36,7 +36,8 @@ use tokio::{
 };
 
 use crate::{
-    ConversationOptions, Preface, Refresh, Session, SessionManager, TurnNotice, TurnOptions,
+    ConversationOptions, Preface, Refresh, Session, SessionManager, TraceTags, TurnNotice,
+    TurnOptions,
     knowledge::{
         INJECT_TOP_K, MEMORY_BUDGET_RANGE, MemoryItem, budget_warning, estimate_tokens, fit_budget,
         is_rule, kind_label, memory_version, parse_memory, plain_text, quote, render_memory,
@@ -813,17 +814,21 @@ impl ProjectService {
         if from != Some(MessageFrom::Peter) {
             self.touch_memory(&link.project, &asked);
         }
+        let mut sections = Vec::new();
         if is_first_message(session)
             && let Some(project) = &project
         {
             let mut context = context_block(project, link.role, self.records.budget(&project.id));
+            sections = context_sections(project, link.role);
             let search = self.records.block(session.id(), &project.id, &query);
             if !search.is_empty() {
+                sections.push(("search".into(), estimate_tokens(&search)));
                 context = format!("{context}\n\n{search}");
             }
             text = with_context(&text, &context);
         }
-        let options = self.turn_options(session, project.as_ref(), link.role, &query, from);
+        let mut options = self.turn_options(session, project.as_ref(), link.role, &query, from);
+        options.trace.sections = sections;
         if link.role == ProjectRole::Coordinator && from.is_none() {
             let quiet = self.take_quiet(&link.project);
             if !quiet.is_empty() {
@@ -1345,6 +1350,11 @@ impl ProjectService {
             max_context_tokens: max_context(role),
             preface,
         });
+        let trace = TraceTags {
+            role: Some(role.as_str().to_owned()),
+            project: project.map(|project| project.id.to_string()),
+            ..TraceTags::default()
+        };
         match role {
             ProjectRole::Coordinator => TurnOptions {
                 effort: Some(COORDINATOR_EFFORT.to_owned()),
@@ -1355,6 +1365,7 @@ impl ProjectService {
                         .collect(),
                 ),
                 refresh,
+                trace,
                 ..TurnOptions::default()
             },
             ProjectRole::Thread => {
@@ -1375,6 +1386,7 @@ impl ProjectService {
                 TurnOptions {
                     refresh,
                     hidden,
+                    trace,
                     ..TurnOptions::default()
                 }
             }
@@ -1403,12 +1415,15 @@ impl ProjectService {
             ProjectRole::Thread => session.meta().title.unwrap_or_else(|| "스레드 대화".into()),
         };
         let query = query.to_owned();
-        Preface::lazy(move || {
+        Preface::lazy_sized(move || {
             let mut context = String::new();
+            let mut sections = Vec::new();
             if let Some(project) = &project {
                 context = context_block(project, role, budget);
+                sections = context_sections(project, role);
                 let search = records.block(&id, &project.id, &query);
                 if !search.is_empty() {
+                    sections.push(("search".into(), estimate_tokens(&search)));
                     context = format!("{context}\n\n{search}");
                 }
                 // 요약에서 밀려난 앞부분은 검색 기록으로 남긴다.
@@ -1418,10 +1433,14 @@ impl ProjectService {
                     records.save_chat(&project.id, &id, &title, &older);
                 }
             }
-            format!(
+            let text = format!(
                 "{context}\n\n{pinned}<recent-conversation>\n이전 대화가 길어졌거나 오래 쉬어 새 대화로 이어 간다. 아래는 지금까지의 최근 대화다(도구 결과는 생략). 지난 일은 `project_search`·`thread_read`로 확인한다.\n\n{}</recent-conversation>",
                 recent.replace("</", "‹/")
-            )
+            );
+            // 지침·메모리·검색을 뺀 나머지(고정한 지시와 최근 대화)가 요약 덩어리다.
+            let known: u64 = sections.iter().map(|(_, tokens)| tokens).sum();
+            sections.push(("recap".into(), estimate_tokens(&text).saturating_sub(known)));
+            (text, sections)
         })
     }
 
@@ -2174,6 +2193,21 @@ fn mix_query(
 fn search_query(session: &Session, role: ProjectRole, message: &str) -> String {
     let (events, _) = session.log().subscribe(0);
     mix_query(message, session.meta().title, role, &events)
+}
+
+/// 프로젝트 맥락 블록의 덩어리별 토큰 추정: 역할·프로젝트 지침, 메모리.
+fn context_sections(project: &Project, role: ProjectRole) -> Vec<(String, u64)> {
+    let role_text = match role {
+        ProjectRole::Coordinator => COORDINATOR_ROLE,
+        ProjectRole::Thread => THREAD_ROLE,
+    };
+    vec![
+        (
+            "instructions".into(),
+            estimate_tokens(role_text) + estimate_tokens(&project.instructions),
+        ),
+        ("memory".into(), estimate_tokens(&quote(&project.memory))),
+    ]
 }
 
 fn context_block(project: &Project, role: ProjectRole, budget: u64) -> String {

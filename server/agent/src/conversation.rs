@@ -52,6 +52,55 @@ pub struct TurnOptions {
     pub no_retry: bool,
     /// 오래 쉬었거나 맥락이 커졌으면 이어 하던 CLI 세션을 버리고 요약으로 새로 시작한다.
     pub refresh: Option<Refresh>,
+    /// 추적에 붙일 속성. 비용 분석용이라 본문은 담지 않는다.
+    pub trace: TraceTags,
+}
+
+/// 모델 호출 추적에 붙일 속성과 프롬프트 덩어리별 토큰 추정.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TraceTags {
+    /// 대화의 역할: `coordinator`, `thread`, `game_zone`, `ledger`, `scheduled`, `chat`.
+    pub role: Option<String>,
+    pub project: Option<String>,
+    /// 라우터가 보낸 역할(`think`, `code`).
+    pub route: Option<String>,
+    /// 다른 모델이 실패해 넘겨받은 요청이면 그 이유.
+    pub failover: Option<String>,
+    /// 프롬프트를 이루는 덩어리와 그 토큰 추정. 같은 이름은 더한다.
+    pub sections: Vec<(String, u64)>,
+}
+
+impl TraceTags {
+    pub fn role(role: &str) -> Self {
+        Self {
+            role: Some(role.to_owned()),
+            ..Self::default()
+        }
+    }
+
+    /// 뒤의 값이 앞의 값을 덮는다. 덩어리는 이름별로 더한다.
+    pub fn merge(&mut self, other: &Self) {
+        for (target, value) in [
+            (&mut self.role, &other.role),
+            (&mut self.project, &other.project),
+            (&mut self.route, &other.route),
+            (&mut self.failover, &other.failover),
+        ] {
+            if value.is_some() {
+                target.clone_from(value);
+            }
+        }
+        for (name, tokens) in &other.sections {
+            self.add_section(name, *tokens);
+        }
+    }
+
+    pub fn add_section(&mut self, name: &str, tokens: u64) {
+        match self.sections.iter_mut().find(|(known, _)| known == name) {
+            Some((_, total)) => *total += tokens,
+            None => self.sections.push((name.to_owned(), tokens)),
+        }
+    }
 }
 
 /// 이어 하던 대화를 새로 시작하는 조건과 새 대화에 붙일 머리말.
@@ -67,15 +116,28 @@ pub struct Refresh {
 
 /// 새로 시작할 때만 만드는 머리말. 검색·기록 저장처럼 무거운 일이 들어가 메시지마다 만들지 않는다.
 #[derive(Clone)]
-pub struct Preface(Arc<dyn Fn() -> String + Send + Sync>);
+pub struct Preface(Arc<dyn Fn() -> PrefaceParts + Send + Sync>);
+
+/// 머리말과 덩어리별 토큰 추정.
+type PrefaceParts = (String, Vec<(String, u64)>);
 
 impl Preface {
     pub fn lazy(build: impl Fn() -> String + Send + Sync + 'static) -> Self {
+        Self(Arc::new(move || (build(), Vec::new())))
+    }
+
+    /// 머리말과 함께 덩어리별 토큰 추정을 낸다(추적용).
+    pub fn lazy_sized(build: impl Fn() -> PrefaceParts + Send + Sync + 'static) -> Self {
         Self(Arc::new(build))
     }
 
     /// 막는 일이 있으므로 블로킹 스레드에서 부른다.
     pub fn build(&self) -> String {
+        (self.0)().0
+    }
+
+    /// [`Self::build`]에 덩어리별 토큰 추정을 더한다.
+    pub fn build_sized(&self) -> PrefaceParts {
         (self.0)()
     }
 }
@@ -126,6 +188,7 @@ impl TurnOptions {
             if options.refresh.is_some() {
                 out.refresh.clone_from(&options.refresh);
             }
+            out.trace.merge(&options.trace);
         }
         out
     }
@@ -213,4 +276,43 @@ pub trait ConversationFactory: Send + Sync {
 
     /// 세션을 지울 때 백엔드 쪽 자원(예: Codex 스레드)을 정리한다.
     fn discard(&self, _state: &Value) {}
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn trace_tags_merge_later_values_and_sum_sections() {
+        let mut first = TraceTags::role("chat");
+        first.add_section("memory", 5);
+        let mut second = TraceTags {
+            project: Some("p".into()),
+            ..TraceTags::role("thread")
+        };
+        second.add_section("memory", 7);
+        second.add_section("search", 3);
+        let merged = TurnOptions::merged(&[
+            TurnMessage {
+                options: TurnOptions {
+                    trace: first,
+                    ..TurnOptions::default()
+                },
+                ..TurnMessage::default()
+            },
+            TurnMessage {
+                options: TurnOptions {
+                    trace: second,
+                    ..TurnOptions::default()
+                },
+                ..TurnMessage::default()
+            },
+        ]);
+        assert_eq!(merged.trace.role.as_deref(), Some("thread"));
+        assert_eq!(merged.trace.project.as_deref(), Some("p"));
+        assert_eq!(
+            merged.trace.sections,
+            vec![("memory".to_owned(), 12), ("search".to_owned(), 3)]
+        );
+    }
 }

@@ -343,6 +343,7 @@ impl GeminiParser {
             input_tokens: n(&usage["input_tokens"]),
             output_tokens: n(&usage["output_tokens"]),
             cache_read_tokens: n(&usage["cache_read_tokens"]),
+            cache_write_tokens: 0,
             cost_usd: None,
             context_tokens: 0,
         };
