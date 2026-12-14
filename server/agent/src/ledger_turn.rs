@@ -1,7 +1,7 @@
 //! 가계부 대화의 턴 준비. 보고 있는 달의 요약을 모델 입력에 미리 붙이고, 긴 대화는 백엔드 CLI 대화만 새로 연다.
 //! 화면에 보이는 기록(세션 이벤트)은 그대로 이어진다.
 
-use domain::event::{AgentEvent, SessionEvent};
+use domain::event::SessionEvent;
 
 use crate::{
     conversation::{Preface, Refresh, TurnOptions},
@@ -97,17 +97,10 @@ fn strip_cards(text: &str) -> String {
     out
 }
 
-/// 마지막 사용자 메시지가 있는지(테스트용 도우미).
-#[cfg(test)]
-fn has_user(events: &[SessionEvent]) -> bool {
-    events
-        .iter()
-        .any(|entry| matches!(entry.event, AgentEvent::UserMessage { .. }))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use domain::event::AgentEvent;
 
     struct Note;
 
@@ -169,7 +162,6 @@ mod tests {
                 },
             ),
         ];
-        assert!(has_user(&events));
         let recap = recap(&events);
         assert!(recap.contains("월 저축 목표는 50만원이야"));
         assert!(recap.contains("기억할게요."));
