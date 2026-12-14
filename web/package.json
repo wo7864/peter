@@ -9,6 +9,10 @@
     "lint": "oxlint",
     "test": "vitest run",
     "e2e": "playwright test",
+    "test:e2e": "playwright test -c playwright.ui.config.ts desktop.spec.ts mobile.spec.ts",
+    "test:visual": "playwright test -c playwright.ui.config.ts visual.spec.ts",
+    "test:visual:update": "playwright test -c playwright.ui.config.ts visual.spec.ts --update-snapshots",
+    "test:ui": "playwright test -c playwright.ui.config.ts",
     "preview": "vite preview",
     "tauri:dev": "cd ../tauri && node ../web/node_modules/@tauri-apps/cli/tauri.js dev",
     "tauri:build": "cd ../tauri && node ../web/node_modules/@tauri-apps/cli/tauri.js build"
