@@ -4,7 +4,8 @@ import { usePolled } from '../../shared/api/usePolled'
 import { useNarrowScreen } from '../../shared/platform/viewport'
 import { Icon } from '../../shared/ui/icons'
 import { confirmDialog } from '../../shared/ui/confirmStore'
-import { dayLabel, money, monthLabel, shiftMonth, statusLine, thisMonth, type LedgerStatus, type MonthView, type ScanReport, type Transaction } from './model'
+import { dayLabel, money, monthLabel, shiftMonth, statusLine, thisMonth, type LedgerStatus, type MonthView, type ScanReport, type SettlementReport, type Transaction } from './model'
+import { Settlements } from './Settlements'
 import { LedgerTalk } from './LedgerTalk'
 import { useLedgerRev } from './talk'
 import './ledger.css'
@@ -23,6 +24,8 @@ export function LedgerPage() {
   const bump = useLedgerRev((state) => state.bump)
   const view = usePolled<MonthView>(`/api/ledger?month=${month}`, { intervalMs: POLL_MS, errorLabel: '가계부를 불러올 수 없습니다', reloadKey: rev })
   const status = usePolled<LedgerStatus>('/api/ledger/status', { intervalMs: POLL_MS })
+  const reports = usePolled<SettlementReport[]>('/api/ledger/reports?limit=14', { intervalMs: 60_000, reloadKey: rev })
+  const [generating, setGenerating] = useState(false)
   const line = statusLine(status.data)
   const refresh = async () => {
     bump()
@@ -41,6 +44,18 @@ export function LedgerPage() {
     }
     setScanning(false)
     await refresh()
+  }
+
+  const generate = async () => {
+    setGenerating(true)
+    setError(null)
+    try {
+      await postJson('/api/ledger/reports/generate')
+    } catch (cause) {
+      setError(String(cause))
+    }
+    setGenerating(false)
+    await reports.refresh()
   }
 
   const data = view.data
@@ -83,12 +98,13 @@ export function LedgerPage() {
             <button type="button" className="ledger-icon ledger-talk-toggle" aria-label="가계부 대화" title="가계부 대화" aria-pressed={talking} onClick={() => (talking ? setTalking(false) : openTalk())}>
               <Icon name="chat" size={18} />
             </button>
-            <ScanMenu scanning={scanning} onScan={(pages) => void scan(pages)} />
+            <ScanMenu scanning={scanning} generating={generating} onScan={(pages) => void scan(pages)} onGenerate={() => void generate()} />
           </div>
         </header>
         {(line.warn || scanning) && <p className="ledger-status">{scanning ? '채팅방을 읽는 중…' : line.text}</p>}
         {(error || view.error) && <p className="hint error">{error ?? view.error}</p>}
         <div className="ledger-body">
+          {month === thisMonth() && reports.data && <Settlements reports={reports.data} />}
           {data && data.days.length === 0 && (
             <p className="ledger-empty">
               이 달 내역이 없습니다.
@@ -143,7 +159,7 @@ function useTalkHistory(open: boolean, setOpen: (open: boolean) => void): () => 
 }
 
 /** 채팅방 읽기 메뉴. */
-function ScanMenu({ scanning, onScan }: { scanning: boolean; onScan: (pages: number) => void }) {
+function ScanMenu({ scanning, generating, onScan, onGenerate }: { scanning: boolean; generating: boolean; onScan: (pages: number) => void; onGenerate: () => void }) {
   const [open, setOpen] = useState(false)
   const root = useRef<HTMLDivElement>(null)
   useEffect(() => {
@@ -178,6 +194,10 @@ function ScanMenu({ scanning, onScan }: { scanning: boolean; onScan: (pages: num
           <button type="button" role="menuitem" disabled={scanning} onClick={() => run(300)}>
             지난 기록 읽기
             <i>채팅방을 위로 올리며 빠진 알림까지 찾아요</i>
+          </button>
+          <button type="button" role="menuitem" disabled={generating} onClick={() => { setOpen(false); onGenerate() }}>
+            {generating ? '정산 만드는 중…' : '어제 정산 지금 만들기'}
+            <i>모델이 분석을 쓰고 푸시도 보내요(시험용)</i>
           </button>
         </div>
       )}

@@ -100,3 +100,34 @@
   .ledger-edit { grid-column: 1 / -1; justify-content: flex-end; }
   .ledger-edit input { font-size: 16px; }
 }
+
+/* 하루 정산 카드 */
+.settle { margin-top: 16px; }
+.settle-card { padding: 16px 18px; border: 1px solid var(--border); border-radius: 14px; background: var(--panel); }
+.settle-card.bare { margin: 4px 0 10px; padding: 4px 0 8px; border: none; background: none; }
+.settle-card header { display: flex; justify-content: space-between; align-items: flex-end; gap: 12px; }
+.settle-kicker { color: var(--muted); font-size: calc(12 / 14 * var(--fs)); }
+.settle-card h2 { margin: 2px 0 0; font-size: calc(15 / 14 * var(--fs)); font-weight: 600; }
+.settle-sum { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; font-variant-numeric: tabular-nums; }
+.settle-sum strong { font-size: calc(18 / 14 * var(--fs)); font-weight: 600; }
+.settle-sum span { color: var(--muted); font-size: calc(12 / 14 * var(--fs)); }
+.settle-text { margin: 12px 0 0; line-height: 1.65; overflow-wrap: anywhere; }
+.settle-compare { display: flex; flex-wrap: wrap; gap: 6px 22px; margin: 12px 0 0; color: var(--muted); font-size: calc(12 / 14 * var(--fs)); }
+.settle-compare div { display: flex; gap: 8px; }
+.settle-compare dt, .settle-compare dd { margin: 0; }
+.settle-compare dd { color: var(--text); font-variant-numeric: tabular-nums; }
+.settle-cats, .settle-notable { list-style: none; margin: 12px 0 0; padding: 12px 0 0; border-top: 1px solid var(--border); display: flex; flex-direction: column; gap: 7px; }
+.settle-cats li { display: grid; grid-template-columns: 5.5em minmax(0, 1fr) auto; align-items: center; gap: 10px; font-size: calc(13 / 14 * var(--fs)); font-variant-numeric: tabular-nums; }
+.settle-bar { height: 4px; border-radius: 2px; background: var(--surface); overflow: hidden; }
+.settle-bar i { display: block; height: 100%; border-radius: 2px; background: var(--muted); }
+.settle-notable li { display: flex; justify-content: space-between; gap: 12px; font-size: calc(13 / 14 * var(--fs)); font-variant-numeric: tabular-nums; }
+.settle-notable-main { min-width: 0; display: flex; flex-direction: column; }
+.settle-notable-main i { color: var(--muted); font-style: normal; font-size: calc(12 / 14 * var(--fs)); }
+.settle-note { margin: 10px 0 0; color: var(--muted); font-size: calc(12 / 14 * var(--fs)); }
+.settle-older { list-style: none; margin: 6px 0 0; padding: 0; }
+.settle-older-head { display: flex; justify-content: space-between; width: 100%; height: auto; padding: 10px 2px; border: none; border-bottom: 1px solid var(--border); border-radius: 0; background: none; color: var(--muted); font-size: calc(13 / 14 * var(--fs)); font-weight: 400; font-variant-numeric: tabular-nums; }
+.settle-older-head:hover, .settle-older-head[aria-expanded='true'] { color: var(--text); }
+@media (max-width: 899px), (max-height: 500px) and (pointer: coarse) {
+  .settle-card { padding: 14px; }
+  .settle-older-head { min-height: 44px; align-items: center; }
+}

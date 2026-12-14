@@ -172,3 +172,42 @@ pub async fn set_model(State(state): State<AppState>, Json(input): Json<ModelCho
         Err(message) => bad(message),
     }
 }
+
+#[derive(Debug, Deserialize)]
+pub struct ReportsQuery {
+    /// 가져올 보고서 수(기본 30, 최대 120).
+    limit: Option<usize>,
+}
+
+/// 하루 정산 보고서(최근 날짜부터).
+pub async fn reports(State(state): State<AppState>, Query(query): Query<ReportsQuery>) -> Response {
+    match state.ledger.reports(query.limit.unwrap_or(30).clamp(1, 120)) {
+        Ok(list) => Json(list).into_response(),
+        Err(message) => bad(message),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct GenerateQuery {
+    /// `YYYY-MM-DD`. 없으면 어제. 끝난 날만 정산한다.
+    date: Option<String>,
+}
+
+/// 하루 정산을 지금 다시 만들고 푸시로 알린다(시험용). 모델이 쓰는 동안 응답이 늦을 수 있다.
+pub async fn generate_report(State(state): State<AppState>, Query(query): Query<GenerateQuery>) -> Response {
+    let today = ::ledger::seoul_today();
+    let date = match query.date.as_deref() {
+        None => today.pred_opt().unwrap_or(today),
+        Some(text) => match chrono::NaiveDate::parse_from_str(text, "%Y-%m-%d") {
+            Ok(date) => date,
+            Err(_) => return bad(format!("날짜 형식이 잘못됐습니다: {text}")),
+        },
+    };
+    if date >= today {
+        return bad("끝난 날만 정산할 수 있습니다".to_owned());
+    }
+    match crate::ledger_settle::generate(&state.ledger, &state.sessions, state.push.as_ref(), date, true, true).await {
+        Ok(report) => Json(report).into_response(),
+        Err(message) => bad(message),
+    }
+}
