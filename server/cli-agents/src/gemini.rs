@@ -340,6 +340,8 @@ impl GeminiParser {
         }
     }
 
+    /// 사용량은 한 턴 안의 모든 모델 단계의 합이다. `input_tokens`는 캐시에서 읽은 몫을 포함하지 않는다
+    /// (실측: 캐시 읽기가 입력보다 몇 배 크고 턴마다 늘어난다). 그래서 맥락 크기(`context_tokens`)는 알 수 없다.
     fn finish_line(&mut self, result: &Value, sink: &dyn EventSink) {
         if let Some(id) = result["conversation_id"].as_str() {
             self.result.session_id = Some(id.to_owned());

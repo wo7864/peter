@@ -49,6 +49,14 @@ class ReportTest(unittest.TestCase):
     def test_prompt_tokens_add_cache_read_and_write_to_input(self):
         self.assertEqual(report.usage_of(self.generations[0])["prompt"], 1000)
 
+    def test_a_turn_without_attributes_takes_the_sum_of_its_calls(self):
+        old_call = call("t9", "unknown", "gemini", 100, 50, 0, 10, None, 1.0)
+        old_call["metadata"] = {}
+        calls = [report.normalize_call(old_call)]
+        turns = [report.normalize_turn({"traceId": "t9", "metadata": {}})]
+        result = report.summarize(calls, turns)
+        self.assertEqual(result["per_turn"][("unknown", "unknown")]["avg_prompt"], 150)
+
     def test_totals_by_role_and_missing_cost(self):
         result = self.summary()
         thread = result["by_role"]["thread"]
