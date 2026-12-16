@@ -8,6 +8,9 @@ use std::time::Duration;
 use serde::Deserialize;
 
 const SCRIPT: &str = include_str!("chat.ps1");
+const PADDLE: &str = include_str!("ocr.py");
+/// `chat.ps1`이 화면을 찍는 배율. PaddleOCR은 원래 크기로 줄여 읽는다.
+const SHOT_SCALE: &str = "3";
 /// 쪽마다 OCR이 1~2초 걸리고 스크롤도 기다리므로 쪽 수에 비례해 늘린다.
 fn timeout(pages: u32) -> Duration {
     Duration::from_secs(30 + u64::from(pages) * 4)
@@ -85,10 +88,21 @@ async fn exec(title: &str, pages: u32, open_now: bool) -> Result<Capture, String
     struct Cleanup(std::path::PathBuf);
     impl Drop for Cleanup {
         fn drop(&mut self) {
-            let _ = std::fs::remove_file(&self.0);
+            let _ = if self.0.is_dir() {
+                std::fs::remove_dir_all(&self.0)
+            } else {
+                std::fs::remove_file(&self.0)
+            };
         }
     }
     let _cleanup = Cleanup(file.clone());
+    // PaddleOCR이 깔려 있으면 찍은 화면을 남겨 다시 읽는다.
+    let python = paddle_python().filter(|_| !open_now);
+    let shots = file.with_extension("shots");
+    let _shots = Cleanup(shots.clone());
+    if python.is_some() {
+        std::fs::create_dir_all(&shots).map_err(|error| format!("화면 폴더를 만들 수 없습니다: {error}"))?;
+    }
     let mut command = tokio::process::Command::new("powershell.exe");
     command
         .args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File"])
@@ -96,6 +110,7 @@ async fn exec(title: &str, pages: u32, open_now: bool) -> Result<Capture, String
         .env("LEDGER_TITLE", title)
         .env("LEDGER_PAGES", pages.max(1).to_string())
         .env("LEDGER_OPEN_NOW", if open_now { "1" } else { "0" })
+        .env("LEDGER_SHOTS", if python.is_some() { shots.as_os_str() } else { "".as_ref() })
         .stdin(std::process::Stdio::null())
         .kill_on_drop(true)
         // CREATE_NO_WINDOW: 콘솔 창이 깜빡이며 포커스를 뺏지 않게 한다.
@@ -111,10 +126,77 @@ async fn exec(title: &str, pages: u32, open_now: bool) -> Result<Capture, String
         format!("OCR 결과를 읽을 수 없습니다: {}", stderr.trim().chars().take(200).collect::<String>())
     })?;
     match parsed.status.as_str() {
-        "ok" => Ok(Capture::Pages(parsed.pages)),
+        "ok" => {
+            if let Some(python) = python {
+                match paddle(&python, &shots, parsed.pages.len()).await {
+                    Ok(pages) => return Ok(Capture::Pages(pages)),
+                    Err(error) => tracing::warn!(%error, "PaddleOCR failed; using Windows OCR"),
+                }
+            }
+            Ok(Capture::Pages(parsed.pages))
+        }
         "opened" => Ok(Capture::Opened),
         "not_found" => Ok(Capture::NotFound(parsed.message)),
         "minimized" => Ok(Capture::Minimized(parsed.message)),
         _ => Err(parsed.message.unwrap_or_else(|| "알 수 없는 오류".into())),
+    }
+}
+
+/// PaddleOCR을 깐 Python. `LEDGER_OCR_PYTHON`이 없으면 `~/.agent/ocr` 가상 환경을 본다.
+#[cfg(windows)]
+fn paddle_python() -> Option<std::path::PathBuf> {
+    let path = match std::env::var_os("LEDGER_OCR_PYTHON") {
+        Some(path) => std::path::PathBuf::from(path),
+        None => std::path::PathBuf::from(std::env::var_os("USERPROFILE")?).join(".agent/ocr/Scripts/python.exe"),
+    };
+    path.is_file().then_some(path)
+}
+
+/// 남긴 화면(`0000.png`부터 `pages`장)을 PaddleOCR로 읽는다.
+#[cfg(windows)]
+async fn paddle(python: &std::path::Path, shots: &std::path::Path, pages: usize) -> Result<Vec<Vec<String>>, String> {
+    if pages == 0 {
+        return Ok(Vec::new());
+    }
+    let script = shots.join("ocr.py");
+    std::fs::write(&script, PADDLE).map_err(|error| error.to_string())?;
+    let mut command = tokio::process::Command::new(python);
+    command
+        .arg("-I")
+        .arg(&script)
+        .arg(SHOT_SCALE)
+        .args((0..pages).map(|page| shots.join(format!("{page:04}.png"))))
+        .stdin(std::process::Stdio::null())
+        .kill_on_drop(true)
+        .creation_flags(0x0800_0000);
+    let limit = timeout(u32::try_from(pages).unwrap_or(u32::MAX));
+    let output = tokio::time::timeout(limit, command.output())
+        .await
+        .map_err(|_| "시간 초과".to_string())?
+        .map_err(|error| error.to_string())?;
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let json = stdout.lines().rev().find(|line| line.starts_with('[')).unwrap_or("");
+    let read: Vec<Vec<String>> = serde_json::from_str(json).map_err(|_| {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        stderr.trim().lines().last().unwrap_or("결과 없음").to_string()
+    })?;
+    if read.len() != pages {
+        return Err("쪽 수가 다릅니다".into());
+    }
+    Ok(read)
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    /// 실제 화면이나 시험 이미지로 확인: `LEDGER_TEST_SHOTS=<0000.png가 든 폴더> cargo test -p ledger -- --ignored paddle --nocapture`
+    #[tokio::test]
+    #[ignore = "PaddleOCR 환경과 이미지가 필요하다"]
+    async fn paddle_reads_shots() {
+        let shots = std::path::PathBuf::from(std::env::var("LEDGER_TEST_SHOTS").expect("LEDGER_TEST_SHOTS"));
+        let python = super::paddle_python().expect("python");
+        let pages = super::paddle(&python, &shots, 1).await.expect("ocr");
+        let parsed = crate::parse_lines(&pages[0]);
+        println!("{:#?}\n{:#?}", pages[0], parsed.items);
+        assert!(!parsed.items.is_empty());
     }
 }
