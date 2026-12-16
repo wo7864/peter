@@ -5,6 +5,7 @@
 
 mod capture;
 mod edit;
+mod merchant;
 mod parse;
 mod query;
 mod report;
@@ -355,12 +356,13 @@ impl Ledger {
         let found = parsed.len();
         let mut added = 0;
         let created_at = now.format("%Y-%m-%d %H:%M:%S").to_string();
-        for item in parsed {
+        for mut item in parsed {
             // 화면 가장자리에 잘린 알림은 가맹점이 비어 있다. 다음 쪽·다음 읽기에서 온전히 읽히면 그때 넣는다.
             if item.merchant.is_empty() {
                 skipped += 1;
                 continue;
             }
+            item.merchant = merchant::correct(&conn, &item.merchant)?;
             if insert(&conn, &item, today, &created_at)? {
                 added += 1;
             }
