@@ -27,13 +27,33 @@ pub(crate) struct Page {
     /// 화면에 보이는 글자 수.
     #[serde(default)]
     pub size: u64,
+    /// 공고를 하나도 못 찾았을 때만 오는 화면 글.
+    #[serde(default)]
+    pub text: String,
     #[serde(skip)]
     pub url: String,
 }
 
 impl Page {
+    /// 연 주소에 그대로 있는지(질의와 하위 주소는 따지지 않는다).
+    pub fn stayed_at(&self, opened: &str) -> bool {
+        let path = |url: &str| {
+            url.split(['?', '#'])
+                .next()
+                .unwrap_or_default()
+                .trim_end_matches('/')
+                .to_lowercase()
+        };
+        path(&self.url).starts_with(&path(opened))
+    }
+
     pub fn needs_login(&self) -> bool {
-        let path = self.url.split('?').next().unwrap_or_default().to_lowercase();
+        let path = self
+            .url
+            .split('?')
+            .next()
+            .unwrap_or_default()
+            .to_lowercase();
         self.login
             || path.contains("login")
             || path.contains("signin")

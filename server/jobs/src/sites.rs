@@ -539,6 +539,7 @@ pub(crate) fn rows_script(site: Site, limit: usize) -> String {
     title: document.title.slice(0, 120),
     login: !!document.querySelector('input[type=password]'),
     size: document.body ? document.body.innerText.length : 0,
+    text: seen.size ? '' : (document.body ? document.body.innerText : '').replace(/\s*\n\s*/g, '\n').slice(0, 8000),
   }};
 }})()"#
     )

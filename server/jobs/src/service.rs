@@ -372,7 +372,10 @@ impl JobService {
                 Some("사이트가 자동 접근을 막았습니다. 상태를 직접 적어 주세요"),
             ));
         }
-        if page.needs_login() {
+        // 로그인하지 않으면 로그인 화면이나 첫 화면으로 넘기는 사이트가 있다(잡코리아는 첫 화면).
+        if page.needs_login() || !page.stayed_at(url) {
+            self.store
+                .set_meta(&format!("unread_{}", site.id()), &page.url)?;
             return Ok(SiteSync::new(site, "login", Some("로그인이 필요합니다")));
         }
         // 공고 링크만 있고 지원 상태·날짜가 없는 카드는 추천 공고다.
@@ -385,6 +388,11 @@ impl JobService {
         result.found = rows.len();
         if rows.is_empty() {
             result.state = "empty";
+            // 왜 못 읽었는지 볼 수 있게 화면 글을 이 컴퓨터의 DB에만 남긴다.
+            self.store.set_meta(
+                &format!("unread_{}", site.id()),
+                &format!("{}\n{}\n{:?}", page.url, page.text, page.rows),
+            )?;
             result.message = Some("지원 내역을 찾지 못했습니다. 지원한 곳이 있는데 이렇게 나오면 상태를 직접 적어 주세요".into());
         }
         for row in rows {
@@ -663,6 +671,17 @@ mod tests {
         let again = service.sync(Some(Site::Remember)).await.unwrap();
         assert!(again[0].added.is_empty() && again[0].changed.is_empty());
         assert_eq!(store.application(first).unwrap().status, Status::Interview);
+    }
+
+    #[test]
+    fn landing_elsewhere_means_signed_out() {
+        let at = |url: &str| Page {
+            url: url.into(),
+            ..Page::default()
+        };
+        let opened = "https://www.jobkorea.co.kr/User/ApplyMng";
+        assert!(at("https://www.jobkorea.co.kr/User/ApplyMng/?page=2").stayed_at(opened));
+        assert!(!at("https://www.jobkorea.co.kr/").stayed_at(opened));
     }
 
     #[tokio::test]
