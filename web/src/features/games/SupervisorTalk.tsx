@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type CSSProperties } from 'react'
 import { getJson, postJson, putJson } from '../../shared/api/http'
 import type { Polled } from '../../shared/api/usePolled'
 import type { GameInfo } from '../../shared/types/GameInfo'
@@ -7,6 +7,9 @@ import type { GameStrategy } from '../../shared/types/GameStrategy'
 import type { GameTalk } from '../../shared/types/GameTalk'
 import type { ScheduleInfo } from '../../shared/types/ScheduleInfo'
 import { useLeave } from '../../shared/ui/motion'
+import { SideGrip } from '../../shared/ui/SideGrip'
+import { useSideWidth } from '../../shared/ui/sideWidth'
+import { DRAWER_WIDTH } from './drawer'
 import { Markdown } from '../chat/MarkdownView'
 import type { ChatItem } from '../chat/model'
 import { ChatStoreProvider, useChatStore } from '../chat/store'
@@ -68,9 +71,11 @@ export function SupervisorTalk({
 
   const drawer = useRef<HTMLElement>(null)
   useLeave(drawer, 'drawer')
+  const resize = useSideWidth(DRAWER_WIDTH, { initial: 420 })
 
   return (
-    <aside ref={drawer} className="game-drawer gt" aria-label="감독관과 대화">
+    <aside ref={drawer} className="game-drawer gt" aria-label="감독관과 대화" style={{ '--drawer-w': `${resize.width}px` } as CSSProperties}>
+      <SideGrip side={resize} label="감독관과 대화" />
       <div className="game-drawer-head">
         <div className="gt-title">
           <b>감독관과 대화</b>

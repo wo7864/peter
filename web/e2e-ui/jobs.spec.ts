@@ -64,6 +64,27 @@ test('고른 공고를 대화에 붙여 보낸다', async ({ page, backend }, in
   await expect(page.getByRole('complementary', { name: '구직 대화' })).not.toContainText('[화면:')
 })
 
+test('오른쪽 칸 너비를 끌어 바꾸면 기억하고, 두 번 누르면 원래대로 돌아간다', async ({ page }, info) => {
+  test.skip(info.project.name === 'mobile', '휴대폰은 전체 화면이다')
+  await openJobs(page, false)
+  await page.getByRole('row', { name: /가나랩/ }).click()
+  const side = page.getByRole('complementary', { name: '가나랩 상세' })
+  const width = async () => Math.round((await side.boundingBox())!.width)
+  const grip = page.getByRole('separator', { name: '상세 너비 조절' })
+  expect(await width()).toBe(430)
+  const box = (await grip.boundingBox())!
+  await page.mouse.move(box.x + 4, 400)
+  await page.mouse.down()
+  await page.mouse.move(box.x - 96, 400)
+  await page.mouse.up()
+  expect(await width()).toBe(530)
+  await side.getByRole('button', { name: '닫기' }).click()
+  await page.getByRole('button', { name: '구직 대화' }).click()
+  expect(Math.round((await page.getByRole('complementary', { name: '구직 대화' }).boundingBox())!.width)).toBe(530)
+  await page.getByRole('separator', { name: '구직 대화 너비 조절' }).dblclick()
+  expect(Math.round((await page.getByRole('complementary', { name: '구직 대화' }).boundingBox())!.width)).toBe(430)
+})
+
 test('이력서 탭에서 사이트에 올린 버전을 적는다', async ({ page, backend }, info) => {
   await openJobs(page, info.project.name === 'mobile')
   await page.getByRole('group', { name: '보기' }).getByRole('button', { name: '이력서' }).click()

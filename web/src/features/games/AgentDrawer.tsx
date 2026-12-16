@@ -1,5 +1,7 @@
-import { useRef, type ReactNode } from 'react'
+import { useRef, type CSSProperties, type ReactNode } from 'react'
 import { useLeave } from '../../shared/ui/motion'
+import { SideGrip } from '../../shared/ui/SideGrip'
+import { useSideWidth } from '../../shared/ui/sideWidth'
 import type { GameInfo } from '../../shared/types/GameInfo'
 import type { PlaybookSummary } from '../../shared/types/PlaybookSummary'
 import type { ToolInfo } from '../../shared/types/ToolInfo'
@@ -8,6 +10,7 @@ import { DevicePanel } from '../devices/DevicePanel'
 import { Icon } from './icons'
 import { PlaybookBody } from './PlaybookBody'
 import type { GamePanel } from './route'
+import { DRAWER_WIDTH } from './drawer'
 import { usePlaybook, useGameStatus } from './useGuide'
 
 const SECTIONS: { id: Exclude<GamePanel, 'screen'>; label: string }[] = [
@@ -20,8 +23,10 @@ const SECTIONS: { id: Exclude<GamePanel, 'screen'>; label: string }[] = [
 function Drawer({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
   const ref = useRef<HTMLElement>(null)
   useLeave(ref, 'drawer')
+  const resize = useSideWidth(DRAWER_WIDTH, { initial: 420 })
   return (
-    <aside ref={ref} className="game-drawer" aria-label={title}>
+    <aside ref={ref} className="game-drawer" aria-label={title} style={{ '--drawer-w': `${resize.width}px` } as CSSProperties}>
+      <SideGrip side={resize} label={title} />
       <div className="game-drawer-head">
         <b>{title}</b>
         <button type="button" className="gz-btn ghost icon" aria-label="닫기" onClick={onClose}>

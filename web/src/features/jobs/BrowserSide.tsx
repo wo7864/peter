@@ -1,6 +1,8 @@
-import { useState } from 'react'
+import { useState, type CSSProperties } from 'react'
 import { patchJson, postJson } from '../../shared/api/http'
 import { Icon } from '../../shared/ui/icons'
+import { SideGrip } from '../../shared/ui/SideGrip'
+import { useSideWidth } from '../../shared/ui/sideWidth'
 import { CdpBrowserPane } from '../workspace/TabBody'
 import { siteLabel, type Application, type Filled, type Site } from './model'
 
@@ -17,12 +19,14 @@ interface Props {
 /** 내장 브라우저. 로그인이 필요할 때와 지원 화면을 채울 때만 보인다. */
 export function BrowserSide({ site, item, syncing, onSync, run, onClose }: Props) {
   const [result, setResult] = useState<Filled | null>(null)
+  const resize = useSideWidth('peter.jobs.browser.width', { initial: 760, max: 1600 })
   const fill = () =>
     run(async () => {
       if (item) setResult(await postJson<Filled>(`/api/jobs/applications/${item.id}/fill`))
     })
   return (
-    <aside className="lt jb-side jb-browser" aria-label={item ? `${item.company} 지원 화면` : `${siteLabel(site)} 로그인`}>
+    <aside className="lt jb-side jb-browser" aria-label={item ? `${item.company} 지원 화면` : `${siteLabel(site)} 로그인`} style={{ '--lt-w': `${resize.width}px` } as CSSProperties}>
+      <SideGrip side={resize} label="브라우저" />
       <div className="lt-head">
         <b>{item ? `${item.company} 지원` : `${siteLabel(site)} 로그인`}</b>
         <button type="button" aria-label="닫기" title="닫기" onClick={onClose}>

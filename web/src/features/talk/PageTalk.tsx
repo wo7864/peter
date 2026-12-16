@@ -1,9 +1,11 @@
-import { useCallback, useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react'
 import { postJson, putJson } from '../../shared/api/http'
 import { usePolled } from '../../shared/api/usePolled'
 import { useNarrowScreen } from '../../shared/platform/viewport'
 import { BottomSheet } from '../../shared/ui/BottomSheet'
 import { Icon } from '../../shared/ui/icons'
+import { SideGrip } from '../../shared/ui/SideGrip'
+import { useSideWidth } from '../../shared/ui/sideWidth'
 import { AssistantContent, UserContent } from '../a2ui/ChatA2ui'
 import type { ChatItem } from '../chat/model'
 import { ChatStoreProvider, useChatStore } from '../chat/store'
@@ -39,68 +41,6 @@ function companyOf(model: string): string {
   return model.startsWith('claude') ? 'Anthropic' : 'OpenAI'
 }
 
-const WIDTH_DEFAULT = 430
-const WIDTH_MIN = 340
-const WIDTH_MAX = 760
-/** 숫자 쪽에 남겨 둘 최소 너비. */
-const PAGE_MIN = 360
-
-function storedWidth(key: string): number {
-  const value = Number(localStorage.getItem(key))
-  return Number.isFinite(value) && value >= WIDTH_MIN ? Math.min(value, WIDTH_MAX) : WIDTH_DEFAULT
-}
-
-/** 대화 칸 너비. 왼쪽 가장자리를 끌어 바꾸고 localStorage에 남긴다. */
-function useTalkWidth(key: string) {
-  const [width, setWidth] = useState(() => storedWidth(key))
-  const clamp = useCallback((value: number, parent: number) => {
-    const max = Math.max(WIDTH_MIN, Math.min(WIDTH_MAX, parent - PAGE_MIN))
-    return Math.round(Math.min(max, Math.max(WIDTH_MIN, value)))
-  }, [])
-  const save = (value: number) => localStorage.setItem(key, String(value))
-  const startDrag = (event: ReactPointerEvent<HTMLDivElement>) => {
-    const panel = event.currentTarget.parentElement
-    const parent = panel?.parentElement?.clientWidth ?? 0
-    if (!panel) return
-    event.preventDefault()
-    const startX = event.clientX
-    const startW = panel.getBoundingClientRect().width
-    const handle = event.currentTarget
-    handle.setPointerCapture(event.pointerId)
-    document.body.classList.add('lt-resizing')
-    let last = startW
-    const move = (e: PointerEvent) => {
-      last = clamp(startW + startX - e.clientX, parent)
-      setWidth(last)
-    }
-    const end = () => {
-      handle.removeEventListener('pointermove', move)
-      handle.removeEventListener('pointerup', end)
-      handle.removeEventListener('pointercancel', end)
-      document.body.classList.remove('lt-resizing')
-      save(last)
-    }
-    handle.addEventListener('pointermove', move)
-    handle.addEventListener('pointerup', end)
-    handle.addEventListener('pointercancel', end)
-  }
-  const onKey = (event: KeyboardEvent<HTMLDivElement>) => {
-    const step = event.shiftKey ? 48 : 16
-    const delta = event.key === 'ArrowLeft' ? step : event.key === 'ArrowRight' ? -step : 0
-    if (!delta) return
-    event.preventDefault()
-    const parent = event.currentTarget.parentElement?.parentElement?.clientWidth ?? 0
-    const next = clamp(width + delta, parent)
-    setWidth(next)
-    save(next)
-  }
-  const reset = () => {
-    setWidth(WIDTH_DEFAULT)
-    localStorage.removeItem(key)
-  }
-  return { width, startDrag, onKey, reset }
-}
-
 const LIMIT = /limit|quota|한도|exhausted/i
 
 interface Props {
@@ -121,8 +61,7 @@ export function PageTalk({ kind, picked, wrap, onUnpick, request, onRequestSent,
   const [sessionId, setSessionId] = useState<string | null>(() => localStorage.getItem(kind.storageKey))
   const [error, setError] = useState<string | null>(null)
   const [sending, setSending] = useState(false)
-  const resize = useTalkWidth(`${kind.storageKey}.width`)
-  const narrowPanel = useNarrowScreen()
+  const resize = useSideWidth(`${kind.storageKey}.width`)
 
   const forget = useCallback(() => {
     localStorage.removeItem(kind.storageKey)
@@ -175,22 +114,7 @@ export function PageTalk({ kind, picked, wrap, onUnpick, request, onRequestSent,
 
   return (
     <aside className="lt" aria-label={kind.title} style={{ '--lt-w': `${resize.width}px` } as CSSProperties}>
-      {!narrowPanel && (
-        <div
-          className="lt-grip"
-          role="separator"
-          aria-orientation="vertical"
-          aria-label="대화 칸 너비 조절"
-          aria-valuenow={resize.width}
-          aria-valuemin={WIDTH_MIN}
-          aria-valuemax={WIDTH_MAX}
-          tabIndex={0}
-          title="끌어서 너비 조절 (두 번 누르면 원래대로)"
-          onPointerDown={resize.startDrag}
-          onKeyDown={resize.onKey}
-          onDoubleClick={resize.reset}
-        />
-      )}
+      <SideGrip side={resize} label={kind.title} />
       <div className="lt-head">
         <b>{kind.title}</b>
         <button type="button" aria-label="새 대화" title="새 대화" disabled={!sessionId} onClick={forget}>

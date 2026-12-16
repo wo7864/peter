@@ -5,7 +5,7 @@
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-columns: 220px minmax(0, 1fr) 280px;
+  grid-template-columns: 220px minmax(0, 1fr) auto;
   font-size: calc(13 / 14 * var(--fs));
 }
 
@@ -579,6 +579,16 @@ button.link {
 }
 
 /* 오른쪽 상세 */
+.cal-det-side {
+  position: relative;
+  display: grid;
+  width: var(--cal-det-w, 280px);
+  max-width: calc(100vw - 580px);
+  min-width: 240px;
+  min-height: 0;
+  box-sizing: border-box;
+}
+
 .cal-det {
   border-left: 1px solid var(--border);
   background: var(--panel);

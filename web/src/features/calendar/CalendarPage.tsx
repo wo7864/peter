@@ -1,5 +1,5 @@
 import { confirmDialog } from '../../shared/ui/confirmStore'
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { goBack } from '../../shared/navigation/history'
 import { getNotificationPermission, requestNotificationPermission } from '../../shared/platform/notify'
 import { pushSupported } from '../../shared/platform/push'
@@ -7,6 +7,8 @@ import { isStandalone, useNarrowScreen } from '../../shared/platform/viewport'
 import type { EditScope } from '../../shared/types/EditScope'
 import type { EventView } from '../../shared/types/EventView'
 import type { ScheduleRun } from '../../shared/types/ScheduleRun'
+import { SideGrip } from '../../shared/ui/SideGrip'
+import { useSideWidth } from '../../shared/ui/sideWidth'
 import { TopBar } from '../../shared/ui/TopBar'
 import { useEdgeSwipeBack } from '../../shared/ui/useEdgeSwipeBack'
 import { calendarApi } from './api'
@@ -215,25 +217,27 @@ export function CalendarPage({ onOpenSession }: Props) {
       </section>
         </>
       )}
-      {selected ? (
-        <DetailScreen narrow={narrow} title="일정" onClose={closeDetail}>
-          <EventDetail
-            event={selected}
-            onEdit={() => setEditor({ event: selected, day: startDay(selected) })}
-            onDelete={() => askDelete(selected)}
-            onOpenSession={onOpenSession}
-            onClose={closeDetail}
-          />
-        </DetailScreen>
-      ) : selectedRun ? (
-        <DetailScreen narrow={narrow} title="예약 실행" onClose={() => setSelectedRun(null)}>
-          <RunDetail runs={selectedRun} onClose={() => setSelectedRun(null)} />
-        </DetailScreen>
-      ) : (
-        <aside className="cal-det empty">
-          <p className="cal-note">일정을 누르면 여기에 자세한 내용이 보입니다. 빈 칸을 두 번 누르면 일정을 추가합니다.</p>
-        </aside>
-      )}
+      <DetailSide narrow={narrow}>
+        {selected ? (
+          <DetailScreen narrow={narrow} title="일정" onClose={closeDetail}>
+            <EventDetail
+              event={selected}
+              onEdit={() => setEditor({ event: selected, day: startDay(selected) })}
+              onDelete={() => askDelete(selected)}
+              onOpenSession={onOpenSession}
+              onClose={closeDetail}
+            />
+          </DetailScreen>
+        ) : selectedRun ? (
+          <DetailScreen narrow={narrow} title="예약 실행" onClose={() => setSelectedRun(null)}>
+            <RunDetail runs={selectedRun} onClose={() => setSelectedRun(null)} />
+          </DetailScreen>
+        ) : (
+          <aside className="cal-det empty">
+            <p className="cal-note">일정을 누르면 여기에 자세한 내용이 보입니다. 빈 칸을 두 번 누르면 일정을 추가합니다.</p>
+          </aside>
+        )}
+      </DetailSide>
       {editor && (
         <EventEditor
           event={editor.event}
@@ -269,6 +273,18 @@ export function CalendarPage({ onOpenSession }: Props) {
           onClose={() => setSettingsOpen(false)}
         />
       )}
+    </div>
+  )
+}
+
+/** 넓은 화면의 오른쪽 상세 칸. 너비를 끌어 바꾼다. */
+function DetailSide({ narrow, children }: { narrow: boolean; children: ReactNode }) {
+  const resize = useSideWidth('peter.calendar.detail.width', { initial: 280, min: 240, max: 640, rest: 580 })
+  if (narrow) return children
+  return (
+    <div className="cal-det-side" style={{ '--cal-det-w': `${resize.width}px` } as CSSProperties}>
+      <SideGrip side={resize} label="상세" />
+      {children}
     </div>
   )
 }

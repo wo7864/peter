@@ -489,3 +489,10 @@
 .theme-switch button[role='switch'][aria-checked='true'] > span {
   transform: translateX(16px);
 }
+
+/* 오른쪽 칸의 너비 손잡이(SideGrip) */
+.side-grip { position: absolute; z-index: 1; inset: 0 auto 0 -4px; width: 9px; cursor: col-resize; touch-action: none; }
+.side-grip::after { content: ''; position: absolute; inset: 0 4px; background: transparent; transition: background 0.12s; }
+.side-grip:hover::after, .side-grip:focus-visible::after { background: var(--border-strong); }
+.side-grip:focus-visible { outline: none; }
+body.side-resizing { cursor: col-resize; user-select: none; }

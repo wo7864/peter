@@ -1,8 +1,10 @@
-import { useState } from 'react'
+import { useState, type CSSProperties } from 'react'
 import { deleteRequest, patchJson, postJson } from '../../shared/api/http'
 import { usePolled } from '../../shared/api/usePolled'
 import { confirmDialog } from '../../shared/ui/confirmStore'
 import { Icon } from '../../shared/ui/icons'
+import { SideGrip } from '../../shared/ui/SideGrip'
+import { useSideWidth } from '../../shared/ui/sideWidth'
 import { STATUSES, day, daysLeft, leftLabel, resumeName, siteLabel, type Application, type JobEvent, type Overview } from './model'
 
 interface Props {
@@ -18,6 +20,8 @@ interface Props {
 export function DetailSide({ item, data, run, onAsk, onApply, onClose }: Props) {
   const path = `/api/jobs/applications/${item.id}`
   const detail = usePolled<{ events: JobEvent[] }>(path, { intervalMs: 60_000, reloadKey: item.status })
+  // 같은 자리에 뜨는 구직 대화와 너비를 같이 쓴다.
+  const resize = useSideWidth('peter.jobsTalk.width')
   const [memo, setMemo] = useState(item.memo ?? '')
   const change = (body: Record<string, unknown>) => run(() => patchJson(path, body))
   const left = daysLeft(item.deadline, data.today)
@@ -30,7 +34,8 @@ export function DetailSide({ item, data, run, onAsk, onApply, onClose }: Props) 
   }
 
   return (
-    <aside className="lt jb-side" aria-label={`${item.company} 상세`}>
+    <aside className="lt jb-side" aria-label={`${item.company} 상세`} style={{ '--lt-w': `${resize.width}px` } as CSSProperties}>
+      <SideGrip side={resize} label="상세" />
       <div className="lt-head">
         <b>{item.company}</b>
         {item.url && (
