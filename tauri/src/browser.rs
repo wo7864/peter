@@ -92,8 +92,12 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
     let builder = WebviewBuilder::new(LABEL, WebviewUrl::External(blank))
         .data_directory(profile)
         .additional_browser_args(&args)
-        // 새 창으로 여는 링크는 같은 화면에서 연다.
-        .on_new_window(move |url, _features| {
+        // 새 창으로 여는 링크는 같은 화면에서 연다. 크기를 정해 여는 창(구글·카카오 로그인 등)은
+        // 연 페이지에 결과를 돌려줘야 하므로 진짜 새 창으로 둔다.
+        .on_new_window(move |url, features| {
+            if features.size().is_some() {
+                return NewWindowResponse::Allow;
+            }
             if let Some(webview) = handle.get_webview(LABEL) {
                 let _ = webview.navigate(url);
             }
