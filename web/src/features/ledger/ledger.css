@@ -112,6 +112,8 @@
 .settle-sum strong { font-size: calc(18 / 14 * var(--fs)); font-weight: 600; }
 .settle-sum span { color: var(--muted); font-size: calc(12 / 14 * var(--fs)); }
 .settle-text { margin: 12px 0 0; line-height: 1.65; overflow-wrap: anywhere; }
+.settle-charts { display: flex; flex-direction: column; gap: 16px; margin-top: 14px; }
+.settle-charts > figure { width: 100%; max-width: 440px; margin: 0; }
 .settle-compare { display: flex; flex-wrap: wrap; gap: 6px 22px; margin: 12px 0 0; color: var(--muted); font-size: calc(12 / 14 * var(--fs)); }
 .settle-compare div { display: flex; gap: 8px; }
 .settle-compare dt, .settle-compare dd { margin: 0; }

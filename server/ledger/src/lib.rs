@@ -29,7 +29,7 @@ pub use edit::{Batch, Change, FALLBACK_CATEGORY, Edit, Undone, Unlabeled};
 pub use parse::{Kind, Parse, Parsed, parse_lines};
 pub use report::{CategorySum, Filter, Summary};
 pub use review::{Guess, Review};
-pub use settle::{Analyst, CategoryLine, Facts, Notable, Report, plain_analysis, seoul_today};
+pub use settle::{Analyst, CategoryLine, ChartSeries, Facts, Notable, Report, ReportChart, plain_analysis, seoul_today};
 pub use tools::{month_note, toolset, won};
 
 /// 지난 기록을 한 번 훑을 때 올라갈 최대 쪽 수. 맨 위에 닿으면 거기서 멈춘다.

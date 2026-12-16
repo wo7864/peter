@@ -1,4 +1,7 @@
 import { useState } from 'react'
+import { chartModel } from '../a2ui/catalog'
+import { ChartView } from '../a2ui/ChartView'
+import '../a2ui/a2ui.css'
 import { dayLabel, money, versus, type SettlementReport } from './model'
 
 /** 매일 자정에 남기는 하루 정산. 가장 최근 것은 펼쳐 보이고, 지난 것은 눌러서 연다. */
@@ -46,6 +49,13 @@ function SettlementCard({ report, bare = false }: { report: SettlementReport; ba
         </header>
       )}
       <p className="settle-text">{report.analysis}</p>
+      {report.charts && report.charts.length > 0 && (
+        <div className="settle-charts">
+          {report.charts.map((chart, index) => (
+            <ChartView key={index} model={chartModel(chart)} title={chart.title} />
+          ))}
+        </div>
+      )}
       <dl className="settle-compare">
         {facts.average !== null && (
           <div>
