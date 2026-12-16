@@ -12,10 +12,8 @@ import { ChatStoreProvider, useChatStore } from '../chat/store'
 import { useChatSession } from '../chat/useChatSession'
 import { LedgerChanges } from './LedgerCards'
 import { money, type Transaction } from './model'
-import { companyOf, savedBatch, splitContext, useLedgerRev, withContext, type Models } from './talk'
+import { companyOf, savedBatch, splitContext, TALK_KEY, useLedgerRev, withContext, type Models } from './talk'
 import './talk.css'
-
-const STORAGE_KEY = 'peter.ledgerTalk'
 
 const SUGGESTIONS = ['확인 필요한 것부터 정리해줘', '이번 달 정리해줘', '분류 안 된 가맹점을 분류해줘']
 const LIMIT = /limit|quota|한도|exhausted/i
@@ -33,13 +31,13 @@ interface Props {
 
 /** 가계부 대화. PC에서는 목록 오른쪽 칸, 휴대폰에서는 전체 화면이다. */
 export function LedgerTalk({ month, picked, onUnpick, request, onRequestSent, onClose }: Props) {
-  const [sessionId, setSessionId] = useState<string | null>(() => localStorage.getItem(STORAGE_KEY))
+  const [sessionId, setSessionId] = useState<string | null>(() => localStorage.getItem(TALK_KEY))
   const [error, setError] = useState<string | null>(null)
   const [sending, setSending] = useState(false)
   const resize = useSideWidth('peter.ledgerTalk.width')
 
   const forget = useCallback(() => {
-    localStorage.removeItem(STORAGE_KEY)
+    localStorage.removeItem(TALK_KEY)
     setSessionId(null)
   }, [])
 
@@ -52,7 +50,7 @@ export function LedgerTalk({ month, picked, onUnpick, request, onRequestSent, on
       const open = async () => {
         const talk = await postJson<{ session_id: string }>('/api/ledger/talk')
         if (!talk) throw new Error('대화를 열지 못했습니다')
-        localStorage.setItem(STORAGE_KEY, talk.session_id)
+        localStorage.setItem(TALK_KEY, talk.session_id)
         setSessionId(talk.session_id)
         return talk.session_id
       }

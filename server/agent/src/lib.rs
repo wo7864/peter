@@ -31,7 +31,7 @@ pub use event_log::EventLog;
 pub use knowledge::estimate_tokens;
 pub use ledger_turn::LedgerContext;
 pub use projects::{
-    DEFAULT_PROJECT_NAME, NewProject, ProjectDetail, ProjectError, ProjectOverview, ProjectPatch,
+    DEFAULT_PROJECT_NAME, Glance, NewProject, ProjectDetail, ProjectError, ProjectOverview, ProjectPatch,
     ProjectService, Publish, ThreadLimits, ThreadSummary, artifact_tab, folders_text,
     search_config,
 };

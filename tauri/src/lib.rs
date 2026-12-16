@@ -8,6 +8,8 @@ mod notify;
 mod server_bridge;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 mod tray;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+mod widget;
 
 use std::sync::Arc;
 
@@ -72,6 +74,10 @@ pub fn run() {
             send_reminder_notification,
             #[cfg(not(any(target_os = "android", target_os = "ios")))]
             browser::browser_bounds,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            widget::widget_fit,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            widget::open_page,
         ])
         .setup({
             let server_manager = Arc::clone(&server_manager);
@@ -84,7 +90,13 @@ pub fn run() {
                 }
 
                 #[cfg(not(any(target_os = "android", target_os = "ios")))]
+                app.manage(widget::Widgets::load(app.handle()));
+
+                #[cfg(not(any(target_os = "android", target_os = "ios")))]
                 let tray_handles = tray::setup_tray(app.handle(), Arc::clone(&server_manager))?;
+
+                #[cfg(not(any(target_os = "android", target_os = "ios")))]
+                widget::restore(app.handle());
 
                 tauri::async_runtime::spawn(async move {
                     let connection = server_manager.initialize().await;
@@ -109,6 +121,16 @@ pub fn run() {
                     api.prevent_close();
                     let _ = window.hide();
                 }
+            }
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            match event {
+                tauri::WindowEvent::Moved(at) => {
+                    widget::moved(window.app_handle(), window.label(), *at);
+                }
+                tauri::WindowEvent::CloseRequested { .. } => {
+                    widget::closed(window.app_handle(), window.label());
+                }
+                _ => {}
             }
             #[cfg(any(target_os = "android", target_os = "ios"))]
             let _ = (window, event);

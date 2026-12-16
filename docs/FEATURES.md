@@ -43,6 +43,7 @@ main의 코드(`e57ebc7`)를 기준으로 정리했다. 기능을 더하거나 �
 | 셀프힐링 | 오류·정체 감지 → 규칙·동적 도구·전략·Rust 패치, 검증·롤백 | `self-heal`, `api/self_heal.rs` · `/api/self-heal…`, `/api/admin/drain-restart` |
 | 원격 접속·인증 | 토큰, Host/Origin 검사, `tailscale serve` + Tailnet 신원, 웹 빌드 서빙 | `api/guard.rs`, `api/web.rs`, `app/tailscale.rs` |
 | 데스크톱 앱 | 내장 서버, 트레이, 자동 시작, 단일 인스턴스, Windows 토스트, F11 전체화면, OS 제목 표시줄 대신 자체 상단바(사이드바 접기, 화면 뒤로·앞으로, 끌어 옮기기·두 번 눌러 최대화, 최소화·최대화·닫기=트레이로 숨김, 전체화면에서는 숨김) | `tauri/` |
+| 항상 위 위젯 | 데스크톱 앱 전용. Peter 위젯(답 필요에 바로 답하기, 진행 중, 가계부·구직 한 줄, 프로젝트·가계부·구직에 일 시키기)과 캘린더 위젯(달력, 오늘·내일 일정, 일정 추가). 트레이 메뉴에서 따로 켜고 끄고, 접을 수 있고, 자리를 기억한다. 누르면 큰 창에서 연다 | `tauri/src/widget.rs`, `web/src/features/widget/`, `api/widget.rs` · `/api/widget`, `/api/widget/replies/{id}` |
 | 실행 스크립트 | 시작 메뉴 실행, Blue-Green 슈퍼바이저(에뮬레이터 감시 포함, 업그레이드 뒤 기동 실패나 시작 헬스체크 3번 연속 실패면 이전 슬롯으로 복귀), 게임 스택 복구 | `scripts/` |
 
 ## 3. 에이전트 도구

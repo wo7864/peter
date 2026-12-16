@@ -1,0 +1,380 @@
+/* 항상 위에 뜨는 위젯 창. 창 자체가 카드라서 테두리·그림자는 창이 그린다. */
+.wg {
+  --fs: 14px;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+  font-size: 13.5px;
+  line-height: 1.5;
+  user-select: none;
+  cursor: default;
+}
+
+body:has(.wg) {
+  overflow: hidden;
+  background: var(--bg);
+}
+
+.wg button {
+  height: auto;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  font-weight: inherit;
+  text-align: left;
+}
+
+.wg h2 {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.wg input:not([type='checkbox']):not([type='radio']) { font-size: 13px; }
+.wg p { margin: 0; }
+.wg i { flex: none; }
+.wg [data-tone='wait'] { color: var(--wait); }
+.wg [data-tone='run'] { color: var(--run); }
+.wg-note { color: var(--muted); }
+.wg-space { flex: 1; align-self: stretch; }
+
+.wg-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 36px;
+  padding: 0 5px 0 13px;
+}
+
+.wg-head strong { font-weight: 600; }
+.wg-head strong ~ .wg-note,
+.wg-head .wg-count { margin-left: 10px; }
+.wg-head > time { margin: 0 6px 0 8px; color: var(--muted); white-space: nowrap; }
+.wg-count { display: flex; align-items: center; gap: 6px; font-size: 13px; }
+
+.wg .wg-icon {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  color: var(--muted);
+}
+
+.wg .wg-icon:hover,
+.wg .wg-icon[aria-pressed='true'] {
+  background: var(--surface);
+  color: var(--text);
+}
+
+.wg .wg-heading {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: -5px;
+  padding: 3px 5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.wg .wg-heading:hover { background: var(--surface); }
+.wg-heading svg { color: var(--muted); }
+
+.wg-dot { width: 7px; height: 7px; border-radius: 50%; }
+.wg-dot[data-tone] { background: currentColor; }
+.wg-swatch { width: 9px; height: 9px; border-radius: 2.5px; background: var(--muted); }
+
+.wg-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wg-menu {
+  flex: none;
+  display: flex;
+  gap: 16px;
+  padding: 9px 13px;
+  border-top: 1px solid var(--border);
+}
+
+.wg-menu label { display: flex; align-items: center; gap: 6px; }
+.wg-menu input { margin: 0; accent-color: var(--text); }
+
+.wg-body {
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  border-top: 1px solid var(--border);
+}
+
+.wg .wg-part {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 13px;
+}
+
+.wg-part + .wg-part,
+.wg-part + .wg-glances { border-top: 1px solid var(--border); }
+
+.wg .wg-row { display: flex; align-items: center; gap: 8px; width: 100%; }
+.wg-ask { display: flex; flex-direction: column; gap: 8px; }
+.wg .wg-ask .wg-row { align-items: flex-start; }
+.wg-ask .wg-swatch { margin-top: 6px; }
+
+.wg-question {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  font-weight: 500;
+}
+
+.wg-options { display: flex; flex-wrap: wrap; gap: 6px; padding-left: 17px; }
+
+.wg .wg-options button {
+  max-width: 100%;
+  padding: 5px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: 7px;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.wg .wg-options button:hover { background: var(--surface); }
+
+.wg .wg-options .wg-first {
+  border-color: var(--inverse);
+  background: var(--inverse);
+  color: var(--inverse-text);
+}
+
+.wg .wg-options .wg-first:hover { background: var(--inverse); opacity: 0.9; }
+
+.wg .wg-run { display: block; width: 100%; }
+.wg-run .wg-title { font-weight: 500; }
+.wg-run time { font-size: 12px; color: var(--muted); }
+
+.wg-activity {
+  display: block;
+  overflow: hidden;
+  padding-left: 17px;
+  font-size: 12.5px;
+  color: var(--muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wg-glances { padding: 6px 5px; }
+.wg-glances:empty { display: none; }
+
+.wg .wg-glance {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 32px;
+  padding: 0 8px;
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.wg .wg-glance:hover { background: var(--surface); }
+.wg-glance svg { flex: none; color: var(--muted); }
+.wg-name { width: 42px; font-weight: 500; }
+.wg-main { flex: 1; }
+.wg-side { font-size: 12.5px; color: var(--muted); }
+
+.wg-reply { flex: none; padding: 6px 5px 10px 13px; border-top: 1px solid var(--border); }
+.wg .wg-reply .wg-row { gap: 2px; }
+.wg-reply strong { font-weight: 600; }
+
+.wg-reply p {
+  max-height: 180px;
+  overflow-y: auto;
+  padding-right: 8px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+  cursor: auto;
+}
+
+.wg .wg-error {
+  flex: none;
+  padding: 8px 13px;
+  border-top: 1px solid var(--border);
+  font-size: 12.5px;
+  color: var(--error);
+  overflow-wrap: anywhere;
+}
+
+.wg-input {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 38px;
+  margin: 10px;
+  padding: 0 5px 0 11px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: var(--panel);
+}
+
+.wg-input:focus-within { border-color: var(--muted); }
+
+.wg-target {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-right: 6px;
+  border-right: 1px solid var(--border-strong);
+}
+
+.wg-target select {
+  max-width: 96px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  background: var(--panel);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 500;
+  text-overflow: ellipsis;
+}
+
+.wg-input input {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  user-select: text;
+}
+
+.wg .wg-input button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  background: var(--inverse);
+  color: var(--inverse-text);
+}
+
+.wg .wg-input button:disabled {
+  background: var(--surface);
+  color: var(--muted);
+  opacity: 1;
+}
+
+.wg-month {
+  flex: none;
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  row-gap: 2px;
+  padding: 8px 10px 6px;
+  border-top: 1px solid var(--border);
+}
+
+.wg-weekday { padding-bottom: 3px; text-align: center; font-size: 11.5px; color: var(--muted); }
+
+.wg .wg-month button {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  height: 32px;
+  font-size: 12.5px;
+  line-height: 1;
+}
+
+.wg-month button > span:first-child {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 22px;
+  border-radius: 6px;
+}
+
+.wg-month button:hover > span:first-child { background: var(--surface); }
+.wg .wg-month [data-out] { color: var(--muted); }
+.wg-month [aria-pressed='true'] > span:first-child { box-shadow: inset 0 0 0 1.5px var(--muted); }
+
+.wg-month [aria-current] > span:first-child,
+.wg-month [aria-current]:hover > span:first-child {
+  background: var(--inverse);
+  color: var(--inverse-text);
+  font-weight: 700;
+}
+
+.wg-dots { display: flex; gap: 2px; height: 4px; }
+.wg-dots i { width: 4px; height: 4px; border-radius: 50%; }
+
+.wg-agenda { display: flex; flex-direction: column; gap: 12px; padding: 12px 8px; }
+.wg-agenda section { flex: none; }
+.wg-agenda h2 { padding: 0 5px 3px; }
+.wg .wg-agenda .wg-note { padding: 2px 5px; font-size: 13px; }
+
+.wg .wg-event {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  padding: 3px 5px;
+}
+
+.wg .wg-event:hover { background: var(--surface); }
+.wg-event time { width: 38px; font-size: 12.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+
+.wg-add {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 10px;
+  border-top: 1px solid var(--border);
+}
+
+.wg-add > div { display: flex; gap: 6px; }
+
+.wg-add input {
+  box-sizing: border-box;
+  min-width: 0;
+  height: 32px;
+  padding: 0 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: 7px;
+  outline: 0;
+  background: var(--panel);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  user-select: text;
+}
+
+.wg-add input:focus { border-color: var(--muted); }
+.wg-add input[type='date'] { flex: 1.15; }
+.wg-add input[type='time'] { flex: 1; }
+
+.wg .wg-add button {
+  height: 32px;
+  border-radius: 7px;
+  background: var(--inverse);
+  color: var(--inverse-text);
+  font-size: 13px;
+  font-weight: 600;
+  text-align: center;
+}

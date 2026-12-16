@@ -54,7 +54,7 @@ impl EventLog {
     }
 
     /// 마지막 턴(마지막 `TurnStarted` 이후)에 모델이 쓴 글. 오류가 있었으면 오류 글.
-    pub(crate) fn last_turn_text(&self) -> String {
+    pub fn last_turn_text(&self) -> String {
         let events = self.lock();
         let start = events
             .iter()
@@ -97,21 +97,43 @@ impl EventLog {
 
     /// 마지막 사용자 메시지 뒤에 띄운 결정 카드(`ask_user`)의 질문. 사용자가 답했으면 `None`.
     pub fn open_question(&self) -> Option<String> {
+        self.open_decision().map(|(question, _)| question)
+    }
+
+    /// 답을 기다리는 결정 카드의 질문과 고를 답(label)들.
+    pub fn open_decision(&self) -> Option<(String, Vec<String>)> {
         let events = self.lock();
         for entry in events.iter().rev() {
             match &entry.event {
                 AgentEvent::UserMessage { .. } => return None,
                 AgentEvent::ToolCallRunning { name, input, .. } if is_ask_user(name) => {
-                    return input
-                        .get("question")
-                        .and_then(Value::as_str)
-                        .map(|question| question.trim().to_owned())
-                        .filter(|question| !question.is_empty());
+                    let question = input.get("question")?.as_str()?.trim();
+                    if question.is_empty() {
+                        return None;
+                    }
+                    let options = input
+                        .get("options")
+                        .and_then(Value::as_array)
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|option| option.as_str().or_else(|| option.get("label")?.as_str()))
+                        .map(str::to_owned)
+                        .collect();
+                    return Some((question.to_owned(), options));
                 }
                 _ => {}
             }
         }
         None
+    }
+
+    /// 마지막 턴이 시작한 시각(Unix 밀리초).
+    pub fn turn_started_at(&self) -> Option<u64> {
+        self.lock()
+            .iter()
+            .rev()
+            .find(|entry| matches!(entry.event, AgentEvent::TurnStarted))
+            .and_then(|entry| entry.at_ms)
     }
 
     /// 마지막 답의 첫 줄(마크다운 머리 기호를 뺀). 답이 없으면 `None`.
@@ -271,6 +293,15 @@ mod tests {
             serde_json::json!({ "question": "병합할까요?", "options": [] }),
         );
         assert_eq!(log.open_question().as_deref(), Some("병합할까요?"));
+        running(
+            &log,
+            "mcp__peter__ask_user",
+            serde_json::json!({ "question": "어느 쪽?", "options": [{ "label": "가" }, "나"] }),
+        );
+        assert_eq!(
+            log.open_decision(),
+            Some(("어느 쪽?".to_owned(), vec!["가".to_owned(), "나".to_owned()]))
+        );
         log.emit(AgentEvent::UserMessage {
             text: "[결정] 병합".into(),
             queued: false,

@@ -20,6 +20,7 @@ mod screen;
 mod self_heal;
 mod sessions;
 mod web;
+mod widget;
 mod ws;
 
 use std::{future::Future, path::PathBuf, sync::Arc};
@@ -169,6 +170,8 @@ pub fn router(guard: GuardConfig, services: Services) -> Router {
             post(projects::memory_action),
         )
         .route("/api/projects", get(projects::list).post(projects::create))
+        .route("/api/widget", get(widget::glance))
+        .route("/api/widget/replies/{id}", get(widget::reply))
         .route("/api/fs/dirs", get(fs::list).post(fs::create))
         .route(
             "/api/projects/{id}",

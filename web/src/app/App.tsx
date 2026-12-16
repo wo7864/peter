@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import { AuthGate } from '../features/auth/AuthGate'
 import { BootScreen } from '../features/auth/BootScreen'
 import { CalendarPage } from '../features/calendar/CalendarPage'
@@ -23,6 +23,7 @@ import { setAuthToken } from '../shared/api/auth'
 import { clearToken, loadToken, requestToken, saveToken } from '../shared/api/token'
 import { initServerConnection } from '../shared/platform/server'
 import { useNarrowScreen } from '../shared/platform/viewport'
+import { onOpenPage } from '../shared/platform/widget'
 import { MobileShell } from './mobile/MobileShell'
 import './App.css'
 
@@ -32,7 +33,8 @@ type TokenState = { token: string } | { token: null; requesting: boolean }
 /** 서버에서 토큰을 다시 받는 간격(서버가 아직 꺼져 있을 때). */
 const TOKEN_RETRY_MS = 2_000
 
-export function App() {
+/** 서버 연결과 인증을 마치면 `children`(없으면 작업 화면)을 그린다. 그동안은 `waiting`을 보인다. */
+export function App({ children, waiting = <BootScreen /> }: { children?: ReactNode; waiting?: ReactNode }) {
   const [state, setState] = useState<TokenState>(() => {
     const token = loadToken()
     return token ? { token } : { token: null, requesting: true }
@@ -87,14 +89,14 @@ export function App() {
     }
   }, [requesting])
 
-  if (!ready || state.token === null) return <BootScreen />
+  if (!ready || state.token === null) return waiting
 
   // 아래 화면의 API 호출과 소켓이 읽는 토큰. 바뀌면 `key`로 트리를 새로 만든다.
   setAuthToken(state.token)
   return (
     // 토큰이 바뀌면 이전 연결 상태를 버리고 새로 시작한다.
-    <AuthGate key={state.token} onUnauthorized={renew} waiting={<BootScreen />}>
-      <Workspace />
+    <AuthGate key={state.token} onUnauthorized={renew} waiting={waiting}>
+      {children ?? <Workspace />}
     </AuthGate>
   )
 }
@@ -128,6 +130,20 @@ function DesktopShell({ schedules, usage }: { schedules: ReturnType<typeof useSc
     navigate({ page: 'work' })
     void openSession(id)
   })
+
+  // 위젯에서 누른 것을 이 창에서 연다.
+  useEffect(
+    () =>
+      onOpenPage((target) => {
+        if (target.startsWith('session:')) {
+          window.location.hash = ''
+          void openSession(target.slice('session:'.length))
+        } else if (target) {
+          window.location.hash = target
+        }
+      }),
+    [],
+  )
 
   // 처음 열었거나 칸을 모두 닫았으면 기본 프로젝트를 띄운다.
   const fallback = projects.find((item) => item.project.is_default)?.project.id

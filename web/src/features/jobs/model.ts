@@ -160,6 +160,9 @@ export const TABS: { id: Tab; label: string }[] = [
   { id: 'resume', label: '이력서' },
 ]
 
+/** 마지막 구직 대화를 기억하는 localStorage 열쇠. 위젯도 같은 대화를 쓴다. */
+export const TALK_KEY = 'peter.jobsTalk'
+
 const CONTEXT = /^\[화면: [^\n]*\]\n/
 
 /** 보고 있는 탭과 고른 공고를 메시지 앞에 붙인다(모델만 보고, 화면에서는 뗀다). */

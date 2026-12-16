@@ -27,6 +27,7 @@ import {
   type Site,
   type SiteSync,
   type Status,
+  TALK_KEY,
   type Tab,
 } from './model'
 import './jobs.css'
@@ -36,7 +37,7 @@ const TAB_KEY = 'peter.jobs.tab'
 
 const TALK: TalkKind = {
   api: 'jobs',
-  storageKey: 'peter.jobsTalk',
+  storageKey: TALK_KEY,
   title: '구직 대화',
   intro: '공고를 찾아 이력서와 견주고, 지원 기록을 정리해요. 동의 체크와 제출은 직접 합니다.',
   suggestions: ['리멤버에서 풀스택 공고를 찾아 맞는 곳만 후보에 넣어줘', '후보들의 적합도를 견줘줘', '지금까지 반응을 정리해줘'],

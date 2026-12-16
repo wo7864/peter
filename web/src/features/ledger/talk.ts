@@ -122,6 +122,9 @@ export function signedMoney(value: number): string {
 
 // ── 메시지 앞의 화면 정보 ──
 
+/** 마지막 가계부 대화를 기억하는 localStorage 열쇠. 위젯도 같은 대화를 쓴다. */
+export const TALK_KEY = 'peter.ledgerTalk'
+
 const CONTEXT = /^\[화면: [^\n]*\]\n/
 
 /** 보고 있는 달과 고른 내역을 메시지 앞에 붙인다(모델만 보고, 화면에서는 뗀다). */

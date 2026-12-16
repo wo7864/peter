@@ -14,7 +14,7 @@ use tauri::{
 };
 use tauri_plugin_autostart::ManagerExt;
 
-use crate::{notify::show_and_focus_main_window, server_bridge::ServerManager};
+use crate::{notify::show_and_focus_main_window, server_bridge::ServerManager, widget};
 
 const MENU_OPEN: &str = "tray_open";
 const MENU_STATUS: &str = "tray_status";
@@ -60,11 +60,25 @@ pub fn setup_tray(app: &AppHandle, server: Arc<ServerManager>) -> tauri::Result<
         autostart_enabled,
         None::<&str>,
     )?;
+    let widgets = app.state::<widget::Widgets>();
+    let mut widget_items = Vec::new();
+    for kind in &widget::KINDS {
+        let open = widgets.is_open(kind.label);
+        let item =
+            CheckMenuItem::with_id(app, kind.label, kind.title, true, open, None::<&str>)?;
+        widgets.watch_item(kind.label, item.clone());
+        widget_items.push(item);
+    }
+    let sep0 = PredefinedMenuItem::separator(app)?;
     let sep1 = PredefinedMenuItem::separator(app)?;
     let sep2 = PredefinedMenuItem::separator(app)?;
     let quit = MenuItem::with_id(app, MENU_QUIT, "종료", true, None::<&str>)?;
 
-    let menu = Menu::with_items(app, &[&open, &status, &sep1, &autostart, &sep2, &quit])?;
+    let menu = Menu::with_items(app, &[&open, &status, &sep0])?;
+    for item in &widget_items {
+        menu.append(item)?;
+    }
+    menu.append_items(&[&sep1, &autostart, &sep2, &quit])?;
 
     let mut builder = TrayIconBuilder::with_id("peter-tray")
         .menu(&menu)
@@ -103,7 +117,7 @@ pub fn setup_tray(app: &AppHandle, server: Arc<ServerManager>) -> tauri::Result<
                         app_handle.exit(0);
                     });
                 }
-                _ => {}
+                label => widget::toggle(app, label),
             }
         })
         .on_tray_icon_event(|tray, event| {

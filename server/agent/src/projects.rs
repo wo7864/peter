@@ -195,6 +195,21 @@ pub struct ThreadSummary {
     pub created_at: u64,
 }
 
+/// 바탕 화면 위젯에 띄울 대화 하나: 답을 기다리거나 진행 중인 코디네이터·스레드.
+#[derive(Debug, Clone)]
+pub struct Glance {
+    pub session: SessionId,
+    pub project: ProjectId,
+    /// 스레드 제목. 코디네이터면 없다.
+    pub title: Option<String>,
+    /// 답을 기다리는 질문과 고를 답들.
+    pub decision: Option<(String, Vec<String>)>,
+    pub running: bool,
+    pub activity: Option<String>,
+    /// 지금 턴이 시작한 시각(Unix 밀리초).
+    pub since: Option<u64>,
+}
+
 /// 프로젝트 목록 한 줄에 필요한 상태.
 #[derive(Debug, Clone)]
 pub struct ProjectOverview {
@@ -655,6 +670,38 @@ impl ProjectService {
                 std::cmp::Reverse(item.last_at.unwrap_or(item.project.created_at)),
             )
         });
+        Ok(list)
+    }
+
+    /// 모든 프로젝트에서 답을 기다리거나 진행 중인 대화. 해결한 스레드는 뺀다.
+    pub fn glance(&self) -> Result<Vec<Glance>, ProjectError> {
+        let sessions = self.sessions()?;
+        let mut list: Vec<Glance> = self
+            .links()
+            .into_iter()
+            .filter(|link| !link.resolved)
+            .filter_map(|link| {
+                let session = sessions.get(&link.session)?;
+                let running = session.is_running();
+                let decision = session.log().open_decision();
+                if !running && decision.is_none() {
+                    return None;
+                }
+                Some(Glance {
+                    title: match link.role {
+                        ProjectRole::Thread => session.meta().title,
+                        ProjectRole::Coordinator => None,
+                    },
+                    decision,
+                    running,
+                    activity: running.then(|| session.log().activity()).flatten(),
+                    since: session.log().turn_started_at(),
+                    session: link.session,
+                    project: link.project,
+                })
+            })
+            .collect();
+        list.sort_by_key(|item| std::cmp::Reverse(item.since));
         Ok(list)
     }
 
