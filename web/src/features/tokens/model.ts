@@ -74,11 +74,6 @@ export interface TokenReport {
   link: string | null
 }
 
-export interface Models {
-  choice: string
-  options: { id: string; label: string }[]
-}
-
 // ── 이름과 색 ──
 
 const ROLE_LABEL: Record<string, string> = {
@@ -90,6 +85,7 @@ const ROLE_LABEL: Record<string, string> = {
   chat: '대화',
   self_heal: '자가 수정',
   tokens: '토큰 상담',
+  jobs: '구직 대화',
 }
 
 export const roleLabel = (role: string): string => ROLE_LABEL[role] ?? role
@@ -197,9 +193,3 @@ export const useTokenRev = create<{ rev: number; bump: () => void }>((set) => ({
   rev: 0,
   bump: () => set((state) => ({ rev: state.rev + 1 })),
 }))
-
-/** 어느 회사로 질문이 가는지. */
-export function companyOf(model: string): string {
-  if (model === 'auto' || model.startsWith('gemini')) return 'Google'
-  return model.startsWith('claude') ? 'Anthropic' : 'OpenAI'
-}

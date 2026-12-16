@@ -618,6 +618,7 @@ pub fn role_label(role: &str) -> &str {
         "chat" => "대화",
         "self_heal" => "자가 수정",
         "tokens" => "토큰 상담",
+        "jobs" => "구직 대화",
         other => other,
     }
 }

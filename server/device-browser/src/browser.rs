@@ -73,6 +73,28 @@ impl Browser {
         Some(instance)
     }
 
+    /// 지금 탭에 주소를 열고 다 뜰 때까지 기다린다. 꺼져 있으면 띄운다.
+    pub async fn open_page(&self, url: &str) -> Result<(), DeviceError> {
+        let instance = self.ensure().await?;
+        let _driving = instance.drive().await;
+        let (tab, session) = instance.current_session().await?;
+        instance.goto(&session, &tab.target, url).await.map(drop)
+    }
+
+    /// 지금 탭의 주소.
+    pub async fn page_url(&self) -> Result<String, DeviceError> {
+        let instance = self.ensure().await?;
+        Ok(instance.current_tab().await?.url)
+    }
+
+    /// 지금 탭에서 식을 실행하고 값을 JSON 글로 돌려준다.
+    pub async fn run_script(&self, expression: &str) -> Result<String, DeviceError> {
+        let instance = self.ensure().await?;
+        let _driving = instance.drive().await;
+        let (_, session) = instance.current_session().await?;
+        instance.evaluate(&session, expression).await
+    }
+
     /// 사람 조작용. 브라우저를 새로 띄우지 않는다.
     fn require(&self) -> Result<Arc<Instance>, DeviceError> {
         self.running().ok_or_else(|| {

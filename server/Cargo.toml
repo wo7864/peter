@@ -18,6 +18,7 @@ members = [
     "gmail",
     "calendar",
     "ledger",
+    "jobs",
     "google-calendar",
     "web-push",
     "embed-local",
@@ -49,6 +50,7 @@ self-heal = { path = "self-heal" }
 gmail = { path = "gmail" }
 calendar = { path = "calendar" }
 ledger = { path = "ledger" }
+jobs = { path = "jobs" }
 google-calendar = { path = "google-calendar" }
 google-oauth = { path = "google-oauth" }
 web-push = { path = "web-push" }
@@ -73,6 +75,8 @@ http = "1"
 iana-time-zone = "0.1"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 quick-xml = "0.37"
+# 구직: PDF만 있는 이력서에서 글자를 꺼낸다.
+pdf-extract = "0.9"
 rmcp = { version = "3.11", default-features = false, features = ["server", "transport-streamable-http-server"] }
 reqwest = { version = "0.12", features = ["json", "stream"] }
 rrule = "0.14"

@@ -4,6 +4,8 @@ import { usePolled } from '../../shared/api/usePolled'
 import { useNarrowScreen } from '../../shared/platform/viewport'
 import { Icon } from '../../shared/ui/icons'
 import { niceTicks } from '../a2ui/catalog'
+import { usePaneHistory } from '../talk/usePaneHistory'
+import { SiteTools } from './SiteTools'
 import { TokenTalk } from './TokenTalk'
 import {
   CHUNKS,
@@ -46,7 +48,9 @@ export function TokensPage() {
   const [refreshError, setRefreshError] = useState<string | null>(null)
   const path = `/api/tokens/summary?range=${range}`
   const view = usePolled<TokenReport>(path, { intervalMs: POLL_MS, errorLabel: '토큰 집계를 불러올 수 없습니다' })
-  const openTalk = useTalkHistory(talking, setTalking)
+  const openTalk = () => setTalking(true)
+  const closeTalk = useCallback(() => setTalking(false), [])
+  usePaneHistory(talking, closeTalk)
   const narrow = useNarrowScreen()
   const now = useNow()
 
@@ -108,6 +112,7 @@ export function TokensPage() {
           {!data && !view.error && <p className="tk-empty">불러오는 중…</p>}
           {data && data.totals.calls === 0 && <p className="tk-empty">이 기간에 기록된 모델 호출이 없습니다.</p>}
           {data && data.totals.calls > 0 && <Dashboard data={data} picked={picked} onAsk={ask} onPick={pick} />}
+          <SiteTools range={range} />
         </div>
         {!talking && (
           <button type="button" className="tk-ask" onClick={() => openTalk()}>
@@ -116,7 +121,7 @@ export function TokensPage() {
           </button>
         )}
       </div>
-      {talking && <TokenTalk range={range} picked={picked} onUnpick={unpick} request={request} onRequestSent={requestSent} onClose={() => setTalking(false)} />}
+      {talking && <TokenTalk range={range} picked={picked} onUnpick={unpick} request={request} onRequestSent={requestSent} onClose={closeTalk} />}
     </div>
   )
 }
@@ -129,27 +134,6 @@ function useNow(): number {
     return () => window.clearInterval(timer)
   }, [])
   return now
-}
-
-/** 휴대폰에서는 대화가 화면을 다 덮으므로 뒤로 가기로 닫히게 한다. */
-function useTalkHistory(open: boolean, setOpen: (open: boolean) => void): () => void {
-  const narrow = useNarrowScreen()
-  const pushed = open && narrow
-  useEffect(() => {
-    if (!pushed) return
-    let popped = false
-    window.history.pushState({ tokensTalk: true }, '')
-    const onPop = () => {
-      popped = true
-      setOpen(false)
-    }
-    window.addEventListener('popstate', onPop)
-    return () => {
-      window.removeEventListener('popstate', onPop)
-      if (!popped && (window.history.state as { tokensTalk?: boolean } | null)?.tokensTalk) window.history.back()
-    }
-  }, [pushed, setOpen])
-  return useCallback(() => setOpen(true), [setOpen])
 }
 
 function MoreMenu({ refreshing, link, onRefresh }: { refreshing: boolean; link: string | null; onRefresh: () => void }) {

@@ -188,7 +188,7 @@ impl Tool for ReadTool {
                 "type": "object",
                 "properties": {
                     "range": {"type": "string", "enum": ["today", "7d", "30d"], "description": "기본 7d"},
-                    "role": {"type": "string", "description": "이 역할만: coordinator, thread, game_zone, ledger, scheduled, chat, self_heal, tokens"},
+                    "role": {"type": "string", "description": "이 역할만: coordinator, thread, game_zone, ledger, scheduled, chat, self_heal, tokens, jobs"},
                     "model": {"type": "string", "description": "이 모델 id만(예: gemini-4-neon-medium)"},
                     "group_by": {"type": "string", "enum": ["role", "model", "day", "section", "turn_kind"], "description": "기본 role. day=하루(오늘은 시간)별 입력, section=프롬프트 덩어리 비중, turn_kind=새로 시작한 턴과 이어 하는 턴의 평균"}
                 }

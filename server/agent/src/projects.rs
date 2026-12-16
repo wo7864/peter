@@ -163,7 +163,9 @@ fn ledger_sessions(sessions: &SessionManager) -> HashSet<SessionId> {
                 .filter(|summary| {
                     matches!(
                         summary.meta.backend.as_str(),
-                        domain::session::LEDGER_BACKEND | domain::session::TOKENS_BACKEND
+                        domain::session::LEDGER_BACKEND
+                            | domain::session::TOKENS_BACKEND
+                            | domain::session::JOBS_BACKEND
                     )
                 })
                 .map(|summary| summary.meta.id)
@@ -2485,24 +2487,28 @@ mod tests {
             .collect()
     }
 
-    /// 가계부·토큰 상담은 자기 화면에서만 보인다. 고아 대화를 기본 프로젝트로 거둘 때 넣지 않는다.
+    /// 가계부·토큰·구직 대화는 자기 화면에서만 보인다. 고아 대화를 기본 프로젝트로 거둘 때 넣지 않는다.
     #[tokio::test]
-    async fn orphan_adoption_skips_ledger_and_token_chats() {
+    async fn orphan_adoption_skips_chats_with_their_own_page() {
         let store = Arc::new(SqliteStore::open_in_memory().unwrap());
         let sessions = Arc::new(
             SessionManager::new(ScriptedFactory::hanging(), Arc::clone(&store) as Arc<dyn SessionStore>)
                 .with_ledger_factory(ScriptedFactory::hanging())
-                .with_tokens_factory(ScriptedFactory::hanging()),
+                .with_tokens_factory(ScriptedFactory::hanging())
+                .with_jobs_factory(ScriptedFactory::hanging()),
         );
         let projects = Arc::new(ProjectService::new(Arc::clone(&store) as _));
         projects.attach(Arc::clone(&sessions));
         let ledger = sessions.create_ledger().unwrap();
         let tokens = sessions.create_tokens().unwrap();
+        let jobs = sessions.create_jobs().unwrap();
         let plain = sessions.create(ConversationOptions::default()).unwrap();
         projects.adopt_orphans().unwrap();
         let linked: Vec<SessionId> = projects.links().into_iter().map(|link| link.session).collect();
         assert!(linked.contains(plain.id()));
-        assert!(!linked.contains(ledger.id()) && !linked.contains(tokens.id()));
+        for own in [ledger, tokens, jobs] {
+            assert!(!linked.contains(own.id()));
+        }
     }
 
     #[tokio::test]

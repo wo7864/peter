@@ -22,6 +22,7 @@ store-sqlite.workspace = true
 cli-agents.workspace = true
 playbooks.workspace = true
 ledger.workspace = true
+jobs.workspace = true
 rankingdak.workspace = true
 inflation-rpg.workspace = true
 dynamic-tools.workspace = true

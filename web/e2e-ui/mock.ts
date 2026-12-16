@@ -1,6 +1,7 @@
 // UI 시험용 가짜 백엔드. `/api`와 `/ws`를 브라우저 안에서 가로채 답하므로 Peter 서버도, 어떤 CLI(agy 포함)도 뜨지 않는다.
 // 응답 모양은 `src/shared/types`(ts-rs가 만든 서버 타입)를 따른다.
 import type { Page, Route, WebSocketRoute } from '@playwright/test'
+import { JOBS, JOB_EVENTS, JOB_USE } from './jobs-fixture'
 import { TOKEN_REPORT } from './token-fixture'
 
 /** 화면에 찍히는 시각을 고정한다(상대 시간 표시 때문). */
@@ -38,6 +39,8 @@ export class Backend {
   sent: { session: string; text: string }[] = []
   /** `GET /api/tokens/summary`로 들어온 쿼리 문자열. */
   tokenRequests: string[] = []
+  /** `/api/jobs`로 들어온 고치기 요청. */
+  jobCalls: { call: string; body: Json }[] = []
   /** 모의하지 않은 요청. 시험이 끝나면 비어 있어야 한다. */
   unhandled: string[] = []
   private sockets = new Map<string, Set<WebSocketRoute>>()
@@ -182,6 +185,7 @@ export class Backend {
       this.sessions.set(id, { id, title: '토큰 상담', project: '', role: 'thread', events: [] })
       return this.respond(route, { session_id: id })
     }
+    if (path.startsWith('/api/jobs')) return this.jobs(route, path, method, body())
     if (path === '/api/projects' && method === 'GET') return this.respond(route, this.projects.map((p) => this.summary(p)))
     if (path === '/api/projects' && method === 'POST') {
       const project = this.addProject({ name: String(body().name) })
@@ -234,6 +238,24 @@ export class Backend {
 
     this.unhandled.push(`${method} ${path}`)
     return this.respond(route, 'mock: 모의하지 않은 요청', 501)
+  }
+
+  private jobs(route: Route, path: string, method: string, body: Json): Promise<void> {
+    if (path === '/api/jobs/usage') return this.respond(route, JOB_USE)
+    if (path === '/api/jobs/model') return this.respond(route, { choice: 'auto', options: [{ id: 'claude:opus', label: 'Opus 5.5' }] })
+    if (path === '/api/jobs/talk') {
+      const id = this.id('job-')
+      this.sessions.set(id, { id, title: '구직 대화', project: '', role: 'thread', events: [] })
+      return this.respond(route, { session_id: id })
+    }
+    if (path === '/api/jobs') return this.respond(route, JOBS)
+    const item = JOBS.applications.find((row) => path.startsWith(`/api/jobs/applications/${row.id}`))
+    if (method === 'GET' && item) return this.respond(route, { ...item, events: JOB_EVENTS })
+    this.jobCalls.push({ call: `${method} ${path}`, body })
+    if (path === '/api/jobs/applications') return body.force ? this.respond(route, JOBS.applications[1]) : this.respond(route, JOBS.applications[5], 409)
+    if (path === '/api/jobs/sync') return this.respond(route, [{ site: 'remember', state: 'ok', found: 3, added: ['파하넷'], changed: [], message: null }, JOBS.last_sync[0]])
+    if (path.endsWith('/fill')) return this.respond(route, { filled: ['이름', '이메일'], left: ['지원 동기'], checks: 2 })
+    return this.respond(route, item ?? null)
   }
 
   private converse(sessionId: string, text: string): void {

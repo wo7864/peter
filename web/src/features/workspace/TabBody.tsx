@@ -42,7 +42,7 @@ export function ChatPane({ sessionId, project, placeholder }: { sessionId: strin
 }
 
 /** 서버의 내장 CDP Chrome(`device-browser`)을 연결해 렌더링하는 브라우저 탭. */
-function CdpBrowserPane({ initialUrl }: { initialUrl?: string }) {
+export function CdpBrowserPane({ initialUrl }: { initialUrl?: string }) {
   const { devices, error } = useDevices()
   const browserDevice = devices?.find((device) => device.platform === 'browser') ?? null
 

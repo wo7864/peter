@@ -86,6 +86,7 @@
 .tk-table th:first-child, .tk-table td:first-child { padding-left: 0; }
 .tk-table .tk-left { padding-left: 16px; }
 .tk-table tbody tr { cursor: pointer; }
+.tk-table.tk-still tbody tr { cursor: default; }
 .tk-table tbody tr:hover td, .tk-table tr.pick td { background: var(--surface); }
 .tk-table tr.pick td:first-child, .tk-table tbody tr:hover td:first-child { box-shadow: -12px 0 0 var(--surface); }
 .tk-name { display: flex; align-items: center; gap: 8px; height: auto; padding: 0; border: none; background: none; color: var(--text); font-weight: 400; text-align: left; }

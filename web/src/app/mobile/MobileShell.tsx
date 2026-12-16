@@ -5,6 +5,7 @@ import { parseCalendarHash } from '../../features/calendar/route'
 import { ChatView } from '../../features/chat/ChatView'
 import { ChatStoreProvider } from '../../features/chat/store'
 import { LedgerPage } from '../../features/ledger/LedgerPage'
+import { JobsPage } from '../../features/jobs/JobsPage'
 import { TokensPage } from '../../features/tokens/TokensPage'
 import { GameZone } from '../../features/games/GameZone'
 import { routeHash, useRoute, type Route } from '../../features/games/route'
@@ -70,6 +71,7 @@ function tabOf(route: Route): MobileTab {
       return 'chat'
     case 'calendar':
     case 'ledger':
+    case 'jobs':
     case 'tokens':
     case 'games':
     case 'more':
@@ -142,6 +144,7 @@ export function MobileShell({ schedules, usage }: Props) {
       : (route.page === 'more' && route.section) ||
           route.page === 'games' ||
           route.page === 'ledger' ||
+          route.page === 'jobs' ||
           route.page === 'tokens' ||
           (route.page === 'calendar' && !parseCalendarHash(window.location.hash).event)
         ? () => goBack('#more')
@@ -160,7 +163,7 @@ export function MobileShell({ schedules, usage }: Props) {
     }
     // 지금 탭을 다시 누르면 그 탭의 첫 화면으로, 이미 첫 화면이면 맨 위로.
     if (route.page === 'work') switchHash('#sessions')
-    else if ((route.page === 'more' && route.section) || route.page === 'calendar' || route.page === 'ledger' || route.page === 'tokens' || route.page === 'games') switchHash('#more')
+    else if ((route.page === 'more' && route.section) || route.page === 'calendar' || route.page === 'ledger' || route.page === 'jobs' || route.page === 'tokens' || route.page === 'games') switchHash('#more')
     else scrollToTop()
   }
 
@@ -192,6 +195,12 @@ export function MobileShell({ schedules, usage }: Props) {
           <>
             <TopBar title="가계부" back={{ label: '더보기', onBack: () => goBack('#more') }} />
             <LedgerPage />
+          </>
+        )}
+        {route.page === 'jobs' && (
+          <>
+            <TopBar title="구직" back={{ label: '더보기', onBack: () => goBack('#more') }} />
+            <JobsPage />
           </>
         )}
         {route.page === 'tokens' && (

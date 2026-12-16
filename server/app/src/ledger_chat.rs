@@ -74,8 +74,20 @@ pub fn backend(
     dir: &Path,
     traces: &Arc<Tracing>,
 ) -> anyhow::Result<(RouterBackend, Arc<dyn RouterControl>)> {
+    page_backend(PROMPT, ADVICE_WORDS, roles, toolset, dir, traces)
+}
+
+/// 화면 하나에 딸린 대화(가계부·구직)의 백엔드. 고치는 일은 가벼운 모델이, `advice`가 든 상담은 큰 모델이 맡는다.
+pub fn page_backend(
+    prompt: &str,
+    advice: &'static [&'static str],
+    roles: Vec<Role>,
+    toolset: Toolset,
+    dir: &Path,
+    traces: &Arc<Tracing>,
+) -> anyhow::Result<(RouterBackend, Arc<dyn RouterControl>)> {
     let bridge = Arc::new(ToolBridge::new(ToolRegistry::new().with_toolset(toolset)?));
-    let instructions = format!("{PROMPT}{A2UI_PROMPT}");
+    let instructions = format!("{prompt}{A2UI_PROMPT}");
     let mut options: Vec<RouteOption> = Vec::new();
     for role in roles {
         let (id, label, kind) = (role.id(), role.label(), role.kind());
@@ -113,7 +125,7 @@ pub fn backend(
         Some(dir.join("models.json")),
     )
     .map_err(anyhow::Error::msg)?
-    .with_heavy_words(ADVICE_WORDS);
+    .with_heavy_words(advice);
     let control = router.control();
     Ok((router, control))
 }

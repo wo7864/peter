@@ -60,6 +60,15 @@ test.describe('데스크톱', () => {
     await expect(page).toHaveScreenshot('tokens.png')
   })
 
+  test('구직 화면', async ({ page }) => {
+    await page.goto('/')
+    await page.getByRole('navigation', { name: '프로젝트' }).getByRole('button', { name: '구직' }).click()
+    await page.getByRole('row', { name: /가나랩/ }).click()
+    await expect(page.getByRole('complementary', { name: '가나랩 상세' }).getByText('후보로 추가')).toBeVisible()
+    await settle(page)
+    await expect(page).toHaveScreenshot('jobs.png')
+  })
+
   test('토큰 상담을 연 화면', async ({ page }) => {
     await page.goto('/')
     await page.getByRole('navigation', { name: '프로젝트' }).getByRole('button', { name: '토큰' }).click()
@@ -115,6 +124,15 @@ test.describe('모바일', () => {
     await expect(page.getByText('18.4M')).toBeVisible()
     await settle(page)
     await expect(page).toHaveScreenshot('tokens.png')
+  })
+
+  test('구직 화면', async ({ page }) => {
+    await page.goto('/')
+    await page.getByRole('navigation', { name: '탭' }).getByRole('button', { name: '더보기' }).click()
+    await page.getByText('구직', { exact: true }).click()
+    await expect(page.getByRole('row', { name: /가나랩/ })).toBeVisible()
+    await settle(page)
+    await expect(page).toHaveScreenshot('jobs.png')
   })
 
   test('더보기 화면', async ({ page }) => {

@@ -1,0 +1,73 @@
+import { test, expect } from './fixtures'
+
+// 구직 화면: 현황에서 지원 목록·상세로, 겹친 회사 막기, 동기화, 로그인 때만 보이는 브라우저, 대화에 붙는 화면 줄.
+
+async function openJobs(page: import('@playwright/test').Page, narrow: boolean) {
+  await page.goto('/')
+  if (narrow) {
+    await page.getByRole('navigation', { name: '탭' }).getByRole('button', { name: '더보기' }).click()
+    await page.getByText('구직', { exact: true }).click()
+  } else {
+    await page.getByRole('navigation', { name: '프로젝트' }).getByRole('button', { name: '구직' }).click()
+  }
+  await expect(page.getByRole('heading', { name: '마감이 가까운 후보' })).toBeVisible()
+}
+
+test('상태 숫자를 누르면 그 상태만 보이고 줄을 누르면 상세가 열린다', async ({ page, backend }, info) => {
+  await openJobs(page, info.project.name === 'mobile')
+  await page.getByRole('button', { name: '후보 3' }).click()
+  await expect(page.getByRole('row', { name: /가나랩/ })).toContainText('D-2')
+  await expect(page.getByRole('row', { name: /사아증권/ })).toHaveCount(0)
+  await page.getByRole('row', { name: /가나랩/ }).click()
+  const side = page.getByRole('complementary', { name: '가나랩 상세' })
+  await expect(side.getByText('82')).toBeVisible()
+  await side.getByLabel('상태').selectOption('hold')
+  await expect.poll(() => backend.jobCalls).toContainEqual({ call: 'PATCH /api/jobs/applications/1', body: { status: 'hold' } })
+})
+
+test('같은 회사가 있으면 막고, 그래도 추가를 눌러야 넣는다', async ({ page, backend }, info) => {
+  await openJobs(page, info.project.name === 'mobile')
+  await page.getByRole('button', { name: '공고 추가' }).click()
+  const dialog = page.getByRole('dialog', { name: '공고 추가' })
+  await dialog.getByLabel('공고 주소').fill('https://www.wanted.co.kr/wd/1')
+  await dialog.getByRole('button', { name: '추가', exact: true }).click()
+  await expect(dialog.getByRole('alert')).toContainText('이미 있는 회사입니다: 카타연구원 · 리멤버 · 지원함')
+  await dialog.getByRole('button', { name: '그래도 추가' }).click()
+  await expect(dialog).toHaveCount(0)
+  expect(backend.jobCalls.at(-1)?.body.force).toBe(true)
+})
+
+test('동기화하면 결과를 알리고, 로그인이 필요한 사이트만 브라우저를 연다', async ({ page, backend }, info) => {
+  await openJobs(page, info.project.name === 'mobile')
+  await page.getByRole('button', { name: '지금 상태 동기화' }).click()
+  await expect(page.getByText('1곳에서 새 지원 1건, 바뀐 것 0건')).toBeVisible()
+  await page.getByRole('button', { name: '로그인 열기' }).click()
+  await expect(page.getByRole('complementary', { name: '원티드 로그인' })).toContainText('비밀번호를 저장하지 않고')
+  expect(backend.jobCalls.map((item) => item.call)).toContain('POST /api/jobs/sites/wanted/login')
+})
+
+test('지원 화면은 빈 칸만 채우고 제출은 사람에게 맡긴다', async ({ page }, info) => {
+  await openJobs(page, info.project.name === 'mobile')
+  await page.getByRole('row', { name: /가나랩/ }).click()
+  await page.getByRole('button', { name: '지원 화면 열기' }).click()
+  const side = page.getByRole('complementary', { name: '가나랩 지원 화면' })
+  await side.getByRole('button', { name: '빈 칸 채우기' }).click()
+  await expect(side.getByRole('status')).toHaveText('이름, 이메일 채움 · 직접 쓸 칸: 지원 동기 · 확인할 체크박스 2개')
+})
+
+test('고른 공고를 대화에 붙여 보낸다', async ({ page, backend }, info) => {
+  await openJobs(page, info.project.name === 'mobile')
+  await page.getByRole('row', { name: /다라소프트/ }).click()
+  await page.getByRole('button', { name: '이력서와 견주기' }).click()
+  await expect.poll(() => backend.sent.length).toBe(1)
+  expect(backend.sent[0].text).toMatch(/^\[화면: 구직 현황, 고른 것: #2 후보 <다라소프트>\]\n/)
+  await expect(page.getByRole('complementary', { name: '구직 대화' })).not.toContainText('[화면:')
+})
+
+test('이력서 탭에서 사이트에 올린 버전을 적는다', async ({ page, backend }, info) => {
+  await openJobs(page, info.project.name === 'mobile')
+  await page.getByRole('group', { name: '보기' }).getByRole('button', { name: '이력서' }).click()
+  await expect(page.getByText('결과가 0건이라 아직 비교하지 않습니다.')).toBeVisible()
+  await page.getByLabel('잡코리아에 올린 버전').selectOption({ label: 'Fullstack 12/10' })
+  await expect.poll(() => backend.jobCalls).toContainEqual({ call: 'PUT /api/jobs/sites/jobkorea/resume', body: { resume: 1 } })
+})

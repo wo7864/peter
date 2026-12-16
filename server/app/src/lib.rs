@@ -3,6 +3,7 @@
 
 pub mod config;
 mod devices;
+mod jobs_chat;
 mod ledger_chat;
 mod tokens_chat;
 mod tailscale;
@@ -302,11 +303,26 @@ pub async fn start(config: Config) -> anyhow::Result<RunningServer> {
         Some((backend, control)) => (Some(backend), Some(control)),
         None => (None, None),
     };
+    let jobs = build_jobs(&config, browser.as_ref())?;
+    let (jobs_backend, jobs_model) = {
+        let mut roles = ledger_chat::gemini_roles(&config.game);
+        if let Backend::Router { options, .. } = &config.backend {
+            roles.extend(options.iter().map(Role::copy));
+        }
+        jobs_chat::backend(
+            roles,
+            ::jobs::toolset(&jobs),
+            &config.db.with_file_name("jobs-chat"),
+            &traces,
+        )?
+    };
+    let jobs_import = config.db.with_file_name("jobs-import.json");
     let db_path = config.db.clone();
     let (sessions, usage, router) =
         build_sessions(config, tools, Arc::clone(&store), Arc::clone(&traces)).await?;
     let sessions = sessions
         .with_ledger_factory(ledger_backend)
+        .with_jobs_factory(jobs_backend)
         .with_ledger_context(Arc::new(ledger_chat::MonthNotes(Arc::clone(&ledger))));
     let sessions = Arc::new(match tokens_backend {
         Some(backend) => sessions.with_tokens_factory(backend),
@@ -383,6 +399,11 @@ pub async fn start(config: Config) -> anyhow::Result<RunningServer> {
             Arc::clone(&sessions),
         ))
     });
+    let jobs_loop = tokio::spawn(jobs_chat::run(
+        Arc::clone(&jobs),
+        Arc::clone(&sessions),
+        jobs_import,
+    ));
     let push_client = match WebPushClient::load_or_create(
         &remote.vapid_file,
         remote
@@ -428,6 +449,8 @@ pub async fn start(config: Config) -> anyhow::Result<RunningServer> {
         ledger_model: Some(ledger_model),
         tokens: token_stats,
         tokens_model,
+        jobs,
+        jobs_model: Some(jobs_model),
         calendar,
         sessions,
         projects,
@@ -483,6 +506,7 @@ pub async fn start(config: Config) -> anyhow::Result<RunningServer> {
         sync_loop.abort();
         ledger_loop.abort();
         settle_loop.abort();
+        jobs_loop.abort();
         if let Some(label_loop) = label_loop {
             label_loop.abort();
         }
@@ -745,6 +769,23 @@ fn gemini_cli(config: cli_agents::GeminiConfig, instructions: &str) -> anyhow::R
 /// 캘린더. `GOOGLE_*` 인증값이 있으면 Google과 동기화하고, 없으면 로컬 캘린더로만 동작한다.
 /// 가계부. 세션 DB 옆 `ledger.db`에 둔다.
 /// `LEDGER_CHAT_TITLE`(기본 `삼성카드`)은 읽을 카카오톡 채팅방 창 제목, `LEDGER_INTERVAL_SECS`(기본 180, 0이면 자동 읽기 끔)는 읽는 간격이다.
+/// 구직 기록(`jobs.db`)과 구직 사이트 읽기. 로그인이 필요한 화면은 내장 브라우저로 읽는다.
+fn build_jobs(
+    config: &Config,
+    browser: Option<&Arc<Browser>>,
+) -> anyhow::Result<Arc<::jobs::JobService>> {
+    let path = config.db.with_file_name("jobs.db");
+    let store = ::jobs::Store::open(&path)
+        .map_err(anyhow::Error::msg)
+        .with_context(|| format!("failed to open the job records {}", path.display()))?;
+    let reader = browser
+        .map(|browser| Arc::new(jobs_chat::BrowserPages(Arc::clone(browser))) as Arc<dyn ::jobs::PageReader>);
+    tracing::info!(path = %path.display(), "jobs");
+    let service = ::jobs::JobService::new(Arc::new(store), reader)
+        .map_err(anyhow::Error::msg)?;
+    Ok(Arc::new(service))
+}
+
 fn build_ledger(config: &Config) -> anyhow::Result<Arc<ledger::Ledger>> {
     let mut settings = ledger::Config::default();
     if let Ok(title) = std::env::var("LEDGER_CHAT_TITLE") {

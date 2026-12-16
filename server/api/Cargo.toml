@@ -10,6 +10,7 @@ agent.workspace = true
 playbooks.workspace = true
 langfuse.workspace = true
 ledger.workspace = true
+jobs.workspace = true
 chrono.workspace = true
 async-trait.workspace = true
 self-heal.workspace = true

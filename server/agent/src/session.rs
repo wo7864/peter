@@ -16,7 +16,7 @@ use domain::{
     event::{AgentEvent, EventSink, ImageAttachment, MessageFrom, SessionEvent, TurnEndReason},
     game::GAME_BACKEND,
     ids::SessionId,
-    session::{LEDGER_BACKEND, SessionMeta, TOKENS_BACKEND, SessionStore, StoreError, StoredAttachment},
+    session::{JOBS_BACKEND, LEDGER_BACKEND, SessionMeta, TOKENS_BACKEND, SessionStore, StoreError, StoredAttachment},
 };
 use tokio::sync::{broadcast, mpsc};
 use tokio_util::sync::CancellationToken;
@@ -298,6 +298,7 @@ async fn run_actor(mut actor: Actor, mut inbox: mpsc::UnboundedReceiver<TurnMess
             GAME_BACKEND => "game_zone",
             LEDGER_BACKEND => "ledger",
             TOKENS_BACKEND => "tokens",
+            JOBS_BACKEND => "jobs",
             _ => "chat",
         };
         if let Some(head) = messages.first_mut() {
@@ -395,6 +396,7 @@ pub struct SessionManager {
     /// 가계부 대화 전용 백엔드(가계부 도구만 있다).
     ledger: Option<Box<dyn ConversationFactory>>,
     tokens: Option<Box<dyn ConversationFactory>>,
+    jobs: Option<Box<dyn ConversationFactory>>,
     /// 가계부 대화 메시지에 보고 있는 달의 요약을 붙이는 공급자.
     ledger_context: Option<Arc<dyn crate::LedgerContext>>,
     store: Arc<dyn SessionStore>,
@@ -423,6 +425,7 @@ impl SessionManager {
             game: None,
             ledger: None,
             tokens: None,
+            jobs: None,
             ledger_context: None,
             store,
             live: Mutex::new(HashMap::new()),
@@ -566,6 +569,22 @@ impl SessionManager {
         )
     }
 
+    /// 구직 대화를 돌릴 백엔드를 붙인다.
+    pub fn with_jobs_factory(mut self, factory: impl ConversationFactory + 'static) -> Self {
+        self.jobs = Some(Box::new(factory));
+        self
+    }
+
+    /// 구직 대화를 만든다. 기본 백엔드로는 대신하지 않는다(구직 도구가 없다).
+    pub fn create_jobs(&self) -> Result<Arc<Session>, StoreError> {
+        self.create_with(
+            SessionId::new(uuid::Uuid::new_v4().to_string()),
+            ConversationOptions::default(),
+            None,
+            Some(JOBS_BACKEND),
+        )
+    }
+
     /// 게임존 세션인지.
     pub fn is_game(&self, id: &SessionId) -> bool {
         matches!(self.store.get(id), Ok(Some(meta)) if meta.backend == GAME_BACKEND)
@@ -580,6 +599,7 @@ impl SessionManager {
             GAME_BACKEND => self.game.as_deref(),
             LEDGER_BACKEND => self.ledger.as_deref(),
             TOKENS_BACKEND => self.tokens.as_deref(),
+            JOBS_BACKEND => self.jobs.as_deref(),
             _ => Some(self.factory.as_ref()),
         }
     }

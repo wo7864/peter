@@ -12,6 +12,8 @@ export type Route =
   | { page: 'calendar' }
   /** 가계부 페이지. */
   | { page: 'ledger' }
+  /** 구직 페이지. */
+  | { page: 'jobs' }
   /** 토큰 페이지. */
   | { page: 'tokens' }
   /** 휴대폰의 대화 목록 화면. 넓은 화면은 작업 공간으로 보여 준다. */
@@ -27,6 +29,7 @@ const MORE_SECTIONS: MoreSection[] = ['schedules', 'panel', 'notify']
 const GAMES_PREFIX = '#games'
 const CALENDAR_PREFIX = '#calendar'
 const LEDGER_PREFIX = '#ledger'
+const JOBS_PREFIX = '#jobs'
 const TOKENS_PREFIX = '#tokens'
 const SESSIONS_HASH = '#sessions'
 const MORE_PREFIX = '#more'
@@ -35,6 +38,7 @@ const MORE_PREFIX = '#more'
 export function parseRoute(hash: string): Route {
   if (hash.startsWith(CALENDAR_PREFIX)) return { page: 'calendar' }
   if (hash.startsWith(LEDGER_PREFIX)) return { page: 'ledger' }
+  if (hash.startsWith(JOBS_PREFIX)) return { page: 'jobs' }
   if (hash.startsWith(TOKENS_PREFIX)) return { page: 'tokens' }
   if (hash === SESSIONS_HASH) return { page: 'sessions' }
   if (hash === MORE_PREFIX || hash.startsWith(`${MORE_PREFIX}/`)) {
@@ -59,6 +63,7 @@ export function routeHash(route: Route): string {
   if (route.page === 'work') return ''
   if (route.page === 'calendar') return CALENDAR_PREFIX
   if (route.page === 'ledger') return LEDGER_PREFIX
+  if (route.page === 'jobs') return JOBS_PREFIX
   if (route.page === 'tokens') return TOKENS_PREFIX
   if (route.page === 'sessions') return SESSIONS_HASH
   if (route.page === 'more') return route.section ? `${MORE_PREFIX}/${route.section}` : MORE_PREFIX

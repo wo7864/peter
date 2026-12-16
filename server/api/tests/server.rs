@@ -153,6 +153,8 @@ async fn spawn_server_extras(
         ledger_model: None,
         tokens: extras.tokens,
         tokens_model: None,
+        jobs: Arc::new(jobs::JobService::new(Arc::new(jobs::Store::in_memory().unwrap()), None).unwrap()),
+        jobs_model: None,
         schedules: Arc::new(Scheduler::new(Arc::clone(&sessions), store)),
         sessions,
         devices: Arc::clone(&devices) as _,

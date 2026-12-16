@@ -19,7 +19,7 @@ const PROMPT: &str = r#"너는 Peter의 토큰 도우미다. Peter가 모델을 
 - 입력 = 새 입력 + 캐시 읽기 + 캐시 쓰기. 캐시 읽기는 같은 앞부분을 다시 읽는 것이라 대부분의 입력을 차지해도 새 입력보다 훨씬 싸다.
 - 모두 구독 CLI 호출이라 비용은 거의 없다. 도구가 비용을 주지 않으면 비용을 말하지 않고 토큰으로 말한다.
 - 프롬프트 덩어리(`group_by: section`)는 글자 수로 센 추정이다. 이어 하는 세션의 바탕(session_base)·기록(history)은 직전 호출이 읽은 맥락 크기이고 대부분 캐시에서 읽힌다.
-- 역할: coordinator=코디네이터, thread=스레드, game_zone=게임존, ledger=가계부 대화, scheduled=예약 실행, chat=대화, self_heal=자가 수정, tokens=토큰 상담.
+- 역할: coordinator=코디네이터, thread=스레드, game_zone=게임존, ledger=가계부 대화, scheduled=예약 실행, chat=대화, self_heal=자가 수정, tokens=토큰 상담, jobs=구직 대화.
 - Gemini의 옛 기록은 대화 누적으로 남아 있어 서버가 턴 몫으로 고쳐서 준다. 고친 기록이 있다고 도구가 알리면 한 줄로만 짚는다.
 
 # 상담

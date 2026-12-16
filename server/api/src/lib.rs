@@ -2,6 +2,7 @@
 
 mod browser;
 mod calendar;
+mod jobs;
 mod ledger;
 mod ledger_settle;
 mod tokens;
@@ -70,6 +71,10 @@ pub struct Services {
     pub tokens: Option<Arc<langfuse::service::TokenStats>>,
     /// 토큰 상담의 모델 선택. 없으면 대화 없이 숫자만 보여 준다.
     pub tokens_model: Option<Arc<dyn agent::RouterControl>>,
+    /// 구직: 지원 기록과 구직 사이트 읽기.
+    pub jobs: Arc<::jobs::JobService>,
+    /// 구직 대화의 모델 선택. 없으면 대화 없이 기록만 보여 준다.
+    pub jobs_model: Option<Arc<dyn agent::RouterControl>>,
     pub devices: Arc<dyn DeviceCatalog>,
     pub emulators: Arc<dyn EmulatorControl>,
     /// 내장 브라우저. `browser` 툴셋을 켜지 않았으면 `None`.
@@ -212,6 +217,24 @@ pub fn router(guard: GuardConfig, services: Services) -> Router {
         .route("/api/tokens/summary", get(tokens::summary))
         .route("/api/tokens/talk", post(tokens::talk))
         .route("/api/tokens/model", get(tokens::model).put(tokens::set_model))
+        .route("/api/jobs", get(jobs::overview))
+        .route("/api/jobs/applications", post(jobs::add))
+        .route(
+            "/api/jobs/applications/{id}",
+            get(jobs::item).patch(jobs::change).delete(jobs::remove),
+        )
+        .route("/api/jobs/applications/{id}/undo", post(jobs::undo))
+        .route("/api/jobs/applications/{id}/open", post(jobs::open))
+        .route("/api/jobs/applications/{id}/fill", post(jobs::fill))
+        .route("/api/jobs/sync", post(jobs::sync))
+        .route("/api/jobs/sites/{site}/login", post(jobs::login))
+        .route("/api/jobs/sites/{site}/resume", axum::routing::put(jobs::set_site_resume))
+        .route("/api/jobs/resumes/scan", post(jobs::scan_resumes))
+        .route("/api/jobs/resumes/{id}", patch(jobs::change_resume))
+        .route("/api/jobs/insights/{id}", patch(jobs::change_insight))
+        .route("/api/jobs/usage", get(jobs::usage))
+        .route("/api/jobs/talk", post(jobs::talk))
+        .route("/api/jobs/model", get(jobs::model).put(jobs::set_model))
         .route("/api/ledger/reports", get(ledger::reports))
         .route("/api/ledger/reports/generate", post(ledger::generate_report))
         .route("/api/ledger/scan", post(ledger::scan))
