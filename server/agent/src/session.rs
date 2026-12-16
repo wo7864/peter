@@ -156,6 +156,11 @@ impl Session {
         Viewing(Arc::clone(&self.viewers))
     }
 
+    /// 이 대화를 앞에 띄워 보고 있는 화면이 있는지.
+    pub fn is_watched(&self) -> bool {
+        self.viewers.load(Ordering::SeqCst) > 0
+    }
+
     /// 사용자 메시지를 보낸다. 턴이 진행 중이면 다음 모델 요청에 함께 들어간다.
     pub fn send(&self, text: String) {
         self.send_as_with_attachments(text.clone(), text, None, Vec::new());

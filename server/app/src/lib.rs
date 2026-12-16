@@ -424,13 +424,29 @@ pub async fn start(config: Config) -> anyhow::Result<RunningServer> {
     let push_loop = push
         .clone()
         .map(|push| tokio::spawn(push.run_reminders(Arc::clone(&calendar))));
+    let brief = Arc::new(api::Brief::open(
+        db_path.with_file_name("brief.json"),
+        api::BriefSources {
+            projects: Arc::clone(&projects),
+            calendar: Arc::clone(&calendar),
+            ledger: Arc::clone(&ledger),
+            jobs: Arc::clone(&jobs),
+            usage: usage.clone(),
+        },
+    ));
+    let brief_loop = tokio::spawn(Arc::clone(&brief).run(push.clone()));
     let turn_push_loop = push.clone().map(|push| {
-        tokio::spawn(push.run_turn_alerts(Arc::clone(&sessions), Some(Arc::clone(&projects))))
+        tokio::spawn(push.run_turn_alerts(
+            Arc::clone(&sessions),
+            Some(Arc::clone(&projects)),
+            Some(Arc::clone(&brief) as _),
+        ))
     });
     let settle_loop = tokio::spawn(api::run_ledger_settlements(
         Arc::clone(&ledger),
         Arc::clone(&sessions),
         push.clone(),
+        Arc::clone(&brief),
     ));
     let reminder_loop = tokio::spawn(Arc::clone(&calendar).run_reminders(REMINDER_CHECK_PERIOD));
     let tailnet_loop = tokio::spawn(tailscale::watch(
@@ -451,6 +467,7 @@ pub async fn start(config: Config) -> anyhow::Result<RunningServer> {
         tokens_model,
         jobs,
         jobs_model: Some(jobs_model),
+        brief,
         calendar,
         sessions,
         projects,
@@ -507,6 +524,7 @@ pub async fn start(config: Config) -> anyhow::Result<RunningServer> {
         ledger_loop.abort();
         settle_loop.abort();
         jobs_loop.abort();
+        brief_loop.abort();
         if let Some(label_loop) = label_loop {
             label_loop.abort();
         }
