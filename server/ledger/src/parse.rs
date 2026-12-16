@@ -55,7 +55,7 @@ struct Patterns {
 impl Patterns {
     fn new() -> Option<Self> {
         Some(Self {
-            when: Regex::new(r"(\d{1,2})\s*[/.]\s*(\d{1,2})\s+(\d{1,2})\s*[^\d\s]?\s*(\d{2})").ok()?,
+            when: Regex::new(r"(\d{1,2})\s*[/.]\s*(\d{1,2})\s*(\d{1,2})\s*[^\d\s]?\s*(\d{2})").ok()?,
             amount: Regex::new(r"([0-9][0-9,.\s]*)\s*원").ok()?,
             installment: Regex::new(r"일시불|\d{1,2}\s*개월").ok()?,
             card: Regex::new(r"삼성\s*\(?\s*(\d{4})\s*\)?|\(\s*(\d{4})\s*\)").ok()?,
@@ -209,6 +209,15 @@ mod tests {
         assert_eq!(parsed.items[0].amount, 12_000);
         assert_eq!(parsed.items[0].minute, 30);
         assert_eq!(parsed.items[0].installment.as_deref(), Some("3개월"));
+    }
+
+    #[test]
+    fn reads_date_and_time_stuck_together() {
+        let parsed = parse_lines(&lines("12,000원 일시불\n12/1300:07(주)테스트상점"));
+        assert_eq!(parsed.items.len(), 1);
+        let item = &parsed.items[0];
+        assert_eq!((item.day, item.hour, item.minute), (13, 0, 7));
+        assert_eq!(item.merchant, "(주)테스트상점");
     }
 
     #[test]

@@ -270,6 +270,7 @@ try {
     if ($sig -eq $previous) { $bitmap.Dispose(); break }   # 맨 위에 닿았다
     $previous = $sig
     [void]$out.Add(@(Read-Bitmap $bitmap))
+    if ($env:LEDGER_SHOTS) { $bitmap.Save((Join-Path $env:LEDGER_SHOTS ('{0:d4}.png' -f ($out.Count - 1))), [System.Drawing.Imaging.ImageFormat]::Png) }
     $bitmap.Dispose()
   }
 } finally {
