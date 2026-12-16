@@ -475,7 +475,14 @@ impl JobService {
             if let Some(company) = &row.company {
                 new.company.clone_from(company);
                 new.title.clone_from(&row.title);
-                new.external_id = Some(row.id.clone()).filter(|id| !id.is_empty());
+                if !row.id.is_empty() {
+                    new.external_id = Some(row.id.clone());
+                    // 마감된 공고는 원문을 볼 수 없다. 그래도 목록에 적힌 것만으로 남긴다.
+                    if let Ok(detail) = self.detail(site, &row.id, false).await {
+                        new.size = detail.size;
+                        new.deadline = detail.deadline;
+                    }
+                }
             } else {
                 // 처음 보는 공고는 공개 화면에서 회사와 직무를 확인한다.
                 let detail = self.detail(site, &row.id, false).await.map_err(|error| {
@@ -592,8 +599,12 @@ enum Merged {
 fn known<'a>(all: &'a [Application], site: Site, row: &Row) -> Option<&'a Application> {
     let mut here = all.iter().filter(|item| item.site == site);
     if let Some(company) = &row.company {
+        // 번호를 둘 다 아는데 다르면 같은 회사의 다른 공고다.
+        let other = |item: &Application| {
+            !row.id.is_empty() && item.external_id.as_ref().is_some_and(|id| *id != row.id)
+        };
         let same: Vec<&Application> = here
-            .filter(|item| store::same_company(&item.company, company))
+            .filter(|item| store::same_company(&item.company, company) && !other(item))
             .collect();
         return same
             .iter()

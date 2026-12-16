@@ -542,7 +542,7 @@ pub(crate) fn status(lines: &[String]) -> Option<Status> {
     }
 }
 
-/// 지원 현황을 읽는 스크립트. 원티드와 리멤버는 줄에 공고 링크가 없어 회사·직무 자리를 보고 읽는다.
+/// 지원 현황을 읽는 스크립트. 사이트마다 회사·직무·상태가 놓인 자리를 보고 읽는다(원티드·리멤버는 공고 링크도 없다).
 pub(crate) fn applied_script(site: Site, limit: usize) -> String {
     let pick = match site {
         Site::Wanted => {
@@ -558,7 +558,21 @@ pub(crate) fn applied_script(site: Site, limit: usize) -> String {
     return { company, title, lines: el.innerText.split('\n').filter((t) => ![title, company, '자세히 보기'].includes(t.trim())) };
   })"#
         }
-        _ => return rows_script(site, limit),
+        Site::Saramin => {
+            r#"[...document.querySelectorAll('._apply_list[data-rec_idx]')].map((el) => {
+    const at = (name) => el.querySelector(name)?.innerText ?? '', { rec_idx, company_nm, recruittitle } = el.dataset;
+    return { id: rec_idx, company: company_nm ?? '', title: recruittitle ?? '', lines: [at('.col_date'), ...at('.status').split('\n')].filter((t) => !/분석|통계/.test(t)) };
+  })"#
+        }
+        Site::Jobkorea => {
+            r#"[...document.querySelectorAll('tr')].filter((el) => el.querySelector('.apply-status')).map((el) => {
+    const at = (name) => el.querySelector(name)?.innerText ?? '';
+    const id = el.querySelector('a[href*="GI_Read/"]')?.getAttribute('href').match(/GI_Read\/(\d+)/)?.[1] ?? '';
+    const title = at('.description').trim().replace(/\s*\((마감|상시채용|~[\d/.]+)\)$/, '');
+    return { id, company: at('.company'), title, lines: [at('.apply-status'), at('.apply-progress'), at('.reading')] };
+  })"#
+        }
+        Site::Direct => return rows_script(site, limit),
     };
     format!(
         r#"(() => {{
@@ -570,7 +584,7 @@ pub(crate) fn applied_script(site: Site, limit: usize) -> String {
   return {{
     rows,
     title: document.title.slice(0, 120),
-    login: !!document.querySelector('input[type=password]'),
+    login: [...document.querySelectorAll('input[type=password]')].some((el) => el.getClientRects().length > 0),
     none: !rows.length && /(공고|결과|내역)[이가] 없습니다/.test(text),
     size: text.length,
     text: rows.length ? '' : text.replace(/\s*\n\s*/g, '\n').slice(0, 8000),
@@ -609,7 +623,7 @@ pub(crate) fn rows_script(site: Site, limit: usize) -> String {
   return {{
     rows: [...seen].map(([id, lines]) => ({{ id, lines }})),
     title: document.title.slice(0, 120),
-    login: !!document.querySelector('input[type=password]'),
+    login: [...document.querySelectorAll('input[type=password]')].some((el) => el.getClientRects().length > 0),
     size: document.body ? document.body.innerText.length : 0,
     text: seen.size ? '' : (document.body ? document.body.innerText : '').replace(/\s*\n\s*/g, '\n').slice(0, 8000),
   }};
@@ -623,7 +637,7 @@ pub(crate) const RESUME_SCRIPT: &str = r#"(() => ({
     .filter((t) => t.length < 120 && /\d{2,4}\s*[.\-\/년]\s*\d{1,2}\s*[.\-\/월]\s*\d{1,2}/.test(t) && /수정|업데이트|작성|저장|등록/.test(t))
     .slice(0, 20).map((t) => ({ id: '', lines: [t] })),
   title: document.title.slice(0, 120),
-  login: !!document.querySelector('input[type=password]'),
+  login: [...document.querySelectorAll('input[type=password]')].some((el) => el.getClientRects().length > 0),
   size: document.body.innerText.length,
 }))()"#;
 
