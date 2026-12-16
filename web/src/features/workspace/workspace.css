@@ -45,6 +45,25 @@
 }
 
 /* 새 프로젝트는 프로젝트 줄과 같은 모양의 첫 줄. */
+.side-peter {
+  flex: none;
+  margin-bottom: 6px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--border);
+}
+
+.side-peter img {
+  border-radius: 7px;
+}
+
+.side-peter .side-project:hover {
+  background: color-mix(in srgb, var(--surface) 60%, transparent) !important;
+}
+
+.side-peter .side-project[aria-current='page'] {
+  background: var(--surface) !important;
+}
+
 .side-new {
   flex: none;
   height: 40px !important;

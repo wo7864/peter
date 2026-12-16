@@ -16,6 +16,8 @@ export function withPanel(panels: GamePanel[], panel: GamePanel): GamePanel[] {
 }
 
 export type Route =
+  /** Peter 탭(보고 한 장)과 그 안의 지난 보고·알림 설정. */
+  | { page: 'peter'; view: PeterView }
   | { page: 'work' }
   | { page: 'games'; game: string | null; panels: GamePanel[]; doc: string | null }
   /** 캘린더 페이지. 보기·날짜는 캘린더 기능이 `#calendar/...` 해시에서 직접 읽는다. */
@@ -31,11 +33,15 @@ export type Route =
   /** 휴대폰의 더보기 화면과 그 하위 화면. 넓은 화면은 작업 공간으로 보여 준다. */
   | { page: 'more'; section: MoreSection | null }
 
+/** Peter 탭의 화면: 보고, 지난 보고, 알림 설정. */
+export type PeterView = 'home' | 'reports' | 'settings'
+
 /** 더보기의 하위 화면: 예약 실행, 화면·브라우저 패널, 알림 설정. */
 export type MoreSection = 'schedules' | 'panel' | 'notify'
 
 const MORE_SECTIONS: MoreSection[] = ['schedules', 'panel', 'notify']
 
+const PETER_PREFIX = '#peter'
 const GAMES_PREFIX = '#games'
 const CALENDAR_PREFIX = '#calendar'
 const LEDGER_PREFIX = '#ledger'
@@ -46,6 +52,10 @@ const MORE_PREFIX = '#more'
 
 /** `#games/<게임>/<서랍,서랍>/<문서>` 해시를 읽는다. 다른 해시(`#token=` 등)는 작업 공간이다. */
 export function parseRoute(hash: string): Route {
+  if (hash.startsWith(PETER_PREFIX)) {
+    const view = hash.slice(PETER_PREFIX.length + 1)
+    return { page: 'peter', view: view === 'reports' || view === 'settings' ? view : 'home' }
+  }
   if (hash.startsWith(CALENDAR_PREFIX)) return { page: 'calendar' }
   if (hash.startsWith(LEDGER_PREFIX)) return { page: 'ledger' }
   if (hash.startsWith(JOBS_PREFIX)) return { page: 'jobs' }
@@ -75,6 +85,7 @@ export function parseRoute(hash: string): Route {
 
 export function routeHash(route: Route): string {
   if (route.page === 'work') return ''
+  if (route.page === 'peter') return route.view === 'home' ? PETER_PREFIX : `${PETER_PREFIX}/${route.view}`
   if (route.page === 'calendar') return CALENDAR_PREFIX
   if (route.page === 'ledger') return LEDGER_PREFIX
   if (route.page === 'jobs') return JOBS_PREFIX

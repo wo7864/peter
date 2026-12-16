@@ -1,0 +1,311 @@
+import { useState, type FormEvent, type ReactNode } from 'react'
+import { postJson, putJson } from '../../shared/api/http'
+import { usePolled } from '../../shared/api/usePolled'
+import { Icon } from '../../shared/ui/icons'
+import { showToast } from '../../shared/ui/toastStore'
+import { NotificationSettings } from '../calendar/Sidebar'
+import { answerText } from '../chat/decision'
+import type { PeterView } from '../games/route'
+import { useProjects } from '../projects/useProjects'
+import { elapsed } from '../widget/model'
+import { clock, dayName, LINE_ICON, PETER_TITLE, RULES, WHEN, type Ask, type Line, type Overview, type Report, type Settings } from './model'
+import './brief.css'
+
+const POLL_MS = 10_000
+const SLOW_MS = 60_000
+
+interface Props {
+  view: PeterView
+  onView: (view: PeterView) => void
+  /** 다른 화면(`#ledger` 등)을 연다. */
+  onOpen: (href: string) => void
+  onOpenSession: (id: string) => void
+  /** 휴대폰은 제목 줄을 화면 틀이 그린다. */
+  mobile?: boolean
+}
+
+const reason = (cause: unknown): string => (cause instanceof Error ? cause.message : String(cause))
+
+/** Peter 탭: 답할 것, 하고 있는 일, 끝난 일, 오늘과 살펴본 것을 한 장으로 보고한다. */
+export function PeterPage({ view, onView, onOpen, onOpenSession, mobile = false }: Props) {
+  if (view === 'home') return <Home mobile={mobile} onView={onView} onOpen={onOpen} onOpenSession={onOpenSession} />
+  return (
+    <div className="pt" data-mobile={mobile || undefined}>
+      <div className="pt-scroll m-scroll">
+        <div className="pt-narrow">
+          {!mobile && (
+            <header className="pt-sub">
+              <button type="button" className="pt-quiet" aria-label="Peter로 돌아가기" onClick={() => onView('home')}>
+                <Icon name="back" size={18} />
+              </button>
+              <h1>{PETER_TITLE[view]}</h1>
+            </header>
+          )}
+          {view === 'reports' ? <Reports /> : <AlertSettings />}
+        </div>
+      </div>
+    </div>
+  )
+}
+
+function Home({ mobile, onView, onOpen, onOpenSession }: Required<Omit<Props, 'view'>>) {
+  const { data, error, refresh } = usePolled<Overview>('/api/brief', { intervalMs: POLL_MS, errorLabel: '보고를 읽지 못했습니다' })
+  /** 방금 답한 질문. 서버가 반영할 때까지 다시 보이지 않게 한다. */
+  const [answered, setAnswered] = useState<string[]>([])
+
+  const answer = async (ask: Ask, option: string) => {
+    const key = keyOf(ask)
+    setAnswered((list) => [...list, key])
+    try {
+      await postJson(`/api/sessions/${ask.session}/messages`, { text: answerText(ask.question, option) })
+      await refresh()
+    } catch (cause) {
+      showToast(`답을 보내지 못했습니다: ${reason(cause)}`, 'error')
+    }
+    setAnswered((list) => list.filter((other) => other !== key))
+  }
+
+  const asks = data?.asks.filter((ask) => !answered.includes(keyOf(ask))) ?? []
+  const lines = (list: Line[]) => list.map((line) => <LineRow key={`${line.kind}:${line.title}`} line={line} onOpen={onOpen} />)
+
+  return (
+    <div className="pt" data-mobile={mobile || undefined}>
+      <div className="pt-scroll m-scroll">
+        <div className="pt-wide">
+          <header className="pt-head">
+            <span>
+              {data && [dayName(data.now), data.reported_at && !mobile && `${clock(data.reported_at)} 보고`, `${clock(data.now)} 새로 고침`].filter(Boolean).join(' · ')}
+            </span>
+            {!mobile && (
+              <>
+                <button type="button" className="pt-quiet" onClick={() => onView('reports')}>
+                  <Icon name="history" size={17} /> 지난 보고
+                </button>
+                <button type="button" className="pt-quiet" onClick={() => onView('settings')}>
+                  <Icon name="bell" size={17} /> 알림 설정
+                </button>
+              </>
+            )}
+          </header>
+          {error && (
+            <p className="pt-error" role="alert">
+              {error}
+            </p>
+          )}
+          {data && (
+            <>
+              <h1 className="pt-headline">{data.headline}</h1>
+              <div className="pt-grid">
+                <div>
+                  {asks.length > 0 && (
+                    <Section title="답해 주실 것">
+                      {asks.map((ask) => (
+                        <li key={keyOf(ask)} className="pt-ask">
+                          <button type="button" className="pt-open" title="대화 열기" onClick={() => onOpenSession(ask.session)}>
+                            <small>
+                              <i className="pt-dot" data-tone="wait" />
+                              {[ask.project_name, ask.title].filter(Boolean).join(' · ')}
+                            </small>
+                            <strong>{ask.question}</strong>
+                          </button>
+                          <div className="pt-options">
+                            {ask.options.map((option, index) => (
+                              <button key={option} type="button" className={index === 0 ? 'pt-first' : undefined} onClick={() => void answer(ask, option)}>
+                                {option}
+                              </button>
+                            ))}
+                          </div>
+                        </li>
+                      ))}
+                    </Section>
+                  )}
+                  {data.running.length > 0 && (
+                    <Section title="지금 하는 일">
+                      {data.running.map((work) => (
+                        <Row
+                          key={work.session}
+                          mark={<i className="pt-dot" data-tone="run" />}
+                          title={work.title}
+                          detail={[work.project_name, work.activity].filter(Boolean).join(' · ')}
+                          side={work.at === null ? '' : elapsed(work.at, data.now).replace(/(분|시간)$/, '$1째')}
+                          onClick={() => onOpenSession(work.session)}
+                        />
+                      ))}
+                    </Section>
+                  )}
+                  {data.done.length > 0 && (
+                    <Section title="끝난 일">
+                      {data.done.map((work) => (
+                        <Row
+                          key={work.session}
+                          mark={<Icon name="check" size={17} />}
+                          title={work.title}
+                          detail={work.project_name}
+                          side={work.at === null ? '' : clock(work.at)}
+                          onClick={() => onOpenSession(work.session)}
+                        />
+                      ))}
+                    </Section>
+                  )}
+                  {asks.length + data.running.length + data.done.length === 0 && <p className="pt-none">맡긴 일이 모두 정리됐어요.</p>}
+                </div>
+                <aside>
+                  <Section title="오늘">{data.today.length > 0 ? lines(data.today) : <li className="pt-none">남은 일정이 없어요.</li>}</Section>
+                  {data.notes.length > 0 && <Section title="살펴본 것">{lines(data.notes)}</Section>}
+                  {data.problems.map((problem) => (
+                    <p key={problem} className="pt-none">
+                      {problem}
+                    </p>
+                  ))}
+                </aside>
+              </div>
+            </>
+          )}
+        </div>
+      </div>
+      <Composer onSent={onOpenSession} />
+    </div>
+  )
+}
+
+function keyOf(ask: Ask): string {
+  return `${ask.session}:${ask.question}`
+}
+
+function Section({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <section className="pt-section">
+      <h2>{title}</h2>
+      <ul>{children}</ul>
+    </section>
+  )
+}
+
+function Row({ mark, title, detail, side, onClick }: { mark: ReactNode; title: string; detail: string; side?: string; onClick: () => void }) {
+  return (
+    <li>
+      <button type="button" className="pt-row" onClick={onClick}>
+        <span className="pt-mark">{mark}</span>
+        <span className="pt-main">
+          <span>{title}</span>
+          {detail && <small>{detail}</small>}
+        </span>
+        {side && <time>{side}</time>}
+      </button>
+    </li>
+  )
+}
+
+function LineRow({ line, onOpen }: { line: Line; onOpen: (href: string) => void }) {
+  return <Row mark={<Icon name={LINE_ICON[line.kind]} size={18} />} title={line.title} detail={line.detail} onClick={() => onOpen(line.href)} />
+}
+
+/** 기본 프로젝트의 Peter에게 시키고 그 대화를 연다. */
+function Composer({ onSent }: { onSent: (session: string) => void }) {
+  const session = useProjects((state) => state.list.find((item) => item.project.is_default)?.project.coordinator)
+  const [text, setText] = useState('')
+  const [sending, setSending] = useState(false)
+
+  const send = async (event: FormEvent) => {
+    event.preventDefault()
+    const body = text.trim()
+    if (!body || sending || !session) return
+    setSending(true)
+    try {
+      await postJson(`/api/sessions/${session}/messages`, { text: body })
+      onSent(session)
+    } catch (cause) {
+      showToast(`보내지 못했습니다: ${reason(cause)}`, 'error')
+      setSending(false)
+    }
+  }
+
+  return (
+    <form className="pt-composer" onSubmit={(event) => void send(event)}>
+      <input aria-label="Peter에게 시키기" placeholder="Peter에게 시키기" value={text} onChange={(event) => setText(event.target.value)} />
+      <button type="submit" aria-label="보내기" disabled={!text.trim() || sending || !session}>
+        <Icon name="send" size={19} />
+      </button>
+    </form>
+  )
+}
+
+function Reports() {
+  const { data, error } = usePolled<Report[]>('/api/brief/reports', { intervalMs: SLOW_MS, errorLabel: '지난 보고를 읽지 못했습니다' })
+  if (error) return <p className="pt-error">{error}</p>
+  if (!data) return null
+  if (data.length === 0) return <p className="pt-none">아직 남은 보고가 없어요. 아침 보고가 오면 여기에 모여요.</p>
+  return data.map((report) => (
+    <section key={report.date} className="pt-report">
+      <h2>
+        {dayName(report.date)} <small>{clock(report.at)}</small>
+      </h2>
+      <p>{report.headline}</p>
+      {report.lines.length > 0 && (
+        <ul>
+          {report.lines.map((line, index) => (
+            <li key={index}>{line}</li>
+          ))}
+        </ul>
+      )}
+    </section>
+  ))
+}
+
+function AlertSettings() {
+  const { data, error, setData, refresh } = usePolled<Settings>('/api/brief/settings', { intervalMs: SLOW_MS, errorLabel: '설정을 읽지 못했습니다' })
+  if (!data) return error ? <p className="pt-error">{error}</p> : null
+
+  const save = async (change: Partial<Settings>) => {
+    const next = { ...data, ...change }
+    setData(() => next)
+    try {
+      await putJson('/api/brief/settings', next)
+    } catch (cause) {
+      showToast(`설정을 저장하지 못했습니다: ${reason(cause)}`, 'error')
+      void refresh()
+    }
+  }
+  const time = (label: string, key: 'time' | 'quiet_from' | 'quiet_to', disabled: boolean) => (
+    <input type="time" aria-label={label} value={data[key]} disabled={disabled} onChange={(event) => event.target.value && void save({ [key]: event.target.value })} />
+  )
+
+  return (
+    <div className="pt-settings">
+      <div className="pt-set">
+        <label>
+          <input type="checkbox" checked={data.enabled} onChange={(event) => void save({ enabled: event.target.checked })} /> 아침 보고
+        </label>
+        {time('아침 보고 시각', 'time', !data.enabled)}
+      </div>
+      <div className="pt-set">
+        <label>
+          <input type="checkbox" checked={data.quiet} onChange={(event) => void save({ quiet: event.target.checked })} /> 조용한 시간
+        </label>
+        <span>
+          {time('조용한 시간 시작', 'quiet_from', !data.quiet)} ~ {time('조용한 시간 끝', 'quiet_to', !data.quiet)}
+        </span>
+      </div>
+      <h2>이럴 때 알려요</h2>
+      {RULES.map((rule) => (
+        <div key={rule.id} className="pt-set">
+          <div>
+            {rule.label}
+            <small>{rule.detail}</small>
+          </div>
+          <div className="pt-seg" role="group" aria-label={rule.label}>
+            {WHEN.map((when) => (
+              <button key={when.id} type="button" aria-pressed={data.rules[rule.id] === when.id} onClick={() => void save({ rules: { ...data.rules, [rule.id]: when.id } })}>
+                {when.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      ))}
+      <p className="pt-none">일정 알림은 캘린더에서 정한 시각에 그대로 와요.</p>
+      <div className="cal-side pt-device">
+        <NotificationSettings />
+      </div>
+    </div>
+  )
+}

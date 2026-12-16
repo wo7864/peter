@@ -16,6 +16,11 @@ use crate::{ProjectService, SessionManager, TurnNotice, calendar::CalendarServic
 /// 턴 끝 알림 본문의 최대 글자 수.
 const TURN_BODY_CHARS: usize = 140;
 
+/// 턴 끝 알림을 지금 보내도 되는지 정하는 쪽(조용한 시간, 알림 설정).
+pub trait AlertGate: Send + Sync {
+    fn allow(&self, notice: &TurnNotice) -> bool;
+}
+
 pub struct PushService {
     store: Arc<dyn PushStore>,
     sender: Arc<dyn PushSender>,
@@ -109,6 +114,7 @@ impl PushService {
         self: Arc<Self>,
         sessions: Arc<SessionManager>,
         projects: Option<Arc<ProjectService>>,
+        gate: Option<Arc<dyn AlertGate>>,
     ) {
         let mut notices = sessions.subscribe_turns();
         loop {
@@ -129,7 +135,9 @@ impl PushService {
                 Some(true) => notice.coding = true,
                 None => {}
             }
-            if let Some(message) = turn_message(&notice) {
+            if let Some(message) = turn_message(&notice)
+                && gate.as_ref().is_none_or(|gate| gate.allow(&notice))
+            {
                 self.notify(&message, None).await;
             }
         }

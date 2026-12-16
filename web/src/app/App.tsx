@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
+import { PeterPage } from '../features/brief/PeterPage'
+import { startAtPeter } from '../features/brief/start'
 import { AuthGate } from '../features/auth/AuthGate'
 import { BootScreen } from '../features/auth/BootScreen'
 import { CalendarPage } from '../features/calendar/CalendarPage'
@@ -102,6 +104,8 @@ export function App({ children, waiting = <BootScreen /> }: { children?: ReactNo
 }
 
 function Workspace() {
+  // 첫 화면을 정한 뒤에 아래 화면이 주소를 읽는다.
+  useState(startAtPeter)
   const narrow = useNarrowScreen()
   useProjectPolling()
   const schedules = useSchedules()
@@ -124,7 +128,7 @@ function DesktopShell({ schedules, usage }: { schedules: ReturnType<typeof useSc
     useSidebar.setState({ mounted: true })
     return () => useSidebar.setState({ mounted: false })
   }, [])
-  const page: SidePage = route.page === 'calendar' || route.page === 'ledger' || route.page === 'jobs' || route.page === 'tokens' || route.page === 'games' ? route.page : 'work'
+  const page: SidePage = route.page === 'peter' || route.page === 'calendar' || route.page === 'ledger' || route.page === 'jobs' || route.page === 'tokens' || route.page === 'games' ? route.page : 'work'
 
   useSessionLinks((id) => {
     navigate({ page: 'work' })
@@ -166,12 +170,29 @@ function DesktopShell({ schedules, usage }: { schedules: ReturnType<typeof useSc
         open={new Set(front.map((column) => column.project))}
         page={page}
         onPage={(next) =>
-          navigate(next === 'games' ? { page: 'games', game: null, panels: [], doc: null } : { page: next })
+          navigate(
+            next === 'games'
+              ? { page: 'games', game: null, panels: [], doc: null }
+              : next === 'peter'
+                ? { page: 'peter', view: 'home' }
+                : { page: next },
+          )
         }
         schedules={schedules}
         usage={usage}
       />
-      {route.page === 'calendar' ? (
+      {route.page === 'peter' ? (
+        <div key="peter" className="page">
+          <PeterPage
+            view={route.view}
+            onView={(view) => navigate({ page: 'peter', view })}
+            onOpen={(href) => {
+              window.location.hash = href
+            }}
+            onOpenSession={showSession}
+          />
+        </div>
+      ) : route.page === 'calendar' ? (
         <div key="calendar" className="page">
           <CalendarPage onOpenSession={showSession} />
         </div>
