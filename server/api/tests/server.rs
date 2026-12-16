@@ -147,6 +147,7 @@ async fn spawn_server_extras(
     projects.attach(Arc::clone(&sessions));
     tokio::spawn(Arc::clone(&projects).run_relay());
     let services = Services {
+        voice: None,
         projects,
         calendar,
         ledger: Arc::new(ledger::Ledger::in_memory(ledger::Config::default()).unwrap()),

@@ -201,6 +201,7 @@ dependencies = [
  "anyhow",
  "api",
  "async-trait",
+ "base64 0.22.1",
  "calendar",
  "chrono",
  "chrono-tz",

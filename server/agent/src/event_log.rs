@@ -282,6 +282,7 @@ mod tests {
     fn an_open_question_lasts_until_the_user_answers() {
         let log = EventLog::new();
         log.emit(AgentEvent::UserMessage {
+            voice_ms: None,
             text: "go".into(),
             queued: false,
             from: None,
@@ -303,6 +304,7 @@ mod tests {
             Some(("어느 쪽?".to_owned(), vec!["가".to_owned(), "나".to_owned()]))
         );
         log.emit(AgentEvent::UserMessage {
+            voice_ms: None,
             text: "[결정] 병합".into(),
             queued: false,
             from: None,
@@ -316,6 +318,7 @@ mod tests {
         let log = EventLog::new();
         assert_eq!(log.last_reply(), None);
         log.emit(AgentEvent::UserMessage {
+            voice_ms: None,
             text: "hi".into(),
             queued: false,
             from: None,
@@ -337,6 +340,7 @@ mod tests {
         });
         assert_eq!(log.last_reply().as_deref(), Some("정리했어요"));
         log.emit(AgentEvent::UserMessage {
+            voice_ms: None,
             text: "또".into(),
             queued: false,
             from: None,

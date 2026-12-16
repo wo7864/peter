@@ -67,6 +67,7 @@ fn round_trips_sessions_events_and_state_across_reopen() {
         event(
             1,
             AgentEvent::UserMessage {
+                voice_ms: None,
                 text: "hi".into(),
                 queued: false,
                 from: None,
@@ -385,6 +386,7 @@ fn reads_legacy_user_message_event_without_attachments() {
     assert_eq!(
         parsed,
         AgentEvent::UserMessage {
+            voice_ms: None,
             text: "legacy".into(),
             queued: false,
             from: None,

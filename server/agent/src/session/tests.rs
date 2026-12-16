@@ -109,6 +109,7 @@ async fn restoring_closes_a_turn_cut_off_by_a_restart() {
         .unwrap();
     for (seq, event) in [
         AgentEvent::UserMessage {
+            voice_ms: None,
             text: "hi".into(),
             queued: false,
             from: None,

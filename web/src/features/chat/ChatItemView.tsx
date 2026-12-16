@@ -12,6 +12,8 @@ import { DecisionCard } from './DecisionCard'
 import { decisionOf } from './decision'
 import type { ChatItem } from './model'
 import { useChatStore } from './store'
+import { clock } from '../voice/recorder'
+import { Icon } from '../../shared/ui/icons'
 
 /** CLI가 보내는 사용 한도 알림("You've hit your 5-hour limit · resets …"). */
 const LIMIT_NOTICE = /hit your .*limit|usage limit|limit reached/i
@@ -24,6 +26,11 @@ export function ChatItemView({ item, sessionId }: { item: ChatItem; sessionId?: 
       return (
         <div className="item user" data-from={item.from}>
           {item.from && <span className="from">{FROM_LABEL[item.from]}</span>}
+          {item.voiceMs !== undefined && (
+            <span className="voice-tag">
+              <Icon name="mic" size={13} /> 음성 · {clock(item.voiceMs)}
+            </span>
+          )}
           {sessionId && item.attachments && item.attachments.length > 0 && (
             <AttachmentGallery sessionId={sessionId} attachments={item.attachments} />
           )}

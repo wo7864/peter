@@ -873,16 +873,27 @@ impl ProjectService {
         text: String,
         attachments: Vec<StoredAttachment>,
     ) {
+        self.send_from_user(session, text, attachments, None);
+    }
+
+    /// [`Self::send_with_attachments`]에, 음성으로 보냈으면 녹음 길이(ms)를 더한다.
+    pub fn send_from_user(
+        &self,
+        session: &Session,
+        text: String,
+        attachments: Vec<StoredAttachment>,
+        voice_ms: Option<u64>,
+    ) {
         if let Some(brief) = self.link(session.id()).and_then(|link| link.pending) {
             let _ = self.store.set_pending(session.id(), None);
             self.dispatch(session, brief);
         }
-        self.deliver_with_attachments(session, text.clone(), text, None, attachments);
+        self.deliver_with_attachments(session, text.clone(), text, None, attachments, voice_ms);
     }
 
     /// 프로젝트 세션의 첫 메시지에는 역할·지침·메모리를 붙이고, 라우터면 코디네이터를 Claude로 보낸다.
     fn deliver(&self, session: &Session, shown: String, text: String, from: Option<MessageFrom>) {
-        self.deliver_with_attachments(session, shown, text, from, Vec::new());
+        self.deliver_with_attachments(session, shown, text, from, Vec::new(), None);
     }
 
     fn deliver_with_attachments(
@@ -892,6 +903,7 @@ impl ProjectService {
         text: String,
         from: Option<MessageFrom>,
         attachments: Vec<StoredAttachment>,
+        voice_ms: Option<u64>,
     ) {
         // 가계부 대화는 프로젝트에 속하지 않는다. 예전 연결이 남았어도 스레드 역할을 달지 않는다.
         let link = self.link(session.id()).filter(|_| {
@@ -906,11 +918,17 @@ impl ProjectService {
                 // 가계부 대화: 보고 있는 달의 요약을 붙이고, 긴 대화는 CLI 대화만 새로 연다.
                 let (events, _) = session.log().subscribe(0);
                 let context = sessions.and_then(|sessions| sessions.ledger_context());
-                let (model_text, options) = crate::ledger_turn::prepare(context, &text, &events);
+                let (model_text, mut options) =
+                    crate::ledger_turn::prepare(context, &text, &events);
+                options.voice_ms = voice_ms;
                 session.send_with_options(shown, model_text, from, attachments, options);
                 return;
             }
-            session.send_as_with_attachments(shown, text, from, attachments);
+            let options = TurnOptions {
+                voice_ms,
+                ..TurnOptions::default()
+            };
+            session.send_with_options(shown, text, from, attachments, options);
             return;
         };
         let mut text = text;
@@ -935,6 +953,7 @@ impl ProjectService {
         }
         let mut options = self.turn_options(session, project.as_ref(), link.role, &query, from);
         options.trace.sections = sections;
+        options.voice_ms = voice_ms;
         if link.role == ProjectRole::Coordinator && from.is_none() {
             let quiet = self.take_quiet(&link.project);
             if !quiet.is_empty() {
@@ -2660,6 +2679,7 @@ mod tests {
     fn transcript_keeps_messages_and_text() {
         let events: Vec<domain::event::SessionEvent> = [
             AgentEvent::UserMessage {
+                voice_ms: None,
                 text: "do it".into(),
                 queued: false,
                 from: None,
@@ -2843,6 +2863,7 @@ mod tests {
     #[test]
     fn a_long_talk_keeps_the_first_task_in_the_preface() {
         let message = |text: &str| AgentEvent::UserMessage {
+            voice_ms: None,
             text: text.into(),
             queued: false,
             from: None,

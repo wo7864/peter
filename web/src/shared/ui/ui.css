@@ -207,6 +207,12 @@
   animation: mo-drop var(--dur-base) var(--ease-out);
 }
 
+.m-toast-action {
+  margin-left: 12px;
+  font-weight: 700;
+  text-decoration: underline;
+}
+
 .m-toast[data-tone='error'] {
   background: var(--error);
   color: #fff;

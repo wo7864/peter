@@ -12,7 +12,7 @@ export function ToastHost() {
 
   useEffect(() => {
     if (!message) return
-    const timer = window.setTimeout(clear, TOAST_MS)
+    const timer = window.setTimeout(clear, message.action?.ms ?? TOAST_MS)
     return () => window.clearTimeout(timer)
   }, [message, clear])
 
@@ -27,8 +27,18 @@ function Toast({ message, onClose }: { message: ToastMessage; onClose: () => voi
   const ref = useRef<HTMLButtonElement>(null)
   useLeave(ref, 'toast')
   return (
-    <button type="button" ref={ref} className="m-toast" data-tone={message.tone} onClick={onClose}>
+    <button
+      type="button"
+      ref={ref}
+      className="m-toast"
+      data-tone={message.tone}
+      onClick={() => {
+        message.action?.run()
+        onClose()
+      }}
+    >
       {message.text}
+      {message.action && <span className="m-toast-action">{message.action.label}</span>}
     </button>
   )
 }

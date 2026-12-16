@@ -209,6 +209,7 @@ export class Backend {
       const session = this.addThread(m[1], (body().title as string | undefined) ?? null)
       return this.respond(route, { id: session.id })
     }
+    if (path === '/api/voice/transcribe' && method === 'POST') return this.respond(route, { text: '받아 적은 말입니다', audio_ms: 2000, latency_ms: 300 })
     if ((m = path.match(/^\/api\/sessions\/([^/]+)$/))) return this.respond(route, this.sessionInfo(m[1]))
     if ((m = path.match(/^\/api\/sessions\/([^/]+)\/messages$/)) && method === 'POST') {
       const text = String(body().text)

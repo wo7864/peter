@@ -143,6 +143,7 @@ mod tests {
             event(
                 1,
                 AgentEvent::UserMessage {
+                    voice_ms: None,
                     text: "[화면: 2026-12]\n월 저축 목표는 50만원이야".into(),
                     queued: false,
                     from: None,

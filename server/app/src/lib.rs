@@ -7,6 +7,7 @@ mod jobs_chat;
 mod ledger_chat;
 mod tokens_chat;
 mod tailscale;
+mod voice;
 
 use std::{
     future::Future,
@@ -318,6 +319,8 @@ pub async fn start(config: Config) -> anyhow::Result<RunningServer> {
     };
     let jobs_import = config.db.with_file_name("jobs-import.json");
     let db_path = config.db.clone();
+    let voice = voice::Sidecar::open(&config.db.with_file_name("stt"), Arc::clone(&traces))
+        .map(|sidecar| sidecar as Arc<dyn domain::voice::Transcriber>);
     let (sessions, usage, router) =
         build_sessions(config, tools, Arc::clone(&store), Arc::clone(&traces)).await?;
     let sessions = sessions
@@ -445,6 +448,7 @@ pub async fn start(config: Config) -> anyhow::Result<RunningServer> {
     let drain_sessions = Arc::clone(&sessions);
     let drain_schedules = Arc::clone(&schedules);
     let services = api::Services {
+        voice,
         ledger,
         ledger_model: Some(ledger_model),
         tokens: token_stats,

@@ -15,7 +15,9 @@ async function request(path: string, init: RequestInit = {}): Promise<Response> 
     ...init,
     headers: {
       Authorization: `Bearer ${authToken()}`,
-      ...(init.body ? { 'Content-Type': 'application/json' } : {}),
+      ...(init.body
+        ? { 'Content-Type': init.body instanceof Blob ? init.body.type || 'application/octet-stream' : 'application/json' }
+        : {}),
     },
   })
   if (!response.ok) {
@@ -41,6 +43,11 @@ export async function postJson<T>(path: string, body?: unknown): Promise<T | nul
   })
   const text = await response.text()
   return text ? (JSON.parse(text) as T) : null
+}
+
+/** 파일(녹음 등)을 본문 그대로 보낸다. */
+export async function postBlob<T>(path: string, body: Blob): Promise<T> {
+  return (await (await request(path, { method: 'POST', body })).json()) as T
 }
 
 export async function patchJson<T>(path: string, body: unknown): Promise<T> {

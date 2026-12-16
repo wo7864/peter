@@ -42,6 +42,8 @@ impl TurnMessage {
 /// 입력 하나에 딸린 실행 설정. 지원하지 않는 백엔드는 무시한다.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TurnOptions {
+    /// 음성으로 보낸 메시지의 녹음 길이(ms). 화면 표시용이다.
+    pub voice_ms: Option<u64>,
     /// 추론 강도(예: `medium`). 없으면 백엔드 기본값.
     pub effort: Option<String>,
     /// 모델에 보여 줄 우리 도구 이름. 없으면 전부.

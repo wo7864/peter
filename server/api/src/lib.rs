@@ -19,6 +19,7 @@ mod schedules;
 mod screen;
 mod self_heal;
 mod sessions;
+mod voice;
 mod web;
 mod widget;
 mod ws;
@@ -57,6 +58,8 @@ pub use ws::{ClientMessage, ServerMessage, WS_PROTOCOL};
 /// 서버가 쓰는 유스케이스와 포트. 핸들러가 공유하는 상태이기도 하다.
 #[derive(Clone)]
 pub struct Services {
+    /// 음성 인식. 파이썬 환경이 없으면 `None`.
+    pub voice: Option<Arc<dyn domain::voice::Transcriber>>,
     pub sessions: Arc<SessionManager>,
     /// 프로젝트·스레드·아티팩트.
     pub projects: Arc<ProjectService>,
@@ -119,6 +122,11 @@ pub fn router(guard: GuardConfig, services: Services) -> Router {
     let web_dist = services.web_dist.clone();
     let api = Router::new()
         .route("/api/health", get(health))
+        .route(
+            "/api/voice/transcribe",
+            post(voice::transcribe)
+                .layer(axum::extract::DefaultBodyLimit::max(voice::MAX_AUDIO_BYTES)),
+        )
         .route("/api/sessions", get(sessions::list))
         .route(
             "/api/sessions/{id}",
