@@ -152,6 +152,9 @@ pub struct ApplicationChange {
     pub summary: Option<String>,
     pub fit: Option<i64>,
     pub fit_reason: Option<String>,
+    /// 사이트에 작성만 해 둔 상태. 동기화만 바꾼다.
+    #[serde(skip)]
+    pub draft: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -268,6 +271,13 @@ pub(crate) fn now() -> String {
 
 pub(crate) fn today() -> NaiveDate {
     Local::now().date_naive()
+}
+
+/// 회사 이름이 같은지. `망고부스트`와 `(주)망고부스트코리아`처럼 한쪽이 다른 쪽으로 시작해도 같다고 본다.
+pub(crate) fn same_company(a: &str, b: &str) -> bool {
+    let (a, b) = (company_key(a), company_key(b));
+    let (short, long) = if a.len() < b.len() { (&a, &b) } else { (&b, &a) };
+    short == long || (short.chars().count() >= 3 && long.starts_with(short.as_str()))
 }
 
 /// 중복 검사용 회사 이름. 법인 표시·괄호 안 설명·빈칸·기호를 빼고 소문자로 만든다.
@@ -710,7 +720,7 @@ impl Store {
                 params![
                     id,
                     status.id(),
-                    old.draft && status == Status::Candidate,
+                    change.draft.unwrap_or(old.draft) && status == Status::Candidate,
                     applied_at,
                     change.resume.or(old.resume),
                     keep(change.memo, old.memo)

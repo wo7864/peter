@@ -26,6 +26,8 @@ const TRIES: u32 = 8;
 const WAIT: Duration = Duration::from_millis(800);
 /// 지원 현황에서 한 번에 읽는 공고 수.
 const APPLIED_ROWS: usize = 60;
+/// 지원 현황에서 넘겨 볼 쪽 수.
+const APPLIED_PAGES: usize = 10;
 
 /// 사이트 하나를 맞춘 결과.
 #[derive(Debug, Clone, Serialize)]
@@ -197,6 +199,7 @@ impl JobService {
                 .map(|row| Row {
                     id: row.id,
                     lines: sites::tidy(row.lines),
+                    ..row
                 })
                 .collect();
             (rows, page.size)
@@ -312,7 +315,7 @@ impl JobService {
             let mut page: Page = serde_json::from_value(value)
                 .map_err(|error| format!("화면을 읽지 못했습니다: {error}"))?;
             page.url = reader.url().await.unwrap_or_default();
-            let done = !page.rows.is_empty() || page.needs_login() || page.blocked();
+            let done = !page.rows.is_empty() || page.none || page.needs_login() || page.blocked();
             last = page;
             if done {
                 break;
@@ -361,47 +364,77 @@ impl JobService {
     }
 
     async fn sync_site(&self, reader: &dyn PageReader, site: Site) -> Result<SiteSync> {
-        let url = site.applied_url().ok_or("지원 현황 화면이 없는 곳입니다")?;
-        let page = self
-            .page(reader, url, &sites::rows_script(site, APPLIED_ROWS))
-            .await?;
-        if page.blocked() {
-            return Ok(SiteSync::new(
-                site,
-                "blocked",
-                Some("사이트가 자동 접근을 막았습니다. 상태를 직접 적어 주세요"),
-            ));
-        }
-        // 로그인하지 않으면 로그인 화면이나 첫 화면으로 넘기는 사이트가 있다(잡코리아는 첫 화면).
-        if page.needs_login() || !page.stayed_at(url) {
-            self.store
-                .set_meta(&format!("unread_{}", site.id()), &page.url)?;
-            return Ok(SiteSync::new(site, "login", Some("로그인이 필요합니다")));
-        }
-        // 공고 링크만 있고 지원 상태·날짜가 없는 카드는 추천 공고다.
-        let rows: Vec<&Row> = page
-            .rows
-            .iter()
-            .filter(|row| sites::status(&row.lines).is_some())
-            .collect();
         let mut result = SiteSync::new(site, "ok", None);
-        result.found = rows.len();
-        if rows.is_empty() {
-            result.state = "empty";
-            // 왜 못 읽었는지 볼 수 있게 화면 글을 이 컴퓨터의 DB에만 남긴다.
-            self.store.set_meta(
-                &format!("unread_{}", site.id()),
-                &format!("{}\n{}\n{:?}", page.url, page.text, page.rows),
-            )?;
-            result.message = Some("지원 내역을 찾지 못했습니다. 지원한 곳이 있는데 이렇게 나오면 상태를 직접 적어 주세요".into());
-        }
-        for row in rows {
-            match self.merge(site, row).await {
-                Ok(Some(Merged::Added(text))) => result.added.push(text),
-                Ok(Some(Merged::Changed(text))) => result.changed.push(text),
-                Ok(None) => {}
-                Err(error) => result.message = Some(error),
+        let mut unread = false;
+        for list in site.listings() {
+            // 원티드는 한 쪽에 열 건씩 보여 준다.
+            for number in 1..=APPLIED_PAGES {
+                let url = if site == Site::Wanted && number > 1 {
+                    format!(
+                        "{}?page={number}&offset={}&limit=10",
+                        list.url,
+                        (number - 1) * 10
+                    )
+                } else {
+                    list.url.to_owned()
+                };
+                let page = self
+                    .page(reader, &url, &sites::applied_script(site, APPLIED_ROWS))
+                    .await?;
+                if page.blocked() {
+                    return Ok(SiteSync::new(
+                        site,
+                        "blocked",
+                        Some("사이트가 자동 접근을 막았습니다. 상태를 직접 적어 주세요"),
+                    ));
+                }
+                // 로그인하지 않으면 로그인 화면이나 첫 화면으로 넘기는 사이트가 있다(잡코리아는 첫 화면).
+                if page.needs_login() || !page.stayed_at(list.url) {
+                    self.store
+                        .set_meta(&format!("unread_{}", site.id()), &page.url)?;
+                    return Ok(SiteSync::new(site, "login", Some("로그인이 필요합니다")));
+                }
+                // 공고 링크만 있고 지원 상태·날짜가 없는 카드는 추천 공고다.
+                let rows: Vec<(&Row, Status)> = page
+                    .rows
+                    .iter()
+                    .filter_map(|row| {
+                        Some((row, list.status.or_else(|| sites::status(&row.lines))?))
+                    })
+                    .collect();
+                if rows.is_empty() && !page.none && number == 1 {
+                    unread = true;
+                    // 왜 못 읽었는지 볼 수 있게 화면 글을 이 컴퓨터의 DB에만 남긴다.
+                    self.store.set_meta(
+                        &format!("unread_{}", site.id()),
+                        &format!("{}\n{}\n{:?}", page.url, page.text, page.rows),
+                    )?;
+                }
+                result.found += rows.len();
+                for (row, status) in rows {
+                    match self.merge(site, row, status, list.draft).await {
+                        Ok(Some(Merged::Added(text))) => result.added.push(text),
+                        Ok(Some(Merged::Changed(text))) => result.changed.push(text),
+                        Ok(None) => {}
+                        Err(error) => result.message = Some(error),
+                    }
+                }
+                if site != Site::Wanted || page.rows.len() < 10 {
+                    break;
+                }
             }
+        }
+        if unread {
+            let part = result.found > 0;
+            result.state = if part { "error" } else { "empty" };
+            result.message = Some(
+                if part {
+                    "지원 내역 일부를 읽지 못했습니다"
+                } else {
+                    "지원 내역을 찾지 못했습니다. 지원한 곳이 있는데 이렇게 나오면 상태를 직접 적어 주세요"
+                }
+                .into(),
+            );
         }
         if let Some(url) = site.resume_url() {
             let page = self.page(reader, url, sites::RESUME_SCRIPT).await?;
@@ -418,54 +451,61 @@ impl JobService {
     }
 
     /// 지원 현황 한 건을 기록에 맞춘다.
-    async fn merge(&self, site: Site, row: &Row) -> Result<Option<Merged>> {
-        let Some(status) = sites::status(&row.lines) else {
-            return Ok(None);
-        };
-        let applied_at = sites::dates(&row.lines.join(" ")).into_iter().min();
-        let keys: Vec<String> = row
-            .lines
-            .iter()
-            .map(|line| store::company_key(line))
-            .collect();
+    async fn merge(
+        &self,
+        site: Site,
+        row: &Row,
+        status: Status,
+        draft: bool,
+    ) -> Result<Option<Merged>> {
+        // 작성 중인 지원서의 날짜는 지원일이 아니다.
+        let applied_at = sites::dates(&row.lines.join(" "))
+            .into_iter()
+            .min()
+            .filter(|_| !draft);
         let all: Vec<Application> = self.store.applications()?;
-        let same_site = || all.iter().filter(|item| item.site == site);
-        let known = same_site()
-            .find(|item| item.external_id.as_deref() == Some(row.id.as_str()))
-            .or_else(|| {
-                same_site().find(|item| {
-                    item.external_id.is_none() && keys.contains(&store::company_key(&item.company))
-                })
-            });
-        let Some(item) = known else {
-            // 처음 보는 공고는 공개 화면에서 회사와 직무를 확인한다.
-            let detail = self.detail(site, &row.id, false).await.map_err(|error| {
-                format!("공고 {}의 회사를 확인하지 못했습니다: {error}", row.id)
-            })?;
-            let new = NewApplication {
-                company: detail.company.clone(),
+        let Some(item) = known(&all, site, row) else {
+            let mut new = NewApplication {
                 site,
-                external_id: Some(row.id.clone()),
-                title: detail.title,
-                size: detail.size,
-                deadline: detail.deadline,
                 status: Some(status),
+                draft,
                 applied_at,
                 ..NewApplication::default()
             };
+            if let Some(company) = &row.company {
+                new.company.clone_from(company);
+                new.title.clone_from(&row.title);
+                new.external_id = Some(row.id.clone()).filter(|id| !id.is_empty());
+            } else {
+                // 처음 보는 공고는 공개 화면에서 회사와 직무를 확인한다.
+                let detail = self.detail(site, &row.id, false).await.map_err(|error| {
+                    format!("공고 {}의 회사를 확인하지 못했습니다: {error}", row.id)
+                })?;
+                new.company = detail.company;
+                new.external_id = Some(row.id.clone());
+                new.title = detail.title;
+                new.size = detail.size;
+                new.deadline = detail.deadline;
+            }
+            let company = new.company.clone();
             // 이미 낸 지원이므로 같은 회사가 있어도 사실대로 남긴다.
             self.store.add(new, "sync", true)?;
-            return Ok(Some(Merged::Added(detail.company)));
+            return Ok(Some(Merged::Added(company)));
         };
-        if item.external_id.is_none() {
+        if item.external_id.is_none() && !row.id.is_empty() {
             self.store.link_posting(item.id, site, &row.id)?;
         }
+        // 지원일 없이 "지원함"으로만 적힌 곳이 사이트에는 작성 중이면 아직 내지 않은 것이다.
+        let unsent = draft && item.status == Status::Applied && item.applied_at.is_none();
         let change = ApplicationChange {
-            status: (rank(status) > rank(item.status)).then_some(status),
+            status: (unsent || rank(status) > rank(item.status)).then_some(status),
+            draft: draft.then_some(true),
+            title: row.title.clone().filter(|_| item.title.is_none()),
             applied_at: applied_at.filter(|_| item.applied_at.is_none()),
             ..ApplicationChange::default()
         };
         let text = match (change.status, &change.applied_at) {
+            (Some(_), _) if unsent => format!("{} 아직 작성 중(제출 전)", item.company),
             (Some(status), _) => {
                 format!(
                     "{} {} → {}",
@@ -475,6 +515,7 @@ impl JobService {
                 )
             }
             (None, Some(day)) => format!("{} 지원일 {day}", item.company),
+            (None, None) if change.title.is_some() => format!("{} 직무", item.company),
             (None, None) => return Ok(None),
         };
         self.store.change(item.id, change, "sync")?;
@@ -547,6 +588,38 @@ enum Merged {
 }
 
 /// 사이트에서 읽은 상태는 앞으로만 나아간다. 손으로 적은 면접·탈락을 지원함으로 되돌리지 않는다.
+/// 화면의 한 건에 해당하는 기록. 공고 번호가 없으면 회사와 직무로 찾는다.
+fn known<'a>(all: &'a [Application], site: Site, row: &Row) -> Option<&'a Application> {
+    let mut here = all.iter().filter(|item| item.site == site);
+    if let Some(company) = &row.company {
+        let same: Vec<&Application> = here
+            .filter(|item| store::same_company(&item.company, company))
+            .collect();
+        return same
+            .iter()
+            .find(|item| !row.id.is_empty() && item.external_id.as_deref() == Some(&row.id))
+            .or_else(|| {
+                same.iter()
+                    .find(|item| item.title.is_some() && item.title == row.title)
+            })
+            .or_else(|| same.iter().find(|item| item.title.is_none()))
+            .or_else(|| same.iter().find(|item| item.status == Status::Candidate))
+            .copied();
+    }
+    let keys: Vec<String> = row
+        .lines
+        .iter()
+        .map(|line| store::company_key(line))
+        .collect();
+    here.clone()
+        .find(|item| item.external_id.as_deref() == Some(row.id.as_str()))
+        .or_else(|| {
+            here.find(|item| {
+                item.external_id.is_none() && keys.contains(&store::company_key(&item.company))
+            })
+        })
+}
+
 fn rank(status: Status) -> u8 {
     match status {
         Status::Candidate | Status::Hold => 0,
@@ -594,6 +667,10 @@ mod tests {
             let url = self.now.lock().unwrap().clone();
             Ok(if url.contains("wanted") {
                 json!({"title": "Just a moment...", "rows": []})
+            } else if url.contains("?status=rejected") {
+                json!({"rows": [{"id": "", "company": "(주)사아자", "title": "AI 개발자", "lines": ["2026.12.16 접수"]}]})
+            } else if url.contains("?status=") {
+                json!({"rows": [], "none": true})
             } else if url.contains("/applies") {
                 self.rows.clone()
             } else {
@@ -643,9 +720,9 @@ mod tests {
         assert_eq!(state(Site::Wanted).state, "blocked");
         assert_eq!(state(Site::Saramin).state, "login");
         let remember = state(Site::Remember);
-        assert_eq!((remember.state, remember.found), ("ok", 2));
+        assert_eq!((remember.state, remember.found), ("ok", 3));
         assert_eq!(remember.changed, ["가나다 지원일 2026-12-02"]);
-        assert_eq!(remember.added, ["라마바"]);
+        assert_eq!(remember.added, ["라마바", "(주)사아자"]);
 
         let item = store.application(first).unwrap();
         assert_eq!(item.external_id.as_deref(), Some("11"));
@@ -654,7 +731,7 @@ mod tests {
         let last = fake.opened.lock().unwrap().last().cloned();
         assert_eq!(last.as_deref(), Some("https://news.example.com/"));
         let view = store.overview().unwrap();
-        assert_eq!(view.counts["rejected"], 1);
+        assert_eq!(view.counts["rejected"], 2);
         let resume = view
             .sites
             .iter()
@@ -671,6 +748,52 @@ mod tests {
         let again = service.sync(Some(Site::Remember)).await.unwrap();
         assert!(again[0].added.is_empty() && again[0].changed.is_empty());
         assert_eq!(store.application(first).unwrap().status, Status::Interview);
+    }
+
+    #[tokio::test]
+    async fn rows_without_links_match_by_company_and_drafts_are_not_applications() {
+        let (service, _) = service(json!({}));
+        let store = service.store();
+        let sent = store.add(record("가나다"), "import", false).unwrap().id;
+        let unsent = store.add(record("라마바"), "import", false).unwrap().id;
+        let row = |company: &str, line: &str| Row {
+            company: Some(company.into()),
+            title: Some("AI 개발자".into()),
+            lines: vec![line.into()],
+            ..Row::default()
+        };
+
+        let seen = row("(주)가나다코리아", "2026.12.15 접수");
+        let merged = service
+            .merge(Site::Remember, &seen, Status::Applied, false)
+            .await
+            .unwrap();
+        assert!(matches!(merged, Some(Merged::Changed(_))));
+        let item = store.application(sent).unwrap();
+        assert_eq!(
+            (item.applied_at.as_deref(), item.title.as_deref()),
+            (Some("2026-12-15"), Some("AI 개발자"))
+        );
+        assert!(
+            service
+                .merge(Site::Remember, &seen, Status::Applied, false)
+                .await
+                .unwrap()
+                .is_none()
+        );
+
+        let draft = row("라마바(Ramaba)", "2026. 12. 16");
+        service
+            .merge(Site::Remember, &draft, Status::Candidate, true)
+            .await
+            .unwrap();
+        let item = store.application(unsent).unwrap();
+        assert_eq!(
+            (item.status, item.draft, item.applied_at),
+            (Status::Candidate, true, None)
+        );
+        // 잘못 읽었으면 한 번에 되돌린다.
+        assert_eq!(store.undo(unsent).unwrap().status, Status::Applied);
     }
 
     #[test]

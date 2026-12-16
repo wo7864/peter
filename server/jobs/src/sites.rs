@@ -30,10 +30,25 @@ pub enum Site {
 }
 
 /// 검색 결과나 지원 현황의 한 건. `lines`는 화면에 보이는 글을 줄마다 나눈 것이다.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Row {
+    /// 공고 번호. 공고 링크가 없는 지원 현황에서는 비어 있다.
     pub id: String,
     pub lines: Vec<String>,
+    /// 화면에서 자리를 알 수 있을 때만 있다.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub company: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+}
+
+/// 지원 현황의 목록 하나. `status`가 없으면 줄의 글에서 상태를 찾는다.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Listing {
+    pub url: &'static str,
+    pub status: Option<Status>,
+    /// 작성만 하고 내지 않은 지원서.
+    pub draft: bool,
 }
 
 /// 공고 하나에서 남기는 값.
@@ -176,6 +191,26 @@ impl Site {
         })
     }
 
+    /// 지원 현황을 이루는 목록들. 첫 목록은 `applied_url`이다.
+    pub(crate) fn listings(self) -> Vec<Listing> {
+        let list = |url, status, draft| Listing { url, status, draft };
+        match self {
+            Self::Wanted => vec![
+                list("https://www.wanted.co.kr/status/applications/applied", None, false),
+                list("https://www.wanted.co.kr/status/applications/outlink-applied", Some(Status::Applied), false),
+                list("https://www.wanted.co.kr/status/applications/write", Some(Status::Candidate), true),
+            ],
+            // 상태별 목록의 줄에는 어디서든 "접수"라고 적혀 있다.
+            Self::Remember => vec![
+                list("https://profile.rememberapp.co.kr/applies", None, false),
+                list("https://profile.rememberapp.co.kr/applies?status=resume_accepted", Some(Status::Passed), false),
+                list("https://profile.rememberapp.co.kr/applies?status=final_accepted", Some(Status::Interview), false),
+                list("https://profile.rememberapp.co.kr/applies?status=rejected", Some(Status::Rejected), false),
+            ],
+            _ => self.applied_url().map(|url| list(url, None, false)).into_iter().collect(),
+        }
+    }
+
     /// 로그인한 사람의 이력서 관리 화면.
     pub fn resume_url(self) -> Option<&'static str> {
         Some(match self {
@@ -268,7 +303,7 @@ pub(crate) fn parse_search(site: Site, html: &str) -> Vec<Row> {
     let mut rows: Vec<Row> = Vec::new();
     let mut push = |id: String, raw: Vec<String>| {
         if !rows.iter().any(|row| row.id == id) {
-            rows.push(Row { id, lines: tidy(raw) });
+            rows.push(Row { id, lines: tidy(raw), ..Row::default() });
         }
     };
     match site {
@@ -507,6 +542,43 @@ pub(crate) fn status(lines: &[String]) -> Option<Status> {
     }
 }
 
+/// 지원 현황을 읽는 스크립트. 원티드와 리멤버는 줄에 공고 링크가 없어 회사·직무 자리를 보고 읽는다.
+pub(crate) fn applied_script(site: Site, limit: usize) -> String {
+    let pick = match site {
+        Site::Wanted => {
+            r#"[...document.querySelectorAll('li[class*="List_table_tr"]')].map((el) => {
+    const at = (name) => el.querySelector(`[class*="List_table_td_${name}"]`)?.innerText ?? '';
+    const id = el.querySelector('a[href*="/wd/"]')?.getAttribute('href').match(/\/wd\/(\d+)/)?.[1] ?? '';
+    return { id, company: at('company_name'), title: at('position'), lines: [at('create_time'), at('status')] };
+  })"#
+        }
+        Site::Remember => {
+            r#"[...document.querySelectorAll('article')].filter((el) => el.querySelector('h4')).map((el) => {
+    const title = el.querySelector('h4').innerText, company = el.querySelector('p')?.innerText ?? '';
+    return { company, title, lines: el.innerText.split('\n').filter((t) => ![title, company, '자세히 보기'].includes(t.trim())) };
+  })"#
+        }
+        _ => return rows_script(site, limit),
+    };
+    format!(
+        r#"(() => {{
+  const clean = (t) => t.replace(/\s+/g, ' ').trim().slice(0, 100);
+  const rows = {pick}
+    .map((row) => ({{ id: row.id ?? '', company: clean(row.company), title: clean(row.title), lines: row.lines.map(clean).filter(Boolean).slice(0, 8) }}))
+    .filter((row) => row.company).slice(0, {limit});
+  const text = document.body ? document.body.innerText : '';
+  return {{
+    rows,
+    title: document.title.slice(0, 120),
+    login: !!document.querySelector('input[type=password]'),
+    none: !rows.length && /(공고|결과|내역)[이가] 없습니다/.test(text),
+    size: text.length,
+    text: rows.length ? '' : text.replace(/\s*\n\s*/g, '\n').slice(0, 8000),
+  }};
+}})()"#
+    )
+}
+
 /// 화면에서 공고 번호가 든 요소를 찾아 그 카드의 글만 꺼내는 스크립트.
 /// 카드는 다른 공고가 섞이기 직전의 가장 큰 요소다.
 pub(crate) fn rows_script(site: Site, limit: usize) -> String {
@@ -605,7 +677,7 @@ mod tests {
             <button><span>스크랩</span></button><a href="/Recruit/GI_Read/77"><span>풀스택 엔지니어</span></a>
             <span>㈜가나다</span><button>즉시 지원</button><span>경력3년↑</span></div>"#;
         let rows = parse_search(Site::Jobkorea, html);
-        assert_eq!(rows, [Row { id: "77".into(), lines: vec!["풀스택 엔지니어".into(), "㈜가나다".into(), "경력3년↑".into()] }]);
+        assert_eq!(rows, [Row { id: "77".into(), lines: vec!["풀스택 엔지니어".into(), "㈜가나다".into(), "경력3년↑".into()], ..Row::default() }]);
     }
 
     #[test]

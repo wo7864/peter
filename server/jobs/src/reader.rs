@@ -24,6 +24,9 @@ pub(crate) struct Page {
     pub title: String,
     #[serde(default)]
     pub login: bool,
+    /// 목록이 비었다고 화면에 적혀 있다.
+    #[serde(default)]
+    pub none: bool,
     /// 화면에 보이는 글자 수.
     #[serde(default)]
     pub size: u64,
