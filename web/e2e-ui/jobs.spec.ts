@@ -46,6 +46,29 @@ test('동기화하면 결과를 알리고, 로그인이 필요한 사이트만 �
   expect(backend.jobCalls.map((item) => item.call)).toContain('POST /api/jobs/sites/wanted/login')
 })
 
+test('데스크톱 앱에서는 너비를 바꿔도 브라우저가 칸 안에 보인다', async ({ page }, info) => {
+  test.skip(info.project.name === 'mobile', '앱 안의 브라우저는 데스크톱에만 있다')
+  await page.route('**/api/devices', (route) => route.fulfill({ json: [{ id: 'browser', platform: 'browser', name: 'Browser' }] }))
+  await page.route('**/api/browser', (route) => route.fulfill({ json: { running: true, windowed: false, embedded: true, url: 'https://example.com/', title: '' } }))
+  await openJobs(page, false)
+  await page.getByRole('button', { name: '지금 상태 동기화' }).click()
+  // 앱이 받은 브라우저 자리를 적어 둔다. 치우라는 말은 null이다.
+  await page.evaluate(() => {
+    const app = window as unknown as { seat: unknown; __TAURI_INTERNALS__: unknown }
+    app.__TAURI_INTERNALS__ = { invoke: async (_: string, args: { bounds: unknown }) => void (app.seat = args.bounds) }
+  })
+  await page.getByRole('button', { name: '로그인 열기' }).click()
+  const seat = () => page.evaluate(() => (window as unknown as { seat: { width: number } | null }).seat?.width ?? 0)
+  await expect.poll(seat).toBeGreaterThan(500)
+  const before = await seat()
+  const box = (await page.getByRole('separator', { name: '브라우저 너비 조절' }).boundingBox())!
+  await page.mouse.move(box.x + 4, box.y + 300)
+  await page.mouse.down()
+  await page.mouse.move(box.x - 46, box.y + 300, { steps: 4 })
+  await page.mouse.up()
+  await expect.poll(seat).toBe(before + 50)
+})
+
 test('지원 화면은 빈 칸만 채우고 제출은 사람에게 맡긴다', async ({ page }, info) => {
   await openJobs(page, info.project.name === 'mobile')
   await page.getByRole('row', { name: /가나랩/ }).click()

@@ -64,6 +64,9 @@ button.tk-kpi:hover span { color: var(--text); }
 .jb-foot button { width: 100%; }
 .jb-foot small { display: block; margin-top: 8px; color: var(--muted); }
 .lt.jb-browser { max-width: calc(100% - 360px); }
+/* 앱 안의 브라우저는 자리 위에 무엇이 조금이라도 겹치면 치워진다. 손잡이를 칸 밖에 둔다. */
+.jb-browser .side-grip { left: -8px; width: 8px; }
+.jb-browser .side-grip::after { inset: 0 0 0 7px; }
 .jb-guide { padding: 0 22px 12px; border-bottom: 1px solid var(--border); }
 .jb-guide p { margin: 0 0 10px; color: var(--muted); word-break: keep-all; }
 .jb-guide p[role='status'] { margin: 10px 0 0; color: var(--text); }
