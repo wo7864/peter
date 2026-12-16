@@ -8,6 +8,7 @@ import { dayLabel, money, monthLabel, shiftMonth, statusLine, thisMonth, type Le
 import { Settlements } from './Settlements'
 import { LedgerTalk } from './LedgerTalk'
 import { useLedgerRev } from './talk'
+import { LedgerMail } from '../mail/LedgerMail'
 import './ledger.css'
 
 const POLL_MS = 15_000
@@ -126,6 +127,7 @@ export function LedgerPage() {
         )}
         {(error || view.error) && <p className="hint error">{error ?? view.error}</p>}
         <div className="ledger-body">
+          <LedgerMail />
           {month === thisMonth() && reports.data && <Settlements reports={reports.data} />}
           {data && data.days.length === 0 && (
             <p className="ledger-empty">

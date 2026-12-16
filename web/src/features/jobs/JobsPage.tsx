@@ -5,6 +5,9 @@ import { useNarrowScreen } from '../../shared/platform/viewport'
 import { Icon } from '../../shared/ui/icons'
 import { SideRow } from '../../shared/ui/SideRow'
 import { showToast } from '../../shared/ui/toastStore'
+import { JobsMail } from '../mail/JobsMail'
+import { MailSide } from '../mail/MailSide'
+import { waiting, type Suggestion } from '../mail/model'
 import { PageTalk, type TalkKind } from '../talk/PageTalk'
 import { usePaneHistory } from '../talk/usePaneHistory'
 import '../tokens/tokens.css'
@@ -66,6 +69,13 @@ export function JobsPage() {
   const { data, refresh } = view
   const [tab, setTab] = useState<Tab>(storedTab)
   const [filter, setFilter] = useState<Status | null>(null)
+  const found = usePolled<Suggestion[]>('/api/mail/suggestions?state=suggested', { intervalMs: POLL_MS })
+  const done = usePolled<Suggestion[]>('/api/mail/suggestions?state=applied', { intervalMs: 60_000 })
+  const jobsOnly = (list: Suggestion[] | null) => (Array.isArray(list) ? list.filter((item) => item.target === 'jobs') : [])
+  const suggestions = jobsOnly(found.data)
+  const applied = jobsOnly(done.data)
+  const [mail, setMail] = useState<number | null>(null)
+  const shownMail = [...suggestions, ...applied].find((item) => item.id === mail) ?? null
   // 상세·브라우저·대화는 저마다 여닫고 나란히 놓인다.
   const [detail, setDetail] = useState<number | null>(null)
   const [talking, setTalking] = useState(false)
@@ -80,8 +90,9 @@ export function JobsPage() {
     setDetail(null)
     setBrowsing(null)
     setTalking(false)
+    setMail(null)
   }, [])
-  usePaneHistory(detail !== null || browsing !== null || talking, closeAll)
+  usePaneHistory(detail !== null || browsing !== null || talking || (mail !== null && !narrow), closeAll)
   /** 휴대폰에서는 칸이 화면을 다 덮으므로 다른 칸을 닫고 연다. */
   const alone = () => {
     if (narrow) closeAll()
@@ -99,6 +110,10 @@ export function JobsPage() {
     setBrowsing(next)
   }
 
+  const openMail = (item: Suggestion) => {
+    alone()
+    setMail(item.id)
+  }
   const find = (id: number | null) => data?.applications.find((item) => item.id === id) ?? null
   const picked = find(about)
 
@@ -123,6 +138,13 @@ export function JobsPage() {
     },
     [refresh],
   )
+
+  /** 제안을 처리한 뒤에는 메일 목록도 다시 읽는다. */
+  const runMail = async (job: () => Promise<unknown>, message?: string) => {
+    const ok = await run(job, message)
+    await Promise.all([found.refresh(), done.refresh()])
+    return ok
+  }
 
   const sync = async () => {
     setSyncing(true)
@@ -180,7 +202,11 @@ export function JobsPage() {
         {view.error && <p className="hint error">{view.error}</p>}
         <div className="tk-body">
           {!data && !view.error && <p className="tk-empty">불러오는 중…</p>}
-          {data && tab === 'status' && <StatusTab data={data} onGo={go} onOpen={open} onLogin={login} />}
+          {data && tab === 'status' && (
+            <StatusTab data={data} onGo={go} onOpen={open} onLogin={login} pending={waiting(suggestions)}>
+              <JobsMail suggestions={suggestions} applied={applied} applications={data.applications} selected={shownMail?.id ?? null} run={runMail} onOpen={openMail} />
+            </StatusTab>
+          )}
           {data && tab === 'list' && <ListTab data={data} filter={filter} onFilter={setFilter} selected={shown?.id ?? null} onOpen={open} />}
           {data && tab === 'resume' && <ResumeTab data={data} run={run} />}
         </div>
@@ -195,6 +221,7 @@ export function JobsPage() {
       {shown && data && (
         <DetailSide key={shown.id} item={shown} data={data} run={run} onAsk={ask} onApply={() => openPosting(shown)} onClose={() => setDetail(null)} />
       )}
+      {shownMail && data && <MailSide key={shownMail.id} item={shownMail} applications={data.applications} narrow={narrow} run={runMail} onClose={() => setMail(null)} />}
       {talking && <PageTalk kind={TALK} picked={picked?.company ?? null} wrap={wrap} onUnpick={unpick} request={request} onRequestSent={sent} onClose={closeTalk} />}
       {adding && data && <AddDialog onClose={() => setAdding(false)} onAdded={(item) => void refresh().then(() => open(item))} />}
     </SideRow>
@@ -208,9 +235,12 @@ interface StatusProps {
   onGo: (tab: Tab, status?: Status | null) => void
   onOpen: (item: Application) => void
   onLogin: (site: Site) => void
+  /** 메일에서 찾아 반영을 기다리는 수. */
+  pending: Partial<Record<Status, number>>
+  children: ReactNode
 }
 
-function StatusTab({ data, onGo, onOpen, onLogin }: StatusProps) {
+function StatusTab({ data, onGo, onOpen, onLogin, pending, children }: StatusProps) {
   const by = new Map(data.applications.map((item) => [item.id, item]))
   const closing = data.closing.map((id) => by.get(id)).filter((item): item is Application => item !== undefined)
   const names = (ids: number[]) => {
@@ -227,9 +257,12 @@ function StatusTab({ data, onGo, onOpen, onLogin }: StatusProps) {
           <button key={item.id} type="button" className="tk-kpi" data-zero={data.counts[item.id] === 0 || undefined} onClick={() => onGo('list', item.id)}>
             <span>{item.label}</span>
             <strong>{data.counts[item.id]}</strong>
+            {pending[item.id] ? <em className="ml-waiting">+{pending[item.id]} 대기</em> : null}
           </button>
         ))}
       </div>
+
+      {children}
 
       <section className="tk-sec">
         <h2>지금 볼 것</h2>

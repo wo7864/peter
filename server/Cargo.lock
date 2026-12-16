@@ -178,6 +178,7 @@ dependencies = [
  "jobs",
  "langfuse",
  "ledger",
+ "mail",
  "playbooks",
  "reqwest",
  "rmcp",
@@ -220,6 +221,7 @@ dependencies = [
  "jobs",
  "langfuse",
  "ledger",
+ "mail",
  "playbooks",
  "rankingdak",
  "self-heal",
@@ -2199,6 +2201,31 @@ name = "macro_rules_attribute-proc_macro"
 version = "0.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "fc04a4c58212d57930a24bf47d3fa87485264a3a054e9c10e042eb373573ad3c"
+
+[[package]]
+name = "mail"
+version = "0.1.0"
+dependencies = [
+ "agent",
+ "async-trait",
+ "axum",
+ "base64 0.22.1",
+ "chrono",
+ "domain",
+ "gmail",
+ "google-oauth",
+ "jobs",
+ "ledger",
+ "regex",
+ "reqwest",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tokio",
+ "tracing",
+ "uuid",
+]
 
 [[package]]
 name = "matchers"

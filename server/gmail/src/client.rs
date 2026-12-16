@@ -42,6 +42,24 @@ pub struct Label {
     pub kind: String,
 }
 
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Profile {
+    pub email_address: String,
+    pub history_id: String,
+}
+
+#[derive(Deserialize)]
+struct IdPage {
+    #[serde(default)]
+    messages: Vec<Id>,
+}
+
+#[derive(Deserialize)]
+struct Id {
+    id: String,
+}
+
 pub struct GmailClient {
     http: reqwest::Client,
     config: GmailConfig,
@@ -88,6 +106,82 @@ impl GmailClient {
                 ],
             )
         }))
+        .await
+    }
+
+    /// 계정 주소와 지금의 `historyId`.
+    pub async fn profile(&self) -> Result<Profile> {
+        self.get("profile", &[]).await
+    }
+
+    /// 검색어에 맞는 메시지 id를 최신순으로 `max`개까지.
+    pub async fn list_ids(&self, query: &str, max: u32) -> Result<Vec<String>> {
+        let max = max.to_string();
+        let page: IdPage = self
+            .get("messages", &[("q", query), ("maxResults", &max)])
+            .await?;
+        Ok(page.messages.into_iter().map(|message| message.id).collect())
+    }
+
+    /// `start` 뒤로 새로 온 메시지 id와 새 `historyId`. `start`가 너무 오래됐으면 `None`.
+    pub async fn history(&self, start: &str) -> Result<Option<(Vec<String>, String)>> {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Page {
+            #[serde(default)]
+            history: Vec<Entry>,
+            history_id: String,
+            next_page_token: Option<String>,
+        }
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Entry {
+            #[serde(default)]
+            messages_added: Vec<Added>,
+        }
+        #[derive(Deserialize)]
+        struct Added {
+            message: Id,
+        }
+        let mut ids = Vec::new();
+        let mut token = String::new();
+        loop {
+            let mut query = vec![("startHistoryId", start), ("historyTypes", "messageAdded")];
+            if !token.is_empty() {
+                query.push(("pageToken", &token));
+            }
+            let page: Page = match self.get("history", &query).await {
+                Ok(page) => page,
+                Err(error) if error.0.starts_with("Gmail API returned 404") => return Ok(None),
+                Err(error) => return Err(error),
+            };
+            ids.extend(
+                page.history
+                    .into_iter()
+                    .flat_map(|entry| entry.messages_added)
+                    .map(|added| added.message.id),
+            );
+            match page.next_page_token {
+                Some(next) => token = next,
+                None => {
+                    ids.sort();
+                    ids.dedup();
+                    return Ok(Some((ids, page.history_id)));
+                }
+            }
+        }
+    }
+
+    /// 머리글(`From`·`Subject`)과 받은 시각만 읽는다.
+    pub async fn metadata(&self, id: &str) -> Result<Message> {
+        self.get(
+            &format!("messages/{}", encode(id)),
+            &[
+                ("format", "metadata"),
+                ("metadataHeaders", "From"),
+                ("metadataHeaders", "Subject"),
+            ],
+        )
         .await
     }
 

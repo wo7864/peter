@@ -129,6 +129,7 @@ async fn serve_with(
         tokens_model: None,
         jobs: Arc::new(jobs::JobService::new(Arc::new(jobs::Store::in_memory().unwrap()), None).unwrap()),
         jobs_model: None,
+        mail: None,
         calendar,
         projects,
         schedules: Arc::new(Scheduler::new(Arc::clone(&sessions), store)),

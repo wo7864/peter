@@ -5,6 +5,7 @@ mod calendar;
 mod jobs;
 mod ledger;
 mod ledger_settle;
+mod mail;
 mod tokens;
 mod devices;
 mod error;
@@ -76,6 +77,8 @@ pub struct Services {
     pub jobs: Arc<::jobs::JobService>,
     /// 구직 대화의 모델 선택. 없으면 대화 없이 기록만 보여 준다.
     pub jobs_model: Option<Arc<dyn agent::RouterControl>>,
+    /// Gmail 읽기 연동.
+    pub mail: Option<Arc<::mail::MailService>>,
     pub devices: Arc<dyn DeviceCatalog>,
     pub emulators: Arc<dyn EmulatorControl>,
     /// 내장 브라우저. `browser` 툴셋을 켜지 않았으면 `None`.
@@ -97,6 +100,7 @@ pub struct Services {
 }
 
 pub use ledger_settle::run_daily as run_ledger_settlements;
+pub use ledger_settle::SessionJudge;
 
 type AppState = Services;
 
@@ -117,6 +121,7 @@ pub fn router(guard: GuardConfig, services: Services) -> Router {
     let guard = Arc::new(guard);
     let mcp = mcp::service(services.mcp_tools.clone(), guard.allowed_hosts.clone());
     let web_dist = services.web_dist.clone();
+    let mail_service = services.mail.clone();
     let api = Router::new()
         .route("/api/health", get(health))
         .route("/api/sessions", get(sessions::list))
@@ -314,6 +319,7 @@ pub fn router(guard: GuardConfig, services: Services) -> Router {
         .route("/ws/screen", get(screen::screen))
         .route("/ws/calendar", get(calendar::socket))
         .route_service("/mcp", mcp)
+        .merge(mail::routes())
         .with_state(services)
         .layer(middleware::from_fn_with_state(
             Arc::clone(&guard),
@@ -324,7 +330,9 @@ pub fn router(guard: GuardConfig, services: Services) -> Router {
             Router::new()
                 .route("/api/token", post(guard::issue_token))
                 .with_state(Arc::clone(&guard)),
-        );
+        )
+        // 토큰 검사 밖: Google 동의 화면이 돌아오는 곳(Host와 `state`로 검사).
+        .merge(mail::callback_routes(Arc::clone(&guard), mail_service));
     // 토큰 검사 밖: 빌드된 웹 UI(PWA 셸, 서비스 워커, manifest).
     let api = match web_dist {
         Some(root) => api.fallback_service(any(web::serve).with_state(web::WebDist::new(root))),

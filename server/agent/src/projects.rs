@@ -166,6 +166,7 @@ fn ledger_sessions(sessions: &SessionManager) -> HashSet<SessionId> {
                         domain::session::LEDGER_BACKEND
                             | domain::session::TOKENS_BACKEND
                             | domain::session::JOBS_BACKEND
+                            | domain::session::MAIL_BACKEND
                     )
                 })
                 .map(|summary| summary.meta.id)

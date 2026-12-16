@@ -29,7 +29,8 @@ use futures_util::future::join_all;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-pub use client::{GmailClient, GmailConfig, GmailError, Label};
+pub use client::{GmailClient, GmailConfig, GmailError, Label, Profile};
+pub use message::{Message, strip_html};
 
 const DEFAULT_QUERY: &str = "in:inbox newer_than:1d";
 const DEFAULT_RESULTS: u32 = 20;

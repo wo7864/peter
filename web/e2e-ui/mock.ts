@@ -33,6 +33,8 @@ export interface MockSession {
 }
 
 export class Backend {
+  mailData: { status?: unknown; suggested?: unknown[]; applied?: unknown[] } | null = null
+  mailCalls: { call: string; body: Record<string, unknown> }[] = []
   projects: MockProject[] = []
   sessions = new Map<string, MockSession>()
   /** 서버가 받은 `POST /api/sessions/:id/messages` 본문. */
@@ -186,6 +188,7 @@ export class Backend {
       return this.respond(route, { session_id: id })
     }
     if (path.startsWith('/api/jobs')) return this.jobs(route, path, method, body())
+    if (path.startsWith('/api/mail')) return this.mail(route, path, method, body())
     if (path === '/api/projects' && method === 'GET') return this.respond(route, this.projects.map((p) => this.summary(p)))
     if (path === '/api/projects' && method === 'POST') {
       const project = this.addProject({ name: String(body().name) })
@@ -221,6 +224,7 @@ export class Backend {
     // 설정·사이드 화면이 부팅할 때 읽는 목록들: 빈 값으로 답한다.
     const empty: Record<string, unknown> = {
       '/api/schedules': [],
+      '/api/calendar/settings': { sync: { state: 'idle' } },
       '/api/calendar/reminders/missed': [],
       '/api/usages': [],
       '/api/status': [],
@@ -238,6 +242,18 @@ export class Backend {
 
     this.unhandled.push(`${method} ${path}`)
     return this.respond(route, 'mock: 모의하지 않은 요청', 501)
+  }
+
+  /** 메일 제안은 시험이 `mailData`를 채울 때만 있다. */
+  private mail(route: Route, path: string, method: string, body: Record<string, unknown>) {
+    if (method !== 'GET') {
+      this.mailCalls.push({ call: `${method} ${path}`, body })
+      return this.respond(route, null)
+    }
+    if (path === '/api/mail/status') return this.respond(route, this.mailData?.status ?? null)
+    if (path === '/api/mail/rules') return this.respond(route, [])
+    const state = new URL(route.request().url()).searchParams.get('state')
+    return this.respond(route, this.mailData?.[state === 'applied' ? 'applied' : 'suggested'] ?? [])
   }
 
   private jobs(route: Route, path: string, method: string, body: Json): Promise<void> {

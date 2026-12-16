@@ -4,6 +4,7 @@
 pub mod config;
 mod devices;
 mod jobs_chat;
+mod mail_link;
 mod ledger_chat;
 mod tokens_chat;
 mod tailscale;
@@ -316,6 +317,8 @@ pub async fn start(config: Config) -> anyhow::Result<RunningServer> {
             &traces,
         )?
     };
+    let mail = mail_link::build(&config, port, &jobs, &ledger, &calendar, &traces)?;
+    let mail_backend = mail_link::backend(&config, &traces)?;
     let jobs_import = config.db.with_file_name("jobs-import.json");
     let db_path = config.db.clone();
     let (sessions, usage, router) =
@@ -323,6 +326,7 @@ pub async fn start(config: Config) -> anyhow::Result<RunningServer> {
     let sessions = sessions
         .with_ledger_factory(ledger_backend)
         .with_jobs_factory(jobs_backend)
+        .with_mail_factory(mail_backend)
         .with_ledger_context(Arc::new(ledger_chat::MonthNotes(Arc::clone(&ledger))));
     let sessions = Arc::new(match tokens_backend {
         Some(backend) => sessions.with_tokens_factory(backend),
@@ -404,6 +408,8 @@ pub async fn start(config: Config) -> anyhow::Result<RunningServer> {
         Arc::clone(&sessions),
         jobs_import,
     ));
+    mail.set_judge(Arc::new(api::SessionJudge(Arc::clone(&sessions))));
+    let mail_loop = tokio::spawn(Arc::clone(&mail).run());
     let push_client = match WebPushClient::load_or_create(
         &remote.vapid_file,
         remote
@@ -451,6 +457,7 @@ pub async fn start(config: Config) -> anyhow::Result<RunningServer> {
         tokens_model,
         jobs,
         jobs_model: Some(jobs_model),
+        mail: Some(mail),
         calendar,
         sessions,
         projects,
@@ -507,6 +514,7 @@ pub async fn start(config: Config) -> anyhow::Result<RunningServer> {
         ledger_loop.abort();
         settle_loop.abort();
         jobs_loop.abort();
+        mail_loop.abort();
         if let Some(label_loop) = label_loop {
             label_loop.abort();
         }
