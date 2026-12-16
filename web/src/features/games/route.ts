@@ -5,9 +5,19 @@ export type GamePanel = 'screen' | 'talk' | 'guide' | 'tools' | 'rules'
 
 const PANELS: GamePanel[] = ['screen', 'talk', 'guide', 'tools', 'rules']
 
+/** 같은 서랍에 뜨는 것끼리 묶은 이름. 서랍마다 하나씩, 여러 서랍을 함께 열 수 있다. */
+export function drawerOf(panel: GamePanel): 'screen' | 'talk' | 'agent' {
+  return panel === 'screen' || panel === 'talk' ? panel : 'agent'
+}
+
+/** `panel`을 연 서랍 목록. 같은 서랍에 떠 있던 것은 바뀐다. */
+export function withPanel(panels: GamePanel[], panel: GamePanel): GamePanel[] {
+  return [...panels.filter((item) => drawerOf(item) !== drawerOf(panel)), panel]
+}
+
 export type Route =
   | { page: 'work' }
-  | { page: 'games'; game: string | null; panel: GamePanel | null; doc: string | null }
+  | { page: 'games'; game: string | null; panels: GamePanel[]; doc: string | null }
   /** 캘린더 페이지. 보기·날짜는 캘린더 기능이 `#calendar/...` 해시에서 직접 읽는다. */
   | { page: 'calendar' }
   /** 가계부 페이지. */
@@ -34,7 +44,7 @@ const TOKENS_PREFIX = '#tokens'
 const SESSIONS_HASH = '#sessions'
 const MORE_PREFIX = '#more'
 
-/** `#games/<게임>/<서랍>/<문서>` 해시를 읽는다. 다른 해시(`#token=` 등)는 작업 공간이다. */
+/** `#games/<게임>/<서랍,서랍>/<문서>` 해시를 읽는다. 다른 해시(`#token=` 등)는 작업 공간이다. */
 export function parseRoute(hash: string): Route {
   if (hash.startsWith(CALENDAR_PREFIX)) return { page: 'calendar' }
   if (hash.startsWith(LEDGER_PREFIX)) return { page: 'ledger' }
@@ -46,16 +56,20 @@ export function parseRoute(hash: string): Route {
     return { page: 'more', section: MORE_SECTIONS.find((name) => name === section) ?? null }
   }
   if (!hash.startsWith(GAMES_PREFIX)) return { page: 'work' }
-  const [game, panel, doc] = hash
+  const [game, names, doc] = hash
     .slice(GAMES_PREFIX.length)
     .split('/')
     .filter(Boolean)
     .map(decodeURIComponent)
+  const panels = (names ?? '').split(',').reduce<GamePanel[]>((open, name) => {
+    const panel = PANELS.find((item) => item === name)
+    return panel ? withPanel(open, panel) : open
+  }, [])
   return {
     page: 'games',
     game: game ?? null,
-    panel: PANELS.find((name) => name === panel) ?? null,
-    doc: PANELS.some((name) => name === panel) ? (doc ?? null) : null,
+    panels,
+    doc: panels.length > 0 ? (doc ?? null) : null,
   }
 }
 
@@ -67,12 +81,9 @@ export function routeHash(route: Route): string {
   if (route.page === 'tokens') return TOKENS_PREFIX
   if (route.page === 'sessions') return SESSIONS_HASH
   if (route.page === 'more') return route.section ? `${MORE_PREFIX}/${route.section}` : MORE_PREFIX
-  const panel = route.game ? route.panel : null
-  const parts = [route.game, panel, panel ? route.doc : null]
-  const path = parts
-    .filter((part): part is string => Boolean(part))
-    .map(encodeURIComponent)
-    .join('/')
+  const panels = route.game ? route.panels.join(',') : ''
+  const parts = [route.game && encodeURIComponent(route.game), panels, panels && route.doc && encodeURIComponent(route.doc)]
+  const path = parts.filter(Boolean).join('/')
   return path ? `${GAMES_PREFIX}/${path}` : GAMES_PREFIX
 }
 

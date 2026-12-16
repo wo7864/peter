@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { postJson, putJson } from '../../shared/api/http'
 import { usePolled } from '../../shared/api/usePolled'
 import { useNarrowScreen } from '../../shared/platform/viewport'
@@ -113,7 +113,7 @@ export function PageTalk({ kind, picked, wrap, onUnpick, request, onRequestSent,
   }, [request, onRequestSent, send])
 
   return (
-    <aside className="lt" aria-label={kind.title} style={{ '--lt-w': `${resize.width}px` } as CSSProperties}>
+    <aside className="lt panes-pane" aria-label={kind.title} style={resize.style}>
       <SideGrip side={resize} label={kind.title} />
       <div className="lt-head">
         <b>{kind.title}</b>

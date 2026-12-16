@@ -495,4 +495,13 @@
 .side-grip::after { content: ''; position: absolute; inset: 0 4px; background: transparent; transition: background 0.12s; }
 .side-grip:hover::after, .side-grip:focus-visible::after { background: var(--border-strong); }
 .side-grip:focus-visible { outline: none; }
+/* 오른쪽 칸 여러 개를 나란히(SideRow). 본문 바로 다음 칸이 남는 자리를 받는다. */
+.panes-row[data-panes='many'] > .panes-main { min-width: 360px; }
+.panes-row[data-panes='many'] > .panes-pane, .panes-row[data-panes='tight'] > .panes-pane { position: relative; inset: auto; z-index: auto; flex: 0 1 var(--pane-w); width: auto; min-width: 300px; max-width: none; box-shadow: none; }
+.panes-row[data-panes='tight'] { overflow-x: auto; }
+.panes-row[data-panes='tight'] > .panes-main, .panes-row[data-panes='tight'] > .panes-main + .panes-pane > .side-grip { display: none; }
+.panes-row[data-panes='tight'] > .panes-main + .panes-pane { flex-grow: 1; border-left: none; }
+/* 옆 칸의 브라우저 자리를 덮지 않게 손잡이를 제 칸 안에 둔다. */
+.panes-pane + .panes-pane > .side-grip { left: 0; width: 8px; }
+.panes-pane + .panes-pane > .side-grip::after { inset: 0 7px 0 0; }
 body.side-resizing { cursor: col-resize; user-select: none; }

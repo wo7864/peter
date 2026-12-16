@@ -16,9 +16,10 @@ describe('app route', () => {
       expect(routeHash(parseRoute(hash))).toBe(hash)
     }
     expect(routeHash({ page: 'work' })).toBe('')
-    expect(parseRoute('#games/irpg')).toEqual({ page: 'games', game: 'irpg', panel: null, doc: null })
-    expect(parseRoute('#games/irpg/journal')).toEqual({ page: 'games', game: 'irpg', panel: null, doc: null })
-    expect(parseRoute('#games/irpg/guide/intro')).toEqual({ page: 'games', game: 'irpg', panel: 'guide', doc: 'intro' })
+    expect(parseRoute('#games/irpg')).toEqual({ page: 'games', game: 'irpg', panels: [], doc: null })
+    expect(parseRoute('#games/irpg/journal')).toEqual({ page: 'games', game: 'irpg', panels: [], doc: null })
+    expect(parseRoute('#games/irpg/guide/intro')).toEqual({ page: 'games', game: 'irpg', panels: ['guide'], doc: 'intro' })
+    expect(parseRoute('#games/irpg/screen,guide,rules,talk')).toEqual({ page: 'games', game: 'irpg', panels: ['screen', 'rules', 'talk'], doc: null })
     expect(parseRoute('#token=abc')).toEqual({ page: 'work' })
   })
 })

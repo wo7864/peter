@@ -1,4 +1,4 @@
-import { useState, type CSSProperties } from 'react'
+import { useState } from 'react'
 import { deleteRequest, patchJson, postJson } from '../../shared/api/http'
 import { usePolled } from '../../shared/api/usePolled'
 import { confirmDialog } from '../../shared/ui/confirmStore'
@@ -34,7 +34,7 @@ export function DetailSide({ item, data, run, onAsk, onApply, onClose }: Props) 
   }
 
   return (
-    <aside className="lt jb-side" aria-label={`${item.company} 상세`} style={{ '--lt-w': `${resize.width}px` } as CSSProperties}>
+    <aside className="lt panes-pane jb-side" aria-label={`${item.company} 상세`} style={resize.style}>
       <SideGrip side={resize} label="상세" />
       <div className="lt-head">
         <b>{item.company}</b>

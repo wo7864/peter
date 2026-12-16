@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type CSSProperties } from 'react'
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { getJson, postJson, putJson } from '../../shared/api/http'
 import type { Polled } from '../../shared/api/usePolled'
 import type { GameInfo } from '../../shared/types/GameInfo'
@@ -74,7 +74,7 @@ export function SupervisorTalk({
   const resize = useSideWidth(DRAWER_WIDTH, { initial: 420 })
 
   return (
-    <aside ref={drawer} className="game-drawer gt" aria-label="감독관과 대화" style={{ '--drawer-w': `${resize.width}px` } as CSSProperties}>
+    <aside ref={drawer} className="game-drawer panes-pane gt" aria-label="감독관과 대화" style={resize.style}>
       <SideGrip side={resize} label="감독관과 대화" />
       <div className="game-drawer-head">
         <div className="gt-title">

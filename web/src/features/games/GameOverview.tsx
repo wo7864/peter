@@ -21,7 +21,7 @@ import {
   type TimelineFilter,
 } from './model'
 import { GameRecords } from './GameRecords'
-import type { GamePanel } from './route'
+import { drawerOf, type GamePanel } from './route'
 import { SelfHealCallout } from './SelfHealCallout'
 import { useSelfHeal } from './selfHeal'
 import { useGameJournal, useGameSessions, useGameStatus } from './useGuide'
@@ -34,7 +34,7 @@ export function GameOverview({
   toolset,
   schedules,
   strategy,
-  panel,
+  panels,
   onPanel,
   onOpenScreen,
   onOpenSession,
@@ -43,8 +43,9 @@ export function GameOverview({
   toolset: ToolsetInfo | undefined
   schedules: ReturnType<typeof useSchedules>
   strategy: Polled<GameStrategy>
-  panel: GamePanel | null
-  onPanel: (panel: GamePanel | null) => void
+  panels: GamePanel[]
+  /** 서랍을 열거나, 열려 있으면 닫는다. */
+  onPanel: (panel: GamePanel) => void
   /** 휴대폰: 화면 서랍 대신 전체 화면 뷰어를 연다. */
   onOpenScreen?: () => void
   onOpenSession: (id: string) => void
@@ -81,7 +82,7 @@ export function GameOverview({
     setFilter('heal')
     document.getElementById('gz-records')?.scrollIntoView({ behavior: scrollBehavior(), block: 'start' })
   }
-  const agentOpen = panel === 'guide' || panel === 'tools' || panel === 'rules'
+  const agentOpen = panels.some((panel) => drawerOf(panel) === 'agent')
 
   return (
     <div className="gz-page">
@@ -108,8 +109,8 @@ export function GameOverview({
           <button
             type="button"
             className="gz-btn"
-            aria-pressed={panel === 'screen'}
-            onClick={() => (onOpenScreen ? onOpenScreen() : onPanel(panel === 'screen' ? null : 'screen'))}
+            aria-pressed={panels.includes('screen')}
+            onClick={() => (onOpenScreen ? onOpenScreen() : onPanel('screen'))}
           >
             <Icon name="screen" />
             화면
@@ -118,7 +119,7 @@ export function GameOverview({
             type="button"
             className="gz-btn"
             aria-pressed={agentOpen}
-            onClick={() => onPanel(agentOpen ? null : 'guide')}
+            onClick={() => onPanel('guide')}
           >
             <Icon name="book" />
             에이전트
@@ -156,7 +157,7 @@ export function GameOverview({
         />
       ))}
 
-      <DirectionCard strategy={strategy} talking={panel === 'talk'} onTalk={() => onPanel(panel === 'talk' ? null : 'talk')} />
+      <DirectionCard strategy={strategy} talking={panels.includes('talk')} onTalk={() => onPanel('talk')} />
 
       <section className="gz-card">
         <div className="gz-card-head">

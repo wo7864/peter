@@ -67,6 +67,62 @@ test('데스크톱 앱에서는 너비를 바꿔도 브라우저가 칸 안에 �
   await page.mouse.move(box.x - 46, box.y + 300, { steps: 4 })
   await page.mouse.up()
   await expect.poll(seat).toBe(before + 50)
+  // 대화를 열어도 브라우저가 그대로 보이고, 하나를 닫아도 다른 하나는 남는다.
+  await page.getByRole('button', { name: '구직 대화' }).click()
+  const talk = page.getByRole('complementary', { name: '구직 대화' })
+  const browser = page.getByRole('complementary', { name: '원티드 로그인' })
+  await expect(talk).toBeVisible()
+  await expect.poll(seat).toBeGreaterThan(500)
+  const [left, right] = [(await browser.boundingBox())!, (await talk.boundingBox())!]
+  expect(left.x + left.width).toBeLessThanOrEqual(right.x + 1)
+  await page.screenshot({ path: test.info().outputPath('both.png') })
+  await page.setViewportSize({ width: 2560, height: 1390 })
+  await expect(page.getByRole('heading', { name: '마감이 가까운 후보' })).toBeVisible()
+  await expect.poll(seat).toBeGreaterThan(700)
+  await page.screenshot({ path: test.info().outputPath('wide.png') })
+  await talk.getByRole('button', { name: '닫기' }).click()
+  await expect(talk).toHaveCount(0)
+  await expect(browser).toBeVisible()
+})
+
+test('상세·브라우저·대화를 함께 열고 저마다 닫는다', async ({ page }, info) => {
+  const narrow = info.project.name === 'mobile'
+  if (!narrow) await page.setViewportSize({ width: 2560, height: 1390 })
+  await openJobs(page, narrow)
+  await page.getByRole('row', { name: /가나랩/ }).click()
+  const detail = page.getByRole('complementary', { name: '가나랩 상세' })
+  const browser = page.getByRole('complementary', { name: '가나랩 지원 화면' })
+  const talk = page.getByRole('complementary', { name: '구직 대화' })
+  await detail.getByRole('button', { name: '지원 화면 열기' }).click()
+  await expect(browser).toBeVisible()
+  if (narrow) {
+    // 휴대폰은 한 번에 하나만 열고 뒤로 가기로 닫는다.
+    await expect(detail).toHaveCount(0)
+    await page.goBack()
+    await expect(browser).toHaveCount(0)
+    return
+  }
+  await page.getByRole('button', { name: '구직 대화' }).click()
+  const list = page.getByRole('heading', { name: '마감이 가까운 후보' })
+  await expect(list).toBeVisible()
+  const inOrder = async () => {
+    const boxes = await Promise.all([browser, detail, talk].map(async (pane) => (await pane.boundingBox())!))
+    const width = page.viewportSize()!.width
+    expect(boxes[0].x + boxes[0].width).toBeLessThanOrEqual(boxes[1].x + 1)
+    expect(boxes[1].x + boxes[1].width).toBeLessThanOrEqual(boxes[2].x + 1)
+    expect(boxes[2].x + boxes[2].width).toBeLessThanOrEqual(width + 1)
+  }
+  await inOrder()
+  await page.screenshot({ path: info.outputPath('three-wide.png') })
+  // 창이 좁아지면 목록만 감추고, 칸을 닫으면 돌아온다.
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await expect(list).toBeHidden()
+  await inOrder()
+  await page.screenshot({ path: info.outputPath('three-narrow.png') })
+  await browser.getByRole('button', { name: '닫기' }).click()
+  await talk.getByRole('button', { name: '닫기' }).click()
+  await expect(detail).toBeVisible()
+  await expect(list).toBeVisible()
 })
 
 test('지원 화면은 빈 칸만 채우고 제출은 사람에게 맡긴다', async ({ page }, info) => {

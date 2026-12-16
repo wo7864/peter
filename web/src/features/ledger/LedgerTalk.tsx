@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { postJson, putJson } from '../../shared/api/http'
 import { usePolled } from '../../shared/api/usePolled'
 import { useNarrowScreen } from '../../shared/platform/viewport'
@@ -86,7 +86,7 @@ export function LedgerTalk({ month, picked, onUnpick, request, onRequestSent, on
   }, [request, onRequestSent, send])
 
   return (
-    <aside className="lt" aria-label="가계부 대화" style={{ '--lt-w': `${resize.width}px` } as CSSProperties}>
+    <aside className="lt" aria-label="가계부 대화" style={resize.style}>
       <SideGrip side={resize} label="가계부 대화" />
       <div className="lt-head">
         <b>가계부 대화</b>

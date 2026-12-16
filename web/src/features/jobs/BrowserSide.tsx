@@ -1,4 +1,4 @@
-import { useState, type CSSProperties } from 'react'
+import { useState } from 'react'
 import { patchJson, postJson } from '../../shared/api/http'
 import { Icon } from '../../shared/ui/icons'
 import { SideGrip } from '../../shared/ui/SideGrip'
@@ -25,7 +25,7 @@ export function BrowserSide({ site, item, syncing, onSync, run, onClose }: Props
       if (item) setResult(await postJson<Filled>(`/api/jobs/applications/${item.id}/fill`))
     })
   return (
-    <aside className="lt jb-side jb-browser" aria-label={item ? `${item.company} 지원 화면` : `${siteLabel(site)} 로그인`} style={{ '--lt-w': `${resize.width}px` } as CSSProperties}>
+    <aside className="lt panes-pane jb-side jb-browser" aria-label={item ? `${item.company} 지원 화면` : `${siteLabel(site)} 로그인`} style={resize.style}>
       <SideGrip side={resize} label="브라우저" />
       <div className="lt-head">
         <b>{item ? `${item.company} 지원` : `${siteLabel(site)} 로그인`}</b>

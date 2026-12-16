@@ -1,4 +1,4 @@
-import { useRef, type CSSProperties, type ReactNode } from 'react'
+import { useRef, type ReactNode } from 'react'
 import { useLeave } from '../../shared/ui/motion'
 import { SideGrip } from '../../shared/ui/SideGrip'
 import { useSideWidth } from '../../shared/ui/sideWidth'
@@ -25,7 +25,7 @@ function Drawer({ title, onClose, children }: { title: string; onClose: () => vo
   useLeave(ref, 'drawer')
   const resize = useSideWidth(DRAWER_WIDTH, { initial: 420 })
   return (
-    <aside ref={ref} className="game-drawer" aria-label={title} style={{ '--drawer-w': `${resize.width}px` } as CSSProperties}>
+    <aside ref={ref} className="game-drawer panes-pane" aria-label={title} style={resize.style}>
       <SideGrip side={resize} label={title} />
       <div className="game-drawer-head">
         <b>{title}</b>

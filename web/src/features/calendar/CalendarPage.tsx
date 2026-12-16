@@ -1,5 +1,5 @@
 import { confirmDialog } from '../../shared/ui/confirmStore'
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { goBack } from '../../shared/navigation/history'
 import { getNotificationPermission, requestNotificationPermission } from '../../shared/platform/notify'
 import { pushSupported } from '../../shared/platform/push'
@@ -282,7 +282,7 @@ function DetailSide({ narrow, children }: { narrow: boolean; children: ReactNode
   const resize = useSideWidth('peter.calendar.detail.width', { initial: 280, min: 240, max: 640, rest: 580 })
   if (narrow) return children
   return (
-    <div className="cal-det-side" style={{ '--cal-det-w': `${resize.width}px` } as CSSProperties}>
+    <div className="cal-det-side" style={resize.style}>
       <SideGrip side={resize} label="상세" />
       {children}
     </div>

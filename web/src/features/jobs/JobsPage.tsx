@@ -1,7 +1,9 @@
 import { useCallback, useMemo, useState, type ReactNode } from 'react'
 import { patchJson, postJson, putJson } from '../../shared/api/http'
 import { usePolled } from '../../shared/api/usePolled'
+import { useNarrowScreen } from '../../shared/platform/viewport'
 import { Icon } from '../../shared/ui/icons'
+import { SideRow } from '../../shared/ui/SideRow'
 import { showToast } from '../../shared/ui/toastStore'
 import { PageTalk, type TalkKind } from '../talk/PageTalk'
 import { usePaneHistory } from '../talk/usePaneHistory'
@@ -48,7 +50,8 @@ const TALK: TalkKind = {
   split: splitContext,
 }
 
-type Side = { kind: 'talk' } | { kind: 'detail'; id: number } | { kind: 'browser'; site: Site; id: number | null }
+/** 내장 브라우저가 연 곳. `id`가 없으면 로그인 화면이다. */
+type Browsing = { site: Site; id: number | null }
 
 function storedTab(): Tab {
   const value = localStorage.getItem(TAB_KEY)
@@ -63,13 +66,38 @@ export function JobsPage() {
   const { data, refresh } = view
   const [tab, setTab] = useState<Tab>(storedTab)
   const [filter, setFilter] = useState<Status | null>(null)
-  const [side, setSide] = useState<Side | null>(null)
+  // 상세·브라우저·대화는 저마다 여닫고 나란히 놓인다.
+  const [detail, setDetail] = useState<number | null>(null)
+  const [talking, setTalking] = useState(false)
+  const [browsing, setBrowsing] = useState<Browsing | null>(null)
+  const narrow = useNarrowScreen()
   const [about, setAbout] = useState<number | null>(null)
   const [request, setRequest] = useState<string | null>(null)
   const [syncing, setSyncing] = useState(false)
   const [adding, setAdding] = useState(false)
-  const close = useCallback(() => setSide(null), [])
-  usePaneHistory(side !== null, close)
+  const closeTalk = useCallback(() => setTalking(false), [])
+  const closeAll = useCallback(() => {
+    setDetail(null)
+    setBrowsing(null)
+    setTalking(false)
+  }, [])
+  usePaneHistory(detail !== null || browsing !== null || talking, closeAll)
+  /** 휴대폰에서는 칸이 화면을 다 덮으므로 다른 칸을 닫고 연다. */
+  const alone = () => {
+    if (narrow) closeAll()
+  }
+  const openTalk = () => {
+    alone()
+    setTalking(true)
+  }
+  const open = (item: Application) => {
+    alone()
+    setDetail(item.id)
+  }
+  const browse = (next: Browsing) => {
+    alone()
+    setBrowsing(next)
+  }
 
   const find = (id: number | null) => data?.applications.find((item) => item.id === id) ?? null
   const picked = find(about)
@@ -105,26 +133,28 @@ export function JobsPage() {
     setSyncing(false)
   }
 
-  const login = (site: Site) => void run(() => postJson(`/api/jobs/sites/${site}/login`)).then((ok) => ok && setSide({ kind: 'browser', site, id: null }))
+  const login = (site: Site) => void run(() => postJson(`/api/jobs/sites/${site}/login`)).then((ok) => ok && browse({ site, id: null }))
   const openPosting = (item: Application) =>
-    void run(() => postJson(`/api/jobs/applications/${item.id}/open`)).then((ok) => ok && setSide({ kind: 'browser', site: item.site, id: item.id }))
+    void run(() => postJson(`/api/jobs/applications/${item.id}/open`)).then((ok) => {
+      if (!ok) return
+      setAbout(item.id)
+      browse({ site: item.site, id: item.id })
+    })
 
   const ask = (text: string, item: Application | null = null) => {
     setAbout(item?.id ?? null)
     setRequest(text)
-    setSide({ kind: 'talk' })
+    openTalk()
   }
   const unpick = useCallback(() => setAbout(null), [])
   const sent = useCallback(() => setRequest(null), [])
   const wrap = useCallback((text: string) => withContext(text, tab, picked), [tab, picked])
 
-  const shown = side?.kind === 'detail' ? find(side.id) : null
-  const open = (item: Application) => setSide({ kind: 'detail', id: item.id })
-  const talking = side?.kind === 'talk'
+  const shown = find(detail)
 
   return (
-    <div className="tk-page jb-page">
-      <div className="tk">
+    <SideRow className="tk-page jb-page">
+      <div className="tk panes-main">
         <header className="tk-head">
           <h1>구직</h1>
           <div className="tk-seg" role="group" aria-label="보기">
@@ -142,7 +172,7 @@ export function JobsPage() {
             <button type="button" className="tk-icon" aria-label="공고 추가" title="공고 추가" onClick={() => setAdding(true)}>
               <Icon name="plus" size={18} />
             </button>
-            <button type="button" className="tk-icon tk-talk-toggle" aria-label="구직 대화" title="구직 대화" aria-pressed={talking} onClick={() => setSide(talking ? null : { kind: 'talk' })}>
+            <button type="button" className="tk-icon tk-talk-toggle" aria-label="구직 대화" title="구직 대화" aria-pressed={talking} onClick={() => (talking ? closeTalk() : openTalk())}>
               <Icon name="chat" size={18} />
             </button>
           </div>
@@ -154,20 +184,20 @@ export function JobsPage() {
           {data && tab === 'list' && <ListTab data={data} filter={filter} onFilter={setFilter} selected={shown?.id ?? null} onOpen={open} />}
           {data && tab === 'resume' && <ResumeTab data={data} run={run} />}
         </div>
-        {!side && (
-          <button type="button" className="tk-ask" onClick={() => setSide({ kind: 'talk' })}>
+        {!talking && (
+          <button type="button" className="tk-ask" onClick={openTalk}>
             <Icon name="chat" size={18} />
             구직에 대해 시키기
           </button>
         )}
       </div>
-      {talking && <PageTalk kind={TALK} picked={picked?.company ?? null} wrap={wrap} onUnpick={unpick} request={request} onRequestSent={sent} onClose={close} />}
-      {side?.kind === 'detail' && shown && data && (
-        <DetailSide key={shown.id} item={shown} data={data} run={run} onAsk={ask} onApply={() => openPosting(shown)} onClose={close} />
+      {browsing && <BrowserSide site={browsing.site} item={find(browsing.id)} syncing={syncing} onSync={() => void sync().then(() => setBrowsing(null))} run={run} onClose={() => setBrowsing(null)} />}
+      {shown && data && (
+        <DetailSide key={shown.id} item={shown} data={data} run={run} onAsk={ask} onApply={() => openPosting(shown)} onClose={() => setDetail(null)} />
       )}
-      {side?.kind === 'browser' && <BrowserSide site={side.site} item={find(side.id)} syncing={syncing} onSync={() => void sync().then(close)} run={run} onClose={close} />}
+      {talking && <PageTalk kind={TALK} picked={picked?.company ?? null} wrap={wrap} onUnpick={unpick} request={request} onRequestSent={sent} onClose={closeTalk} />}
       {adding && data && <AddDialog onClose={() => setAdding(false)} onAdded={(item) => void refresh().then(() => open(item))} />}
-    </div>
+    </SideRow>
   )
 }
 

@@ -1,4 +1,4 @@
-import { useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react'
+import { useState, type CSSProperties, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react'
 
 interface Limits {
   initial?: number
@@ -12,6 +12,8 @@ export interface SideWidth {
   width: number
   min: number
   max: number
+  /** 칸에 붙이는 너비. CSS에서는 `--pane-w`로 읽는다. */
+  style: CSSProperties
   startDrag: (event: ReactPointerEvent<HTMLDivElement>) => void
   onKey: (event: KeyboardEvent<HTMLDivElement>) => void
   reset: () => void
@@ -72,7 +74,7 @@ export function useSideWidth(key: string, { initial = 430, min = 340, max = 760,
     localStorage.removeItem(key)
   }
 
-  return { width, min, max, startDrag, onKey, reset }
+  return { width, style: { '--pane-w': `${width}px` } as CSSProperties, min, max, startDrag, onKey, reset }
 }
 
 /** 손잡이가 든 칸과 그 칸이 놓인 페이지의 너비. */

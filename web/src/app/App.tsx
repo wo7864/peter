@@ -166,7 +166,7 @@ function DesktopShell({ schedules, usage }: { schedules: ReturnType<typeof useSc
         open={new Set(front.map((column) => column.project))}
         page={page}
         onPage={(next) =>
-          navigate(next === 'games' ? { page: 'games', game: null, panel: null, doc: null } : { page: next })
+          navigate(next === 'games' ? { page: 'games', game: null, panels: [], doc: null } : { page: next })
         }
         schedules={schedules}
         usage={usage}
