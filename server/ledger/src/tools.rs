@@ -118,6 +118,7 @@ struct ReadTool(Arc<Ledger>);
 struct ReadInput {
     what: String,
     month: Option<String>,
+    date: Option<String>,
     from: Option<String>,
     to: Option<String>,
     merchant: Option<String>,
@@ -136,6 +137,7 @@ impl ReadTool {
             "unlabeled" => self.unlabeled(),
             "categories" => self.categories(),
             "history" => self.history(),
+            "report" => self.report(input.date),
             other => Err(format!("없는 what입니다: {other}")),
         }
     }
@@ -227,6 +229,23 @@ impl ReadTool {
         Ok(out)
     }
 
+    fn report(&self, date: Option<String>) -> Result<String, String> {
+        let found = match &date {
+            Some(date) => self.0.report(date)?,
+            None => self.0.reports(1)?.into_iter().next(),
+        };
+        let Some(report) = found else {
+            return Err("하루 정산이 없습니다. 자정에 만들어지고, 화면의 ⋯ 메뉴 \"어제 정산 지금 만들기\"로도 만듭니다".to_owned());
+        };
+        Ok(format!(
+            "{} 하루 정산\n글: {}\n차트: {}\n숫자: {}\n",
+            report.date,
+            report.analysis,
+            serde_json::to_string(&report.charts).map_err(|error| error.to_string())?,
+            serde_json::to_string(&report.facts).map_err(|error| error.to_string())?,
+        ))
+    }
+
     fn history(&self) -> Result<String, String> {
         let mut out = String::from("최근 변경(최신부터)\n");
         for id in self.0.recent_batches(10)? {
@@ -261,12 +280,13 @@ impl Tool for ReadTool {
     fn spec(&self) -> ToolSpec {
         ToolSpec {
             name: "ledger_read".into(),
-            description: "가계부를 읽는다. what: summary(한 달 합계·분류별 합계·지난달 비교·사용자 정보), transactions(내역 찾기와 합계), suspects(확인 필요 내역과 누적 금액으로 셈한 값), unlabeled(분류 안 된 가맹점), categories(쓸 수 있는 분류와 건수), history(최근 변경 묶음). 합계는 직접 더하지 말고 이 도구의 값을 쓴다.".into(),
+            description: "가계부를 읽는다. what: summary(한 달 합계·분류별 합계·지난달 비교·사용자 정보), transactions(내역 찾기와 합계), suspects(확인 필요 내역과 누적 금액으로 셈한 값), unlabeled(분류 안 된 가맹점), categories(쓸 수 있는 분류와 건수), history(최근 변경 묶음), report(하루 정산의 글·차트·숫자). 합계는 직접 더하지 말고 이 도구의 값을 쓴다.".into(),
             input_schema: json!({
                 "type": "object",
                 "properties": {
-                    "what": {"type": "string", "enum": ["summary", "transactions", "suspects", "unlabeled", "categories", "history"]},
+                    "what": {"type": "string", "enum": ["summary", "transactions", "suspects", "unlabeled", "categories", "history", "report"]},
                     "month": {"type": "string", "description": "YYYY-MM. summary는 비우면 이번 달"},
+                    "date": {"type": "string", "description": "report: YYYY-MM-DD. 비우면 가장 최근 정산"},
                     "from": {"type": "string", "description": "transactions: YYYY-MM-DD부터"},
                     "to": {"type": "string", "description": "transactions: YYYY-MM-DD까지"},
                     "merchant": {"type": "string", "description": "transactions: 가맹점 이름 일부"},
@@ -353,7 +373,10 @@ fn saved(batch: &Batch) -> String {
             (None, None) => Ok(()),
         };
     }
-    if batch.edits.is_empty() {
+    for item in &batch.reports {
+        let _ = writeln!(out, "{} 하루 정산을 고쳤다", item.date);
+    }
+    if batch.edits.is_empty() && batch.reports.is_empty() {
         let _ = writeln!(out, "내역은 그대로고 기억할 것만 적었다. 카드는 넣지 않는다. 되돌리려면 ledger_undo batch {}.", batch.id);
         return out;
     }
@@ -371,9 +394,24 @@ fn saved(batch: &Batch) -> String {
 impl Tool for WriteTool {
     fn spec(&self) -> ToolSpec {
         let ids = json!({"type": "array", "items": {"type": "string"}, "description": "내역 id(# 뒤 여덟 글자)"});
+        let charts = json!({
+            "type": "array",
+            "description": "report: 정산에 남을 차트 전부(최대 4개, []이면 모두 뺌). 차트를 안 바꾸면 뺀다. 값은 도구가 준 숫자만",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "title": {"type": "string"},
+                    "type": {"type": "string", "enum": ["bar", "stacked", "line", "area", "pie", "donut"]},
+                    "labels": {"type": "array", "items": {"type": "string"}},
+                    "series": {"type": "array", "items": {"type": "object", "properties": {"name": {"type": "string"}, "values": {"type": "array", "items": {"type": "number"}}}, "required": ["values"]}},
+                    "unit": {"type": "string", "description": "예: 원"}
+                },
+                "required": ["type", "labels", "series"]
+            }
+        });
         ToolSpec {
             name: "ledger_write".into(),
-            description: "가계부를 고치고 바로 저장한다. 묶음 하나로 저장되어 ledger_undo로 되돌릴 수 있다. 하나라도 틀리면 전부 저장되지 않는다. op: update(적은 값만 고침), label(가맹점 전체를 분류하고 앞으로도 적용), rename(같은 이름의 가맹점을 모두 바꿈), confirm(금액이 맞다고 보고 확인 표시를 풂), accept(suspects가 셈한 금액으로 고침), add, delete, profile(수입·다른 카드·목표 같은 사용자 정보를 통째로 바꿔 적음), add_category(새 분류), rename_category(분류 이름 바꿈, 내역도 따라감), remove_category(분류 삭제, 내역은 \"기타\"로 옮김, 기타는 못 지움). 여러 건은 한 번에 보낸다.".into(),
+            description: "가계부를 고치고 바로 저장한다. 묶음 하나로 저장되어 ledger_undo로 되돌릴 수 있다. 하나라도 틀리면 전부 저장되지 않는다. op: update(적은 값만 고침), label(가맹점 전체를 분류하고 앞으로도 적용), rename(같은 이름의 가맹점을 모두 바꿈), confirm(금액이 맞다고 보고 확인 표시를 풂), accept(suspects가 셈한 금액으로 고침), add, delete, profile(수입·다른 카드·목표 같은 사용자 정보를 통째로 바꿔 적음), add_category(새 분류), rename_category(분류 이름 바꿈, 내역도 따라감), remove_category(분류 삭제, 내역은 \"기타\"로 옮김, 기타는 못 지움), report(하루 정산의 글 analysis나 차트 목록 charts를 바꿈. 숫자는 지금 내역으로 다시 셈함). 여러 건은 한 번에 보낸다.".into(),
             input_schema: json!({
                 "type": "object",
                 "properties": {
@@ -382,7 +420,7 @@ impl Tool for WriteTool {
                         "items": {
                             "type": "object",
                             "properties": {
-                                "op": {"type": "string", "enum": ["update", "label", "rename", "confirm", "accept", "add", "delete", "profile", "add_category", "rename_category", "remove_category"]},
+                                "op": {"type": "string", "enum": ["update", "label", "rename", "confirm", "accept", "add", "delete", "profile", "add_category", "rename_category", "remove_category", "report"]},
                                 "ids": ids,
                                 "merchant": {"type": "string", "description": "label·rename: 지금 이름. update·add: 저장할 이름"},
                                 "to": {"type": "string", "description": "rename·rename_category: 새 이름"},
@@ -393,6 +431,9 @@ impl Tool for WriteTool {
                                 "occurred_at": {"type": "string", "description": "YYYY-MM-DD HH:MM"},
                                 "kind": {"type": "string", "enum": ["approval", "cancel"]},
                                 "text": {"type": "string", "description": "profile: 저장할 글 전체"},
+                                "date": {"type": "string", "description": "report: 고칠 정산의 날짜 YYYY-MM-DD"},
+                                "analysis": {"type": "string", "description": "report: 정산 글 전체. 글을 안 바꾸면 뺀다"},
+                                "charts": charts,
                                 "reason": {"type": "string", "description": "카드에 보일 짧은 이유(예: 같은 이름 8건 있음)"}
                             },
                             "required": ["op"]

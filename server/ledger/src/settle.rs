@@ -20,6 +20,11 @@ const UNUSUAL_RATIO: i64 = 3;
 const UNUSUAL_MIN: i64 = 30_000;
 /// 모델이 쓴 분석 글의 최대 글자 수.
 const ANALYSIS_CHARS: usize = 900;
+/// 정산 하나에 넣을 수 있는 차트 수와, 차트의 칸·계열 수.
+const CHARTS_MAX: usize = 4;
+const CHART_LABELS_MAX: usize = 31;
+const CHART_SERIES_MAX: usize = 6;
+const CHART_TYPES: [&str; 6] = ["bar", "stacked", "line", "area", "pie", "donut"];
 
 /// 서울 기준 오늘. 정산은 서울의 자정을 하루의 끝으로 본다.
 pub fn seoul_today() -> NaiveDate {
@@ -39,7 +44,147 @@ pub(crate) fn init(conn: &Connection) -> Result<()> {
             notified INTEGER NOT NULL DEFAULT 0
         );",
     )
-    .map_err(db)
+    .map_err(db)?;
+    // 대화로 넣는 차트 칸은 뒤에 생겼다.
+    if conn.prepare("SELECT charts FROM ledger_report LIMIT 0").is_err() {
+        conn.execute_batch("ALTER TABLE ledger_report ADD COLUMN charts TEXT NOT NULL DEFAULT '[]';").map_err(db)?;
+    }
+    Ok(())
+}
+
+/// 정산에 넣은 차트. 값은 넣을 때의 숫자 그대로다.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ReportChart {
+    #[serde(default)]
+    pub title: String,
+    #[serde(rename = "type")]
+    pub kind: String,
+    pub labels: Vec<String>,
+    pub series: Vec<ChartSeries>,
+    #[serde(default)]
+    pub unit: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ChartSeries {
+    #[serde(default)]
+    pub name: String,
+    pub values: Vec<f64>,
+}
+
+impl ReportChart {
+    fn check(&self) -> Result<()> {
+        if !CHART_TYPES.contains(&self.kind.as_str()) {
+            return Err(format!("차트 type은 {} 중 하나입니다", CHART_TYPES.join("·")));
+        }
+        if self.labels.is_empty() || self.labels.len() > CHART_LABELS_MAX {
+            return Err(format!("차트 labels는 1~{CHART_LABELS_MAX}개입니다"));
+        }
+        if self.series.is_empty() || self.series.len() > CHART_SERIES_MAX {
+            return Err(format!("차트 series는 1~{CHART_SERIES_MAX}개입니다"));
+        }
+        if self.series.iter().any(|series| series.values.len() != self.labels.len()) {
+            return Err("차트 values의 수가 labels와 다릅니다".to_owned());
+        }
+        Ok(())
+    }
+}
+
+/// 대화에서 고칠 수 있는 정산의 내용. 되돌리기에 쓴다.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub(crate) struct ReportBody {
+    pub analysis: String,
+    pub source: String,
+    pub charts: Vec<ReportChart>,
+    pub facts: Facts,
+}
+
+fn body(conn: &Connection, date: &str) -> Result<Option<ReportBody>> {
+    let found: Option<(String, String, String, String)> = conn
+        .query_row("SELECT analysis, source, charts, facts FROM ledger_report WHERE date=?1", [date], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+        })
+        .optional()
+        .map_err(db)?;
+    let Some((analysis, source, charts, facts)) = found else { return Ok(None) };
+    Ok(Some(ReportBody {
+        analysis,
+        source,
+        charts: serde_json::from_str(&charts).map_err(|error| format!("정산 차트를 읽지 못했습니다: {error}"))?,
+        facts: serde_json::from_str(&facts).map_err(|error| format!("정산 숫자를 읽지 못했습니다: {error}"))?,
+    }))
+}
+
+fn store(conn: &Connection, date: &str, body: &ReportBody) -> Result<()> {
+    let charts = serde_json::to_string(&body.charts).map_err(|error| error.to_string())?;
+    let facts = serde_json::to_string(&body.facts).map_err(|error| error.to_string())?;
+    conn.execute(
+        "UPDATE ledger_report SET analysis=?2, source=?3, charts=?4, facts=?5, spent=?6, count=?7 WHERE date=?1",
+        params![date, body.analysis, body.source, charts, facts, body.facts.spent, body.facts.count as i64],
+    )
+    .map_err(db)?;
+    Ok(())
+}
+
+/// 정산의 글·차트를 바꾸고 숫자는 지금 내역으로 다시 셈한다. 바뀐 것이 있으면 전후를 돌려준다.
+pub(crate) fn revise(
+    conn: &Connection,
+    date: &str,
+    analysis: Option<&str>,
+    charts: Option<&[ReportChart]>,
+) -> Result<Option<(ReportBody, ReportBody)>> {
+    let day = NaiveDate::parse_from_str(date, "%Y-%m-%d").map_err(|_| format!("date는 YYYY-MM-DD입니다: {date}"))?;
+    let before = body(conn, date)?.ok_or_else(|| format!("{date} 정산이 없습니다"))?;
+    let mut after = before.clone();
+    if let Some(text) = analysis {
+        let text = text.trim();
+        if text.is_empty() || text.chars().count() > ANALYSIS_CHARS {
+            return Err(format!("정산 글은 1~{ANALYSIS_CHARS}자입니다"));
+        }
+        after.analysis = text.to_owned();
+        after.source = "model".to_owned();
+    }
+    if let Some(charts) = charts {
+        if charts.len() > CHARTS_MAX {
+            return Err(format!("차트는 {CHARTS_MAX}개까지입니다"));
+        }
+        for chart in charts {
+            chart.check()?;
+        }
+        after.charts = charts.to_vec();
+    }
+    after.facts = facts_from(&live_rows(conn)?, day);
+    if before == after {
+        return Ok(None);
+    }
+    store(conn, date, &after)?;
+    Ok(Some((before, after)))
+}
+
+/// `revise`를 되돌린다. 그 뒤에 또 바뀐 글·차트는 두고 `false`.
+pub(crate) fn restore(conn: &Connection, date: &str, before: &ReportBody, after: &ReportBody) -> Result<bool> {
+    let Some(mut current) = body(conn, date)? else { return Ok(false) };
+    let mut clean = true;
+    if before.analysis != after.analysis {
+        if current.analysis == after.analysis {
+            current.analysis = before.analysis.clone();
+            current.source = before.source.clone();
+        } else {
+            clean = false;
+        }
+    }
+    if before.charts != after.charts {
+        if current.charts == after.charts {
+            current.charts = before.charts.clone();
+        } else {
+            clean = false;
+        }
+    }
+    if current.facts == after.facts {
+        current.facts = before.facts.clone();
+    }
+    store(conn, date, &current)?;
+    Ok(clean)
 }
 
 /// 분류별 지출.
@@ -88,7 +233,7 @@ pub struct Facts {
 }
 
 /// 남겨 둔 정산 보고서.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Report {
     pub date: String,
     pub created_at: String,
@@ -99,6 +244,8 @@ pub struct Report {
     /// `model` · `plain`
     pub source: String,
     pub notified: bool,
+    #[serde(default)]
+    pub charts: Vec<ReportChart>,
 }
 
 /// 분석 글을 쓰는 쪽(모델). 실패하면 규칙으로 쓴 글을 쓴다.
@@ -117,7 +264,7 @@ impl Ledger {
     pub fn report(&self, date: &str) -> Result<Option<Report>> {
         let conn = lock(&self.conn);
         conn.query_row(
-            "SELECT date, created_at, spent, count, facts, analysis, source, notified FROM ledger_report WHERE date=?1",
+            "SELECT date, created_at, spent, count, facts, analysis, source, notified, charts FROM ledger_report WHERE date=?1",
             [date],
             report_row,
         )
@@ -131,7 +278,7 @@ impl Ledger {
         let conn = lock(&self.conn);
         let mut statement = conn
             .prepare(
-                "SELECT date, created_at, spent, count, facts, analysis, source, notified FROM ledger_report ORDER BY date DESC LIMIT ?1",
+                "SELECT date, created_at, spent, count, facts, analysis, source, notified, charts FROM ledger_report ORDER BY date DESC LIMIT ?1",
             )
             .map_err(db)?;
         let rows = statement
@@ -222,6 +369,7 @@ fn report_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Result<Report>> {
     let facts: String = row.get(4)?;
     let notified: i64 = row.get(7)?;
     let count: i64 = row.get(3)?;
+    let charts: String = row.get(8)?;
     let (date, created_at, spent, analysis, source) =
         (row.get(0)?, row.get(1)?, row.get(2)?, row.get(5)?, row.get(6)?);
     Ok(serde_json::from_str::<Facts>(&facts)
@@ -235,6 +383,7 @@ fn report_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Result<Report>> {
             analysis,
             source,
             notified: notified != 0,
+            charts: serde_json::from_str(&charts).unwrap_or_default(),
         }))
 }
 
@@ -575,5 +724,30 @@ mod tests {
         // 기록이 없던 어제도 정산 대상이다.
         let quiet = ledger.due_dates(day("2026-12-20")).unwrap();
         assert_eq!(quiet.last().map(ToString::to_string).as_deref(), Some("2026-12-19"));
+    }
+
+    #[tokio::test]
+    async fn a_report_can_be_rewritten_with_charts_and_undone() {
+        let ledger = ledger(SAMPLE);
+        let year = seoul_today().year();
+        let date = day(&format!("{year}-12-13"));
+        let key = date.format("%Y-%m-%d").to_string();
+        let (first, _) = ledger.settle(date, None, false).await.unwrap();
+        let change: crate::Change = serde_json::from_value(serde_json::json!({
+            "op": "report", "date": key, "analysis": "새 글이에요.",
+            "charts": [{"type": "donut", "labels": ["식비"], "series": [{"values": [90000]}], "unit": "원"}],
+        }))
+        .unwrap();
+        let batch = ledger.apply("agent", &[change]).unwrap().unwrap();
+        assert_eq!(batch.reports.len(), 1);
+        assert_eq!(batch.reports[0].charts, Some((0, 1)));
+        let changed = ledger.report(&key).unwrap().unwrap();
+        assert_eq!((changed.analysis.as_str(), changed.charts.len()), ("새 글이에요.", 1));
+        // 다시 만들어도 차트는 남는다.
+        assert_eq!(ledger.settle(date, None, true).await.unwrap().0.charts.len(), 1);
+        ledger.undo(&batch.id).unwrap();
+        let undone = ledger.report(&key).unwrap().unwrap();
+        assert!(undone.charts.is_empty());
+        assert_eq!(undone.facts, first.facts);
     }
 }
