@@ -31,6 +31,7 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 app = { path = "../server/app" }
 reqwest = { version = "0.12", features = ["json"] }
 tauri-plugin-autostart = "2"
+tauri-plugin-global-shortcut = "2"
 tauri-plugin-single-instance = "2"
 
 [target.'cfg(target_os = "windows")'.dependencies]

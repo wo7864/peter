@@ -207,3 +207,21 @@ button.voice-send {
   font-size: calc(12 / 14 * var(--fs));
   opacity: 0.7;
 }
+
+.voice-overlay {
+  box-sizing: border-box;
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 12px;
+  padding: 16px 18px;
+  background: var(--bg);
+  color: var(--text);
+}
+
+.voice-overlay-text {
+  margin: 0;
+  max-height: 96px;
+  overflow: auto;
+}
