@@ -68,7 +68,7 @@ function Home({ mobile, onView, onOpen, onOpenSession }: Required<Omit<Props, 'v
   }
 
   const asks = data?.asks.filter((ask) => !answered.includes(keyOf(ask))) ?? []
-  const lines = (list: Line[]) => list.map((line) => <LineRow key={`${line.kind}:${line.title}`} line={line} onOpen={onOpen} />)
+  const lines = (list: Line[]) => list.map((line, index) => <LineRow key={`${line.kind}:${index}`} line={line} onOpen={onOpen} />)
 
   return (
     <div className="pt" data-mobile={mobile || undefined}>
