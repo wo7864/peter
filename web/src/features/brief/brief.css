@@ -91,3 +91,16 @@
 .pt[data-mobile] .pt-set { flex-wrap: wrap; }
 .pt[data-mobile] .pt-composer { padding: 8px 16px 10px; }
 .pt[data-mobile] .pt-composer input { font-size: 16px; }
+
+.pt-talk { position: relative; flex: none; box-sizing: border-box; width: 100%; max-width: 1140px; margin: 0 auto; padding: 0 36px; }
+.pt[data-mobile] .pt-talk { padding: 0 16px; }
+.pt-talk-body { max-height: 42vh; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; padding: 14px 40px 14px 16px; border: 1px solid var(--border); border-radius: 14px; background: var(--panel); }
+.pt-talk-close { position: absolute; top: 8px; right: 44px; display: grid; place-items: center; width: 28px; height: 28px; padding: 0; border: none; border-radius: 8px; background: none; color: var(--muted); }
+.pt[data-mobile] .pt-talk-close { right: 24px; }
+.pt-talk-close:hover { background: var(--surface); color: var(--text); }
+.pt-me { align-self: flex-end; max-width: 85%; padding: 8px 14px; border-radius: 14px; background: var(--surface); overflow-wrap: anywhere; }
+.pt-me p { margin: 0; white-space: pre-wrap; }
+.pt-ai { min-width: 0; overflow-wrap: anywhere; word-break: keep-all; }
+.pt-ai .markdown p { margin: 0; }
+.pt-busy { margin: 0; color: var(--muted); font-size: calc(12.5 / 14 * var(--fs)); }
+.pt-talk + .pt-composer, .pt-talk + .voice-panel { margin-top: 0; }

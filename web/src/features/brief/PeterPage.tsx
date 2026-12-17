@@ -1,11 +1,14 @@
-import { useState, type FormEvent, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { postJson, putJson } from '../../shared/api/http'
 import { usePolled } from '../../shared/api/usePolled'
 import { Icon } from '../../shared/ui/icons'
 import { useNarrowScreen } from '../../shared/platform/viewport'
 import { showToast } from '../../shared/ui/toastStore'
 import { NotificationSettings } from '../calendar/Sidebar'
+import { AssistantContent, UserContent } from '../a2ui/ChatA2ui'
 import { answerText } from '../chat/decision'
+import { ChatStoreProvider, useChatStore } from '../chat/store'
+import { useChatSession } from '../chat/useChatSession'
 import type { PeterView } from '../games/route'
 import { useProjects } from '../projects/useProjects'
 import { useChatVoice } from '../voice/ChatVoice'
@@ -166,7 +169,7 @@ function Home({ mobile, onView, onOpen, onOpenSession }: Required<Omit<Props, 'v
           )}
         </div>
       </div>
-      <Composer onSent={onOpenSession} />
+      <Composer />
     </div>
   )
 }
@@ -203,13 +206,59 @@ function LineRow({ line, onOpen }: { line: Line; onOpen: (href: string) => void 
   return <Row mark={<Icon name={LINE_ICON[line.kind]} size={18} />} title={line.title} detail={line.detail} onClick={() => onOpen(line.href)} />
 }
 
-/** 기본 프로젝트의 Peter에게 시키고 그 대화를 연다. */
-function Composer({ onSent }: { onSent: (session: string) => void }) {
+/** Peter 탭에서 보낸 말임을 코디네이터에게 알리는 머리말. 화면에는 보이지 않는다. */
+const FROM_PETER = '[Peter 탭] '
+
+/** Peter가 이 자리에서 한 대화. 화면을 옮기지 않고 답을 여기에 보여 준다. */
+function Talk({ sessionId, onClose }: { sessionId: string; onClose: () => void }) {
+  useChatSession(sessionId, null, onClose)
+  const items = useChatStore((state) => state.items)
+  const running = useChatStore((state) => state.running)
+  const loaded = useChatStore((state) => state.loaded)
+  const scroller = useRef<HTMLDivElement>(null)
+  const last = items.at(-1)
+  useEffect(() => {
+    const element = scroller.current
+    if (element) element.scrollTop = element.scrollHeight
+  }, [last, items.length, running, loaded])
+  // 이번에 보낸 말부터 보인다. 지난 대화를 통째로 펼치지 않는다.
+  const from = items.findLastIndex((item) => item.kind === 'user' && item.text.startsWith(FROM_PETER))
+  const shown = from < 0 ? [] : items.slice(from)
+  return (
+    <section className="pt-talk" aria-label="Peter 대화">
+      <button type="button" className="pt-talk-close" aria-label="대화 접기" title="접기" onClick={onClose}>
+        <Icon name="close" size={16} />
+      </button>
+      <div className="pt-talk-body" ref={scroller}>
+        {shown.map((item) =>
+          item.kind === 'user' ? (
+            <div key={item.key} className="pt-me">
+              <UserContent text={item.text.slice(FROM_PETER.length)} />
+            </div>
+          ) : item.kind === 'assistant' ? (
+            <div key={item.key} className="pt-ai">
+              <AssistantContent text={item.text} itemKey={item.key} sessionId={sessionId} />
+            </div>
+          ) : item.kind === 'notice' && item.level === 'error' ? (
+            <p key={item.key} className="pt-error">
+              {item.text}
+            </p>
+          ) : null,
+        )}
+        {running && <p className="pt-busy">Peter가 알아보는 중…</p>}
+      </div>
+    </section>
+  )
+}
+
+/** 기본 프로젝트의 Peter에게 시키고, 답을 이 화면 안에서 보여 준다. */
+function Composer() {
   const home = useProjects((state) => state.list.find((item) => item.project.is_default)?.project)
   const session = home?.coordinator
   const voice = useChatVoice(home?.id ?? null, session ?? '', useNarrowScreen())
   const [text, setText] = useState('')
   const [sending, setSending] = useState(false)
+  const [talking, setTalking] = useState(false)
 
   const send = async (event: FormEvent) => {
     event.preventDefault()
@@ -217,16 +266,22 @@ function Composer({ onSent }: { onSent: (session: string) => void }) {
     if (!body || sending || !session) return
     setSending(true)
     try {
-      await postJson(`/api/sessions/${session}/messages`, { text: body })
-      onSent(session)
+      await postJson(`/api/sessions/${session}/messages`, { text: FROM_PETER + body })
+      setText('')
+      setTalking(true)
     } catch (cause) {
       showToast(`보내지 못했습니다: ${reason(cause)}`, 'error')
-      setSending(false)
     }
+    setSending(false)
   }
 
   return (
     <>
+    {talking && session && (
+      <ChatStoreProvider sessionId={session}>
+        <Talk sessionId={session} onClose={() => setTalking(false)} />
+      </ChatStoreProvider>
+    )}
     {voice.panel}
     <form className="pt-composer" onSubmit={(event) => void send(event)}>
       {voice.inline}

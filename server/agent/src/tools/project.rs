@@ -522,6 +522,7 @@ fn read_pdf(path: &Path) -> Result<String, String> {
 }
 
 const PETER_INSTRUCTIONS: &str = "- 사용자가 Peter 앱 자체를 조작해 달라고 하면(프로젝트 만들기·고치기, 대화 목록 보기, 지우기) `peter_*` 도구를 쓴다. 새 작업은 `thread_start`로 알맞은 프로젝트(따로 없으면 기본 프로젝트)에 띄운다.
+- 메시지가 `[Peter 탭]`으로 시작하면 사용자는 Peter 탭에서 화면을 옮기지 않고 이 대화의 답을 기다린다. 다른 화면을 열게 하거나 \"그 화면에서 보라\"고 하지 말고, 그 일을 맡은 프로젝트의 코디네이터나 대화(세션)에 `peter_session_message`로 물어 `peter_session_read`로 결과를 읽거나 `thread_start`로 맡긴 뒤, 결과를 이 대화에서 직접 짧게 답한다. 사용자가 열어 달라고 분명히 말할 때만 화면을 연다.
 - 대화를 지우면 그 대화의 전용 워크트리·브랜치도 지워진다. 지우기 전에 사용자에게 확인받는다.";
 
 #[derive(Deserialize)]
