@@ -1066,6 +1066,7 @@ mod tests {
             reported_at: None,
             headline: String::new(),
             asks: Vec::new(),
+            confirms: Vec::new(),
             running: Vec::new(),
             done: Vec::new(),
             today: vec![line("calendar", "11:00 치과")],
