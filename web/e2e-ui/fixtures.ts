@@ -17,6 +17,8 @@ export const test = base.extend<Fixtures>({
       seedDefault(backend)
       await page.addInitScript(() => {
         localStorage.setItem('peter.theme', 'dark')
+        // 첫 화면은 Peter 탭이다. 다른 화면 시험은 작업 화면에서 시작한다.
+        sessionStorage.setItem('peter.started', '1')
       })
       await page.clock.install({ time: NOW })
       await backend.install(page)

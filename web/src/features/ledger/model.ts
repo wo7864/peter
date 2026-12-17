@@ -133,6 +133,16 @@ export interface SettlementReport {
   /** `model` · `plain` */
   source: string
   notified: boolean
+  /** 대화로 넣은 차트. */
+  charts?: ReportChart[]
+}
+
+export interface ReportChart {
+  title: string
+  type: string
+  labels: string[]
+  series: { name: string; values: number[] }[]
+  unit: string
 }
 
 /** `base`보다 얼마나 많거나 적은지. 견줄 수 없으면 `null`. */

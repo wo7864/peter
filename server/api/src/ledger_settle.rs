@@ -9,6 +9,8 @@ use domain::{event::AgentEvent, push::PushMessage};
 use ledger::{Analyst, Ledger, Report, seoul_today};
 use tokio::sync::Mutex;
 
+use crate::Brief;
+
 /// 새 정산이 필요한지 살피는 간격.
 const CHECK: Duration = Duration::from_secs(30);
 /// 모델이 분석을 쓰는 걸 기다리는 최대 시간.
@@ -108,7 +110,12 @@ fn message(report: &Report) -> PushMessage {
 
 /// 서울 자정이 지나면 어제를 정산한다. 끝나지 않는다.
 /// 서버가 꺼져 있던 날은 켜질 때 따라잡되, 어제보다 오래된 날은 알리지 않는다.
-pub async fn run_daily(ledger: Arc<Ledger>, sessions: Arc<SessionManager>, push: Option<Arc<PushService>>) {
+pub async fn run_daily(
+    ledger: Arc<Ledger>,
+    sessions: Arc<SessionManager>,
+    push: Option<Arc<PushService>>,
+    brief: Arc<Brief>,
+) {
     loop {
         tokio::time::sleep(CHECK).await;
         let today = seoul_today();
@@ -126,7 +133,8 @@ pub async fn run_daily(ledger: Arc<Ledger>, sessions: Arc<SessionManager>, push:
         }
         let yesterday = today.pred_opt();
         for date in due {
-            let notify = Some(date) == yesterday;
+            // 알림 설정이 "바로"가 아니면 아침 보고에서 전한다.
+            let notify = Some(date) == yesterday && brief.ledger_now();
             match generate(&ledger, &sessions, push.as_ref(), date, false, notify).await {
                 Ok(report) => tracing::info!(date = %report.date, source = %report.source, "wrote the daily settlement"),
                 Err(error) => tracing::warn!(%error, %date, "failed to write the daily settlement"),

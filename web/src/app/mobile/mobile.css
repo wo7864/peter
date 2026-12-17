@@ -88,6 +88,10 @@
   background: var(--accent);
 }
 
+.m-tab-dot[data-tone='wait'] {
+  background: var(--wait);
+}
+
 .m-tab-label {
   font-size: calc(10.5 / 14 * var(--fs));
   font-weight: 500;

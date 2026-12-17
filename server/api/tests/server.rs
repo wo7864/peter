@@ -146,15 +146,28 @@ async fn spawn_server_extras(
     let projects = Arc::new(agent::ProjectService::new(Arc::clone(&store) as _));
     projects.attach(Arc::clone(&sessions));
     tokio::spawn(Arc::clone(&projects).run_relay());
+    let ledger = Arc::new(ledger::Ledger::in_memory(ledger::Config::default()).unwrap());
+    let jobs = Arc::new(jobs::JobService::new(Arc::new(jobs::Store::in_memory().unwrap()), None).unwrap());
+    let brief = Arc::new(api::Brief::open(
+        std::env::temp_dir().join(format!("peter-brief-{}.json", address.port())),
+        api::BriefSources {
+            projects: Arc::clone(&projects),
+            calendar: Arc::clone(&calendar),
+            ledger: Arc::clone(&ledger),
+            jobs: Arc::clone(&jobs),
+            usage: None,
+        },
+    ));
     let services = Services {
         voice: None,
         projects,
         calendar,
-        ledger: Arc::new(ledger::Ledger::in_memory(ledger::Config::default()).unwrap()),
+        ledger,
         ledger_model: None,
         tokens: extras.tokens,
         tokens_model: None,
-        jobs: Arc::new(jobs::JobService::new(Arc::new(jobs::Store::in_memory().unwrap()), None).unwrap()),
+        jobs,
+        brief,
         jobs_model: None,
         schedules: Arc::new(Scheduler::new(Arc::clone(&sessions), store)),
         sessions,
@@ -479,6 +492,36 @@ async fn ledger_reports_list_is_empty_and_only_finished_days_can_be_settled() {
             .status();
         assert_eq!(status, 400, "{date}");
     }
+}
+
+/// Peter 탭은 빈 서버에서도 한 장을 주고, 알림 설정은 시각이 맞을 때만 저장한다.
+#[tokio::test]
+async fn brief_gives_a_page_and_saves_only_valid_settings() {
+    let address = spawn_server().await;
+    let http = reqwest::Client::new();
+    let get = async |path: &str| -> serde_json::Value {
+        let url = format!("http://{address}{path}");
+        http.get(url).bearer_auth(TOKEN).send().await.unwrap().json().await.unwrap()
+    };
+    let view = get("/api/brief").await;
+    assert!(!view["headline"].as_str().unwrap().is_empty());
+    assert_eq!(view["asks"], serde_json::json!([]));
+    assert_eq!(view["problems"], serde_json::json!([]));
+    assert_eq!(get("/api/brief/reports").await, serde_json::json!([]));
+
+    let mut settings = get("/api/brief/settings").await;
+    for (time, status) in [("25:00", 400), ("08:10", 200)] {
+        settings["time"] = time.into();
+        let answer = http
+            .put(format!("http://{address}/api/brief/settings"))
+            .bearer_auth(TOKEN)
+            .json(&settings)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(answer.status(), status, "{time}");
+    }
+    assert_eq!(get("/api/brief/settings").await["time"], "08:10");
 }
 
 /// 토큰 집계는 Langfuse 키가 없으면 404, 있으면 기간별 집계를 주고 키도 기록 본문도 담지 않는다.

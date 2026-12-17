@@ -156,6 +156,16 @@ export class Backend {
     }
   }
 
+  /** Peter 탭의 알림 설정. */
+  briefSettings: Json = {
+    enabled: true,
+    time: '07:30',
+    quiet: true,
+    quiet_from: '23:00',
+    quiet_to: '07:30',
+    rules: { ask: 'now', deadline: 'now', failure: 'now', ledger: 'brief', silent: 'brief', done: 'brief' },
+  }
+
   async install(page: Page): Promise<void> {
     await page.route(/^https?:\/\/[^/]+\/api\//, (route) => this.api(route))
     await page.routeWebSocket((url) => url.pathname.startsWith('/ws/'), (socket) => this.ws(socket))
@@ -184,6 +194,12 @@ export class Backend {
       const id = this.id('tok-')
       this.sessions.set(id, { id, title: '토큰 상담', project: '', role: 'thread', events: [] })
       return this.respond(route, { session_id: id })
+    }
+    if (path === '/api/brief') return this.respond(route, BRIEF)
+    if (path === '/api/brief/reports') return this.respond(route, BRIEF_REPORTS)
+    if (path === '/api/brief/settings') {
+      if (method === 'PUT') this.briefSettings = body()
+      return this.respond(route, this.briefSettings)
     }
     if (path.startsWith('/api/jobs')) return this.jobs(route, path, method, body())
     if (path === '/api/projects' && method === 'GET') return this.respond(route, this.projects.map((p) => this.summary(p)))
@@ -290,6 +306,29 @@ export class Backend {
     socket.onClose(() => set.delete(socket))
   }
 }
+
+const BRIEF = {
+  now: NOW,
+  reported_at: NOW - 190 * MIN,
+  headline: '답해 주실 것이 1개 있고, 1개를 진행하고 있어요.',
+  asks: [{ session: 'ask-1', project_name: '쇼핑몰 리뉴얼', title: '결제 화면 개편', question: '결제 화면을 main에 합칠까요?', options: ['합치기', '나중에'] }],
+  running: [{ session: 'run-1', project_name: '가계부', title: '예산 표 정리', activity: '파일 읽는 중', at: NOW - 4 * MIN }],
+  done: [{ session: 'done-1', project_name: '쇼핑몰 리뉴얼', title: '쿠폰 입력 오류 고치기', activity: null, at: NOW - 300 * MIN }],
+  today: [
+    { kind: 'calendar', title: '18:00 치과', detail: '일정', href: '#calendar' },
+    { kind: 'jobs', title: '내일 마감 · 다라랩', detail: '아직 지원 전이에요', href: '#jobs' },
+  ],
+  notes: [
+    { kind: 'ledger', title: '어제 42,300원', detail: '평소보다 4,300원 많아요 · 확인할 결제 1건', href: '#ledger' },
+    { kind: 'tokens', title: 'Claude 주간 한도 62%', detail: '월요일 09:00에 다시 채워져요', href: '#tokens' },
+  ],
+  problems: [],
+}
+
+const BRIEF_REPORTS = [
+  { date: '2026-12-14', at: NOW - 190 * MIN, headline: '답해 주실 것이 1개 있어요.', lines: ['답 필요: 결제 화면을 main에 합칠까요? (쇼핑몰 리뉴얼)', '18:00 치과'] },
+  { date: '2026-12-13', at: NOW - 1630 * MIN, headline: '지금은 답하실 것도, 오늘 남은 일정도 없어요.', lines: [] },
+]
 
 function turnEvents(user: string, answer: string): AgentEvent[] {
   return [

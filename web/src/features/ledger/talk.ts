@@ -9,6 +9,7 @@ export interface Batch {
   undone: boolean
   delta: number
   edits: { before: Transaction | null; after: Transaction | null; reason: string | null }[]
+  reports?: { date: string; analysis: boolean; charts: [number, number] | null; reason: string | null }[]
 }
 
 export interface Summary {
@@ -102,12 +103,17 @@ export function changeRows(batch: Batch): ChangeRow[] {
     const reasons = new Set(confirmed.filter(Boolean))
     rows.push({ title: `금액이 맞는 내역 ${confirmed.length}건`, sub: join('확인 표시', reasons.size === 1 ? [...reasons][0] : null), from: '확인 필요', to: '맞음' })
   }
+  for (const { date, analysis, charts, reason } of batch.reports ?? []) {
+    const what = [analysis ? '글' : null, charts ? (charts[0] === charts[1] ? '차트' : `차트 ${charts[0]}→${charts[1]}개`) : null]
+    rows.push({ title: `${Number(date.slice(5, 7))}/${Number(date.slice(8, 10))} 하루 정산`, sub: reason ?? '', from: null, to: join(...what) || '숫자 갱신' })
+  }
   return rows
 }
 
 /** 카드 제목. 분류만 했으면 그렇게 말한다. */
 export function changeTitle(batch: Batch): string {
   const count = batch.edits.length
+  if (count === 0 && batch.reports?.length) return '하루 정산을 고쳤어요'
   const only = (test: (edit: Batch['edits'][number]) => boolean) => count > 0 && batch.edits.every(test)
   if (only((edit) => edit.before === null)) return `${count}건 넣었어요`
   if (only((edit) => edit.after === null)) return `${count}건 지웠어요`

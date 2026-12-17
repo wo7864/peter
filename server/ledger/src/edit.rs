@@ -11,6 +11,7 @@ use crate::{
     COLUMNS, Ledger, Result, Transaction, db, get, key, lock, proved,
     review::{Guess, distance, review},
     row,
+    settle::{self, ReportBody, ReportChart},
 };
 
 /// 처음 깔아 두는 분류. 이 뒤로는 `ledger_category` 표가 기준이다.
@@ -89,6 +90,14 @@ pub enum Change {
     },
     /// 분류를 지운다. 그 분류의 내역과 가맹점 규칙은 "기타"로 옮긴다.
     RemoveCategory { name: String, reason: Option<String> },
+    /// 하루 정산의 글과 차트를 바꾼다. 적지 않은 것은 두고, 숫자는 지금 내역으로 다시 셈한다.
+    Report {
+        date: String,
+        analysis: Option<String>,
+        /// 적으면 차트 목록을 통째로 바꾼다. 빈 목록이면 모두 뺀다.
+        charts: Option<Vec<ReportChart>>,
+        reason: Option<String>,
+    },
 }
 
 /// 바뀐 내역 하나. 없던 내역이면 `before`가, 지운 내역이면 `after`가 없다.
@@ -110,6 +119,18 @@ pub struct Batch {
     /// 이 묶음이 바꾼 지출 합계.
     pub delta: i64,
     pub edits: Vec<Edit>,
+    /// 고친 하루 정산.
+    pub reports: Vec<ReportEdit>,
+}
+
+/// 고친 하루 정산 하나. 무엇이 바뀌었는지만 알린다.
+#[derive(Debug, Clone, Serialize)]
+pub struct ReportEdit {
+    pub date: String,
+    pub analysis: bool,
+    /// 차트가 바뀌었으면 (전, 후) 개수.
+    pub charts: Option<(usize, usize)>,
+    pub reason: Option<String>,
 }
 
 /// 되돌린 결과.
@@ -685,6 +706,12 @@ impl Draft<'_> {
                 self.category_row(name, Some(position), None, reason.as_deref())?;
                 self.move_category(name, FALLBACK_CATEGORY, reason.as_deref())?;
             }
+            Change::Report { date, analysis, charts, reason } => {
+                if let Some((before, after)) = settle::revise(conn, date, analysis.as_deref(), charts.as_deref())? {
+                    let value = |body: &ReportBody| serde_json::to_value(body).map_err(|error| error.to_string());
+                    self.record("report", date, &value(&before)?, &value(&after)?, reason.as_deref())?;
+                }
+            }
         }
         Ok(())
     }
@@ -800,6 +827,31 @@ impl Ledger {
                 reason,
             });
         }
+        let reports = conn
+            .prepare("SELECT target, before, after, reason FROM ledger_edit WHERE batch=?1 AND kind='report' ORDER BY seq")
+            .map_err(db)?
+            .query_map([id], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, Option<String>>(3)?,
+                ))
+            })
+            .map_err(db)?
+            .collect::<std::result::Result<Vec<_>, _>>()
+            .map_err(db)?
+            .into_iter()
+            .map(|(date, before, after, reason)| {
+                let (before, after) = (report_body(&before)?, report_body(&after)?);
+                Ok(ReportEdit {
+                    date,
+                    analysis: before.analysis != after.analysis,
+                    charts: (before.charts != after.charts).then(|| (before.charts.len(), after.charts.len())),
+                    reason,
+                })
+            })
+            .collect::<Result<Vec<_>>>()?;
         let signed = |item: &Option<Transaction>| item.as_ref().map_or(0, Transaction::signed);
         Ok(Batch {
             id: id.to_owned(),
@@ -811,6 +863,7 @@ impl Ledger {
                 .map(|edit| signed(&edit.after) - signed(&edit.before))
                 .sum(),
             edits,
+            reports,
         })
     }
 
@@ -862,6 +915,14 @@ impl Ledger {
             let (before, after) = (parse(&before)?, parse(&after)?);
             let restored = if kind == "tx" {
                 undo_tx(&transaction, &target, &before, &after)?
+            } else if kind == "report" {
+                let body = |value: Value| serde_json::from_value::<ReportBody>(value).map_err(|error| error.to_string());
+                if !settle::restore(&transaction, &target, &body(before)?, &body(after)?)? {
+                    undone.kept += 1;
+                } else {
+                    undone.restored += 1;
+                }
+                continue;
             } else if kind == "category" {
                 // 지운 분류는 제자리에 되살리고, 만든 분류는 뺀다.
                 if let Some(position) = before.as_i64() {
@@ -934,6 +995,10 @@ impl Ledger {
         found.sort_by_key(|item| -item.total);
         Ok(found)
     }
+}
+
+fn report_body(text: &str) -> Result<ReportBody> {
+    serde_json::from_str(text).map_err(|error| format!("변경 기록을 읽지 못했습니다: {error}"))
 }
 
 /// 내역 하나를 되돌린다. 그 뒤에 다른 값으로 바뀐 칸이 있으면 그 칸은 두고 `false`.
