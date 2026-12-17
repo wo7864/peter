@@ -121,6 +121,7 @@ function Home({ mobile, onView, onOpen, onOpenSession }: Required<Omit<Props, 'v
                       ))}
                     </Section>
                   )}
+                  {(data.confirms?.length ?? 0) > 0 && <Section title="확인할 메일">{lines(data.confirms ?? [])}</Section>}
                   {data.running.length > 0 && (
                     <Section title="지금 하는 일">
                       {data.running.map((work) => (
@@ -149,7 +150,7 @@ function Home({ mobile, onView, onOpen, onOpenSession }: Required<Omit<Props, 'v
                       ))}
                     </Section>
                   )}
-                  {asks.length + data.running.length + data.done.length === 0 && <p className="pt-none">맡긴 일이 모두 정리됐어요.</p>}
+                  {asks.length + (data.confirms?.length ?? 0) + data.running.length + data.done.length === 0 && <p className="pt-none">맡긴 일이 모두 정리됐어요.</p>}
                 </div>
                 <aside>
                   <Section title="오늘">{data.today.length > 0 ? lines(data.today) : <li className="pt-none">남은 일정이 없어요.</li>}</Section>

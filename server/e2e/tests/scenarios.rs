@@ -132,6 +132,7 @@ async fn serve_with(
             ledger: Arc::clone(&ledger),
             jobs: Arc::clone(&jobs),
             usage: None,
+            mail: None,
         },
     ));
     let services = Services {
@@ -143,6 +144,7 @@ async fn serve_with(
         jobs,
         brief,
         jobs_model: None,
+        mail: None,
         calendar,
         projects,
         schedules: Arc::new(Scheduler::new(Arc::clone(&sessions), store)),

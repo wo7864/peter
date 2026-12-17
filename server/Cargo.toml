@@ -16,6 +16,7 @@ members = [
     "dynamic-tools",
     "self-heal",
     "gmail",
+    "mail",
     "calendar",
     "ledger",
     "jobs",
@@ -48,6 +49,7 @@ inflation-rpg = { path = "inflation-rpg" }
 dynamic-tools = { path = "dynamic-tools" }
 self-heal = { path = "self-heal" }
 gmail = { path = "gmail" }
+mail = { path = "mail" }
 calendar = { path = "calendar" }
 ledger = { path = "ledger" }
 jobs = { path = "jobs" }

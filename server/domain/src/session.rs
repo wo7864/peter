@@ -17,6 +17,9 @@ pub const TOKENS_BACKEND: &str = "tokens";
 /// 구직 대화의 백엔드 이름. 구직 도구만 가진 전용 백엔드로 돌고, 프로젝트·스레드 목록에 나오지 않는다.
 pub const JOBS_BACKEND: &str = "jobs";
 
+/// 메일 분류(애매한 메일만)의 백엔드 이름. 도구 없이 한 번 묻고 대화는 지운다.
+pub const MAIL_BACKEND: &str = "mail";
+
 /// 세션 메타데이터.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SessionMeta {

@@ -71,6 +71,8 @@ pub struct Rules {
     pub silent: When,
     /// 작업이 끝났을 때(답이 필요 없는 일).
     pub done: When,
+    /// Gmail에서 확인할 것이 생겼을 때(면접·서류 결과·카드 명세서).
+    pub mail: When,
 }
 
 impl Default for Rules {
@@ -82,6 +84,7 @@ impl Default for Rules {
             ledger: When::Brief,
             silent: When::Brief,
             done: When::Brief,
+            mail: When::Now,
         }
     }
 }
@@ -207,6 +210,8 @@ pub struct Overview {
     reported_at: Option<i64>,
     headline: String,
     asks: Vec<Ask>,
+    /// 반영할지 골라야 하는 채용 메일. 누르면 구직 화면으로 간다.
+    confirms: Vec<Line>,
     running: Vec<Work>,
     done: Vec<Work>,
     today: Vec<Line>,
@@ -222,6 +227,8 @@ pub struct Sources {
     pub ledger: Arc<::ledger::Ledger>,
     pub jobs: Arc<::jobs::JobService>,
     pub usage: Option<Arc<dyn UsageSource>>,
+    /// Gmail에서 찾아 확인을 기다리는 제안. 설정에서 끄면 비어 있다.
+    pub mail: Option<Arc<::mail::MailService>>,
 }
 
 pub struct Brief {
@@ -443,6 +450,20 @@ impl Brief {
             }
             Err(error) => note("구직", error),
         }
+        let mut confirms = Vec::new();
+        match self.sources.mail.as_ref().map(|mail| mail.for_brief()) {
+            Some(Ok(found)) => {
+                for item in &found {
+                    if item.target == "ledger" {
+                        notes.push(mail_line(item));
+                    } else {
+                        confirms.push(mail_line(item));
+                    }
+                }
+            }
+            Some(Err(error)) => note("메일", error),
+            None => {}
+        }
         notes.extend(usage_line(&self.last_usages()));
         let reported_at = self
             .lock()
@@ -453,8 +474,9 @@ impl Brief {
         Overview {
             now: now.timestamp_millis(),
             reported_at,
-            headline: headline(asks.len(), running.len(), lines.len()),
+            headline: headline(asks.len() + confirms.len(), running.len(), lines.len()),
             asks,
+            confirms,
             running,
             done,
             today: lines,
@@ -583,8 +605,25 @@ impl Brief {
                 ));
             }
         }
+        // 처음 연결하면 여러 통이 한꺼번에 나오므로 한 알림으로 묶는다.
+        let mail = if self.now(|rules| rules.mail) {
+            self.sources.mail.as_ref().and_then(|mail| mail.for_brief().ok()).unwrap_or_default()
+        } else {
+            Vec::new()
+        };
         let mut messages = Vec::new();
         self.edit(|saved| {
+            let new: Vec<_> = mail.iter().filter(|item| saved.first(&format!("mail:{}", item.id))).collect();
+            if let Some(first) = new.first() {
+                let title = if new.len() == 1 {
+                    format!("메일 · {}", first.title)
+                } else {
+                    format!("메일에서 확인할 것 {}건", new.len())
+                };
+                let body = format!("{} · {}", first.title, first.body);
+                let url = if first.target == "ledger" { "/#ledger" } else { "/#jobs" };
+                messages.push(push(title, &body, "peter-mail".into(), url.into()));
+            }
             for (key, message) in found {
                 if saved.first(&key) {
                     messages.push(message);
@@ -720,6 +759,15 @@ fn day(date: NaiveDate) -> String {
     date.format("%Y-%m-%d").to_string()
 }
 
+fn mail_line(item: &::mail::SuggestionView) -> Line {
+    Line {
+        kind: "mail",
+        title: item.title.clone(),
+        detail: item.body.clone(),
+        href: if item.target == "ledger" { "#ledger" } else { "#jobs" },
+    }
+}
+
 /// 그날 0시의 Unix 밀리초.
 fn day_start(date: NaiveDate) -> i64 {
     Local
@@ -747,6 +795,9 @@ fn report_lines(view: &Overview, held: Vec<String>, rules: &Rules) -> Vec<String
         .filter(|_| rules.ask != When::Off)
         .map(|ask| format!("답 필요: {} ({})", ask.question, ask.project_name))
         .collect();
+    if rules.mail != When::Off {
+        lines.extend(view.confirms.iter().map(|line| format!("확인 필요: {} ({})", line.title, line.detail)));
+    }
     lines.extend(held);
     if rules.done != When::Off && !view.done.is_empty() {
         let titles: Vec<_> = view.done.iter().map(|item| item.title.as_str()).collect();
@@ -764,6 +815,7 @@ fn report_lines(view: &Overview, held: Vec<String>, rules: &Rules) -> Vec<String
             .filter(|line| match line.kind {
                 "ledger" => rules.ledger != When::Off,
                 "jobs" => rules.silent != When::Off,
+                "mail" => rules.mail != When::Off,
                 _ => true,
             })
             .map(|line| format!("{} ({})", line.title, line.detail)),
@@ -1014,6 +1066,7 @@ mod tests {
             reported_at: None,
             headline: String::new(),
             asks: Vec::new(),
+            confirms: Vec::new(),
             running: Vec::new(),
             done: Vec::new(),
             today: vec![line("calendar", "11:00 치과")],

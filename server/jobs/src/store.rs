@@ -105,7 +105,7 @@ pub struct Application {
 #[derive(Debug, Clone, Serialize)]
 pub struct Event {
     pub at: String,
-    /// `user` · `talk` · `sync` · `import`
+    /// `user` · `talk` · `sync` · `import` · `gmail`
     pub actor: String,
     pub text: String,
 }
@@ -753,6 +753,11 @@ impl Store {
             tx.commit().map_err(db)?;
         }
         self.application(id)
+    }
+
+    /// 상태를 바꾸지 않는 기록 한 줄을 남긴다.
+    pub fn record(&self, id: i64, actor: &str, text: &str) -> Result<()> {
+        note(&self.conn(), id, actor, text, None)
     }
 
     /// 마지막 상태 변경을 되돌린다.

@@ -1,0 +1,31 @@
+[package]
+name = "mail"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+domain.workspace = true
+agent.workspace = true
+gmail.workspace = true
+google-oauth.workspace = true
+jobs.workspace = true
+ledger.workspace = true
+async-trait.workspace = true
+base64.workspace = true
+chrono.workspace = true
+regex.workspace = true
+reqwest.workspace = true
+rusqlite.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+axum.workspace = true
+
+[lints]
+workspace = true

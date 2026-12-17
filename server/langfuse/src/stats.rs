@@ -619,6 +619,7 @@ pub fn role_label(role: &str) -> &str {
         "self_heal" => "자가 수정",
         "tokens" => "토큰 상담",
         "jobs" => "구직 대화",
+        "mail" => "메일 분류",
         other => other,
     }
 }

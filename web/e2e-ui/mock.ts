@@ -33,6 +33,8 @@ export interface MockSession {
 }
 
 export class Backend {
+  mailData: { status?: unknown; suggested?: unknown[]; applied?: unknown[] } | null = null
+  mailCalls: { call: string; body: Record<string, unknown> }[] = []
   projects: MockProject[] = []
   sessions = new Map<string, MockSession>()
   /** 서버가 받은 `POST /api/sessions/:id/messages` 본문. */
@@ -163,7 +165,7 @@ export class Backend {
     quiet: true,
     quiet_from: '23:00',
     quiet_to: '07:30',
-    rules: { ask: 'now', deadline: 'now', failure: 'now', ledger: 'brief', silent: 'brief', done: 'brief' },
+    rules: { ask: 'now', deadline: 'now', failure: 'now', ledger: 'brief', silent: 'brief', done: 'brief', mail: 'now' },
   }
 
   async install(page: Page): Promise<void> {
@@ -202,6 +204,7 @@ export class Backend {
       return this.respond(route, this.briefSettings)
     }
     if (path.startsWith('/api/jobs')) return this.jobs(route, path, method, body())
+    if (path.startsWith('/api/mail')) return this.mail(route, path, method, body())
     if (path === '/api/projects' && method === 'GET') return this.respond(route, this.projects.map((p) => this.summary(p)))
     if (path === '/api/projects' && method === 'POST') {
       const project = this.addProject({ name: String(body().name) })
@@ -238,6 +241,7 @@ export class Backend {
     // 설정·사이드 화면이 부팅할 때 읽는 목록들: 빈 값으로 답한다.
     const empty: Record<string, unknown> = {
       '/api/schedules': [],
+      '/api/calendar/settings': { sync: { state: 'idle' } },
       '/api/calendar/reminders/missed': [],
       '/api/usages': [],
       '/api/status': [],
@@ -255,6 +259,18 @@ export class Backend {
 
     this.unhandled.push(`${method} ${path}`)
     return this.respond(route, 'mock: 모의하지 않은 요청', 501)
+  }
+
+  /** 메일 제안은 시험이 `mailData`를 채울 때만 있다. */
+  private mail(route: Route, path: string, method: string, body: Record<string, unknown>) {
+    if (method !== 'GET') {
+      this.mailCalls.push({ call: `${method} ${path}`, body })
+      return this.respond(route, null)
+    }
+    if (path === '/api/mail/status') return this.respond(route, this.mailData?.status ?? null)
+    if (path === '/api/mail/rules') return this.respond(route, [])
+    const state = new URL(route.request().url()).searchParams.get('state')
+    return this.respond(route, this.mailData?.[state === 'applied' ? 'applied' : 'suggested'] ?? [])
   }
 
   private jobs(route: Route, path: string, method: string, body: Json): Promise<void> {
@@ -312,6 +328,7 @@ const BRIEF = {
   reported_at: NOW - 190 * MIN,
   headline: '답해 주실 것이 1개 있고, 1개를 진행하고 있어요.',
   asks: [{ session: 'ask-1', project_name: '쇼핑몰 리뉴얼', title: '결제 화면 개편', question: '결제 화면을 main에 합칠까요?', options: ['합치기', '나중에'] }],
+  confirms: [{ kind: 'mail', title: '사아증권 · 면접 일정', detail: '지원함 → 면접 2026-12-22 14:00', href: '#jobs' }],
   running: [{ session: 'run-1', project_name: '가계부', title: '예산 표 정리', activity: '파일 읽는 중', at: NOW - 4 * MIN }],
   done: [{ session: 'done-1', project_name: '쇼핑몰 리뉴얼', title: '쿠폰 입력 오류 고치기', activity: null, at: NOW - 300 * MIN }],
   today: [

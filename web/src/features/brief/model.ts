@@ -21,7 +21,7 @@ export interface Work {
 }
 
 export interface Line {
-  kind: 'calendar' | 'jobs' | 'ledger' | 'tokens'
+  kind: 'calendar' | 'jobs' | 'ledger' | 'tokens' | 'mail'
   title: string
   detail: string
   href: string
@@ -32,6 +32,8 @@ export interface Overview {
   reported_at: number | null
   headline: string
   asks: Ask[]
+  /** 반영할지 골라야 하는 채용 메일. */
+  confirms?: Line[]
   running: Work[]
   done: Work[]
   today: Line[]
@@ -47,7 +49,7 @@ export interface Report {
 }
 
 export type When = 'now' | 'brief' | 'off'
-export type Rule = 'ask' | 'deadline' | 'failure' | 'ledger' | 'silent' | 'done'
+export type Rule = 'ask' | 'deadline' | 'failure' | 'ledger' | 'silent' | 'done' | 'mail'
 
 export interface Settings {
   enabled: boolean
@@ -70,10 +72,11 @@ export const RULES: { id: Rule; label: string; detail: string }[] = [
   { id: 'failure', label: '작업 실패·사용 한도', detail: '이어서 못 할 때' },
   { id: 'ledger', label: '가계부 정산', detail: '어제 지출' },
   { id: 'silent', label: '2주 넘게 답 없는 곳', detail: '구직' },
+  { id: 'mail', label: 'Gmail에서 온 소식', detail: '면접·서류 결과·카드 명세서' },
   { id: 'done', label: '작업이 끝났을 때', detail: '답이 필요 없는 일' },
 ]
 
-export const LINE_ICON: Record<Line['kind'], IconName> = { calendar: 'calendar', jobs: 'jobs', ledger: 'ledger', tokens: 'tokens' }
+export const LINE_ICON: Record<Line['kind'], IconName> = { calendar: 'calendar', jobs: 'jobs', ledger: 'ledger', tokens: 'tokens', mail: 'jobs' }
 
 export function clock(at: number): string {
   return new Date(at).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit', hour12: false })

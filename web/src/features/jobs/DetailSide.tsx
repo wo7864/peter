@@ -142,6 +142,7 @@ export function DetailSide({ item, data, run, onAsk, onApply, onClose }: Props) 
                   {event.text}
                   {event.actor === 'sync' && <i>동기화</i>}
                   {event.actor === 'talk' && <i>대화</i>}
+                  {event.actor === 'gmail' && <i>메일</i>}
                 </li>
               ))}
             </ul>

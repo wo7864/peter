@@ -65,6 +65,48 @@ impl Analyst for SessionAnalyst {
     }
 }
 
+/// 메일 분류(애매한 메일)를 도구 없는 전용 대화로 한 번 묻는다.
+pub struct SessionJudge(pub Arc<SessionManager>);
+
+#[async_trait]
+impl mail::Judge for SessionJudge {
+    async fn judge(&self, prompt: String) -> Result<String, String> {
+        let sessions = &self.0;
+        let session = sessions.create_mail().map_err(|error| error.to_string())?;
+        let id = session.id().clone();
+        session.set_title("메일 분류");
+        session.send(prompt);
+        let started = tokio::time::Instant::now();
+        let result = loop {
+            tokio::time::sleep(Duration::from_secs(2)).await;
+            let events = sessions.saved_events(&id).unwrap_or_default();
+            if events.iter().any(|entry| matches!(entry.event, AgentEvent::TurnFinished { .. })) {
+                if let Some(message) = events.iter().find_map(|entry| match &entry.event {
+                    AgentEvent::Error { message } => Some(message.clone()),
+                    _ => None,
+                }) {
+                    break Err(message);
+                }
+                break Ok(events
+                    .iter()
+                    .filter_map(|entry| match &entry.event {
+                        AgentEvent::TextDelta { text } => Some(text.as_str()),
+                        _ => None,
+                    })
+                    .collect::<String>());
+            }
+            if started.elapsed() > WAIT {
+                session.cancel();
+                break Err("분류가 너무 오래 걸려 멈췄습니다".to_owned());
+            }
+        };
+        if let Err(error) = sessions.delete(&id, true) {
+            tracing::warn!(%error, "failed to remove the mail conversation");
+        }
+        result
+    }
+}
+
 /// 하루를 정산해 남기고(`overwrite`면 다시 쓰고), 새로 남겼으면 푸시로 알린다.
 pub async fn generate(
     ledger: &Arc<Ledger>,

@@ -98,6 +98,11 @@ pub async fn cors(
     response
 }
 
+/// 토큰 검사 밖 경로가 Host만 확인할 때.
+pub(crate) fn host_allowed(config: &GuardConfig, headers: &HeaderMap) -> bool {
+    check_host(config, headers).is_ok()
+}
+
 /// 로컬 주소이거나, Tailnet 주소이면서 허용 계정의 신원 헤더가 있어야 한다.
 fn check_host(config: &GuardConfig, headers: &HeaderMap) -> Result<(), Rejection> {
     let host = header_str(headers, header::HOST.as_str()).ok_or(Rejection::BadHost)?;

@@ -1,6 +1,7 @@
 import type { AccountUsage } from '../../shared/types/AccountUsage'
 import { Modal } from '../../shared/ui/Modal'
 import { ThemePicker } from '../../shared/ui/ThemePicker'
+import { ConnectSection } from '../mail/ConnectSection'
 import { RouterRolesView } from '../models/RouterRoles'
 import { useRouterRoles } from '../models/useRouterRoles'
 import { CliStatusView } from '../status/CliStatus'
@@ -16,6 +17,7 @@ export function SettingsDialog({ usage, onClose }: { usage: AccountUsage[]; onCl
       <div className="settings-body">
         <h3>화면</h3>
         <ThemePicker />
+        <ConnectSection />
         {usage.length > 0 && (
           <>
             <h3>계정 사용량</h3>

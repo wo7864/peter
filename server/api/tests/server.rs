@@ -157,6 +157,7 @@ async fn spawn_server_extras(
             ledger: Arc::clone(&ledger),
             jobs: Arc::clone(&jobs),
             usage: None,
+            mail: None,
         },
     ));
     let services = Services {
@@ -170,6 +171,7 @@ async fn spawn_server_extras(
         jobs,
         brief,
         jobs_model: None,
+        mail: None,
         schedules: Arc::new(Scheduler::new(Arc::clone(&sessions), store)),
         sessions,
         devices: Arc::clone(&devices) as _,

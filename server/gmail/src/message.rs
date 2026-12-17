@@ -14,6 +14,9 @@ pub struct Message {
     pub label_ids: Vec<String>,
     #[serde(default)]
     pub snippet: String,
+    /// 받은 시각(Unix 밀리초 글자).
+    #[serde(default)]
+    pub internal_date: String,
     #[serde(default)]
     pub payload: Part,
 }
