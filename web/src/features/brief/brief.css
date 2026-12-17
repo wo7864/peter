@@ -46,6 +46,12 @@
 .pt-composer input:focus { border-color: var(--muted); }
 .pt-composer input::placeholder { color: var(--muted); }
 .pt-composer button { flex: none; display: grid; place-items: center; width: 48px; height: 48px; padding: 0; border: none; border-radius: 14px; background: var(--inverse); color: var(--inverse-text); }
+.pt-composer input[hidden] { display: none; }
+.pt-composer button.mic { border: 1px solid var(--border-strong); border-radius: 14px; background: var(--panel); color: var(--muted); }
+.pt-composer button.mic[aria-pressed='true'] { background: var(--surface); color: var(--text); }
+.pt-composer .voice-inline { height: 48px; box-sizing: border-box; padding: 0 16px; border: 1px solid var(--border-strong); border-radius: 14px; background: var(--panel); }
+.pt > .voice-panel { box-sizing: border-box; width: calc(100% - 72px); max-width: 1068px; margin: 0 auto 8px; }
+.pt[data-mobile] > .voice-panel { width: calc(100% - 32px); }
 .pt-composer button:disabled { background: var(--surface); color: var(--muted); }
 
 .pt-sub { display: flex; align-items: center; gap: 4px; margin: 0 0 20px -10px; }

@@ -9,6 +9,8 @@ mod server_bridge;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 mod tray;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
+mod voice;
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 mod widget;
 
 use std::sync::Arc;
@@ -58,6 +60,7 @@ pub fn run() {
     {
         builder = builder
             .manage(tray::QuitState::new())
+            .plugin(tauri_plugin_global_shortcut::Builder::new().build())
             .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
                 notify::show_and_focus_main_window(app);
             }))
@@ -77,6 +80,8 @@ pub fn run() {
             #[cfg(not(any(target_os = "android", target_os = "ios")))]
             widget::widget_fit,
             #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            voice::voice_released,
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
             widget::open_page,
         ])
         .setup({
@@ -91,6 +96,9 @@ pub fn run() {
 
                 #[cfg(not(any(target_os = "android", target_os = "ios")))]
                 app.manage(widget::Widgets::load(app.handle()));
+
+                #[cfg(not(any(target_os = "android", target_os = "ios")))]
+                voice::register(app.handle())?;
 
                 #[cfg(not(any(target_os = "android", target_os = "ios")))]
                 let tray_handles = tray::setup_tray(app.handle(), Arc::clone(&server_manager))?;

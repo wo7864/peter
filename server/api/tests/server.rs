@@ -114,6 +114,7 @@ struct Extras {
     push: Option<Arc<agent::PushService>>,
     tailnet: Option<api::Tailnet>,
     tokens: Option<Arc<langfuse::service::TokenStats>>,
+    voice: Option<Arc<dyn domain::voice::Transcriber>>,
 }
 
 async fn spawn_server_extras(
@@ -160,6 +161,7 @@ async fn spawn_server_extras(
         },
     ));
     let services = Services {
+        voice: extras.voice.clone(),
         projects,
         calendar,
         ledger,
@@ -256,6 +258,80 @@ async fn start_thread(http: &reqwest::Client, base: &str, brief: &str) -> domain
         .await
         .unwrap();
     domain::ids::SessionId::new(started["id"].as_str().unwrap())
+}
+
+struct FakeVoice;
+
+#[async_trait::async_trait]
+impl domain::voice::Transcriber for FakeVoice {
+    async fn transcribe(&self, audio: Vec<u8>) -> Result<domain::voice::Transcript, String> {
+        Ok(domain::voice::Transcript {
+            text: format!("{}바이트를 받아 적었습니다", audio.len()),
+            audio_ms: 1500,
+        })
+    }
+}
+
+#[tokio::test]
+async fn voice_transcribe_needs_a_transcriber_and_a_token() {
+    let http = reqwest::Client::new();
+    let off = spawn_server().await;
+    let url = format!("http://{off}/api/voice/transcribe");
+    let missing = http.post(&url).bearer_auth(TOKEN).body(vec![1u8, 2, 3]).send().await.unwrap();
+    assert_eq!(missing.status(), 503);
+
+    let on = spawn_server_extras(
+        Arc::new(FakeDevices::default()),
+        Arc::default(),
+        Extras {
+            voice: Some(Arc::new(FakeVoice)),
+            ..Extras::default()
+        },
+    )
+    .await;
+    let url = format!("http://{on}/api/voice/transcribe");
+    let anonymous = http.post(&url).body(vec![1u8, 2, 3]).send().await.unwrap();
+    assert_eq!(anonymous.status(), 401);
+    let empty = http.post(&url).bearer_auth(TOKEN).send().await.unwrap();
+    assert_eq!(empty.status(), 400);
+    let reply: serde_json::Value = http
+        .post(&url)
+        .bearer_auth(TOKEN)
+        .header("content-type", "audio/webm")
+        .body(vec![0u8; 5])
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(reply["text"], "5바이트를 받아 적었습니다");
+    assert_eq!(reply["audio_ms"], 1500);
+}
+
+#[tokio::test]
+async fn voice_messages_keep_their_length() {
+    let address = spawn_server().await;
+    let http = reqwest::Client::new();
+    let base = format!("http://{address}");
+    let default = default_project(&http, &base).await;
+    let session = default.coordinator.expect("a coordinator");
+    let mut socket = connect_events(address, &format!("?session={session}")).await;
+    next_server_message(&mut socket).await; // hello
+    let status = http
+        .post(format!("{base}/api/sessions/{session}/messages"))
+        .bearer_auth(TOKEN)
+        .json(&serde_json::json!({ "text": "음성으로 보냄", "voice_ms": 12000 }))
+        .send()
+        .await
+        .unwrap()
+        .status();
+    assert_eq!(status, 202);
+    let events = collect_turn(&mut socket).await;
+    assert!(matches!(
+        &events[0].event,
+        AgentEvent::UserMessage { text, voice_ms: Some(12000), .. } if text == "음성으로 보냄"
+    ));
 }
 
 #[tokio::test]

@@ -340,7 +340,8 @@
   gap: 6px;
 }
 
-.composer button[hidden] {
+.composer button[hidden],
+.composer textarea[hidden] {
   display: none;
 }
 

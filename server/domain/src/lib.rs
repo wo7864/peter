@@ -19,3 +19,4 @@ pub mod todo;
 pub mod tool;
 pub mod trace;
 pub mod usage;
+pub mod voice;

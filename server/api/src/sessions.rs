@@ -95,6 +95,10 @@ pub struct SendMessageRequest {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[ts(as = "Option<Vec<ImageUpload>>", optional)]
     pub images: Vec<ImageUpload>,
+    /// 음성으로 보낸 메시지면 녹음 길이(ms).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = "number")]
+    pub voice_ms: Option<u64>,
 }
 
 pub async fn list(State(state): State<AppState>) -> Response {
@@ -205,7 +209,7 @@ pub async fn send_message(
     }
     state
         .projects
-        .send_with_attachments(&session, request.text, saved);
+        .send_from_user(&session, request.text, saved, request.voice_ms);
     StatusCode::ACCEPTED.into_response()
 }
 

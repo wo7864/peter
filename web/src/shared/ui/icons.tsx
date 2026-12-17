@@ -1,5 +1,5 @@
 import {
-  ArrowDown, ArrowUp, Bell, History, House, Briefcase, Calendar, Check, ChevronDown, ChevronLeft, ChevronRight, Clock, Columns2, Ellipsis, FileText, Folder, Gamepad2, GitCompare, Globe, Layers, Minus, Pin, Search, ArrowUpToLine,
+  ArrowDown, ArrowUp, Bell, History, House, Briefcase, Calendar, Check, ChevronDown, ChevronLeft, ChevronRight, Clock, Columns2, Ellipsis, FileText, Folder, Gamepad2, GitCompare, Globe, Layers, Mic, Minus, Pin, Search, ArrowUpToLine,
   Copy, ExternalLink, Wallet, ChartColumn, MessageCircle, MessagesSquare, PanelLeft, Plus, RotateCw, Settings, Smartphone, Square, SquarePen, TriangleAlert, Wrench, X, type LucideIcon,
 } from 'lucide-react'
 
@@ -8,6 +8,7 @@ const ICONS = {
   home: House,
   history: History,
   chat: MessageCircle,
+  mic: Mic,
   calendar: Calendar,
   ledger: Wallet,
   jobs: Briefcase,

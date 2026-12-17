@@ -136,6 +136,7 @@ async fn serve_with(
         },
     ));
     let services = Services {
+        voice: None,
         ledger,
         ledger_model: None,
         tokens: None,
@@ -613,7 +614,7 @@ async fn a_turn_cut_by_a_restart_resumes_in_the_same_cli_session() {
 
     // 첫 턴 도중 서버가 꺼진 상황: 요청과 턴 시작만 기록됐고, CLI 세션 id는 턴 도중 상태로 저장됐다.
     let session = before.get(&id).unwrap();
-    session.log().emit(AgentEvent::UserMessage {
+    session.log().emit(AgentEvent::UserMessage { voice_ms: None,
         text: "FAKE:write resumed.txt yes".into(),
         queued: false,
         from: None,

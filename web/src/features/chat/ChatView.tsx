@@ -13,6 +13,7 @@ import { useNarrowScreen } from '../../shared/platform/viewport'
 import { Icon } from '../../shared/ui/icons'
 import { scrollBehavior } from '../../shared/ui/motion'
 import { TodoPanel } from '../todos/TodoPanel'
+import { useChatVoice } from '../voice/ChatVoice'
 import {
   encodeDraftAttachments,
   extractImageFiles,
@@ -228,6 +229,8 @@ export function ChatView({ sessionId, project, onSessionLost, placeholder, heade
     }
   }
 
+  const voice = useChatVoice(project, sessionId, narrow)
+
   const canSend = !sending && (Boolean(draft.trim()) || attachments.length > 0)
 
   const submit = async (event?: FormEvent) => {
@@ -326,13 +329,16 @@ export function ChatView({ sessionId, project, onSessionLost, placeholder, heade
           ))}
         </div>
       )}
+      {voice.panel}
       <form className="composer" onSubmit={(event) => void submit(event)}>
         {narrow && unseen && (
           <button type="button" className="new-messages" onClick={scrollToEnd}>
             <Icon name="down" size={16} /> 새 메시지
           </button>
         )}
+        {voice.inline}
         <textarea
+          hidden={voice.inline !== null}
           ref={textarea}
           value={draft}
           onChange={(event) => setDraft(event.target.value)}
@@ -348,6 +354,7 @@ export function ChatView({ sessionId, project, onSessionLost, placeholder, heade
               <Icon name="stop" size={14} strokeWidth={2.6} />
             </button>
           )}
+          {voice.mic}
           <button
             type="submit"
             className="send"

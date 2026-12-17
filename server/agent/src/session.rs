@@ -222,6 +222,7 @@ impl Session {
             queued: self.is_running(),
             from,
             attachments: event_attachments,
+            voice_ms: options.voice_ms,
         });
         // 수신 쪽 액터는 세션이 살아 있는 동안 종료되지 않는다.
         let _ = self.inbox.send(TurnMessage {

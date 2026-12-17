@@ -4,12 +4,12 @@ import { getCurrentWindow } from '@tauri-apps/api/window'
 import { isTauri } from './runtime'
 
 /** 항상 위에 뜨는 위젯 창(`tauri/src/widget.rs`)이 그릴 화면. */
-export type WidgetName = 'peter' | 'calendar'
+export type WidgetName = 'peter' | 'calendar' | 'voice'
 
 /** 이 창이 위젯이면 그 이름. 앱이 위젯 창을 `?widget=<이름>`으로 연다. */
 export function widgetName(): WidgetName | null {
   const name = new URLSearchParams(window.location.search).get('widget')
-  return name === 'peter' || name === 'calendar' ? name : null
+  return name === 'peter' || name === 'calendar' || name === 'voice' ? name : null
 }
 
 export function closeWidget(): void {

@@ -2,11 +2,13 @@ import { useState, type FormEvent, type ReactNode } from 'react'
 import { postJson, putJson } from '../../shared/api/http'
 import { usePolled } from '../../shared/api/usePolled'
 import { Icon } from '../../shared/ui/icons'
+import { useNarrowScreen } from '../../shared/platform/viewport'
 import { showToast } from '../../shared/ui/toastStore'
 import { NotificationSettings } from '../calendar/Sidebar'
 import { answerText } from '../chat/decision'
 import type { PeterView } from '../games/route'
 import { useProjects } from '../projects/useProjects'
+import { useChatVoice } from '../voice/ChatVoice'
 import { elapsed } from '../widget/model'
 import { clock, dayName, LINE_ICON, PETER_TITLE, RULES, WHEN, type Ask, type Line, type Overview, type Report, type Settings } from './model'
 import './brief.css'
@@ -203,7 +205,9 @@ function LineRow({ line, onOpen }: { line: Line; onOpen: (href: string) => void 
 
 /** 기본 프로젝트의 Peter에게 시키고 그 대화를 연다. */
 function Composer({ onSent }: { onSent: (session: string) => void }) {
-  const session = useProjects((state) => state.list.find((item) => item.project.is_default)?.project.coordinator)
+  const home = useProjects((state) => state.list.find((item) => item.project.is_default)?.project)
+  const session = home?.coordinator
+  const voice = useChatVoice(home?.id ?? null, session ?? '', useNarrowScreen())
   const [text, setText] = useState('')
   const [sending, setSending] = useState(false)
 
@@ -222,12 +226,17 @@ function Composer({ onSent }: { onSent: (session: string) => void }) {
   }
 
   return (
+    <>
+    {voice.panel}
     <form className="pt-composer" onSubmit={(event) => void send(event)}>
-      <input aria-label="Peter에게 시키기" placeholder="Peter에게 시키기" value={text} onChange={(event) => setText(event.target.value)} />
+      {voice.inline}
+      <input hidden={voice.inline !== null} aria-label="Peter에게 시키기" placeholder="Peter에게 시키기" value={text} onChange={(event) => setText(event.target.value)} />
+      {session && voice.mic}
       <button type="submit" aria-label="보내기" disabled={!text.trim() || sending || !session}>
         <Icon name="send" size={19} />
       </button>
     </form>
+    </>
   )
 }
 

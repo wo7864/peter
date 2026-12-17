@@ -53,6 +53,10 @@ pub enum AgentEvent {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         #[ts(as = "Option<Vec<ImageAttachment>>", optional)]
         attachments: Vec<ImageAttachment>,
+        /// 음성으로 보낸 메시지면 녹음 길이(ms).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional, type = "number")]
+        voice_ms: Option<u64>,
     },
     TurnStarted,
     TextDelta {
