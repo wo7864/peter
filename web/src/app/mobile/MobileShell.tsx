@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
+import { PETER_TITLE } from '../../features/brief/model'
+import { PeterPage } from '../../features/brief/PeterPage'
 import { CalendarPage } from '../../features/calendar/CalendarPage'
 import { ReminderCenter } from '../../features/calendar/ReminderCenter'
 import { parseCalendarHash } from '../../features/calendar/route'
@@ -66,6 +68,8 @@ function storedChat(): OpenChat | null {
 
 function tabOf(route: Route): MobileTab {
   switch (route.page) {
+    case 'peter':
+      return 'peter'
     case 'work':
     case 'sessions':
       return 'chat'
@@ -82,6 +86,8 @@ function tabOf(route: Route): MobileTab {
 /** 화면을 가리키는 값과 단계(목록 0, 대화·더보기 안쪽 1, 스레드 2). 화면이 넘어가는 방향을 정한다. */
 function screenOf(route: Route, chat: OpenChat | null): { id: string; depth: number } {
   switch (route.page) {
+    case 'peter':
+      return { id: `peter:${route.view}`, depth: route.view === 'home' ? 0 : 1 }
     case 'sessions':
       return { id: 'sessions', depth: 0 }
     case 'work':
@@ -94,7 +100,7 @@ function screenOf(route: Route, chat: OpenChat | null): { id: string; depth: num
 }
 
 /** 각 탭을 처음 누를 때 여는 화면. 프로젝트 탭은 프로젝트 목록에서 시작한다. */
-const TAB_HOME: Record<MobileTab, string> = { chat: '#sessions', more: '#more' }
+const TAB_HOME: Record<MobileTab, string> = { peter: '#peter', chat: '#sessions', more: '#more' }
 
 /** 휴대폰(아이폰 PWA) 화면 틀: 프로젝트 목록 → 대화, 하단 탭 바, 가장자리 스와이프 뒤로, 연결 상태. */
 export function MobileShell({ schedules, usage }: Props) {
@@ -105,6 +111,7 @@ export function MobileShell({ schedules, usage }: Props) {
   const lastHash = useRef<Record<MobileTab, string>>({ ...TAB_HOME })
   const [chat, setChat] = useState<OpenChat | null>(storedChat)
   const projects = useProjects((state) => state.list)
+  const waiting = projects.some((item) => (item.waiting ?? 0) > 0 || item.question)
   const working = projects.some((item) => item.running > 0 || item.coordinator_running)
 
   useEffect(() => {
@@ -141,6 +148,8 @@ export function MobileShell({ schedules, usage }: Props) {
   const back =
     route.page === 'work'
       ? () => goBack('#sessions')
+      : route.page === 'peter' && route.view !== 'home'
+      ? () => goBack('#peter')
       : (route.page === 'more' && route.section) ||
           route.page === 'games' ||
           route.page === 'ledger' ||
@@ -163,6 +172,7 @@ export function MobileShell({ schedules, usage }: Props) {
     }
     // 지금 탭을 다시 누르면 그 탭의 첫 화면으로, 이미 첫 화면이면 맨 위로.
     if (route.page === 'work') switchHash('#sessions')
+    else if (route.page === 'peter' && route.view !== 'home') switchHash('#peter')
     else if ((route.page === 'more' && route.section) || route.page === 'calendar' || route.page === 'ledger' || route.page === 'jobs' || route.page === 'tokens' || route.page === 'games') switchHash('#more')
     else scrollToTop()
   }
@@ -183,6 +193,29 @@ export function MobileShell({ schedules, usage }: Props) {
   return (
     <div className="m-shell" data-tab={active}>
       <ScreenTransition screen={screen} tab={active} {...screenOf(route, chat)}>
+        {route.page === 'peter' && (
+          <>
+            {route.view === 'home' ? (
+              <TopBar
+                title="Peter"
+                large
+                actions={
+                  <>
+                    <IconButton label="지난 보고" onClick={() => pushHash('#peter/reports')}>
+                      <Icon name="history" />
+                    </IconButton>
+                    <IconButton label="알림 설정" onClick={() => pushHash('#peter/settings')}>
+                      <Icon name="bell" />
+                    </IconButton>
+                  </>
+                }
+              />
+            ) : (
+              <TopBar title={PETER_TITLE[route.view]} back={{ label: 'Peter', onBack: () => goBack('#peter') }} />
+            )}
+            <PeterPage view={route.view} mobile onView={(view) => pushHash(routeHash({ page: 'peter', view }))} onOpen={pushHash} onOpenSession={showSession} />
+          </>
+        )}
         {route.page === 'sessions' && <ProjectHome scrollRef={scroller} onOpen={openProject} />}
         {route.page === 'work' && chat && (
           <ChatStoreProvider sessionId={chat.session}>
@@ -236,7 +269,7 @@ export function MobileShell({ schedules, usage }: Props) {
         )}
         {route.page !== 'work' && <ConnectionBanner watchChat={false} />}
       </ScreenTransition>
-      <TabBar active={active} working={working} onSelect={selectTab} />
+      <TabBar active={active} working={working} waiting={waiting} onSelect={selectTab} />
       <ReminderCenter />
       <ConfirmHost />
       <ToastHost />

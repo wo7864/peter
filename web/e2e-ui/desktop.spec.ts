@@ -12,7 +12,8 @@ test('사이드바에 프로젝트와 답 필요 표시가 보이고, 기본 프
   const side = sidebar(page)
   await expect(side.getByTitle('받은 대화')).toBeVisible()
   await expect(side.getByTitle('쇼핑몰 리뉴얼')).toBeVisible()
-  await expect(side.getByLabel('답을 기다리는 알림 1개')).toBeVisible()
+  // Peter 줄과 그 프로젝트 줄에 함께 뜬다.
+  await expect(side.getByLabel('답을 기다리는 알림 1개')).toHaveCount(2)
   // 처음에는 기본 프로젝트가 열리고 심어 둔 대화 기록이 나온다.
   await expect(page.getByText('안녕하세요! 무엇을 도와드릴까요?')).toBeVisible()
 })

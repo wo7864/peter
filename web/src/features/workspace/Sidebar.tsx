@@ -16,7 +16,7 @@ import { openSession } from './openSession'
 import { useProjectMenu } from './ProjectMenu'
 import { SettingsDialog } from './SettingsDialog'
 
-export type SidePage = 'work' | 'calendar' | 'ledger' | 'jobs' | 'tokens' | 'games'
+export type SidePage = 'peter' | 'work' | 'calendar' | 'ledger' | 'jobs' | 'tokens' | 'games'
 
 interface Props {
   /** 접으면 사이드바를 통째로 숨기고 펼치기 단추만 남긴다. */
@@ -30,7 +30,7 @@ interface Props {
   usage: AccountUsage[]
 }
 
-/** 왼쪽: 프로젝트만 보이고, 답을 기다리는 수를 줄 오른쪽에 쓴다. 아래에 캘린더·가계부·게임존·예약. */
+/** 왼쪽: 맨 위는 Peter(보고), 그 아래는 프로젝트만 보이고, 답을 기다리는 수를 줄 오른쪽에 쓴다. 아래에 캘린더·가계부·게임존·예약. */
 export function Sidebar({ hidden, onToggle, open, page, onPage, schedules, usage }: Props) {
   const list = useProjects((state) => state.list)
   const error = useProjects((state) => state.error)
@@ -40,6 +40,8 @@ export function Sidebar({ hidden, onToggle, open, page, onPage, schedules, usage
   const [settings, setSettings] = useState(false)
   // 모델에 문제가 있으면 설정 단추에 점을 찍는다.
   const trouble = hasTrouble(useCliStatus(CLOSED_POLL_MS))
+
+  const waiting = list.reduce((sum, item) => sum + waitingOf(item), 0)
 
   const pick = (project: string) => {
     openProject(project)
@@ -76,6 +78,17 @@ export function Sidebar({ hidden, onToggle, open, page, onPage, schedules, usage
           </button>
         </div>
       )}
+      <div className="side-peter">
+        <button type="button" className="side-project" aria-current={page === 'peter' ? 'page' : undefined} onClick={() => onPage('peter')}>
+          <img src="/favicon.svg" width={28} height={28} alt="" />
+          <span className="side-project-name">Peter</span>
+          {waiting > 0 && (
+            <span className="side-count" aria-label={`답을 기다리는 알림 ${waiting}개`}>
+              {waiting}
+            </span>
+          )}
+        </button>
+      </div>
       <button type="button" className="side-new" onClick={() => setCreating(true)}>
         <span className="side-new-icon">
           <Icon name="plus" size={20} />
@@ -129,10 +142,14 @@ export function Sidebar({ hidden, onToggle, open, page, onPage, schedules, usage
   )
 }
 
+function waitingOf(summary: ProjectSummary): number {
+  return summary.waiting ?? (summary.question ? 1 : 0)
+}
+
 function ProjectRow({ summary, open, onPick }: { summary: ProjectSummary; open: boolean; onPick: (id: string) => void }) {
   const menu = useProjectMenu(summary.project, () => onPick(summary.project.id))
   const { name } = summary.project
-  const waiting = summary.waiting ?? (summary.question ? 1 : 0)
+  const waiting = waitingOf(summary)
   return (
     <li className="side-row" data-open={open} onContextMenu={menu.onContextMenu}>
       <button type="button" className="side-project" title={name} onClick={() => onPick(summary.project.id)}>

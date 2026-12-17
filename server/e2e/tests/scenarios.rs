@@ -122,12 +122,26 @@ async fn serve_with(
     );
     let projects = Arc::new(ProjectService::new(Arc::clone(&store) as _));
     projects.attach(Arc::clone(&sessions));
+    let ledger = Arc::new(ledger::Ledger::in_memory(ledger::Config::default()).unwrap());
+    let jobs = Arc::new(jobs::JobService::new(Arc::new(jobs::Store::in_memory().unwrap()), None).unwrap());
+    let brief = Arc::new(api::Brief::open(
+        scratch.join("brief.json"),
+        api::BriefSources {
+            projects: Arc::clone(&projects),
+            calendar: Arc::clone(&calendar),
+            ledger: Arc::clone(&ledger),
+            jobs: Arc::clone(&jobs),
+            usage: None,
+            mail: None,
+        },
+    ));
     let services = Services {
-        ledger: Arc::new(ledger::Ledger::in_memory(ledger::Config::default()).unwrap()),
+        ledger,
         ledger_model: None,
         tokens: None,
         tokens_model: None,
-        jobs: Arc::new(jobs::JobService::new(Arc::new(jobs::Store::in_memory().unwrap()), None).unwrap()),
+        jobs,
+        brief,
         jobs_model: None,
         mail: None,
         calendar,

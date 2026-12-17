@@ -1,5 +1,6 @@
 //! 인바운드 어댑터: REST, WebSocket, MCP.
 
+mod brief;
 mod browser;
 mod calendar;
 mod jobs;
@@ -44,6 +45,7 @@ use domain::{
 use serde::{Deserialize, Serialize};
 use tokio::net::TcpListener;
 
+pub use brief::{Brief, Sources as BriefSources};
 pub use calendar::{EventUpdateRequest, SnoozeRequest};
 pub use devices::DeviceInput;
 pub use fs::{CreateDirRequest, DirEntry, DirListing};
@@ -77,6 +79,8 @@ pub struct Services {
     pub jobs: Arc<::jobs::JobService>,
     /// 구직 대화의 모델 선택. 없으면 대화 없이 기록만 보여 준다.
     pub jobs_model: Option<Arc<dyn agent::RouterControl>>,
+    /// Peter 탭의 보고와 알림 설정.
+    pub brief: Arc<Brief>,
     /// Gmail 읽기 연동.
     pub mail: Option<Arc<::mail::MailService>>,
     pub devices: Arc<dyn DeviceCatalog>,
@@ -175,6 +179,12 @@ pub fn router(guard: GuardConfig, services: Services) -> Router {
             post(projects::memory_action),
         )
         .route("/api/projects", get(projects::list).post(projects::create))
+        .route("/api/brief", get(brief::view))
+        .route("/api/brief/reports", get(brief::reports))
+        .route(
+            "/api/brief/settings",
+            get(brief::settings).put(brief::set_settings),
+        )
         .route("/api/widget", get(widget::glance))
         .route("/api/widget/replies/{id}", get(widget::reply))
         .route("/api/fs/dirs", get(fs::list).post(fs::create))

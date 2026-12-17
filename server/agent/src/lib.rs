@@ -36,7 +36,7 @@ pub use projects::{
     search_config,
 };
 pub use prompt::{A2UI_PROMPT, SYSTEM_PROMPT, system_prompt};
-pub use push::PushService;
+pub use push::{AlertGate, PushService};
 pub use registry::{RegistryError, ToolRegistry};
 pub use router_control::{RoleOption, RouterControl, RouterRoles};
 pub use scheduler::{ScheduleError, SchedulePreflight, ScheduleStatus, Scheduler};
