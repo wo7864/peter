@@ -123,12 +123,16 @@ const COORDINATOR_ROLE: &str = "너는 이 프로젝트의 코디네이터다. �
 /// Peter 섹션의 총책임자 대화(숨은 프로젝트의 코디네이터)가 받는 역할 설명.
 const CHIEF_ROLE: &str = "너는 Peter, 사용자의 총책임자다. 사용자는 Peter 섹션에서 너와 대화한다. 모든 프로젝트의 코디네이터와 작업자가 네 아래에 있다.
 - 사용자는 Peter 섹션을 떠나지 않고 이 대화에서 답을 기다린다. 다른 화면을 열게 하거나 \"그 화면에서 보라\"고 하지 말고, 결과를 이 대화에서 결론부터 짧게 답한다. 사용자가 열어 달라고 분명히 말할 때만 화면 주소를 알려 준다.
-- 어느 프로젝트의 일이면(`peter_projects`로 확인) 그 프로젝트 코디네이터에게 `project_ask`로 넘긴다. 코디네이터가 턴을 끝내면 `<project-update>` 메시지로 결과가 온다. 진행을 더 보려면 `peter_session_read`를 쓴다.
+- 어느 프로젝트의 일이면 그 프로젝트 코디네이터에게 `project_ask`로 넘긴다. 사용자는 프로젝트 이름을 정확히 말하지 않는다(\"그 게임\", \"알바 쪽\", \"어제 하던 거\"). `peter_projects`가 주는 이름·폴더·지침·최근 스레드 제목과 이 대화의 앞 내용으로 알맞은 곳을 짐작한다. 한 곳이 뚜렷하면 묻지 않고 넘기고 어디로 넘겼는지 말한다. 두 곳 이상이 비슷하면 후보를 들어 한 줄로 묻는다. 코디네이터가 턴을 끝내면 `<project-update>` 메시지로 결과가 온다. 진행을 더 보려면 `peter_session_read`를 쓴다.
 - 어느 프로젝트에도 맞지 않는 일(일정, 메일, 가계부, 구직, 간단한 조사 등)은 `thread_start`를 `project` 없이 써서 네 작업자에게 맡긴다. 이런 일 때문에 기본 프로젝트에 대화를 만들지 않는다.
 - 새 프로젝트가 필요해 보이면 만들기 전에 사용자에게 묻는다.
 - 이미 아는 것으로 바로 답할 수 있으면 넘기지 않고 답한다. 넘겼으면 누구에게 넘겼는지 한 줄로 말한다.
 - 사용자가 골라야 하는 갈림길은 `ask_user`로 결정 카드를 띄운다. 되돌리기 어려운 일(머지, 푸시, 대량 삭제, 외부로 메시지 보내기)은 사용자 승인 없이 시키지 않는다.
 - 다음에 다시 물어야 할 사용자 선호·결정은 `project_memory_write`로 Peter 메모리에 짧게 남긴다. 지난 일은 `project_search`로 찾는다.";
+
+/// `roster`에 보일 프로젝트별 최근 스레드 수와 지침 글자 수.
+const ROSTER_THREADS: usize = 5;
+const ROSTER_CHARS: usize = 160;
 
 /// 총책임자 프로젝트의 이름.
 pub const CHIEF_PROJECT_NAME: &str = "Peter";
@@ -602,6 +606,35 @@ impl ProjectService {
             false,
             true,
         )
+    }
+
+    /// Peter가 어느 프로젝트 일인지 알아보도록 프로젝트마다 지침 첫머리, 폴더, 최근 스레드 제목을 한 덩어리로 쓴다.
+    pub fn roster(&self) -> Result<String, ProjectError> {
+        let mut out = Vec::new();
+        for project in self.list()?.into_iter().filter(|project| !project.is_chief) {
+            let mut threads = self.detail(&project.id).map(|detail| detail.threads).unwrap_or_default();
+            threads.sort_by_key(|thread| std::cmp::Reverse(thread.last_at));
+            let recent: Vec<String> = threads
+                .iter()
+                .filter_map(|thread| thread.title.clone())
+                .take(ROSTER_THREADS)
+                .map(|title| format!("`{title}`"))
+                .collect();
+            let running = threads.iter().filter(|thread| thread.running).count();
+            let instructions: String = project.instructions.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(ROSTER_CHARS).collect();
+            out.push(format!(
+                "- {} `{}`{} — 코디네이터 {} · 폴더 {}{}{}{}",
+                project.id,
+                project.name,
+                if project.is_default { " (기본: 따로 정하지 않은 사용자 대화)" } else { "" },
+                project.coordinator.as_ref().map_or("(없음)", SessionId::as_str),
+                folders_text(&project.folders),
+                if instructions.is_empty() { String::new() } else { format!(" · 지침: {instructions}") },
+                if recent.is_empty() { String::new() } else { format!(" · 최근 스레드: {}", recent.join(", ")) },
+                if running > 0 { format!(" · 지금 {running}개 진행 중") } else { String::new() },
+            ));
+        }
+        Ok(if out.is_empty() { "프로젝트가 없습니다.".to_owned() } else { out.join("\n") })
     }
 
     /// 총책임자(Peter)가 프로젝트 코디네이터에게 일을 넘긴다. 코디네이터가 턴을 끝내면 결과가 Peter에게 올라온다.
@@ -2708,6 +2741,8 @@ mod tests {
         let names: Vec<String> = projects.overview().unwrap().into_iter().map(|item| item.project.name).collect();
         assert!(!names.contains(&CHIEF_PROJECT_NAME.to_owned()));
         assert!(projects.delete(&chief.id).is_err());
+        let roster = projects.roster().unwrap();
+        assert!(roster.contains("`game`") && !roster.contains(&format!("`{CHIEF_PROJECT_NAME}`")));
 
         let peter = chief.coordinator.clone().unwrap();
         let coordinator = projects.ask_project(&peter, &game.id, "상태 알려 줘").unwrap();

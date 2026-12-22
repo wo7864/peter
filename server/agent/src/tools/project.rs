@@ -15,7 +15,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::parse_input;
-use crate::{DeleteOutcome, NewProject, ProjectPatch, ProjectService, Publish, folders_text};
+use crate::{DeleteOutcome, NewProject, ProjectPatch, ProjectService, Publish};
 
 type Handler =
     dyn Fn(&ProjectService, Value, Option<&SessionId>, &dyn EventSink) -> ToolOutput + Send + Sync;
@@ -598,33 +598,9 @@ pub fn peter_toolset(projects: &Arc<ProjectService>) -> Toolset {
         projects,
         "peter_projects",
         ToolKind::Observe,
-        "모든 프로젝트(id, 이름, 폴더, 코디네이터 대화 id, 기본 프로젝트 여부)를 본다.",
+        "모든 프로젝트를 본다: id, 이름, 기본 여부, 폴더, 지침 첫머리, 최근 스레드 제목, 진행 중인 수. 사용자가 이름을 정확히 말하지 않을 때 어느 프로젝트인지 짐작하는 데 쓴다.",
         object(json!({}), &[]),
-        |projects, _, _, _| match projects.list() {
-            Ok(list) if list.is_empty() => ToolOutput::text("프로젝트가 없습니다."),
-            Ok(list) => ToolOutput::text(
-                list.iter()
-                    .map(|project| {
-                        format!(
-                            "- {} `{}`{} 폴더 {} 코디네이터 {}",
-                            project.id,
-                            project.name,
-                            if project.is_default {
-                                " (기본)"
-                            } else if project.is_chief {
-                                " (Peter 자신)"
-                            } else {
-                                ""
-                            },
-                            folders_text(&project.folders),
-                            project.coordinator.as_ref().map_or("(없음)", SessionId::as_str)
-                        )
-                    })
-                    .collect::<Vec<_>>()
-                    .join("\n"),
-            ),
-            Err(error) => failed(error),
-        },
+        |projects, _, _, _| projects.roster().map_or_else(failed, ToolOutput::text),
     ))
     .with(tool(
         projects,

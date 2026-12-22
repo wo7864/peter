@@ -69,7 +69,7 @@ Peter 도구(아래 표)는 Claude·Gemini·Codex **모두** 같은 목록을 �
 |---|---|---|---|---|
 | `agent` | 켬 | `todo_write`, `panel_open`, `panel_close` | ✕ | `agent/tools` |
 | `project` | 늘 | `ui_guide`, `project_info`, `thread_start`, `project_ask`(Peter 대화 전용), `thread_message`, `thread_read`, `thread_resolve`, `project_memory_write`, `project_search`, `ask_user`, `artifact_publish`, `artifact_read` | ✕ | `agent/tools/project.rs` |
-| `peter` | 늘 | `peter_projects`, `peter_project_create`, `peter_project_update`, `peter_sessions`, `peter_session_message`, `peter_session_read`, `peter_session_delete` | ○ | `agent/tools/project.rs` |
+| `peter` | 늘 | `peter_projects`(이름·폴더·지침 첫머리·최근 스레드 제목, 이름을 정확히 말하지 않아도 Peter가 짐작), `peter_project_create`, `peter_project_update`, `peter_sessions`, `peter_session_message`, `peter_session_read`, `peter_session_delete` | ○ | `agent/tools/project.rs` |
 | `shell` | 늘 | `shell` (Windows는 PowerShell, 그 외 `sh`. `cwd`·시간 제한, 폴더 제한 없음 — 작업 폴더 밖은 대화에서 허락받으라는 지침뿐) | ✕ | `agent/tools/shell.rs` |
 | `upgrade` | 늘 | `self_upgrade` (`upgrade`·`restart`. 턴이 끝나면 슈퍼바이저 경로로 종료 42·44 → 빌드·교체·실패 시 복귀. 슈퍼바이저 없이 돌면 거절. 셸로 서버를 끄거나 실행 파일을 바꾸지 말라는 지침) | ✕ | `agent/tools/upgrade.rs` |
 | `browser` | 켬 | `browser_list_tabs`, `browser_new_tab`, `browser_switch_tab`, `browser_close_tab`, `browser_navigate`, `browser_screenshot`, `browser_get_page_tree`, `browser_wait_for`, `browser_click`, `browser_type_text`, `browser_press_key`, `browser_scroll`, `browser_handle_dialog`, `browser_console`, `browser_network`, `browser_evaluate` | ○ | `device-browser` |
