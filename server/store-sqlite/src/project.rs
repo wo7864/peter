@@ -22,7 +22,8 @@ CREATE TABLE IF NOT EXISTS projects (
     is_default INTEGER NOT NULL DEFAULT 0,
     created_at INTEGER NOT NULL,
     icon TEXT,
-    color TEXT
+    color TEXT,
+    is_chief INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS project_folders (
     project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
@@ -60,7 +61,7 @@ CREATE TABLE IF NOT EXISTS artifact_versions (
 ";
 
 const PROJECT_COLUMNS: &str =
-    "id, name, instructions, memory, coordinator, is_default, created_at, icon, color";
+    "id, name, instructions, memory, coordinator, is_default, created_at, icon, color, is_chief";
 const ARTIFACT_COLUMNS: &str =
     "id, title, kind, project_id, session_id, version, created_at, updated_at";
 
@@ -77,6 +78,7 @@ fn read_project(row: &rusqlite::Row<'_>) -> rusqlite::Result<Project> {
         created_at: to_u64(row.get(6)?),
         icon: row.get(7)?,
         color: row.get(8)?,
+        is_chief: row.get::<_, i64>(9)? != 0,
     })
 }
 
@@ -139,7 +141,7 @@ impl ProjectStore for SqliteStore {
             let tx = connection.transaction()?;
             tx.execute(
                 &format!(
-                    "INSERT INTO projects ({PROJECT_COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)"
+                    "INSERT INTO projects ({PROJECT_COLUMNS}) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)"
                 ),
                 params![
                     project.id.as_str(),
@@ -150,7 +152,8 @@ impl ProjectStore for SqliteStore {
                     i64::from(project.is_default),
                     to_i64(project.created_at),
                     project.icon,
-                    project.color
+                    project.color,
+                    i64::from(project.is_chief)
                 ],
             )?;
             write_folders(&tx, &project)?;

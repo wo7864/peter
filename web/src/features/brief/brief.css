@@ -92,15 +92,21 @@
 .pt[data-mobile] .pt-composer { padding: 8px 16px 10px; }
 .pt[data-mobile] .pt-composer input { font-size: 16px; }
 
-.pt-talk { position: relative; flex: none; box-sizing: border-box; width: 100%; max-width: 1140px; margin: 0 auto; padding: 0 36px; }
-.pt[data-mobile] .pt-talk { padding: 0 16px; }
-.pt-talk-body { max-height: 42vh; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; padding: 14px 40px 14px 16px; border: 1px solid var(--border); border-radius: 14px; background: var(--panel); }
-.pt-talk-close { position: absolute; top: 8px; right: 44px; display: grid; place-items: center; width: 28px; height: 28px; padding: 0; border: none; border-radius: 8px; background: none; color: var(--muted); }
-.pt[data-mobile] .pt-talk-close { right: 24px; }
-.pt-talk-close:hover { background: var(--surface); color: var(--text); }
-.pt-me { align-self: flex-end; max-width: 85%; padding: 8px 14px; border-radius: 14px; background: var(--surface); overflow-wrap: anywhere; }
-.pt-me p { margin: 0; white-space: pre-wrap; }
-.pt-ai { min-width: 0; overflow-wrap: anywhere; word-break: keep-all; }
-.pt-ai .markdown p { margin: 0; }
+/* 보고 아래로 이어지는 Peter와의 대화. */
+.pt-icon { display: grid; place-items: center; width: 34px; height: 34px; padding: 0; border: none; border-radius: 8px; background: none; color: var(--muted); }
+.pt-icon:hover { background: var(--surface); color: var(--text); }
+.pt-flow { min-width: 0; }
+.pt-flow > .pt-headline { margin-top: 10px; }
+.pt-team-icon { flex: none; display: flex; width: 24px; }
+.pt-team-icon img { border-radius: 7px; }
+.pt-main small .icon, .pt-main small .pt-dot { vertical-align: -1px; margin-right: 2px; }
+.pt-main small .pt-dot { width: 7px; height: 7px; }
+.pt-talk { display: flex; flex-direction: column; gap: 14px; padding-bottom: 8px; }
+.pt-talk > .item { margin: 0; }
+.pt-divider { display: flex; align-items: center; gap: 12px; color: var(--muted); font-size: calc(12.5 / 14 * var(--fs)); }
+.pt-divider::before, .pt-divider::after { content: ''; flex: 1; height: 1px; background: var(--border); }
+.pt-more { align-self: center; }
+.pt-handoff { align-self: flex-start; display: inline-flex; align-items: center; gap: 7px; margin: 0; padding: 4px 10px; border: 1px solid var(--border); border-radius: 8px; color: var(--muted); font-size: calc(12.5 / 14 * var(--fs)); }
+.pt-report-in { padding: 10px 14px; border-left: 2px solid var(--border-strong); color: var(--text); overflow-wrap: anywhere; word-break: keep-all; }
+.pt-report-in > small { display: block; margin-bottom: 4px; }
 .pt-busy { margin: 0; color: var(--muted); font-size: calc(12.5 / 14 * var(--fs)); }
-.pt-talk + .pt-composer, .pt-talk + .voice-panel { margin-top: 0; }

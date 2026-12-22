@@ -195,6 +195,7 @@ pub fn router(guard: GuardConfig, services: Services) -> Router {
         )
         .route("/api/widget", get(widget::glance))
         .route("/api/widget/replies/{id}", get(widget::reply))
+        .route("/api/peter", get(projects::chief))
         .route("/api/fs/dirs", get(fs::list).post(fs::create))
         .route(
             "/api/projects/{id}",

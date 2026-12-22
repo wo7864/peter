@@ -226,6 +226,20 @@ pub async fn list(State(state): State<AppState>) -> Response {
     }
 }
 
+/// Peter 섹션의 총책임자 대화. 없으면 만든다.
+pub async fn chief(State(state): State<AppState>) -> Response {
+    let projects = state.projects.clone();
+    match tokio::task::spawn_blocking(move || projects.chief_project()).await {
+        Ok(Ok(project)) => Json(serde_json::json!({
+            "project": project.id,
+            "session": project.coordinator,
+        }))
+        .into_response(),
+        Ok(Err(error)) => failed(&error),
+        Err(error) => (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()).into_response(),
+    }
+}
+
 pub async fn create(
     State(state): State<AppState>,
     Json(request): Json<CreateProjectRequest>,

@@ -263,6 +263,7 @@ fn projects_keep_folders_in_order() {
         memory: String::new(),
         coordinator: None,
         is_default: false,
+        is_chief: false,
         icon: Some("rocket".into()),
         color: Some("#ff6b3d".into()),
         created_at: 1,

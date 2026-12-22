@@ -28,6 +28,9 @@ pub struct Project {
     pub coordinator: Option<SessionId>,
     /// 기본 프로젝트(하나뿐). 지울 수 없고, 따로 정하지 않은 대화가 들어간다.
     pub is_default: bool,
+    /// Peter 섹션의 총책임자 대화를 담는 숨은 프로젝트(하나뿐). 프로젝트 목록에 보이지 않고 지울 수 없다.
+    #[serde(default)]
+    pub is_chief: bool,
     /// 사용자가 고른 아이콘 이름. 없으면 폴더 아이콘이다.
     #[serde(default)]
     pub icon: Option<String>,

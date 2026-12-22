@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { HttpError, postJson } from '../../shared/api/http'
+import { getJson, HttpError, postJson } from '../../shared/api/http'
 import { usePolled } from '../../shared/api/usePolled'
 import { getPersistentItem, setPersistentItem } from '../../shared/platform/storage'
 import { openInMain } from '../../shared/platform/widget'
@@ -239,8 +239,15 @@ function Ask({ onSent, onError }: { onSent: (watch: Watch) => void; onError: (me
   const [chosen, setChosen] = useState(() => getPersistentItem(TARGET_KEY))
   const [text, setText] = useState('')
   const [sending, setSending] = useState(false)
-  const known = chosen === 'ledger' || chosen === 'jobs' || projects.some((item) => item.project.id === chosen)
-  const target = known ? chosen : (projects.find((item) => item.project.is_default) ?? projects[0])?.project.id
+  const [chief, setChief] = useState<string | null>(null)
+  useEffect(() => {
+    getJson<{ session: string }>('/api/peter')
+      .then((found) => setChief(found.session))
+      .catch(() => setChief(null))
+  }, [])
+  const known = chosen === 'peter' || chosen === 'ledger' || chosen === 'jobs' || projects.some((item) => item.project.id === chosen)
+  // 따로 고르지 않았으면 총책임자 Peter에게 보낸다.
+  const target = known ? chosen : 'peter'
   const project = projects.find((item) => item.project.id === target)?.project
 
   const send = async (event: FormEvent) => {
@@ -249,7 +256,11 @@ function Ask({ onSent, onError }: { onSent: (watch: Watch) => void; onError: (me
     if (!body || sending) return
     setSending(true)
     try {
-      if (target === 'ledger') {
+      if (target === 'peter') {
+        if (!chief) throw new Error('Peter 대화를 찾지 못했습니다')
+        await postJson(`/api/sessions/${chief}/messages`, { text: body })
+        onSent({ session: chief, name: 'Peter', target: '#peter' })
+      } else if (target === 'ledger') {
         const session = await talk('ledger', LEDGER_TALK, withLedger(body, thisMonth(), null))
         onSent({ session, name: '가계부', target: '#ledger' })
       } else if (target === 'jobs') {
@@ -280,6 +291,7 @@ function Ask({ onSent, onError }: { onSent: (watch: Watch) => void; onError: (me
             setChosen(event.target.value)
           }}
         >
+          <option value="peter">Peter</option>
           {projects.map(({ project: item }) => (
             <option key={item.id} value={item.id}>
               {item.name}
