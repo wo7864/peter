@@ -337,14 +337,18 @@ function Handoff({ name, input }: { name: string; input: unknown }) {
   )
 }
 
-/** 코디네이터·작업자가 올린 결과. 첫 줄은 누가 보냈는지다. */
+/** 코디네이터·작업자가 올린 결과. Peter가 아래에서 정리해 답하므로 접어 둔다. 첫 줄은 누가 보냈는지다. */
 function Relay({ text }: { text: string }) {
   const [head, ...rest] = text.split('\n\n')
+  const body = rest.join('\n\n').trim()
+  if (!body) return <p className="pt-handoff">{head}</p>
   return (
-    <div className="pt-report-in">
-      <small>{head}</small>
-      {rest.length > 0 && <Collapsible text={rest.join('\n\n')} />}
-    </div>
+    <details className="pt-relay">
+      <summary>
+        <Icon name="chevron" size={13} /> {head}가 보낸 결과
+      </summary>
+      <Collapsible text={body} />
+    </details>
   )
 }
 

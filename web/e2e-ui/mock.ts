@@ -32,6 +32,9 @@ export interface MockSession {
   running?: boolean
 }
 
+/** Peter 섹션 대화(총책임자). */
+const CHIEF = 'peter-chief'
+
 export class Backend {
   mailData: { status?: unknown; suggested?: unknown[]; applied?: unknown[] } | null = null
   mailCalls: { call: string; body: Record<string, unknown> }[] = []
@@ -196,6 +199,10 @@ export class Backend {
       const id = this.id('tok-')
       this.sessions.set(id, { id, title: '토큰 상담', project: '', role: 'thread', events: [] })
       return this.respond(route, { session_id: id })
+    }
+    if (path === '/api/peter') {
+      if (!this.sessions.has(CHIEF)) this.sessions.set(CHIEF, { id: CHIEF, title: 'Peter', project: 'peter-chief', role: 'coordinator', events: [] })
+      return this.respond(route, { project: 'peter-chief', session: CHIEF })
     }
     if (path === '/api/brief') return this.respond(route, BRIEF)
     if (path === '/api/brief/reports') return this.respond(route, BRIEF_REPORTS)

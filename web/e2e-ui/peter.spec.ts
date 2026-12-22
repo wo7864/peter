@@ -20,14 +20,18 @@ test('앱을 열면 Peter 탭이 먼저 보고한다', async ({ page }, info) =>
   await expect(page).toHaveScreenshot(`peter-${info.project.name}.png`)
 })
 
-test('질문에 버튼으로 답하고, 시킨 일은 기본 프로젝트 대화로 간다', async ({ page, backend }) => {
+test('질문에 버튼으로 답하고, 시킨 일은 Peter 대화로 가서 그 아래에 답이 이어진다', async ({ page, backend }) => {
   backend.sessions.set('ask-1', { id: 'ask-1', title: '결제 화면 개편', project: '', role: 'thread', events: [] })
   await page.goto('/#peter')
   await page.getByRole('button', { name: '합치기', exact: true }).click()
   await expect.poll(() => backend.sent).toEqual([{ session: 'ask-1', text: '[결정] 결제 화면을 main에 합칠까요?\n→ 합치기' }])
-  await page.getByRole('textbox', { name: 'Peter에게 시키기' }).fill('오늘 할 일 정리해 줘')
+  await page.getByRole('textbox', { name: 'Peter에게 말하기' }).fill('오늘 할 일 정리해 줘')
   await page.getByRole('button', { name: '보내기' }).click()
-  await expect.poll(() => backend.sent.at(-1)?.text).toBe('오늘 할 일 정리해 줘')
+  await expect.poll(() => backend.sent.at(-1)).toEqual({ session: 'peter-chief', text: '오늘 할 일 정리해 줘' })
+  const talk = page.getByRole('region', { name: 'Peter와 나눈 대화' })
+  await expect(talk.getByText('오늘 할 일 정리해 줘', { exact: true })).toBeVisible()
+  await expect(talk.getByText('가짜 답변')).toBeVisible()
+  await expect(page.getByText('기본 대화')).toHaveCount(0)
 })
 
 test('알림 설정을 바꾸면 저장된다', async ({ page, backend }, info) => {

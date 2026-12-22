@@ -2691,6 +2691,34 @@ mod tests {
 
     /// 가계부·토큰·구직 대화는 자기 화면에서만 보인다. 고아 대화를 기본 프로젝트로 거둘 때 넣지 않는다.
     #[tokio::test]
+    async fn peter_has_its_own_hidden_project_and_hands_work_to_coordinators() {
+        let store = Arc::new(SqliteStore::open_in_memory().unwrap());
+        let sessions = Arc::new(SessionManager::new(
+            ScriptedFactory::hanging(),
+            Arc::clone(&store) as Arc<dyn SessionStore>,
+        ));
+        let projects = Arc::new(ProjectService::new(Arc::clone(&store) as _));
+        projects.attach(Arc::clone(&sessions));
+        let chief = projects.chief_project().unwrap();
+        assert!(chief.is_chief && !chief.is_default);
+        assert_eq!(projects.chief_project().unwrap().id, chief.id);
+        let game = projects
+            .create(NewProject { name: "game".into(), folders: Vec::new(), instructions: String::new() })
+            .unwrap();
+        let names: Vec<String> = projects.overview().unwrap().into_iter().map(|item| item.project.name).collect();
+        assert!(!names.contains(&CHIEF_PROJECT_NAME.to_owned()));
+        assert!(projects.delete(&chief.id).is_err());
+
+        let peter = chief.coordinator.clone().unwrap();
+        let coordinator = projects.ask_project(&peter, &game.id, "상태 알려 줘").unwrap();
+        assert_eq!(Some(coordinator.clone()), game.coordinator);
+        assert!(lock(&projects.chief_asked).contains(&coordinator));
+        // 다른 코디네이터는 넘길 수 없고, Peter가 자기 자신에게도 넘길 수 없다.
+        assert!(projects.ask_project(&coordinator, &game.id, "x").is_err());
+        assert!(projects.ask_project(&peter, &chief.id, "x").is_err());
+    }
+
+    #[tokio::test]
     async fn orphan_adoption_skips_chats_with_their_own_page() {
         let store = Arc::new(SqliteStore::open_in_memory().unwrap());
         let sessions = Arc::new(

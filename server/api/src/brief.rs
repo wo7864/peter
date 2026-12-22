@@ -321,6 +321,13 @@ impl Brief {
             .glance()
             .map_err(|error| error.to_string())?
         {
+            // Peter 대화 자신은 Peter 섹션의 대화에 보이므로 보고에서 뺀다.
+            if projects
+                .iter()
+                .any(|project| project.is_chief && project.coordinator.as_ref() == Some(&item.session))
+            {
+                continue;
+            }
             let project_name = name_of(&item.project);
             match item.decision {
                 Some((question, options)) => asks.push(Ask {
