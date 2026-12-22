@@ -110,8 +110,8 @@ export function markGhost(ghost: HTMLElement, running = false): void {
   if (running) ghost.dataset.running = 'true'
   ghost.inert = true
   ghost.setAttribute('aria-hidden', 'true')
-  for (const node of [ghost, ...ghost.querySelectorAll<HTMLElement>('[id], [data-col-key], [data-back-key], [data-leaf-key]')]) {
-    for (const name of ['id', 'data-col-key', 'data-back-key', 'data-leaf-key']) node.removeAttribute(name)
+  for (const node of [ghost, ...ghost.querySelectorAll<HTMLElement>('[id], [data-col-key], [data-leaf-key]')]) {
+    for (const name of ['id', 'data-col-key', 'data-leaf-key']) node.removeAttribute(name)
   }
 }
 

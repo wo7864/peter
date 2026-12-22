@@ -11,15 +11,15 @@ export function threadTab(session: string, title: string | null): PaneTab {
 }
 
 /**
- * 대화를 찾아 띄운다(알림·예약·일정이 연 대화). 코디네이터면 프로젝트 칸을, 스레드면 그 프로젝트 칸에 붙여 연다.
+ * 대화를 찾아 띄운다(알림·예약·일정이 연 대화). 그 프로젝트로 화면을 바꾸고, 스레드면 대화 옆에 붙여 연다.
  * 막 만든 대화는 아직 프로젝트에 들어가기 전일 수 있어 목록을 다시 읽는다.
  */
 export async function openSession(id: string): Promise<void> {
   const session = await findSession(id)
   if (!session) return
   const layout = useLayout.getState()
-  if (session.role === 'coordinator') layout.openProject(session.project)
-  else layout.openTab(session.project, threadTab(session.id, session.title))
+  layout.openProject(session.project)
+  if (session.role !== 'coordinator') layout.openTab(session.project, threadTab(session.id, session.title))
 }
 
 /** 대화와 그 프로젝트를 찾는다. 못 찾으면 알리고 `null`. */

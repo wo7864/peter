@@ -1,5 +1,5 @@
 import { ContextMenu } from './ContextMenu'
-import { Fragment, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
+import { Fragment, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react'
 import { usePolled } from '../../shared/api/usePolled'
 import type { ProjectDetailInfo } from '../../shared/types/ProjectDetailInfo'
 import type { ProjectSummary } from '../../shared/types/ProjectSummary'
@@ -13,23 +13,11 @@ import { ProjectIcon } from '../projects/ProjectIcon'
 import { clearCoordinator, projectColor, projectStatus, useProject, useProjects } from '../projects/useProjects'
 import { folderName } from '../sessions/model'
 import { ColumnMotion, paneShape } from './columnMotion'
+import { paneDropTarget, tabDragSource, usePaneDrag } from './dragPane'
 import {
-  columnDragSource,
-  columnDropTarget,
-  paneDropTarget,
-  tabDragSource,
-  useColumnDrag,
-  type ColumnDropSide,
-} from './dragColumns'
-import {
-  arrange,
-  attachedTabs,
-  columnKey,
   groupOf,
-  paneHost,
   resolvePane,
   useLayout,
-  type Column,
   type DropZone,
   type PaneLeaf,
   type PaneNode,
@@ -40,141 +28,42 @@ import { threadTab } from './openSession'
 import { startThread, useProjectMenu } from './ProjectMenu'
 import { TabBody } from './TabBody'
 
-/** 한 칸의 최소 폭(px). 이보다 좁아지면 칸을 뒤로 보낸다. */
-const COLUMN_PX = 280
-/** 앞에 띄울 최대 칸 수. */
-const MAX_COLUMNS = 4
-/** 뒤 칸 카드 폭과 겹치는 폭(px). */
-const BACK_PX = 118
-const BACK_OVERLAP_PX = 8
-/** 뒤 칸 카드를 이만큼까지 보이고 나머지는 숫자로 줄인다. */
-const BACK_SHOWN = 3
-
-const DROP_LABELS: Record<DropZone | ColumnDropSide, string> = {
+const DROP_LABELS: Record<DropZone, string> = {
   top: '위쪽 분할',
   bottom: '아래쪽 분할',
   left: '왼쪽 분할',
   right: '오른쪽 분할',
   center: '탭 합치기',
-  before: '왼쪽에 배치',
-  after: '오른쪽에 배치',
-  below: '아래쪽 분할',
 }
 
-function capacityFor(width: number): number {
-  return Math.max(1, Math.min(MAX_COLUMNS, Math.floor(width / COLUMN_PX)))
-}
-
-function backWidth(count: number): number {
-  const shown = Math.min(count, BACK_SHOWN)
-  return shown === 0 ? 0 : shown * (BACK_PX - BACK_OVERLAP_PX) + BACK_OVERLAP_PX
-}
-
-/** 칸 배치: 앞 칸과 뒤 칸. 폭이 바뀌면 다시 나눈다. */
-function useArrangement(width: number) {
-  const columns = useLayout((state) => state.columns)
-  const groups = useLayout((state) => state.groups)
-  const seen = useLayout((state) => state.seen)
-  const first = arrange(columns, groups, seen, capacityFor(width))
-  if (first.back.length === 0) return first
-  return arrange(columns, groups, seen, capacityFor(width - backWidth(first.back.length)))
-}
-
-/** 작업 공간: 프로젝트 칸(과 붙은 탭), 따로 꺼낸 칸, 오른쪽의 뒤 칸. */
-export function Columns({ onArranged }: { onArranged: (front: Column[]) => void }) {
+/** 작업 공간: 지금 프로젝트의 대화와, 그 옆에 붙은 탭 칸. */
+export function ProjectView() {
   const area = useRef<HTMLElement>(null)
-  const [width, setWidth] = useState(1200)
-  const { front, back } = useArrangement(width)
-  const groups = useLayout((state) => state.groups)
-  const columns = useLayout((state) => state.columns)
-
-  useLayoutEffect(() => {
-    const element = area.current
-    if (!element) return
-    const observer = new ResizeObserver(([entry]) => setWidth(entry.contentRect.width))
-    observer.observe(element)
-    return () => observer.disconnect()
-  }, [])
-
-  const frontKeys = front.map(columnKey).join(',')
-  useEffect(() => {
-    onArranged(front)
-    // 칸 목록이 바뀔 때만 알린다.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [frontKeys])
-
-  const structure = JSON.stringify([
-    front.map((column) => [columnKey(column), column.tab ? null : paneShape(resolvePane(groupOf(groups, column.project)))]),
-    back.map(columnKey),
-    columns.map((column) => column.under ?? null),
-  ])
+  const project = useLayout((state) => state.project)
+  const group = useLayout((state) => (state.project ? groupOf(state.groups, state.project) : null))
+  const structure = JSON.stringify(paneShape(group && resolvePane(group)))
 
   return (
-    <main className="columns" ref={area}>
+    <main className="project-view" ref={area}>
       <ColumnMotion root={area} structure={structure}>
-        {front.length === 0 && <p className="columns-empty">왼쪽에서 프로젝트를 고르세요.</p>}
-        {front.map((column) => {
-          if (column.tab) {
-            const tab = groupOf(groups, column.project).tabs.find((item) => item.id === column.tab)
-            return tab ? <DetachedColumn key={columnKey(column)} project={column.project} tab={tab} /> : null
-          }
-          return <ProjectGroup key={columnKey(column)} project={column.project} />
-        })}
-        {back.length > 0 && <BackStack columns={back} />}
+        {project ? <ProjectGroup key={project} project={project} /> : <p className="project-view-empty">왼쪽에서 프로젝트를 고르세요.</p>}
       </ColumnMotion>
     </main>
   )
 }
 
-/**
- * 끌어 놓을 자리 표시. 프로젝트 대화와 붙은 탭은 한 칸이라 앞은 대화 칸, 뒤는 탭 칸에 그린다.
- * 아래에 붙이는 자리는 `host`가 같은 칸에만 그린다.
- */
-function useDropSide(key: string, edges: 'before' | 'after' | 'both', host: string): ColumnDropSide | undefined {
-  return useColumnDrag((state) => {
-    const target = state.target
-    if (!target || target.kind !== 'column') return undefined
-    if (target.side === 'below') return target.key === host ? 'below' : undefined
-    if (target.key !== key) return undefined
-    return edges === 'both' || edges === target.side ? target.side : undefined
-  })
-}
-
 function usePaneDropZone(project: string, leafId: string): DropZone | undefined {
-  return useColumnDrag((state) => {
+  return usePaneDrag((state) => {
     const target = state.target
-    if (!target || target.kind !== 'pane') return undefined
-    return target.project === project && target.leafId === leafId ? target.zone : undefined
+    return target && target.project === project && target.leafId === leafId ? target.zone : undefined
   })
 }
 
 /** 드래그 중 창이 분할/배치될 영역을 반투명 유리 하이라이트로 미리 보여 주는 오버레이. */
-function DropPreview({ zone }: { zone: DropZone | ColumnDropSide }) {
+function DropPreview({ zone }: { zone: DropZone }) {
   return (
     <div className="drop-preview" data-zone={zone} aria-hidden="true">
       <span className="drop-preview-label">{DROP_LABELS[zone]}</span>
-    </div>
-  )
-}
-
-/** `host` 칸과 그 아래에 붙은 칸들을 위아래로 쌓는다. 붙은 칸이 없으면 그대로 그린다. */
-function Stack({ host, children }: { host: string; children: ReactNode }) {
-  const keys = useLayout((state) =>
-    state.columns
-      .filter((column) => column.under === host && column.tab)
-      .map(columnKey)
-      .join('|'),
-  )
-  const groups = useLayout((state) => state.groups)
-  if (!keys) return children
-  return (
-    <div className="col-stack">
-      {children}
-      {keys.split('|').map((key) => {
-        const [project, tabId] = key.split('/')
-        const tab = groupOf(groups, project).tabs.find((item) => item.id === tabId)
-        return tab ? <DetachedColumn key={key} project={project} tab={tab} /> : null
-      })}
     </div>
   )
 }
@@ -186,41 +75,34 @@ function Swatch({ project }: { project: ProjectSummary | null }) {
 /** 프로젝트 대화와, 그 옆에 붙은 탭 칸. 함께 움직인다. */
 function ProjectGroup({ project }: { project: string }) {
   const summary = useProject(project)
-  const group = useLayout((state) => groupOf(state.groups, project))
-  const attached = attachedTabs(group)
+  const attached = useLayout((state) => groupOf(state.groups, project).tabs.length > 0)
   const coordinator = summary?.project.coordinator ?? null
-  const focus = useLayout((state) => state.focus)
-  const drop = useDropSide(project, attached.length > 0 ? 'before' : 'both', project)
 
   if (!summary) return null
   return (
     <ChatStoreProvider sessionId={coordinator ?? project}>
-      <Stack host={project}>
-        <section className="col" data-grouped={attached.length > 0} data-drop={drop} {...columnDropTarget({ project })} onPointerDown={() => focus({ project })}>
-          <ProjectHeader summary={summary} />
-          {coordinator ? (
-            <ChatView
-              key={coordinator}
-              sessionId={coordinator}
-              project={project}
-              placeholder={`${summary.project.name}에 지시하기`}
-              onSessionLost={() => void useProjects.getState().refresh()}
-              onClear={() => void clearCoordinator(summary.project)}
-            />
-          ) : (
-            <p className="columns-empty">코디네이터 대화가 없습니다.</p>
-          )}
-          {drop && <DropPreview zone={drop} />}
-        </section>
-      </Stack>
-      {attached.length > 0 && <AttachedPane project={project} />}
+      <section className="col" data-col-key="chat" data-grouped={attached}>
+        <ProjectHeader summary={summary} />
+        {coordinator ? (
+          <ChatView
+            key={coordinator}
+            sessionId={coordinator}
+            project={project}
+            placeholder={`${summary.project.name}에 지시하기`}
+            onSessionLost={() => void useProjects.getState().refresh()}
+            onClear={() => void clearCoordinator(summary.project)}
+          />
+        ) : (
+          <p className="project-view-empty">코디네이터 대화가 없습니다.</p>
+        )}
+      </section>
+      {attached && <AttachedPane project={project} />}
     </ChatStoreProvider>
   )
 }
 
 function ProjectHeader({ summary }: { summary: ProjectSummary }) {
   const project = summary.project
-  const closeColumn = useLayout((state) => state.closeColumn)
   const openTab = useLayout((state) => state.openTab)
   const [menu, setMenu] = useState(false)
   const [more, setMore] = useState<{ x: number; y: number } | null>(null)
@@ -229,7 +111,7 @@ function ProjectHeader({ summary }: { summary: ProjectSummary }) {
   const busy = summary.running > 0 || summary.coordinator_running
 
   return (
-    <header className="col-head" {...columnDragSource({ project: project.id })} onContextMenu={projectMenu.onContextMenu}>
+    <header className="col-head" onContextMenu={projectMenu.onContextMenu}>
       <Swatch project={summary} />
       <span className="col-title">{project.name}</span>
       <span className="spacer" />
@@ -261,9 +143,6 @@ function ProjectHeader({ summary }: { summary: ProjectSummary }) {
         }}
       >
         <Icon name="more" size={18} />
-      </button>
-      <button type="button" className="col-btn" aria-label="칸 닫기" title="칸 닫기" onClick={() => closeColumn({ project: project.id })}>
-        <Icon name="close" size={18} />
       </button>
       {more && (
         <ContextMenu
@@ -356,7 +235,6 @@ function AttachedPane({ project }: { project: string }) {
   const summary = useProject(project)
   const group = useLayout((state) => groupOf(state.groups, project))
   const pane = resolvePane(group)
-  const drop = useDropSide(project, 'after', paneHost(project))
 
   if (!pane) return null
   const tabMap = new Map(group.tabs.map((tab) => [tab.id, tab]))
@@ -364,12 +242,9 @@ function AttachedPane({ project }: { project: string }) {
   const style = color ? ({ '--project-color': color } as CSSProperties) : undefined
 
   return (
-    <Stack host={paneHost(project)}>
-      <div className="col col-pane-root" data-attached="true" data-drop={drop} style={style} {...columnDropTarget({ project }, paneHost(project))}>
-        <PaneBranch node={pane} project={project} tabMap={tabMap} />
-        {drop && <DropPreview zone={drop} />}
-      </div>
-    </Stack>
+    <div className="col col-pane-root" data-col-key="chat" data-attached="true" style={style}>
+      <PaneBranch node={pane} project={project} tabMap={tabMap} />
+    </div>
   )
 }
 
@@ -479,10 +354,9 @@ function PaneLeafView({
   const summary = useProject(project)
   const selectTab = useLayout((state) => state.selectTab)
   const closeTabs = useLayout((state) => state.closeTabs)
-  const focus = useLayout((state) => state.focus)
   const paneDrop = usePaneDropZone(project, leaf.id)
-  const draggingTab = useColumnDrag((state) =>
-    state.dragging?.kind === 'tab' && state.dragging.project === project ? state.dragging.tab : null,
+  const draggingTab = usePaneDrag((state) =>
+    state.dragging?.project === project ? state.dragging.tab : null,
   )
 
   const tabs = leaf.tabs.map((id) => tabMap.get(id)).filter((tab): tab is PaneTab => tab !== undefined)
@@ -495,7 +369,6 @@ function PaneLeafView({
       data-leaf-key={`${project}/${leaf.id}`}
       data-pane-drop={paneDrop}
       {...paneDropTarget(project, leaf.id, tabs.length)}
-      onPointerDown={() => focus({ project })}
     >
       <header className="col-head">
         {summary && <span className="pane-project-dot" aria-hidden="true" />}
@@ -608,77 +481,5 @@ function TabPicker({
         </>
       )}
     </span>
-  )
-}
-
-/** 따로 꺼낸 칸. `‹ 프로젝트`를 누르면 프로젝트 대화 옆에 다시 붙는다. */
-function DetachedColumn({ project, tab }: { project: string; tab: PaneTab }) {
-  const summary = useProject(project)
-  const attach = useLayout((state) => state.attach)
-  const closeColumn = useLayout((state) => state.closeColumn)
-  const focus = useLayout((state) => state.focus)
-  const name = summary?.project.name ?? '프로젝트'
-  const color = summary ? projectColor(summary.project) : undefined
-  const style = color ? ({ '--project-color': color } as CSSProperties) : undefined
-  const key = `${project}/${tab.id}`
-  const drop = useDropSide(key, 'both', key)
-
-  return (
-    <Stack host={key}>
-      <section className="col pane" data-detached="true" data-drop={drop} style={style} {...columnDropTarget({ project, tab: tab.id })} onPointerDown={() => focus({ project, tab: tab.id })}>
-        <header className="col-head" {...columnDragSource({ project, tab: tab.id })}>
-          <Swatch project={summary} />
-          <button type="button" className="crumb" aria-label={`${name} 대화 옆에 붙이기`} title="프로젝트 대화 옆에 붙이기" onClick={() => attach(project, tab.id)}>
-            <Icon name="back" size={16} strokeWidth={2.2} />
-            {name}
-          </button>
-          <span className="crumb-sep">/</span>
-          {summary && <span className="pane-project-dot" aria-hidden="true" />}
-          <span className="col-title">{tab.title}</span>
-          <span className="spacer" />
-          <button type="button" className="col-btn" aria-label="칸 닫기" title="칸 닫기" onClick={() => closeColumn({ project, tab: tab.id })}>
-            <Icon name="close" size={18} />
-          </button>
-        </header>
-        <div className="pane-body">
-          <TabBody tab={tab} project={project} />
-        </div>
-        {drop && <DropPreview zone={drop} />}
-      </section>
-    </Stack>
-  )
-}
-
-/** 앞에 다 못 띄운 칸. 좁고 흐리게 겹쳐 쌓이고, 누르면 앞으로 나온다. */
-function BackStack({ columns }: { columns: Column[] }) {
-  const shown = columns.slice(0, BACK_SHOWN)
-  const rest = columns.length - shown.length
-  return (
-    <div className="back-stack" aria-label="뒤 칸">
-      {shown.map((column) => (
-        <BackCard key={columnKey(column)} column={column} />
-      ))}
-      {rest > 0 && <span className="back-more">+{rest}</span>}
-    </div>
-  )
-}
-
-function BackCard({ column }: { column: Column }) {
-  const summary = useProject(column.project)
-  const tab = useLayout((state) => (column.tab ? groupOf(state.groups, column.project).tabs.find((item) => item.id === column.tab) : undefined))
-  const focus = useLayout((state) => state.focus)
-  if (!summary) return null
-  const status = projectStatus(summary)
-  const name = summary.project.name
-  return (
-    <button type="button" className="back-card" data-back-key={columnKey(column)} aria-label={`${tab ? `${name} / ${tab.title}` : name} 앞으로 가져오기`} onClick={() => focus(column)}>
-      <span className="back-name">
-        <span className="dot" data-tone={status.tone} aria-hidden="true" />
-        {name}
-      </span>
-      {tab && <span className="back-sub">{tab.title}</span>}
-      {status.tone === 'wait' && <span className="badge-wait">답 필요</span>}
-      {status.text && <span className="back-text">{status.text}</span>}
-    </button>
   )
 }
