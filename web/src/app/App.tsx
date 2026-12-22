@@ -13,9 +13,9 @@ import { useRoute } from '../features/games/route'
 import { useProjectPolling, useProjects } from '../features/projects/useProjects'
 import { useSchedules } from '../features/schedules/useSchedules'
 import { useAccountUsage } from '../features/usage/useAccountUsage'
-import { Columns } from '../features/workspace/Columns'
-import { useLayout, type Column } from '../features/workspace/layout'
+import { useLayout } from '../features/workspace/layout'
 import { openSession, useSessionLinks } from '../features/workspace/openSession'
+import { ProjectView } from '../features/workspace/ProjectView'
 import { Sidebar, type SidePage } from '../features/workspace/Sidebar'
 import { useSidebar } from '../features/workspace/useSidebar'
 import '../features/workspace/workspace.css'
@@ -117,11 +117,10 @@ function Workspace() {
 
 function DesktopShell({ schedules, usage }: { schedules: ReturnType<typeof useSchedules>; usage: ReturnType<typeof useAccountUsage> }) {
   const [route, navigate] = useRoute()
-  const hasColumns = useLayout((state) => state.columns.length > 0)
+  const current = useLayout((state) => state.project)
   const openProject = useLayout((state) => state.openProject)
   const projects = useProjects((state) => state.list)
   const loaded = useProjects((state) => state.loaded)
-  const [front, setFront] = useState<Column[]>([])
   const hidden = useSidebar((state) => state.hidden)
   const toggleSidebar = useSidebar((state) => state.toggle)
   useEffect(() => {
@@ -149,13 +148,12 @@ function DesktopShell({ schedules, usage }: { schedules: ReturnType<typeof useSc
     [],
   )
 
-  // 처음 열었거나 칸을 모두 닫았으면 기본 프로젝트를 띄운다.
+  // 처음 열었거나 보던 프로젝트가 없어졌으면 기본 프로젝트를 띄운다.
   const fallback = projects.find((item) => item.project.is_default)?.project.id
+  const exists = projects.some((item) => item.project.id === current)
   useEffect(() => {
-    if (loaded && !hasColumns && fallback) openProject(fallback)
-  }, [loaded, hasColumns, fallback, openProject])
-
-  const onArranged = useCallback((next: Column[]) => setFront(next), [])
+    if (loaded && !exists && fallback) openProject(fallback)
+  }, [loaded, exists, fallback, openProject])
 
   const showSession = (id: string) => {
     navigate({ page: 'work' })
@@ -167,7 +165,7 @@ function DesktopShell({ schedules, usage }: { schedules: ReturnType<typeof useSc
       <Sidebar
         hidden={hidden}
         onToggle={toggleSidebar}
-        open={new Set(front.map((column) => column.project))}
+        current={current}
         page={page}
         onPage={(next) =>
           navigate(
@@ -213,7 +211,7 @@ function DesktopShell({ schedules, usage }: { schedules: ReturnType<typeof useSc
           <GameZone route={route} onNavigate={navigate} schedules={schedules} onOpenSession={showSession} />
         </div>
       ) : (
-        <Columns onArranged={onArranged} />
+        <ProjectView />
       )}
       <ReminderCenter />
       <ConfirmHost />

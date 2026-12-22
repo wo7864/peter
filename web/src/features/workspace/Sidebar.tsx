@@ -22,8 +22,8 @@ interface Props {
   /** 접으면 사이드바를 통째로 숨기고 펼치기 단추만 남긴다. */
   hidden: boolean
   onToggle: () => void
-  /** 앞 칸에 열려 있는 프로젝트. */
-  open: Set<string>
+  /** 화면에 보이는 프로젝트. */
+  current: string | null
   page: SidePage
   onPage: (page: SidePage) => void
   schedules: ReturnType<typeof useSchedules>
@@ -31,7 +31,7 @@ interface Props {
 }
 
 /** 왼쪽: 맨 위는 Peter(보고), 그 아래는 프로젝트만 보이고, 답을 기다리는 수를 줄 오른쪽에 쓴다. 아래에 캘린더·가계부·게임존·예약. */
-export function Sidebar({ hidden, onToggle, open, page, onPage, schedules, usage }: Props) {
+export function Sidebar({ hidden, onToggle, current, page, onPage, schedules, usage }: Props) {
   const list = useProjects((state) => state.list)
   const error = useProjects((state) => state.error)
   const openProject = useLayout((state) => state.openProject)
@@ -98,7 +98,7 @@ export function Sidebar({ hidden, onToggle, open, page, onPage, schedules, usage
       {error && <p className="hint error side-error">{error}</p>}
       <ul className="side-projects">
         {list.map((summary) => (
-          <ProjectRow key={summary.project.id} summary={summary} open={page === 'work' && open.has(summary.project.id)} onPick={pick} />
+          <ProjectRow key={summary.project.id} summary={summary} open={page === 'work' && current === summary.project.id} onPick={pick} />
         ))}
       </ul>
       <div className="side-nav">

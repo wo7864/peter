@@ -10,12 +10,15 @@ import { clearCoordinator, useProjects } from '../projects/useProjects'
 import { useLayout } from './layout'
 import { threadTab } from './openSession'
 
-/** 새 스레드를 만들어 프로젝트 칸 옆에 연다. */
+/** 새 스레드를 만들어 그 프로젝트 화면의 대화 옆에 연다. */
 export async function startThread(project: string): Promise<void> {
   try {
     const body: StartThreadRequest = {}
     const started = await postJson<{ id: string }>(`/api/projects/${project}/threads`, body)
-    if (started) useLayout.getState().openTab(project, threadTab(started.id, '새 스레드'))
+    if (started) {
+      useLayout.getState().openProject(project)
+      useLayout.getState().openTab(project, threadTab(started.id, '새 스레드'))
+    }
     void useProjects.getState().refresh()
   } catch (cause) {
     showToast(`스레드를 만들 수 없습니다: ${String(cause)}`, 'error')
@@ -29,8 +32,7 @@ export async function startThread(project: string): Promise<void> {
 export function useProjectMenu(project: Project, onOpen?: () => void) {
   const [at, setAt] = useState<{ x: number; y: number } | null>(null)
   const [settings, setSettings] = useState(false)
-  const open = useLayout((state) => state.columns.some((column) => column.project === project.id && !column.tab))
-  const closeColumn = useLayout((state) => state.closeColumn)
+  const forgetProject = useLayout((state) => state.forgetProject)
 
   const onContextMenu = (event: MouseEvent) => {
     event.preventDefault()
@@ -43,7 +45,7 @@ export function useProjectMenu(project: Project, onOpen?: () => void) {
     try {
       await deleteRequest(`/api/projects/${project.id}`)
       useProjects.getState().remove(project.id)
-      closeColumn({ project: project.id })
+      forgetProject(project.id)
     } catch (cause) {
       showToast(`지우지 못했습니다: ${String(cause)}`, 'error')
     }
@@ -54,7 +56,6 @@ export function useProjectMenu(project: Project, onOpen?: () => void) {
     { icon: 'plus', label: '새 스레드', run: () => void startThread(project.id) },
     { icon: 'rotate', label: '대화 비우기…', run: () => void clearCoordinator(project) },
     { icon: 'gear', label: '프로젝트 설정…', run: () => setSettings(true) },
-    ...(open ? [{ icon: 'close' as const, label: '칸 닫기', run: () => closeColumn({ project: project.id }) }] : []),
     ...(project.is_default ? [] : [{ icon: 'alert' as const, label: '프로젝트 지우기…', danger: true, run: () => void remove() }]),
   ]
 
@@ -67,7 +68,7 @@ export function useProjectMenu(project: Project, onOpen?: () => void) {
           onClose={() => setSettings(false)}
           onDeleted={() => {
             setSettings(false)
-            closeColumn({ project: project.id })
+            forgetProject(project.id)
           }}
         />
       )}
