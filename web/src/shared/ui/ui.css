@@ -183,7 +183,7 @@
 /* 토스트 */
 .m-toast-host {
   position: fixed;
-  top: calc(env(safe-area-inset-top) + 8px);
+  top: calc(env(safe-area-inset-top) + var(--titlebar, 0px) + 8px);
   right: 12px;
   left: 12px;
   z-index: 300;
