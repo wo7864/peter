@@ -18,7 +18,7 @@ export function Settlements({ reports }: { reports: SettlementReport[] }) {
             <li key={report.date}>
               <button type="button" className="settle-older-head" aria-expanded={openDate === report.date} onClick={() => setOpenDate(openDate === report.date ? null : report.date)}>
                 <span>{dayLabel(report.date)} 정산</span>
-                <span>{report.count === 0 ? '결제 없음' : money(report.spent)}</span>
+                <span>{report.count === 0 ? (report.facts.unread?.length ? '확인 필요' : '결제 없음') : money(report.spent)}</span>
               </button>
               {openDate === report.date && <SettlementCard report={report} bare />}
             </li>
@@ -43,7 +43,7 @@ function SettlementCard({ report, bare = false }: { report: SettlementReport; ba
             <h2>{dayLabel(report.date)}</h2>
           </div>
           <div className="settle-sum">
-            <strong>{facts.count === 0 ? '결제 없음' : money(facts.spent)}</strong>
+            <strong>{facts.count === 0 ? (facts.unread?.length ? '확인 필요' : '결제 없음') : money(facts.spent)}</strong>
             {facts.count > 0 && <span>{facts.count}건</span>}
           </div>
         </header>

@@ -5,6 +5,7 @@
 
 mod capture;
 mod edit;
+mod gaps;
 mod merchant;
 mod parse;
 mod query;
@@ -25,6 +26,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 pub use capture::Capture;
+pub use gaps::unread_sentence;
 pub use edit::{Batch, Change, FALLBACK_CATEGORY, Edit, Undone, Unlabeled};
 pub use parse::{Kind, Parse, Parsed, parse_lines};
 pub use report::{CategorySum, Filter, Summary};
@@ -36,6 +38,8 @@ pub use tools::{month_note, toolset, won};
 pub const BACKFILL_PAGES: u32 = 300;
 /// 한 번에 새 내역이 여럿이면 더 읽는 쪽 수.
 const ADAPTIVE_PAGES: u32 = 6;
+/// 못 읽던 시간이 끝난 뒤 그 사이 알림을 찾느라 올라갈 최대 쪽 수.
+const GAP_PAGES: u32 = 40;
 
 /// 한 건이 이 금액을 넘으면 OCR 오독일 수 있어 확인을 요청한다.
 const SUSPECT_AMOUNT: i64 = 3_000_000;
@@ -120,6 +124,8 @@ pub struct MonthView {
     pub count: usize,
     pub suspect_count: usize,
     pub days: Vec<Day>,
+    /// 이 달에 채팅방을 읽지 못한 시간들. 있으면 빠진 결제가 있을 수 있다.
+    pub unread: Vec<String>,
 }
 
 /// 마지막으로 읽은 결과.
@@ -144,6 +150,9 @@ pub struct ScanReport {
     pub found: usize,
     pub added: usize,
     pub skipped: usize,
+    /// 읽은 화면에서 가장 오래된 알림 시각(`YYYY-MM-DD HH:MM`).
+    #[serde(skip)]
+    pub oldest: Option<String>,
 }
 
 pub struct Ledger {
@@ -231,6 +240,7 @@ impl Ledger {
             conn.execute("ALTER TABLE ledger_tx ADD COLUMN deleted_at TEXT", []).map_err(db)?;
         }
         settle::init(&conn)?;
+        gaps::init(&conn)?;
         edit::seed_categories(&conn)?;
         recheck(&conn)?;
         let status = Status {
@@ -309,6 +319,7 @@ impl Ledger {
             count,
             suspect_count,
             days,
+            unread: month_unread(&conn, month),
         })
     }
 
@@ -354,6 +365,9 @@ impl Ledger {
         let today = now.date_naive();
         parsed.sort_by_key(|item| (year_for(item.month, today), item.month, item.day, item.hour, item.minute));
         let found = parsed.len();
+        let oldest = parsed.first().map(|item| {
+            format!("{:04}-{:02}-{:02} {:02}:{:02}", year_for(item.month, today), item.month, item.day, item.hour, item.minute)
+        });
         let mut added = 0;
         let created_at = now.format("%Y-%m-%d %H:%M:%S").to_string();
         for mut item in parsed {
@@ -374,6 +388,7 @@ impl Ledger {
             found,
             added,
             skipped,
+            oldest,
         })
     }
 
@@ -390,6 +405,20 @@ impl Ledger {
                     skipped: deeper.skipped,
                     ..deeper
                 };
+            }
+        }
+        // 못 읽던 시간이 끝났으면 그 사이 알림을 위쪽까지 훑어 채운다. 구간 시작까지 닿지 못하면 구간을 남겨 "확인 필요"로 둔다.
+        if let Some(start) = self.note_read(report.result == "ok") {
+            for pages in [ADAPTIVE_PAGES, GAP_PAGES] {
+                let deeper = self.scan_pages(pages).await;
+                if deeper.result != "ok" {
+                    break;
+                }
+                report.added += deeper.added;
+                if deeper.oldest.as_deref().is_some_and(|oldest| oldest <= &start[..16]) {
+                    self.resolve_gaps(&start[..16]);
+                    break;
+                }
             }
         }
         let mut status = lock(&self.status);
@@ -414,6 +443,7 @@ impl Ledger {
                 found: 0,
                 added: 0,
                 skipped: 0,
+                oldest: None,
             },
             Ok(Capture::Minimized(_) | Capture::Opened) => ScanReport {
                 result: "minimized".into(),
@@ -421,6 +451,7 @@ impl Ledger {
                 found: 0,
                 added: 0,
                 skipped: 0,
+                oldest: None,
             },
             Err(message) => failed(message),
         }
@@ -458,6 +489,7 @@ fn failed(message: String) -> ScanReport {
         found: 0,
         added: 0,
         skipped: 0,
+        oldest: None,
     }
 }
 
@@ -864,4 +896,10 @@ mod tests {
         assert_eq!(summary.categories.iter().map(|sum| sum.spent).sum::<i64>(), summary.spent);
         assert_eq!(summary.categories.last().unwrap().category, None);
     }
+}
+
+fn month_unread(conn: &Connection, month: &str) -> Vec<String> {
+    let Ok(first) = NaiveDate::parse_from_str(&format!("{month}-01"), "%Y-%m-%d") else { return Vec::new() };
+    let last = first.checked_add_months(chrono::Months::new(1)).and_then(|next| next.pred_opt()).unwrap_or(first);
+    gaps::unread_in(conn, first, last, Local::now().naive_local())
 }

@@ -71,7 +71,16 @@ fn line(item: &Transaction) -> String {
 /// 도구 `summary`와, 대화 메시지에 미리 붙이는 요약이 같은 글을 쓴다.
 pub fn month_note(ledger: &Ledger, month: &str) -> Result<String, String> {
     let sum = ledger.summary(month)?;
-    let mut out = format!(
+    let mut out = String::new();
+    if let Ok(first) = chrono::NaiveDate::parse_from_str(&format!("{month}-01"), "%Y-%m-%d") {
+        let last = first.checked_add_months(chrono::Months::new(1)).and_then(|next| next.pred_opt()).unwrap_or(first);
+        let gaps = ledger.unread(first, last);
+        if !gaps.is_empty() {
+            let _ = writeln!(out, "{}. \"결제가 없었다\"고 단정하지 말고 이 점을 먼저 알린다.", crate::unread_sentence(&gaps));
+        }
+    }
+    let _ = write!(
+        out,
             "{} 1~{}일 지출 {} ({}건, 확인 필요 {}건)\n",
             sum.month,
             sum.through,
@@ -179,6 +188,11 @@ impl ReadTool {
                 "(나머지 {}건은 보이지 않음. 조건을 좁히거나 limit을 늘린다)",
                 items.len() - limit
             );
+        }
+        let today = chrono::Local::now().date_naive();
+        let gaps = self.0.unread(today - chrono::Days::new(31), today);
+        if !gaps.is_empty() {
+            let _ = writeln!(out, "{}. 내역이 없다고 단정하지 말고 이 점을 함께 알린다.", crate::unread_sentence(&gaps));
         }
         Ok(out)
     }

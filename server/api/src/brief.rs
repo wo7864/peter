@@ -1130,9 +1130,14 @@ fn ledger_line(facts: &::ledger::Facts) -> Line {
     if facts.suspect_count > 0 {
         detail.push_str(&format!(" · 확인할 결제 {}건", facts.suspect_count));
     }
+    if !facts.unread.is_empty() {
+        detail = format!("삼성카드 채팅방을 읽지 못한 시간이 있어 결제가 빠졌을 수 있어요 · {detail}");
+    }
     Line {
         kind: "ledger",
-        title: if facts.count == 0 {
+        title: if facts.count == 0 && !facts.unread.is_empty() {
+            "어제 결제는 확인 필요해요".into()
+        } else if facts.count == 0 {
             "어제는 결제가 없었어요".into()
         } else {
             format!("어제 {}", ::ledger::won(facts.spent))

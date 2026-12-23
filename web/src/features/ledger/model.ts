@@ -27,6 +27,8 @@ export interface MonthView {
   count: number
   suspect_count: number
   days: Day[]
+  /** 이 달에 채팅방을 읽지 못한 시간들. */
+  unread?: string[]
 }
 
 export interface LedgerStatus {
@@ -120,6 +122,8 @@ export interface SettlementFacts {
   month_spent: number
   month_day: number
   previous_month_spent: number | null
+  /** 그날 채팅방을 읽지 못한 시간들. 있으면 결제가 빠졌을 수 있다. */
+  unread?: string[]
 }
 
 /** 매일 자정에 남기는 하루 정산 보고서. */
