@@ -117,3 +117,9 @@
 .pt-busy { margin: 0; color: var(--muted); font-size: calc(12.5 / 14 * var(--fs)); }
 .pt-grid > aside { padding-top: 14px; position: sticky; top: 0; max-height: calc(100dvh - 140px); overflow-y: auto; }
 .pt[data-mobile] .pt-grid > aside { padding-top: 0; position: static; max-height: none; overflow: visible; }
+
+/* 넓은 화면: 날짜 줄과 한 줄 요약·아침 보고는 대화를 내려도 위에 남는다. */
+.pt:not([data-mobile]) .pt-head { position: sticky; top: 0; z-index: 3; background: var(--bg); }
+.pt:not([data-mobile]) .pt-pin { position: sticky; top: 34px; z-index: 2; background: var(--bg); padding-bottom: 12px; margin-bottom: 18px; border-bottom: 1px solid var(--border); }
+.pt:not([data-mobile]) .pt-pin .pt-headline { margin-bottom: 14px; }
+.pt:not([data-mobile]) .pt-grid > aside { top: 34px; max-height: calc(100dvh - 180px); }

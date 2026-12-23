@@ -158,6 +158,7 @@ function Home({ mobile, onView, onOpen, onOpenSession }: Required<Omit<Props, 'v
           {data && (
             <div className="pt-grid">
               <div className="pt-flow">
+                <div className="pt-pin">
                 <h1 className="pt-headline">{data.headline}</h1>
                 {(device === 'off' || device === 'denied') && (
                   <button className="pt-quiet" type="button" onClick={() => onView('settings')}>
@@ -167,6 +168,7 @@ function Home({ mobile, onView, onOpen, onOpenSession }: Required<Omit<Props, 'v
                 {data.wake && (
                   <WakeCard key={data.wake.date} wake={data.wake} now={data.now} reported={data.reported_at} refresh={refresh} settings={() => onView('settings')} />
                 )}
+                </div>
                 {data.suggestion && (
                   <SuggestionCard key={data.suggestion.id} item={data.suggestion} now={data.now} refresh={refresh}
                     onOpen={onOpen} onAccept={() => scrollDown(scroller.current)} connected={!!chief} />
