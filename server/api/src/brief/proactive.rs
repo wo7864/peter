@@ -119,12 +119,16 @@ pub(super) struct Daily {
     date: String,
     count: u8,
     skipped: Vec<Topic>,
+    /// 오늘 이미 꺼낸 종류. 같은 종류는 하루 한 번만 묻는다.
+    offered: Vec<Topic>,
 }
 
-fn slot(time: NaiveTime) -> Option<&'static str> {
-    match time.hour() * 60 + time.minute() {
-        750..=839 => Some("lunch"),
-        1230..=1319 => Some("evening"),
+/// 먼저 묻는 시간(09:00~21:59). 조용한 시간이 꺼져 있어도 밤에는 묻지 않는다.
+/// 19시부터는 저녁으로 보고 끝난 작업 검토도 고른다.
+fn slot(time: NaiveTime) -> Option<bool> {
+    match time.hour() {
+        9..=18 => Some(false),
+        19..=21 => Some(true),
         _ => None,
     }
 }
@@ -189,6 +193,9 @@ impl Saved {
             };
         }
         self.daily.count += 1;
+        if !self.daily.offered.contains(&item.topic) {
+            self.daily.offered.push(item.topic);
+        }
         self.suggestion = Some(item);
         true
     }
@@ -316,27 +323,28 @@ impl Brief {
                 }
             }
         }
-        let period = slot(now.time())?;
-        let id = format!("checkin:{date}:{period}");
+        let evening = slot(now.time())?;
         let (settings, skipped) = {
             let saved = self.lock();
-            if saved.alerted.contains(&id)
-                || saved
-                    .reports
-                    .first()
-                    .is_some_and(|r| at - r.at < 45 * MINUTE)
+            if saved
+                .reports
+                .first()
+                .is_some_and(|r| at - r.at < 45 * MINUTE)
             {
                 return None;
             }
+            // 건너뛴 종류와 오늘 이미 물은 종류는 빼고 다음으로 중요한 것을 고른다.
             let skipped = if saved.daily.date == date {
-                saved.daily.skipped.clone()
+                [saved.daily.skipped.as_slice(), &saved.daily.offered].concat()
             } else {
                 Vec::new()
             };
             (saved.settings.clone(), skipped)
         };
         let view = self.overview();
-        let item = checkin(&view, &settings, period == "evening", &skipped, now, id)?;
+        let item = checkin(&view, &settings, evening, &skipped, now, |topic| {
+            format!("checkin:{date}:{topic:?}")
+        })?;
         self.offer(now, item)
     }
 
@@ -429,10 +437,11 @@ mod tests {
         let mut saved: Saved = serde_json::from_str(r#"{"settings":{"enabled":true}}"#).unwrap();
         let now = Local.with_ymd_and_hms(2026, 12, 23, 12, 30, 0).unwrap();
         assert!(saved.ready(now));
-        assert_eq!(slot(now.time()), Some("lunch"));
-        assert_eq!(slot(clock("13:59").unwrap()), Some("lunch"));
-        assert_eq!(slot(clock("14:00").unwrap()), None);
-        assert_eq!(slot(clock("20:30").unwrap()), Some("evening"));
+        assert_eq!(slot(now.time()), Some(false));
+        assert_eq!(slot(clock("08:59").unwrap()), None);
+        assert_eq!(slot(clock("15:00").unwrap()), Some(false));
+        assert_eq!(slot(clock("19:00").unwrap()), Some(true));
+        assert_eq!(slot(clock("21:59").unwrap()), Some(true));
         assert_eq!(slot(clock("22:00").unwrap()), None);
         assert!(!saved.ready(now.with_hour(23).unwrap()));
         saved.settings.proactive = false;
@@ -496,6 +505,16 @@ mod tests {
         assert!(saved.respond(now, &request).is_err());
     }
     #[test]
+    fn same_topic_is_offered_once_a_day() {
+        let now = noon();
+        let mut saved = Saved::default();
+        assert!(saved.install(now, card(now, "a", Topic::Running)));
+        assert_eq!(saved.daily.offered, vec![Topic::Running]);
+        let tomorrow = now + chrono::Days::new(1);
+        assert!(saved.install(tomorrow, card(tomorrow, "b", Topic::Questions)));
+        assert_eq!(saved.daily.offered, vec![Topic::Questions]);
+    }
+    #[test]
     fn skip_blocks_only_that_topic_today() {
         let now = noon();
         let mut saved = Saved::default();
@@ -531,10 +550,10 @@ mod tests {
         let now = noon();
         let view = crate::brief::Overview::default();
         let mut settings = Settings::default();
-        assert!(checkin(&view, &settings, false, &[], now, "slot".into()).is_none());
+        assert!(checkin(&view, &settings, false, &[], now, |_| "slot".into()).is_none());
         settings.suggestions.planning = true;
         assert_eq!(
-            checkin(&view, &settings, false, &[], now, "slot".into())
+            checkin(&view, &settings, false, &[], now, |_| "slot".into())
                 .unwrap()
                 .topic,
             Topic::Plan

@@ -236,14 +236,14 @@ pub(super) fn checkin(
     evening: bool,
     skipped: &[Topic],
     now: DateTime<Local>,
-    id: String,
+    id: impl Fn(Topic) -> String,
 ) -> Option<Suggestion> {
     let item = candidate(view, settings, evening, |topic| {
         topic.enabled(settings) && !skipped.contains(&topic)
     })?;
     let at = now.timestamp_millis();
     Some(Suggestion {
-        id,
+        id: id(item.topic),
         at,
         until: (at + 240 * MINUTE).min(day_start(now.date_naive() + Days::new(1))),
         ..item

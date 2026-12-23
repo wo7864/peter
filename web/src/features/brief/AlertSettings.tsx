@@ -78,7 +78,7 @@ export function AlertSettings() {
         <div className="pt-set">
           <div>
             <label><input type="checkbox" checked={data.proactive ?? true} onChange={(event) => void save({ proactive: event.target.checked })} /> Peter가 먼저 말 걸기</label>
-            <small>하루 최대 4건까지 제안해요. 점심과 저녁에는 12:30, 20:30부터 확인하고, 건너뛴 종류는 오늘 다시 묻지 않아요.</small>
+            <small>하루 최대 4건, 90분 간격으로 09:00~21:59 사이에 물어요. 같은 종류는 하루 한 번만 묻고, 건너뛴 종류는 오늘 다시 묻지 않아요.</small>
           </div>
         </div>
         {data.proactive && data.suggestions && (
