@@ -50,13 +50,18 @@ function renderBlock(block: Block, key: number): ReactNode {
     case 'list': {
       const Tag = block.ordered ? 'ol' : 'ul'
       return (
-        <Tag key={key}>
+        <Tag key={key} start={block.ordered && block.start !== 1 ? block.start : undefined}>
           {block.items.map((item, index) => (
-            <li key={index}>{item.map(renderInline)}</li>
+            <li key={index}>
+              {item.children.map(renderInline)}
+              {item.blocks.length > 0 && <div className="md-sub">{item.blocks.map(renderBlock)}</div>}
+            </li>
           ))}
         </Tag>
       )
     }
+    case 'rule':
+      return <hr key={key} />
     case 'quote':
       return <blockquote key={key}>{block.children.map(renderInline)}</blockquote>
     case 'code':

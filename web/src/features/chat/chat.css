@@ -150,6 +150,30 @@
   font-size: 0.9em;
 }
 
+/* 인라인 코드의 한글이 고정폭 글꼴에 없어 깨져 보이지 않게, 본문 글꼴을 뒤에 둔다. 코드 블록(pre)은 그대로 둔다. */
+.markdown :not(pre) > code {
+  font-family: 'Cascadia Code', 'JetBrains Mono', Consolas, 'Wanted Sans Variable', 'Wanted Sans', 'Malgun Gothic', monospace;
+}
+
+.markdown hr {
+  width: 100%;
+  height: 0;
+  margin: 2px 0;
+  border: 0;
+  border-top: 1px solid var(--border);
+}
+
+.markdown .md-sub {
+  display: flex;
+  flex-direction: column;
+  gap: calc(var(--para-gap) / 3);
+  margin-top: calc(var(--para-gap) / 3);
+}
+
+.markdown .md-sub :is(ul, ol) {
+  padding-left: 18px;
+}
+
 .markdown a {
   color: var(--accent);
 }

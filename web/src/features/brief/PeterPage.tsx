@@ -6,7 +6,6 @@ import { useNarrowScreen } from '../../shared/platform/viewport'
 import { showToast } from '../../shared/ui/toastStore'
 import { NotificationSettings } from '../calendar/Sidebar'
 import { ChatItemView } from '../chat/ChatItemView'
-import { Collapsible } from '../chat/Collapsible'
 import { answerText } from '../chat/decision'
 import type { ChatItem } from '../chat/model'
 import { ChatStoreProvider, useChatStore } from '../chat/store'
@@ -298,9 +297,7 @@ function Conversation({ sessionId, project, scroller }: { sessionId: string; pro
       {shown.slice(cut).map((item) =>
         item.kind === 'tool' && item.name !== 'ask_user' ? (
           <Handoff key={item.key} name={item.name} input={item.input} />
-        ) : item.kind === 'user' && item.from ? (
-          <Relay key={item.key} text={item.text} />
-        ) : (
+        ) : item.kind === 'user' && item.from ? null : (
           <ChatItemView key={item.key} item={item} sessionId={sessionId} />
         ),
       )}
@@ -334,21 +331,6 @@ function Handoff({ name, input }: { name: string; input: unknown }) {
       {project ? <ProjectIcon project={project} size={16} /> : <Icon name="threads" size={14} />}
       {label}
     </p>
-  )
-}
-
-/** 코디네이터·작업자가 올린 결과. Peter가 아래에서 정리해 답하므로 접어 둔다. 첫 줄은 누가 보냈는지다. */
-function Relay({ text }: { text: string }) {
-  const [head, ...rest] = text.split('\n\n')
-  const body = rest.join('\n\n').trim()
-  if (!body) return <p className="pt-handoff">{head}</p>
-  return (
-    <details className="pt-relay">
-      <summary>
-        <Icon name="chevron" size={13} /> {head}가 보낸 결과
-      </summary>
-      <Collapsible text={body} />
-    </details>
   )
 }
 

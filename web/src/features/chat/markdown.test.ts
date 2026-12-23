@@ -15,7 +15,7 @@ describe('parseMarkdown', () => {
         { type: 'text', text: '입니다.\n둘째 줄' },
       ],
     })
-    expect(blocks[2]).toMatchObject({ ordered: false, items: [[{ text: '첫째' }], [{ text: '둘째' }]] })
+    expect(blocks[2]).toMatchObject({ ordered: false, items: [{ children: [{ text: '첫째' }] }, { children: [{ text: '둘째' }] }] })
     expect(blocks[3]).toMatchObject({ ordered: true })
     expect(blocks[5]).toEqual({ type: 'code', text: 'let x = 1' })
   })
@@ -32,6 +32,29 @@ describe('parseMarkdown', () => {
         [[{ type: 'text', text: 'c' }], []],
       ],
     })
+  })
+})
+
+describe('parseMarkdown lists', () => {
+  it('keeps indented details under their item and the numbering', () => {
+    const [list] = parseMarkdown('1. **가**\n   - 기한: 오늘\n   - 내용: 확인\n2. **나**\n   - 기한: 내일')
+    expect(list).toMatchObject({ type: 'list', ordered: true, start: 1 })
+    if (list.type !== 'list') throw new Error()
+    expect(list.items).toHaveLength(2)
+    expect(list.items[0].blocks).toMatchObject([{ type: 'list', ordered: false, items: [{}, {}] }])
+  })
+
+  it('folds unindented details and keeps the number when the list is split by paragraphs', () => {
+    const blocks = parseMarkdown('1. **가**\n\n- 기한: 오늘\n\n2. **나**\n\n- 기한: 내일\n\n---\n끝')
+    expect(blocks.map((block) => block.type)).toEqual(['list', 'rule', 'paragraph'])
+    const list = blocks[0]
+    if (list.type !== 'list') throw new Error()
+    expect(list.items).toHaveLength(2)
+    expect(list.items[1].blocks).toHaveLength(1)
+  })
+
+  it('numbers from the first marker', () => {
+    expect(parseMarkdown('3. 셋\n4. 넷')[0]).toMatchObject({ start: 3 })
   })
 })
 
