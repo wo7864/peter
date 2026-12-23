@@ -188,6 +188,13 @@ pub fn router(guard: GuardConfig, services: Services) -> Router {
         )
         .route("/api/projects", get(projects::list).post(projects::create))
         .route("/api/brief", get(brief::view))
+        .route(
+            "/api/brief/goals",
+            get(brief::goals::list).post(brief::goals::update),
+        )
+        .route("/api/brief/deliveries", get(brief::deliveries))
+        .route("/api/brief/wake", post(brief::update_wake))
+        .route("/api/brief/dismiss", post(brief::dismiss))
         .route("/api/brief/reports", get(brief::reports))
         .route(
             "/api/brief/settings",

@@ -180,7 +180,7 @@ function PushNotice() {
       )}
       {state === 'off' && (
         <>
-          <p className="cal-note">앱을 닫아 두거나 잠금화면이어도 일정 알림을 받습니다.</p>
+          <p className="cal-note">앱을 닫아 두거나 잠금화면이어도 Peter의 제안과 일정 알림을 받습니다.</p>
           <button type="button" disabled={busy} onClick={() => void run(async () => setState(await enablePush()))}>
             알림 켜기
           </button>
@@ -188,7 +188,7 @@ function PushNotice() {
       )}
       {state === 'on' && (
         <>
-          <p className="cal-note">켜짐 · 이 기기로 일정 알림을 보냅니다.</p>
+          <p className="cal-note">켜짐 · 이 기기로 Peter의 제안과 일정 알림을 보냅니다.</p>
           <button
             type="button"
             disabled={busy}

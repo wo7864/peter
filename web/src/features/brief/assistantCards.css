@@ -1,0 +1,50 @@
+/* 기상 기록은 한 줄로 접어 두고, 제안에만 강조색을 쓴다. */
+.pt-wake { margin: -10px 0 20px; border-block: 1px solid var(--border); }
+.pt-wake-row, .pt-wake-actions, .pt-advice-detail, .pt-wake-body form {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 12px;
+}
+.pt-wake button, .pt-advice button {
+  display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+  min-height: 40px; height: auto; padding: 0; border: 0; background: none; color: var(--muted);
+  font-size: calc(13 / 14 * var(--fs)); font-weight: 500; word-break: keep-all;
+}
+.pt-wake button:hover, .pt-advice button:hover { color: var(--text); }
+.pt-wake .pt-wake-toggle { flex: 1; justify-content: flex-start; text-align: left; color: var(--text); gap: 8px; }
+.pt-wake-toggle .icon { flex: none; color: var(--muted); }
+.pt-wake-toggle[aria-expanded=true] .icon:last-child { transform: rotate(180deg); }
+.pt-wake .pt-wake-link, .pt-wake button[type=submit], .pt-advice button { color: var(--accent); }
+.pt-wake-body { padding: 0 0 6px; color: var(--muted); font-size: calc(13 / 14 * var(--fs)); }
+.pt-wake-body p { margin: 3px 0 6px; line-height: 1.55; word-break: keep-all; }
+.pt-wake-body strong { color: var(--text); }
+.pt-wake-body form { justify-content: flex-start; padding-top: 6px; }
+.pt-wake-body label { display: inline-flex; align-items: center; gap: 10px; }
+.pt-wake input { height: 40px; padding: 0 8px; border: 1px solid var(--border-strong); background: var(--panel); color: var(--text); border-radius: 9px; font-size: 16px; color-scheme: inherit; }
+.pt-wake button[type=submit] { padding: 0 14px; border-radius: 9px; background: var(--surface); }
+.pt-ask.pt-suggestion { background: color-mix(in srgb, var(--accent) 5%, var(--panel)); border-color: color-mix(in srgb, var(--accent) 24%, var(--border)); }
+.pt-advice { flex: 1; min-width: 0; }
+.pt-advice > small { display: flex; align-items: center; gap: 6px; color: var(--accent); font-weight: 600; }
+.pt-advice strong { display: block; margin: 8px 0 4px; font-size: calc(16 / 14 * var(--fs)); font-weight: 600; line-height: 1.55; word-break: keep-all; overflow-wrap: anywhere; }
+.pt-advice-detail { justify-content: flex-start; }
+.pt-advice-detail button { min-height: 30px; }
+.pt[data-mobile] .pt-wake button, .pt[data-mobile] .pt-advice button { min-height: 44px; }
+.pt[data-mobile] .pt-suggestion .pt-options button { flex: 1 1 auto; text-align: center; padding: 7px 10px; }
+.pt[data-mobile] .pt-suggestion { padding: 16px; gap: 12px; }
+.pt-suggestion button:disabled, .pt-wake button:disabled { opacity: .55; }
+
+.pt-prefs { min-inline-size: 0; margin: 0; padding: 0; border: 0; }
+.pt-prefs legend { padding: 0; font-weight: 600; }
+.pt-prefs small, .pt-topics label { line-height: 1.55; word-break: keep-all; }
+.pt-prefs .pt-set > div { flex: 1; min-width: 140px; }
+.pt-topics { margin-top: 8px; padding: 6px 16px; background: var(--surface); border-radius: 14px; }
+.pt-topics label { display: flex; align-items: center; gap: 12px; min-height: 44px; padding: 8px 0; cursor: pointer; }
+.pt-topics label + label { border-top: 1px solid var(--border); }
+.pt-topics input { flex: none; width: 18px; height: 18px; margin: 0; accent-color: var(--inverse); }
+.pt-topics small { display: block; }
+.pt-prefs .pt-set > input[type=time] { max-width: 145px; }
+
+.pt-history { margin: 6px 0 22px; border: 1px solid var(--border-strong); border-radius: 12px; padding: 0 14px; }
+.pt-history summary { min-height: 46px; line-height: 46px; cursor: pointer; }
+.pt-history summary small { float: right; }
+.pt-history small[data-failed] { color: var(--warn); }
+.pt-history li { display: flex; justify-content: space-between; gap: 4px; padding: 8px 0; font-size: calc(12.5 / 14 * var(--fs)); border-top: 1px solid var(--border); }
+.pt-history > small, .pt-history p { display: block; margin: 6px 0 12px; word-break: keep-all; }

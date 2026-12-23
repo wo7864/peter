@@ -1,0 +1,591 @@
+//! 제안의 발송 우선순위와 응답 수명주기. 제안 문구와 선정 기준은 suggestions에 둔다.
+use super::{AppState, Brief, Saved, Settings, When, day, push};
+use agent::calendar::EventFilter;
+use axum::{
+    Json,
+    extract::State,
+    http::StatusCode,
+    response::{IntoResponse, Response},
+};
+use chrono::{DateTime, Local, NaiveTime, Timelike};
+use domain::push::PushMessage;
+use serde::{Deserialize, Serialize};
+
+mod suggestions;
+use suggestions::{checkin, interview, quota};
+
+pub(super) const MINUTE: i64 = 60_000;
+const COOLDOWN: i64 = 90 * MINUTE;
+const SNOOZE: i64 = 30 * MINUTE;
+const MAX_DAILY: u8 = 4;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Preferences {
+    pub projects: bool,
+    pub hiring: bool,
+    pub quota: bool,
+    pub planning: bool,
+}
+
+impl Default for Preferences {
+    fn default() -> Self {
+        Self {
+            projects: true,
+            hiring: true,
+            quota: true,
+            planning: false,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum Topic {
+    Interview,
+    Jobs,
+    Questions,
+    Running,
+    Review,
+    Recovery,
+    Quota,
+    #[default]
+    Plan,
+}
+
+impl Topic {
+    fn enabled(self, s: &Settings) -> bool {
+        let p = &s.suggestions;
+        s.proactive
+            && match self {
+                Self::Interview => p.hiring,
+                Self::Jobs => p.hiring && s.rules.deadline != When::Off,
+                Self::Questions => p.projects && s.rules.ask != When::Off,
+                Self::Recovery => p.projects && s.rules.failure != When::Off,
+                Self::Review => p.projects && s.rules.done != When::Off,
+                Self::Running => p.projects,
+                Self::Quota => p.quota && s.rules.failure != When::Off,
+                Self::Plan => p.planning,
+            }
+    }
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub(super) struct Suggestion {
+    id: String,
+    at: i64,
+    until: i64,
+    question: String,
+    prompt: String,
+    #[serde(default)]
+    topic: Topic,
+    #[serde(default)]
+    label: String,
+    #[serde(default)]
+    detail: String,
+    #[serde(default)]
+    reminder: Option<i64>,
+    #[serde(default)]
+    reminded: bool,
+}
+
+impl Suggestion {
+    pub(super) fn matches(&self, message: &PushMessage, settings: &Settings, at: i64) -> bool {
+        self.visible(settings, at) && self.notification() == *message
+    }
+
+    fn notification(&self) -> PushMessage {
+        let title = if self.reminded {
+            "Peter · 다시 알림"
+        } else {
+            "Peter"
+        };
+        push(
+            title.into(),
+            &self.question,
+            "peter-suggestion".into(),
+            "/#peter".into(),
+        )
+    }
+
+    fn visible(&self, settings: &Settings, at: i64) -> bool {
+        self.until > at && self.reminder.is_none() && self.topic.enabled(settings)
+    }
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub(super) struct Daily {
+    date: String,
+    count: u8,
+    skipped: Vec<Topic>,
+}
+
+fn slot(time: NaiveTime) -> Option<&'static str> {
+    match time.hour() * 60 + time.minute() {
+        750..=839 => Some("lunch"),
+        1230..=1319 => Some("evening"),
+        _ => None,
+    }
+}
+
+impl Saved {
+    pub(super) fn morning_card(&mut self, view: &super::Overview, now: DateTime<Local>) {
+        if self
+            .suggestion
+            .as_ref()
+            .is_some_and(|s| s.until > now.timestamp_millis())
+        {
+            return;
+        }
+        if let Some(card) = suggestions::morning(view, &self.settings, now) {
+            self.install(now, card);
+        }
+    }
+
+    fn can_contact(&self, now: DateTime<Local>) -> bool {
+        self.settings.proactive && !self.settings.is_quiet(now.time()) && !self.wake.paused(now)
+    }
+
+    fn ready(&self, now: DateTime<Local>) -> bool {
+        self.can_contact(now)
+            && self.suggestion.as_ref().is_none_or(|s| {
+                now.timestamp_millis() - s.at >= COOLDOWN
+                    && s.reminder.is_none_or(|_| s.until <= now.timestamp_millis())
+            })
+    }
+
+    fn ready_for(&self, now: DateTime<Local>, topic: Topic) -> bool {
+        if self.ready(now) {
+            return true;
+        }
+        // 보고에 붙인 카드는 별도 푸시가 없으므로 임박한 면접 제안을 가리지 않는다.
+        topic == Topic::Interview
+            && self.can_contact(now)
+            && self
+                .suggestion
+                .as_ref()
+                .is_some_and(|s| s.id.starts_with("review:") && s.reminder.is_none() && !s.reminded)
+    }
+
+    fn allowed(&self, now: DateTime<Local>, topic: Topic) -> bool {
+        topic.enabled(&self.settings)
+            && (self.daily.date != day(now.date_naive())
+                || (self.daily.count < MAX_DAILY && !self.daily.skipped.contains(&topic)))
+    }
+
+    fn install(&mut self, now: DateTime<Local>, item: Suggestion) -> bool {
+        if !self.ready_for(now, item.topic)
+            || !self.allowed(now, item.topic)
+            || !self.first(&item.id)
+        {
+            return false;
+        }
+        let date = day(now.date_naive());
+        if self.daily.date != date {
+            self.daily = Daily {
+                date,
+                ..Default::default()
+            };
+        }
+        self.daily.count += 1;
+        self.suggestion = Some(item);
+        true
+    }
+
+    fn respond(&mut self, now: DateTime<Local>, request: &Reply) -> Result<String, &'static str> {
+        let item = self
+            .suggestion
+            .as_mut()
+            .filter(|s| s.id == request.id && s.visible(&self.settings, now.timestamp_millis()))
+            .ok_or("이미 처리했거나 시간이 지난 제안이에요.")?;
+        match request.action {
+            Action::Snooze => {
+                let end = now.timestamp_millis() + SNOOZE;
+                if item.reminded || end >= item.until {
+                    return Err("이 제안은 30분 뒤에 다시 알릴 수 없어요.");
+                }
+                item.reminder = Some(end);
+            }
+            Action::Skip | Action::Accept => {
+                item.until = 0;
+                if matches!(request.action, Action::Skip)
+                    && !self.daily.skipped.contains(&item.topic)
+                {
+                    self.daily.skipped.push(item.topic);
+                }
+            }
+        }
+        Ok(item.prompt.clone())
+    }
+}
+
+impl Saved {
+    pub(super) fn drop_disabled_suggestion(&mut self, next: &Settings) {
+        if self
+            .suggestion
+            .as_ref()
+            .is_some_and(|s| !s.topic.enabled(next))
+        {
+            self.suggestion = None;
+        }
+    }
+
+    pub(super) fn current_suggestion(&self, now: i64) -> Option<Suggestion> {
+        self.suggestion
+            .as_ref()
+            .filter(|s| s.visible(&self.settings, now))
+            .cloned()
+    }
+}
+
+impl Brief {
+    fn reminder(&self, now: DateTime<Local>) -> Option<PushMessage> {
+        let mut msg = None;
+        self.edit(|saved| {
+            if !saved.can_contact(now) {
+                return false;
+            }
+            let Some(s) = saved.suggestion.as_mut() else {
+                return false;
+            };
+            if s.reminder.is_none_or(|at| at > now.timestamp_millis()) {
+                return false;
+            }
+            s.reminder = None;
+            if s.visible(&saved.settings, now.timestamp_millis()) {
+                s.reminded = true;
+                s.at = now.timestamp_millis();
+                msg = Some(s.notification());
+            }
+            true
+        });
+        msg
+    }
+
+    pub(super) fn suggest(&self, now: DateTime<Local>) -> Option<PushMessage> {
+        if let Some(msg) = self.reminder(now) {
+            return Some(msg);
+        }
+        let at = now.timestamp_millis();
+        let date = day(now.date_naive());
+        let key = format!("interview:{date}");
+        let check_interview = {
+            let saved = self.lock();
+            if !saved.ready_for(now, Topic::Interview) {
+                return None;
+            }
+            saved.allowed(now, Topic::Interview) && !saved.alerted.contains(&key)
+        };
+        if check_interview {
+            let events = self
+                .sources
+                .calendar
+                .list_events(at, at + 120 * MINUTE + 1, &EventFilter::default())
+                .unwrap_or_default();
+            let nearest = events
+                .iter()
+                .filter(|e| !e.all_day)
+                .filter_map(|e| interview(now, &e.title, &e.start))
+                .min_by_key(|s| s.until);
+            if let Some(item) = nearest {
+                return self.offer(now, item);
+            }
+        }
+        // 계정 한도와 일반 제안은 기상 보고를 기다린다. 면접처럼 시간이 정해진 일정은 예외다.
+        let check_quota = {
+            let saved = self.lock();
+            if !saved.ready(now)
+                || (saved.settings.pc_wake
+                    && saved.settings.enabled
+                    && !saved.reports.first().is_some_and(|r| r.date == date))
+            {
+                return None;
+            }
+            saved.allowed(now, Topic::Quota)
+        };
+        if check_quota {
+            let warnings = self
+                .usages
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .warnings(at);
+            for warning in warnings {
+                if !self.lock().alerted.contains(&warning.key) {
+                    return self.offer(now, quota(now, warning));
+                }
+            }
+        }
+        let period = slot(now.time())?;
+        let id = format!("checkin:{date}:{period}");
+        let (settings, skipped) = {
+            let saved = self.lock();
+            if saved.alerted.contains(&id)
+                || saved
+                    .reports
+                    .first()
+                    .is_some_and(|r| at - r.at < 45 * MINUTE)
+            {
+                return None;
+            }
+            let skipped = if saved.daily.date == date {
+                saved.daily.skipped.clone()
+            } else {
+                Vec::new()
+            };
+            (saved.settings.clone(), skipped)
+        };
+        let view = self.overview();
+        let item = checkin(&view, &settings, period == "evening", &skipped, now, id)?;
+        self.offer(now, item)
+    }
+
+    fn offer(&self, now: DateTime<Local>, item: Suggestion) -> Option<PushMessage> {
+        let msg = item.notification();
+        let mut sent = false;
+        self.edit(|saved| {
+            sent = saved.install(now, item);
+            sent
+        });
+        sent.then_some(msg)
+    }
+}
+
+#[derive(Deserialize, Default, Clone, Copy)]
+#[serde(rename_all = "snake_case")]
+enum Action {
+    Accept,
+    #[default]
+    Skip,
+    Snooze,
+}
+
+#[derive(Deserialize)]
+pub struct Reply {
+    id: String,
+    #[serde(default)]
+    action: Action,
+}
+
+pub async fn dismiss(State(state): State<AppState>, Json(request): Json<Reply>) -> Response {
+    // 같은 제안을 휴대폰과 PC에서 동시에 수락해도 한 번만 실행한다.
+    let target = if matches!(request.action, Action::Accept) {
+        let Some(session) = state
+            .projects
+            .list()
+            .ok()
+            .and_then(|projects| projects.into_iter().find(|p| p.is_default))
+            .and_then(|p| p.coordinator)
+            .and_then(|id| state.sessions.get(&id))
+        else {
+            return (StatusCode::CONFLICT, "기본 프로젝트 대화를 찾지 못했어요.").into_response();
+        };
+        Some(session)
+    } else {
+        None
+    };
+    let prompt = match state
+        .brief
+        .commit(|saved| saved.respond(Local::now(), &request))
+    {
+        Ok(prompt) => prompt,
+        Err(error) => return error.into_response(),
+    };
+    if let Some(session) = target {
+        state
+            .projects
+            .send_from_user(&session, format!("[Peter 탭] {prompt}"), Vec::new(), None);
+    }
+    Json(true).into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::brief::clock;
+    use chrono::TimeZone;
+    #[test]
+    fn dismiss_keeps_cooldown_and_dedup_after_restart() {
+        let now = Local.with_ymd_and_hms(2026, 12, 23, 12, 30, 0).unwrap();
+        let mut saved = Saved::default();
+        assert!(saved.first("checkin:2026-12-23:lunch"));
+        saved.suggestion = Some(Suggestion {
+            id: "checkin:2026-12-23:lunch".into(),
+            at: now.timestamp_millis(),
+            until: 0,
+            question: "계획을 세울까요?".into(),
+            prompt: "계획을 추천해 주세요.".into(),
+            ..Default::default()
+        });
+        let mut loaded: Saved =
+            serde_json::from_str(&serde_json::to_string(&saved).unwrap()).unwrap();
+        assert!(!loaded.first("checkin:2026-12-23:lunch"));
+        assert!(!loaded.ready(now + chrono::Duration::minutes(89)));
+        assert!(loaded.ready(now + chrono::Duration::minutes(90)));
+        assert!(loaded.first("checkin:2026-12-23:evening"));
+    }
+
+    #[test]
+    fn windows_and_old_settings() {
+        let mut saved: Saved = serde_json::from_str(r#"{"settings":{"enabled":true}}"#).unwrap();
+        let now = Local.with_ymd_and_hms(2026, 12, 23, 12, 30, 0).unwrap();
+        assert!(saved.ready(now));
+        assert_eq!(slot(now.time()), Some("lunch"));
+        assert_eq!(slot(clock("13:59").unwrap()), Some("lunch"));
+        assert_eq!(slot(clock("14:00").unwrap()), None);
+        assert_eq!(slot(clock("20:30").unwrap()), Some("evening"));
+        assert_eq!(slot(clock("22:00").unwrap()), None);
+        assert!(!saved.ready(now.with_hour(23).unwrap()));
+        saved.settings.proactive = false;
+        assert!(!saved.ready(now));
+    }
+
+    fn noon() -> DateTime<Local> {
+        Local.with_ymd_and_hms(2026, 12, 23, 12, 30, 0).unwrap()
+    }
+    fn card(now: DateTime<Local>, id: &str, topic: Topic) -> Suggestion {
+        Suggestion {
+            id: id.into(),
+            at: now.timestamp_millis(),
+            until: now.timestamp_millis() + 60 * MINUTE,
+            topic,
+            prompt: "점검".into(),
+            ..Default::default()
+        }
+    }
+    #[test]
+    fn reply_claim_is_once_and_scoped_to_the_right_card() {
+        let now = noon();
+        let mut saved = Saved::default();
+        assert!(saved.install(now, card(now, "a", Topic::Running)));
+        let request = Reply {
+            id: "a".into(),
+            action: Action::Accept,
+        };
+        assert!(
+            saved
+                .respond(
+                    now,
+                    &Reply {
+                        id: "b".into(),
+                        action: Action::Skip
+                    }
+                )
+                .is_err()
+        );
+        assert_eq!(saved.respond(now, &request), Ok("점검".into()));
+        assert!(saved.respond(now, &request).is_err());
+    }
+    #[test]
+    fn snoozed_card_is_hidden_and_expiring_card_cannot_be_snoozed() {
+        let now = noon();
+        let mut saved = Saved::default();
+        assert!(saved.install(now, card(now, "a", Topic::Interview)));
+        let request = Reply {
+            id: "a".into(),
+            action: Action::Snooze,
+        };
+        assert!(
+            saved
+                .respond(now + chrono::Duration::minutes(30), &request)
+                .is_err()
+        );
+        assert!(saved.respond(now, &request).is_ok());
+        let current = saved.suggestion.as_ref().unwrap();
+        assert_eq!(current.reminder, Some(now.timestamp_millis() + SNOOZE));
+        assert!(!current.visible(&saved.settings, now.timestamp_millis()));
+        assert!(saved.respond(now, &request).is_err());
+    }
+    #[test]
+    fn skip_blocks_only_that_topic_today() {
+        let now = noon();
+        let mut saved = Saved::default();
+        assert!(saved.install(now, card(now, "a", Topic::Jobs)));
+        saved
+            .respond(
+                now,
+                &Reply {
+                    id: "a".into(),
+                    action: Action::Skip,
+                },
+            )
+            .unwrap();
+        assert!(!saved.allowed(now, Topic::Jobs));
+        assert!(saved.allowed(now, Topic::Running));
+        assert!(saved.allowed(now + chrono::Days::new(1), Topic::Jobs));
+    }
+    #[test]
+    fn limits_new_suggestions_and_respects_quiet_hours() {
+        let mut saved = Saved::default();
+        let now = noon();
+        for i in 0..=4 {
+            let t = now + chrono::Duration::minutes(i * 95);
+            assert_eq!(
+                saved.install(t, card(t, &format!("test-{i}"), Topic::Running)),
+                i < 4
+            );
+        }
+        assert!(!saved.ready(now.with_hour(23).unwrap()));
+    }
+    #[test]
+    fn no_synthetic_chat_and_canceled_interviews_are_ignored() {
+        let now = noon();
+        let view = crate::brief::Overview::default();
+        let mut settings = Settings::default();
+        assert!(checkin(&view, &settings, false, &[], now, "slot".into()).is_none());
+        settings.suggestions.planning = true;
+        assert_eq!(
+            checkin(&view, &settings, false, &[], now, "slot".into())
+                .unwrap()
+                .topic,
+            Topic::Plan
+        );
+        let start = (now + chrono::Duration::minutes(30)).to_rfc3339();
+        for title in ["면접 취소", "면접 연기", "모의 면접", "일반 회의"] {
+            assert!(interview(now, title, &start).is_none());
+        }
+        assert!(interview(now, "개발 면접", &start).is_some());
+        assert!(
+            interview(
+                now,
+                "면접",
+                &(now + chrono::Duration::minutes(14)).to_rfc3339()
+            )
+            .is_none()
+        );
+    }
+    #[test]
+    fn cancelled_work_is_not_reported_as_success_and_recovery_has_priority() {
+        use crate::brief::{Overview, Work};
+        use domain::{event::TurnEndReason, ids::SessionId};
+        let item = |reason| Work {
+            session: SessionId::new("s"),
+            project_name: "개발".into(),
+            title: "예시".into(),
+            activity: None,
+            outcome: Some(reason),
+            at: None,
+        };
+        let mut view = Overview {
+            done: vec![item(TurnEndReason::Cancelled)],
+            ..Default::default()
+        };
+        let settings = Settings::default();
+        assert!(suggestions::morning(&view, &settings, noon()).is_none());
+        view.done.push(item(TurnEndReason::Completed));
+        assert_eq!(
+            suggestions::morning(&view, &settings, noon())
+                .unwrap()
+                .topic,
+            Topic::Review
+        );
+        view.done.push(item(TurnEndReason::Error));
+        assert_eq!(
+            suggestions::morning(&view, &settings, noon())
+                .unwrap()
+                .topic,
+            Topic::Recovery
+        );
+        assert!(crate::brief::morning_headline(&view, &settings.rules).contains("중단된 작업 1건"));
+    }
+}

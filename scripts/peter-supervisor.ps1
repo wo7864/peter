@@ -126,17 +126,19 @@ function Build-And-Stage([string]$TargetSlot) {
     }
     $destExe = Get-SlotExe $TargetSlot
     $copied = $false
+    $stageError = ""
     for ($copyTry = 0; $copyTry -lt 5; $copyTry++) {
         try {
             Copy-Item -Path $builtExe -Destination $destExe -Force -ErrorAction Stop
             $copied = $true
             break
         } catch {
+            $stageError = $_.Exception.Message
             Start-Sleep -Milliseconds 500
         }
     }
     if (-not $copied) {
-        Write-SupLog "ERROR: failed to stage $builtExe -> $destExe (file locked)"
+        Write-SupLog "ERROR: failed to stage $builtExe -> $destExe ($stageError)"
         return $false
     }
     Write-SupLog "Staged $builtExe -> $destExe"
@@ -162,7 +164,8 @@ function Wait-Health([System.Diagnostics.Process]$Proc, [int]$TimeoutSec) {
         } catch {
             # Not ready yet or auth-protected 401 still means listener is alive!
             $statusCode = $null
-            if ($_.Exception.Response -and $_.Exception.Response.StatusCode) {
+            if ($_.Exception.PSObject.Properties['Response'] -and
+                $_.Exception.Response -and $_.Exception.Response.StatusCode) {
                 $statusCode = [int]$_.Exception.Response.StatusCode
             }
             if ($statusCode -eq 200 -or $statusCode -eq 401) {

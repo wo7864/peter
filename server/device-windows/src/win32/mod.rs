@@ -1,6 +1,48 @@
 //! Win32 호출을 모은 곳. 이 크레이트에서 unsafe는 이 모듈 아래에만 둔다.
-//! 모든 함수는 `State`를 가진 전용 스레드(COM MTA)에서만 부른다.
+//! idle_ms를 제외한 데스크톱 조작 함수는 `State`를 가진 전용 스레드(COM MTA)에서만 부른다.
 #![allow(unsafe_code)]
+
+// SendInput과 시각 조회 사이의 경쟁을 피한다. 브라우저·외부 프로그램의 합성 입력까지
+// 판별할 수는 없으므로 이 프로세스가 직접 보낸 입력만 짧은 여유를 두고 제외한다.
+static AUTOMATION_TICK: std::sync::Mutex<Option<u32>> = std::sync::Mutex::new(None);
+
+fn automated_input<T>(action: impl FnOnce() -> T) -> T {
+    let mut tick = AUTOMATION_TICK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let result = action();
+    // SAFETY: GetTickCount에는 인자가 없다.
+    *tick = Some(unsafe { windows::Win32::System::SystemInformation::GetTickCount() });
+    result
+}
+
+/// 현재 로그인 세션의 마지막 입력 이후 경과 시간. COM이나 창 핸들이 필요 없다.
+pub fn idle_ms() -> Option<u32> {
+    use windows::Win32::{
+        System::SystemInformation::GetTickCount,
+        UI::Input::KeyboardAndMouse::{GetLastInputInfo, LASTINPUTINFO},
+    };
+    let automation = AUTOMATION_TICK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut info = LASTINPUTINFO {
+        cbSize: std::mem::size_of::<LASTINPUTINFO>() as u32,
+        dwTime: 0,
+    };
+    // SAFETY: 크기가 지정된 쓰기 가능한 구조체를 호출 동안 유지한다. GetTickCount는 인자가 없다.
+    unsafe {
+        if !GetLastInputInfo(&mut info).as_bool() || info.dwTime == 0 {
+            return None;
+        }
+        if automation
+            .is_some_and(|tick| (info.dwTime.wrapping_sub(tick) as i32).unsigned_abs() <= 1500)
+        {
+            return None;
+        }
+        let idle = GetTickCount().wrapping_sub(info.dwTime);
+        (idle < 0x8000_0000).then_some(idle)
+    }
+}
 
 mod capture;
 mod clipboard;
@@ -34,9 +76,9 @@ use crate::{geometry::Rect, keys::Key, ui_tree::UiSnapshot};
 /// 이미 선언했으면(두 번째 호출 등) 실패하지만 결과는 같으므로 무시한다.
 pub fn set_dpi_awareness() {
     // SAFETY: 인자는 상수 컨텍스트이고 포인터를 넘기지 않는다.
-    if let Err(error) =
-        unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) }
-    {
+    let result =
+        unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
+    if let Err(error) = result {
         tracing::debug!(%error, "DPI awareness was already set");
     }
     // 다른 값으로 먼저 선언됐으면 모니터마다 배율이 다를 때 좌표가 어긋난다.

@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
-import { postJson, putJson } from '../../shared/api/http'
+import { getPushState, onPushOpen, type PushState } from '../../shared/platform/push'
+import { postJson } from '../../shared/api/http'
 import { usePolled } from '../../shared/api/usePolled'
 import { Icon } from '../../shared/ui/icons'
 import { useNarrowScreen } from '../../shared/platform/viewport'
 import { showToast } from '../../shared/ui/toastStore'
-import { NotificationSettings } from '../calendar/Sidebar'
+import { AlertSettings } from './AlertSettings'
 import { AssistantContent, UserContent } from '../a2ui/ChatA2ui'
 import { answerText } from '../chat/decision'
 import { ChatStoreProvider, useChatStore } from '../chat/store'
@@ -13,8 +14,10 @@ import type { PeterView } from '../games/route'
 import { useProjects } from '../projects/useProjects'
 import { useChatVoice } from '../voice/ChatVoice'
 import { elapsed } from '../widget/model'
-import { clock, dayName, LINE_ICON, PETER_TITLE, RULES, WHEN, type Ask, type Line, type Overview, type Report, type Settings } from './model'
+import { clock, dayName, LINE_ICON, PETER_TITLE, type Ask, type Line, type Overview, type Report } from './model'
 import './brief.css'
+import { SuggestionCard, WakeCard } from './AssistantCards'
+import { GoalPreview, GoalsPage } from './GoalsPage'
 
 const POLL_MS = 10_000
 const SLOW_MS = 60_000
@@ -46,7 +49,7 @@ export function PeterPage({ view, onView, onOpen, onOpenSession, mobile = false 
               <h1>{PETER_TITLE[view]}</h1>
             </header>
           )}
-          {view === 'reports' ? <Reports /> : <AlertSettings />}
+          {view === 'goals' ? <GoalsPage /> : view === 'reports' ? <Reports onGoals={() => onView('goals')} /> : <AlertSettings />}
         </div>
       </div>
     </div>
@@ -58,6 +61,27 @@ function Home({ mobile, onView, onOpen, onOpenSession }: Required<Omit<Props, 'v
   /** 방금 답한 질문. 서버가 반영할 때까지 다시 보이지 않게 한다. */
   const [answered, setAnswered] = useState<string[]>([])
 
+  const [device, setDevice] = useState<PushState>()
+  const [talking, setTalking] = useState(false)
+  const session = useProjects((state) => state.list.find((item) => item.project.is_default)?.project.coordinator)
+  const top = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const check = () => {
+      if (mobile && !document.hidden) void getPushState().then(setDevice).catch(() => setDevice(undefined))
+    }
+    check()
+    document.addEventListener('visibilitychange', check)
+    const unsubscribe = onPushOpen((url) => {
+      if (url.endsWith('#peter')) {
+        top.current?.scrollTo(0, 0)
+        void refresh()
+      }
+    })
+    return () => {
+      document.removeEventListener('visibilitychange', check)
+      unsubscribe()
+    }
+  }, [mobile, refresh])
   const answer = async (ask: Ask, option: string) => {
     const key = keyOf(ask)
     setAnswered((list) => [...list, key])
@@ -75,12 +99,15 @@ function Home({ mobile, onView, onOpen, onOpenSession }: Required<Omit<Props, 'v
 
   return (
     <div className="pt" data-mobile={mobile || undefined}>
-      <div className="pt-scroll m-scroll">
+      <div ref={top} className="pt-scroll m-scroll">
         <div className="pt-wide">
           <header className="pt-head">
             <span>
               {data && [dayName(data.now), data.reported_at && !mobile && `${clock(data.reported_at)} 보고`, `${clock(data.now)} 새로 고침`].filter(Boolean).join(' · ')}
             </span>
+            <button type="button" className="pt-quiet pt-goal-link" onClick={() => onView('goals')}>
+              <Icon name="pin" size={16} /> 목표 관리
+            </button>
             {!mobile && (
               <>
                 <button type="button" className="pt-quiet" onClick={() => onView('reports')}>
@@ -100,6 +127,19 @@ function Home({ mobile, onView, onOpen, onOpenSession }: Required<Omit<Props, 'v
           {data && (
             <>
               <h1 className="pt-headline">{data.headline}</h1>
+              {(device === 'off' || device === 'denied') && (
+                <button className="pt-quiet" type="button" onClick={() => onView('settings')}>
+                  <Icon name="bell" size={16} /> 이 기기의 푸시 알림이 꺼져 있어요 · 설정 보기
+                </button>
+              )}
+              {data.wake && (
+                <WakeCard key={data.wake.date} wake={data.wake} now={data.now} reported={data.reported_at} refresh={refresh} settings={() => onView('settings')} />
+              )}
+              {data.suggestion && (
+                <SuggestionCard key={data.suggestion.id} item={data.suggestion} now={data.now} refresh={refresh}
+                  onOpen={onOpen} onAccept={() => setTalking(true)} connected={!!session} />
+              )}
+              {data.goal && <GoalPreview goal={data.goal} onOpen={() => onView('goals')} />}
               <div className="pt-grid">
                 <div>
                   {asks.length > 0 && (
@@ -169,7 +209,7 @@ function Home({ mobile, onView, onOpen, onOpenSession }: Required<Omit<Props, 'v
           )}
         </div>
       </div>
-      <Composer />
+      <Composer talking={talking} setTalking={setTalking} />
     </div>
   )
 }
@@ -252,13 +292,12 @@ function Talk({ sessionId, onClose }: { sessionId: string; onClose: () => void }
 }
 
 /** 기본 프로젝트의 Peter에게 시키고, 답을 이 화면 안에서 보여 준다. */
-function Composer() {
+function Composer({ talking, setTalking }: { talking: boolean; setTalking: (value: boolean) => void }) {
   const home = useProjects((state) => state.list.find((item) => item.project.is_default)?.project)
   const session = home?.coordinator
   const voice = useChatVoice(home?.id ?? null, session ?? '', useNarrowScreen())
   const [text, setText] = useState('')
   const [sending, setSending] = useState(false)
-  const [talking, setTalking] = useState(false)
 
   const send = async (event: FormEvent) => {
     event.preventDefault()
@@ -295,7 +334,7 @@ function Composer() {
   )
 }
 
-function Reports() {
+function Reports({ onGoals }: { onGoals: () => void }) {
   const { data, error } = usePolled<Report[]>('/api/brief/reports', { intervalMs: SLOW_MS, errorLabel: '지난 보고를 읽지 못했습니다' })
   if (error) return <p className="pt-error">{error}</p>
   if (!data) return null
@@ -306,6 +345,11 @@ function Reports() {
         {dayName(report.date)} <small>{clock(report.at)}</small>
       </h2>
       <p>{report.headline}</p>
+      {report.has_goal && (
+        <button type="button" className="pt-quiet pt-goal-link" onClick={onGoals}>
+          <Icon name="pin" size={15} /> 현재 목표 보기
+        </button>
+      )}
       {report.lines.length > 0 && (
         <ul>
           {report.lines.map((line, index) => (
@@ -315,62 +359,4 @@ function Reports() {
       )}
     </section>
   ))
-}
-
-function AlertSettings() {
-  const { data, error, setData, refresh } = usePolled<Settings>('/api/brief/settings', { intervalMs: SLOW_MS, errorLabel: '설정을 읽지 못했습니다' })
-  if (!data) return error ? <p className="pt-error">{error}</p> : null
-
-  const save = async (change: Partial<Settings>) => {
-    const next = { ...data, ...change }
-    setData(() => next)
-    try {
-      await putJson('/api/brief/settings', next)
-    } catch (cause) {
-      showToast(`설정을 저장하지 못했습니다: ${reason(cause)}`, 'error')
-      void refresh()
-    }
-  }
-  const time = (label: string, key: 'time' | 'quiet_from' | 'quiet_to', disabled: boolean) => (
-    <input type="time" aria-label={label} value={data[key]} disabled={disabled} onChange={(event) => event.target.value && void save({ [key]: event.target.value })} />
-  )
-
-  return (
-    <div className="pt-settings">
-      <div className="pt-set">
-        <label>
-          <input type="checkbox" checked={data.enabled} onChange={(event) => void save({ enabled: event.target.checked })} /> 아침 보고
-        </label>
-        {time('아침 보고 시각', 'time', !data.enabled)}
-      </div>
-      <div className="pt-set">
-        <label>
-          <input type="checkbox" checked={data.quiet} onChange={(event) => void save({ quiet: event.target.checked })} /> 조용한 시간
-        </label>
-        <span>
-          {time('조용한 시간 시작', 'quiet_from', !data.quiet)} ~ {time('조용한 시간 끝', 'quiet_to', !data.quiet)}
-        </span>
-      </div>
-      <h2>이럴 때 알려요</h2>
-      {RULES.map((rule) => (
-        <div key={rule.id} className="pt-set">
-          <div>
-            {rule.label}
-            <small>{rule.detail}</small>
-          </div>
-          <div className="pt-seg" role="group" aria-label={rule.label}>
-            {WHEN.map((when) => (
-              <button key={when.id} type="button" aria-pressed={data.rules[rule.id] === when.id} onClick={() => void save({ rules: { ...data.rules, [rule.id]: when.id } })}>
-                {when.label}
-              </button>
-            ))}
-          </div>
-        </div>
-      ))}
-      <p className="pt-none">일정 알림은 캘린더에서 정한 시각에 그대로 와요.</p>
-      <div className="cal-side pt-device">
-        <NotificationSettings />
-      </div>
-    </div>
-  )
 }

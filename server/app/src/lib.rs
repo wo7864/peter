@@ -444,7 +444,7 @@ pub async fn start(config: Config) -> anyhow::Result<RunningServer> {
             mail: Some(Arc::clone(&mail)),
         },
     ));
-    let brief_loop = tokio::spawn(Arc::clone(&brief).run(push.clone()));
+    let brief_loop = tokio::spawn(Arc::clone(&brief).run(push.clone(), device_windows::idle_ms));
     let turn_push_loop = push.clone().map(|push| {
         tokio::spawn(push.run_turn_alerts(
             Arc::clone(&sessions),

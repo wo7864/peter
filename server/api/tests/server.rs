@@ -110,6 +110,7 @@ async fn spawn_server_full(devices: Arc<FakeDevices>, guide: Arc<api::Guide>) ->
 /// 기본 테스트 서버에 더할 것: 정적 웹 UI, Web Push, Tailnet.
 #[derive(Default)]
 struct Extras {
+    brief_path: Option<std::path::PathBuf>,
     web_dist: Option<std::path::PathBuf>,
     push: Option<Arc<agent::PushService>>,
     tailnet: Option<api::Tailnet>,
@@ -150,7 +151,9 @@ async fn spawn_server_extras(
     let ledger = Arc::new(ledger::Ledger::in_memory(ledger::Config::default()).unwrap());
     let jobs = Arc::new(jobs::JobService::new(Arc::new(jobs::Store::in_memory().unwrap()), None).unwrap());
     let brief = Arc::new(api::Brief::open(
-        std::env::temp_dir().join(format!("peter-brief-{}.json", address.port())),
+        extras.brief_path.unwrap_or_else(|| {
+            std::env::temp_dir().join(format!("peter-brief-{}.json", address.port()))
+        }),
         api::BriefSources {
             projects: Arc::clone(&projects),
             calendar: Arc::clone(&calendar),
@@ -571,6 +574,85 @@ async fn ledger_reports_list_is_empty_and_only_finished_days_can_be_settled() {
     }
 }
 
+#[tokio::test]
+async fn brief_goals_share_one_revision_and_keep_history_out_of_the_overview() {
+    use serde_json::{Value, json};
+    let dir = std::env::temp_dir().join(format!(
+        "peter-goals-http-{}-{}",
+        std::process::id(),
+        chrono::Local::now().timestamp_micros()
+    ));
+    std::fs::create_dir(&dir).unwrap();
+    let server = async || {
+        spawn_server_extras(
+            Arc::default(),
+            Arc::default(),
+            Extras {
+                brief_path: Some(dir.join("brief.json")),
+                ..Extras::default()
+            },
+        )
+        .await
+    };
+    let address = server().await;
+    let http = reqwest::Client::new();
+    let url = format!("http://{address}/api/brief/goals");
+    assert_eq!(http.get(&url).send().await.unwrap().status(), 401);
+    let get = async |address: SocketAddr, suffix: &str| -> Value {
+        http.get(format!("http://{address}/api/brief{suffix}"))
+            .bearer_auth(TOKEN)
+            .send().await.unwrap().json().await.unwrap()
+    };
+    let empty = get(address, "/goals").await;
+    assert_eq!(empty["goals"], json!([]));
+    let post = async |revision: u32, change: Value| {
+        http.post(&url).bearer_auth(TOKEN)
+            .json(&json!({ "date": empty["date"], "revision": revision, "change": change }))
+            .send().await.unwrap()
+    };
+    let create = json!({"action":"create", "title":"운동", "category":"건강", "next":"10분 걷기", "target":2});
+    assert_eq!(post(0, create.clone()).await.status(), 200);
+    assert_eq!(post(0, create).await.status(), 409);
+    let edit = json!({"action":"edit", "id":1, "title":"걷기", "category":"운동", "next":"개인 기록"});
+    // 횟수 입력이 없던 버전으로 수정해도 새 버전에서 정한 횟수를 잃지 않는다.
+    assert_eq!(post(1, edit.clone()).await.status(), 200);
+    assert_eq!(get(address, "/goals").await["goals"][0]["target"], 2);
+    let advance = json!({"action":"advance", "id":1, "next":"15분 걷기", "defer":false});
+    assert_eq!(post(2, advance.clone()).await.status(), 200);
+    assert_eq!(post(2, advance).await.status(), 409);
+    let second = server().await;
+    let view = get(second, "").await;
+    assert_eq!(view["goal"]["next"], "15분 걷기");
+    assert!(!view.to_string().contains("개인 기록"));
+    assert_eq!(get(second, "/goals").await["goals"][0]["history"][0]["text"], "개인 기록");
+    assert_eq!(post(3, json!({"action":"finish", "id":1})).await.status(), 200);
+    assert!(get(second, "").await["goal"].is_null());
+    assert_eq!(get(second, "/reports").await, json!([]));
+    let finished = get(second, "/goals").await;
+    assert_eq!(finished["undo"], 1);
+    assert_eq!(finished["goals"][0]["steps"], 2);
+    let undo = json!({"action":"undo", "id":1});
+    assert_eq!(post(3, undo.clone()).await.status(), 409);
+    assert_eq!(post(4, undo.clone()).await.status(), 200);
+    assert_eq!(post(5, undo.clone()).await.status(), 409);
+    let restored = get(second, "/goals").await;
+    assert_eq!(restored["goals"][0]["next"], "15분 걷기");
+    assert_eq!(restored["goals"][0]["steps"], 1);
+    assert!(restored["undo"].is_null());
+    let mut clear = edit;
+    clear["target"] = Value::Null;
+    assert_eq!(post(5, clear).await.status(), 200);
+    assert!(get(second, "/goals").await["goals"][0]["target"].is_null());
+    assert_eq!(post(6, json!({"action":"complete", "id":1})).await.status(), 200);
+    let closed = get(second, "/goals").await;
+    assert_eq!(closed["goals"][0]["steps"], 1);
+    assert_eq!(closed["undo"], 1);
+    assert_eq!(post(7, undo).await.status(), 200);
+    std::fs::remove_file(dir.join("brief.goals.json")).unwrap();
+    std::fs::remove_file(dir.join("brief.goals.lock")).unwrap();
+    std::fs::remove_dir(dir).unwrap();
+}
+
 /// Peter 탭은 빈 서버에서도 한 장을 주고, 알림 설정은 시각이 맞을 때만 저장한다.
 #[tokio::test]
 async fn brief_gives_a_page_and_saves_only_valid_settings() {
@@ -586,7 +668,16 @@ async fn brief_gives_a_page_and_saves_only_valid_settings() {
     assert_eq!(view["problems"], serde_json::json!([]));
     assert_eq!(get("/api/brief/reports").await, serde_json::json!([]));
 
+    assert!(view["wake_at"].is_null());
+    assert_eq!(view["wake_pending"], false);
     let mut settings = get("/api/brief/settings").await;
+    assert_eq!(settings["fallback_time"], "12:00");
+    settings["pc_wake"] = true.into();
+    settings["fallback_time"] = "12:75".into();
+    let invalid = http.put(format!("http://{address}/api/brief/settings"))
+        .bearer_auth(TOKEN).json(&settings).send().await.unwrap();
+    assert_eq!(invalid.status(), 400);
+    settings["fallback_time"] = "13:15".into();
     for (time, status) in [("25:00", 400), ("08:10", 200)] {
         settings["time"] = time.into();
         let answer = http
@@ -598,7 +689,34 @@ async fn brief_gives_a_page_and_saves_only_valid_settings() {
             .unwrap();
         assert_eq!(answer.status(), status, "{time}");
     }
-    assert_eq!(get("/api/brief/settings").await["time"], "08:10");
+    let saved = get("/api/brief/settings").await;
+    assert_eq!(saved["time"], "08:10");
+    assert_eq!(saved["pc_wake"], true);
+    assert_eq!(saved["fallback_time"], "13:15");
+    assert_eq!(saved["wake_from"], "06:00");
+    assert_eq!(get("/api/brief/deliveries").await, serde_json::json!([]));
+    let wake = get("/api/brief").await["wake"].clone();
+    let date = &wake["date"];
+    let post = async |change: serde_json::Value| {
+        http.post(format!("http://{address}/api/brief/wake"))
+            .bearer_auth(TOKEN).json(&change).send().await.unwrap().status()
+    };
+    assert_eq!(post(serde_json::json!({"date":"2000-01-01","action":"awake"})).await,409);
+    assert_eq!(post(serde_json::json!({"date":date,"action":"awake"})).await,200);
+    let view=get("/api/brief").await;
+    assert_eq!(view["wake"]["manual"],true);
+    assert!(view["wake_at"].is_number());
+    assert_eq!(post(serde_json::json!({"date":date,"action":"rest"})).await,200);
+    let view=get("/api/brief").await;
+    assert!(view["wake_at"].is_null());
+    assert!(view["wake"]["paused_until"].is_number());
+    assert_eq!(post(serde_json::json!({"date":date,"action":"resume"})).await,200);
+    assert!(get("/api/brief").await["wake"]["paused_until"].is_null());
+    settings["pc_wake"]=false.into();
+    assert!(http.put(format!("http://{address}/api/brief/settings")).bearer_auth(TOKEN)
+        .json(&settings).send().await.unwrap().status().is_success());
+    assert!(get("/api/brief").await["wake"].is_null());
+    assert_eq!(post(serde_json::json!({"date":date,"action":"awake"})).await,409);
 }
 
 /// 토큰 집계는 Langfuse 키가 없으면 404, 있으면 기간별 집계를 주고 키도 기록 본문도 담지 않는다.

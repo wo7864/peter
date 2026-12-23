@@ -27,7 +27,11 @@ test('질문에 버튼으로 답하고, 시킨 일은 기본 프로젝트 대화
   await expect.poll(() => backend.sent).toEqual([{ session: 'ask-1', text: '[결정] 결제 화면을 main에 합칠까요?\n→ 합치기' }])
   await page.getByRole('textbox', { name: 'Peter에게 시키기' }).fill('오늘 할 일 정리해 줘')
   await page.getByRole('button', { name: '보내기' }).click()
-  await expect.poll(() => backend.sent.at(-1)?.text).toBe('오늘 할 일 정리해 줘')
+  await expect.poll(() => backend.sent.at(-1)?.text).toBe('[Peter 탭] 오늘 할 일 정리해 줘')
+  await expect(page).toHaveURL(/#peter$/)
+  const talk = page.getByRole('region', { name: 'Peter 대화' })
+  await expect(talk).toBeVisible()
+  await expect(talk).not.toContainText('[Peter 탭]')
 })
 
 test('알림 설정을 바꾸면 저장된다', async ({ page, backend }, info) => {

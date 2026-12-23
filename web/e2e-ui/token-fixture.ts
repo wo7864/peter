@@ -78,10 +78,10 @@ export const TOKEN_REPORT: TokenReport = {
     role('scheduled', 9, 400_000, 0.12, 6_000, 0.02, [9, 24_000], [0, 0], { instructions: 30, history: 10, tool_results: 40, message: 20 }),
   ],
   models: [
-    { model: 'gemini-4-hydrogen-medium', turns: 100, calls: 105, prompt: 14_200_000, fresh: 3_400_000, cache_read: 10_800_000, cache_write: 0, output: 300_000, ...base, latency_p50: 18.7, latency_p95: 28.1 },
-    { model: 'gemini-4-neon-medium', turns: 20, calls: 21, prompt: 2_900_000, fresh: 700_000, cache_read: 2_200_000, cache_write: 0, output: 100_000, ...base, latency_p50: 19.6, latency_p95: 23.4 },
-    { model: 'claude-opus-5-5', turns: 18, calls: 20, prompt: 1_200_000, fresh: 600_000, cache_read: 600_000, cache_write: 0, output: 80_000, ...base, latency_p50: 14.2, latency_p95: 31.0 },
-    { model: 'claude-sonnet-5-5', turns: 4, calls: 5, prompt: 100_000, fresh: 50_000, cache_read: 50_000, cache_write: 0, output: 6_000, ...base, latency_p50: 6.1, latency_p95: 9.0 },
+    { model: 'gemini-4-hydrogen-medium', turns: 100, calls: 105, prompt: 14_200_000, fresh: 3_400_000, cache_read: 10_800_000, output: 300_000, ...base, latency_p50: 18.7, latency_p95: 28.1 },
+    { model: 'gemini-4-neon-medium', turns: 20, calls: 21, prompt: 2_900_000, fresh: 700_000, cache_read: 2_200_000, output: 100_000, ...base, latency_p50: 19.6, latency_p95: 23.4 },
+    { model: 'claude-opus-5-5', turns: 18, calls: 20, prompt: 1_200_000, fresh: 600_000, cache_read: 600_000, output: 80_000, ...base, latency_p50: 14.2, latency_p95: 31.0 },
+    { model: 'claude-sonnet-5-5', turns: 4, calls: 5, prompt: 100_000, fresh: 50_000, cache_read: 50_000, output: 6_000, ...base, latency_p50: 6.1, latency_p95: 9.0 },
   ],
   daily: daily.map((values, index) => ({
     key: `2026-12-${String(8 + index).padStart(2, '0')}`,

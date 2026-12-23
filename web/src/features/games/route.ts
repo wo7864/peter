@@ -16,7 +16,7 @@ export function withPanel(panels: GamePanel[], panel: GamePanel): GamePanel[] {
 }
 
 export type Route =
-  /** Peter 탭(보고 한 장)과 그 안의 지난 보고·알림 설정. */
+  /** Peter 탭(보고 한 장)과 그 안의 목표 관리·지난 보고·알림 설정. */
   | { page: 'peter'; view: PeterView }
   | { page: 'work' }
   | { page: 'games'; game: string | null; panels: GamePanel[]; doc: string | null }
@@ -33,8 +33,8 @@ export type Route =
   /** 휴대폰의 더보기 화면과 그 하위 화면. 넓은 화면은 작업 공간으로 보여 준다. */
   | { page: 'more'; section: MoreSection | null }
 
-/** Peter 탭의 화면: 보고, 지난 보고, 알림 설정. */
-export type PeterView = 'home' | 'reports' | 'settings'
+/** Peter 탭의 화면: 보고, 목표 관리, 지난 보고, 알림 설정. */
+export type PeterView = 'home' | 'goals' | 'reports' | 'settings'
 
 /** 더보기의 하위 화면: 예약 실행, 화면·브라우저 패널, 알림 설정. */
 export type MoreSection = 'schedules' | 'panel' | 'notify'
@@ -54,7 +54,7 @@ const MORE_PREFIX = '#more'
 export function parseRoute(hash: string): Route {
   if (hash.startsWith(PETER_PREFIX)) {
     const view = hash.slice(PETER_PREFIX.length + 1)
-    return { page: 'peter', view: view === 'reports' || view === 'settings' ? view : 'home' }
+    return { page: 'peter', view: view === 'goals' || view === 'reports' || view === 'settings' ? view : 'home' }
   }
   if (hash.startsWith(CALENDAR_PREFIX)) return { page: 'calendar' }
   if (hash.startsWith(LEDGER_PREFIX)) return { page: 'ledger' }

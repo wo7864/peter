@@ -25,6 +25,7 @@
 .pt-open small { display: flex; align-items: center; gap: 8px; }
 .pt-open strong { display: -webkit-box; margin-top: 3px; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 4; font-size: calc(16 / 14 * var(--fs)); font-weight: 600; line-height: 1.5; word-break: keep-all; overflow-wrap: anywhere; }
 .pt-open:hover strong { text-decoration: underline; text-decoration-color: var(--border-strong); text-underline-offset: 4px; }
+.pt-ask.pt-suggestion { margin: 12px 0 22px; padding: 16px 18px; border: 1px solid var(--border-strong); border-radius: 16px; background: var(--surface); }
 .pt-options { flex: none; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; max-width: 48%; }
 .pt-options button { height: auto; min-height: 38px; padding: 7px 15px; border: 1px solid var(--border-strong); border-radius: 10px; background: none; color: var(--text); font-size: calc(13.5 / 14 * var(--fs)); font-weight: 500; text-align: left; word-break: keep-all; }
 .pt-options button:hover { background: var(--surface); }

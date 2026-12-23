@@ -159,6 +159,18 @@ impl EventLog {
             .map(str::to_owned)
     }
 
+    /// 현재 턴 종료 시각과 이유. 시작된 새 턴이나 메타데이터 변경을 완료로 세지 않는다.
+    pub fn last_finish(&self) -> Option<(u64, domain::event::TurnEndReason)> {
+        for entry in self.lock().iter().rev() {
+            match &entry.event {
+                AgentEvent::TurnFinished { reason } => return Some((entry.at_ms?, reason.clone())),
+                AgentEvent::TurnStarted | AgentEvent::UserMessage { .. } => return None,
+                _ => {}
+            }
+        }
+        None
+    }
+
     /// 마지막 이벤트의 기록 시각(Unix 밀리초). 이벤트가 없거나 시각이 없으면 `None`.
     pub fn last_at(&self) -> Option<u64> {
         self.lock().last().and_then(|entry| entry.at_ms)
@@ -231,6 +243,21 @@ fn clip(text: &str, max: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn last_finish_requires_a_completed_turn_boundary() {
+        use domain::event::TurnEndReason;
+        let log = EventLog::new();
+        log.emit(AgentEvent::TurnStarted);
+        assert!(log.last_finish().is_none());
+        log.emit(AgentEvent::TurnFinished { reason: TurnEndReason::Error });
+        let result = log.last_finish();
+        assert!(matches!(result, Some((_, TurnEndReason::Error))));
+        log.emit(AgentEvent::Error { message: "late".into() });
+        assert_eq!(log.last_finish(), result);
+        log.emit(AgentEvent::TurnStarted);
+        assert!(log.last_finish().is_none());
+    }
 
     #[test]
     fn subscribe_returns_backlog_after_seq_and_live_events() {

@@ -75,8 +75,10 @@ fn key_event(key: Key, up: bool) -> INPUT {
 }
 
 fn send(inputs: &[INPUT]) -> Result<(), String> {
-    // SAFETY: 슬라이스와 INPUT 크기를 그대로 넘긴다.
-    let sent = unsafe { SendInput(inputs, size_of::<INPUT>() as i32) };
+    let sent = super::automated_input(|| {
+        // SAFETY: 슬라이스와 INPUT 크기를 그대로 넘긴다.
+        unsafe { SendInput(inputs, size_of::<INPUT>() as i32) }
+    });
     if sent as usize != inputs.len() {
         return Err(format!(
             "SendInput delivered {sent} of {} events: {}. Input may be blocked by another desktop (UAC, lock screen).",
@@ -88,8 +90,11 @@ fn send(inputs: &[INPUT]) -> Result<(), String> {
 }
 
 fn move_cursor(x: i32, y: i32) -> Result<(), String> {
-    // SAFETY: 좌표 값만 넘긴다.
-    unsafe { SetCursorPos(x, y) }.map_err(|error| format!("SetCursorPos failed: {error}"))?;
+    super::automated_input(|| {
+        // SAFETY: 좌표 값만 넘긴다.
+        unsafe { SetCursorPos(x, y) }
+    })
+    .map_err(|error| format!("SetCursorPos failed: {error}"))?;
     super::pause(30);
     Ok(())
 }

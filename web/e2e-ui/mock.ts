@@ -1,6 +1,8 @@
 // UI 시험용 가짜 백엔드. `/api`와 `/ws`를 브라우저 안에서 가로채 답하므로 Peter 서버도, 어떤 CLI(agy 포함)도 뜨지 않는다.
 // 응답 모양은 `src/shared/types`(ts-rs가 만든 서버 타입)를 따른다.
 import type { Page, Route, WebSocketRoute } from '@playwright/test'
+import type { Goals } from '../src/features/brief/goals'
+import type { GoalFocus } from '../src/features/brief/model'
 import { JOBS, JOB_EVENTS, JOB_USE } from './jobs-fixture'
 import { TOKEN_REPORT } from './token-fixture'
 
@@ -159,7 +161,21 @@ export class Backend {
   }
 
   /** Peter 탭의 알림 설정. */
+  wake: Json | null = null
+  deliveries: Json[] = []
+  wakeCalls: Json[] = []
+  suggestionReplies: Json[] = []
+  suggestion: Json | null = null
+  goal: GoalFocus | null = null
+  goals: Goals = { date: '2026-12-14', revision: 0, pinned: false, focus: null, undo: null, goals: [] }
+  goalCalls: Json[] = []
+  goalReplies: Goals[] = []
   briefSettings: Json = {
+    proactive: true,
+    pc_wake: true,
+    wake_from: '06:00',
+    suggestions: { projects: true, hiring: true, quota: true, planning: false },
+    fallback_time: '12:00',
     enabled: true,
     time: '07:30',
     quiet: true,
@@ -197,7 +213,42 @@ export class Backend {
       this.sessions.set(id, { id, title: '토큰 상담', project: '', role: 'thread', events: [] })
       return this.respond(route, { session_id: id })
     }
-    if (path === '/api/brief') return this.respond(route, BRIEF)
+    if (path === '/api/brief') return this.respond(route, { ...BRIEF, wake: this.wake, suggestion: this.suggestion, goal: this.goal })
+    if (path === '/api/brief/goals') {
+      if (method === 'POST') {
+        const update = body()
+        this.goalCalls.push(update)
+        if (update.date !== this.goals.date || update.revision !== this.goals.revision) return this.respond(route, '최신 내용을 확인해 주세요.', 409)
+        const next = this.goalReplies.shift()
+        if (!next) return this.respond(route, '저장하지 못했어요.', 500)
+        this.goals = next
+      }
+      return this.respond(route, this.goals)
+    }
+    if (path === '/api/brief/wake' && method === 'POST') {
+      const change = body()
+      this.wakeCalls.push(change)
+      if (!this.wake || this.wake.date !== change.date) return this.respond(route, '날짜가 바뀌었어요.', 409)
+      const at = change.time ? Date.parse(`${change.date}T${change.time}:00+09:00`) : NOW
+      this.wake = { ...this.wake, manual: change.action === 'awake', at: change.action === 'awake' ? at : null,
+        paused_until: change.action === 'rest' ? NOW + 120 * MIN : null }
+      return this.respond(route, true)
+    }
+    if (path === '/api/brief/dismiss' && method === 'POST') {
+      const change = body()
+      if (!this.suggestion || this.suggestion.id !== change.id) return this.respond(route, '이미 처리한 제안이에요.', 409)
+      this.suggestionReplies.push(change)
+      if (change.action === 'accept') {
+        const session = this.projects.find((p) => p.is_default)?.coordinator
+        if (!session) return this.respond(route, '기본 대화를 찾지 못했어요.', 409)
+        const text = `[Peter 탭] ${this.suggestion.prompt}`
+        this.sent.push({ session, text })
+        this.converse(session, text)
+      }
+      this.suggestion = null
+      return this.respond(route, true)
+    }
+    if (path === '/api/brief/deliveries') return this.respond(route, this.deliveries)
     if (path === '/api/brief/reports') return this.respond(route, BRIEF_REPORTS)
     if (path === '/api/brief/settings') {
       if (method === 'PUT') this.briefSettings = body()

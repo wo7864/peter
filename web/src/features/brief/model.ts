@@ -1,7 +1,7 @@
 import type { IconName } from '../../shared/ui/icons'
 import type { PeterView } from '../games/route'
 
-export const PETER_TITLE: Record<Exclude<PeterView, 'home'>, string> = { reports: '지난 보고', settings: '알림 설정' }
+export const PETER_TITLE: Record<Exclude<PeterView, 'home'>, string> = { goals: '목표 관리', reports: '지난 보고', settings: '알림 설정' }
 
 /** 서버 `api/brief.rs`의 응답. */
 export interface Ask {
@@ -17,7 +17,17 @@ export interface Work {
   project_name: string
   title: string
   activity: string | null
+  outcome?: 'completed' | 'error' | 'cancelled' | 'max_iterations' | 'max_tokens' | 'refusal' | null
   at: number | null
+}
+
+export const OUTCOMES: Record<NonNullable<Work['outcome']>, string> = {
+  completed: '응답 완료',
+  cancelled: '취소',
+  error: '오류로 중단',
+  max_iterations: '반복 한도 중단',
+  max_tokens: '토큰 한도 중단',
+  refusal: '요청 거절',
 }
 
 export interface Line {
@@ -27,9 +37,47 @@ export interface Line {
   href: string
 }
 
+export interface WakeSummary {
+  date: string
+  at: number | null
+  pending: boolean
+  manual: boolean
+  paused_until: number | null
+  from: string
+  fallback: string
+  quiet_until: string | null
+  typical: string | null
+  days: number
+  waiting_for_return: boolean
+}
+
+export interface Suggestion {
+  id: string
+  at: number
+  until: number
+  topic: 'interview' | 'jobs' | 'questions' | 'running' | 'review' | 'recovery' | 'quota' | 'plan'
+  question: string
+  detail: string
+  label: string
+  reminded: boolean
+}
+
+export interface GoalFocus {
+  title: string
+  category: string
+  next: string
+  due: string | null
+  pinned: boolean
+}
+
 export interface Overview {
+  goal?: GoalFocus | null
+  wake?: WakeSummary | null
+  suggestion?: Suggestion | null
   now: number
   reported_at: number | null
+  wake_at?: number | null
+  wake_pending?: boolean
   headline: string
   asks: Ask[]
   /** 반영할지 골라야 하는 채용 메일. */
@@ -42,6 +90,7 @@ export interface Overview {
 }
 
 export interface Report {
+  has_goal?: boolean
   date: string
   at: number
   headline: string
@@ -51,8 +100,20 @@ export interface Report {
 export type When = 'now' | 'brief' | 'off'
 export type Rule = 'ask' | 'deadline' | 'failure' | 'ledger' | 'silent' | 'done' | 'mail'
 
+export const TOPICS = [
+  { id: 'projects', label: '개발 작업', hint: '밤사이 끝난 작업 검토와 진행 상황 점검' },
+  { id: 'hiring', label: '구직과 면접', hint: '지원 마감과 면접 15분~2시간 전 연습' },
+  { id: 'quota', label: 'AI 계정 한도', hint: '30분 안에 20%p 이상 증가하거나 잔여량이 15% 이하일 때' },
+  { id: 'planning', label: '짧은 계획', hint: '다른 제안이 없을 때 30분 안에 할 일 추천' },
+] as const
+
 export interface Settings {
+  suggestions: Record<(typeof TOPICS)[number]['id'], boolean>
+  wake_from: string
+  proactive: boolean
   enabled: boolean
+  pc_wake: boolean
+  fallback_time: string
   time: string
   quiet: boolean
   quiet_from: string

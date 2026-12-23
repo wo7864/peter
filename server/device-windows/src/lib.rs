@@ -14,3 +14,10 @@ mod win32;
 
 pub use desktop::{InputMode, WindowsDesktop};
 pub use tools::toolset;
+
+#[cfg(windows)]
+pub use win32::idle_ms;
+#[cfg(not(windows))]
+pub fn idle_ms() -> Option<u32> {
+    None
+}

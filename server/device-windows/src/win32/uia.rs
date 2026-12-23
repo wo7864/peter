@@ -361,16 +361,16 @@ fn cached<T>(
 }
 
 fn cached_bool(element: &IUIAutomationElement, property: UIA_PROPERTY_ID) -> bool {
-    // SAFETY: 유효한 VARIANT를 읽기만 한다. 형식이 다르면(지원하지 않는 속성 등) 에러가 온다.
     cached(element, property, |variant| {
+        // SAFETY: 유효한 VARIANT를 읽기만 한다. 형식이 다르면(지원하지 않는 속성 등) 에러가 온다.
         unsafe { VariantToBoolean(variant) }.ok()
     })
     .is_some_and(|value| value.as_bool())
 }
 
 fn cached_i32(element: &IUIAutomationElement, property: UIA_PROPERTY_ID) -> Option<i32> {
-    // SAFETY: 위와 같다.
     cached(element, property, |variant| {
+        // SAFETY: cached가 정리하기 전의 유효한 VARIANT를 읽기만 한다.
         unsafe { VariantToInt32(variant) }.ok()
     })
 }

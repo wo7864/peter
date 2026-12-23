@@ -153,8 +153,13 @@ export async function syncPushSubscription(): Promise<boolean> {
   const reg = await registration()
   const subscription = await reg?.pushManager.getSubscription()
   if (!subscription) return false
-  await saveSubscription(subscription).catch(() => {})
-  return true
+  try {
+    await saveSubscription(subscription)
+    return true
+  } catch {
+    // 서버에 등록되지 않은 구독을 활성 상태로 보고 로컬 알림을 막지 않는다.
+    return false
+  }
 }
 
 /** 서비스 워커가 알림 클릭으로 열린 창에 보낸 이동 요청을 받는다. 정리 함수를 돌려준다. */

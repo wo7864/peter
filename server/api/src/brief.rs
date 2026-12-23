@@ -28,6 +28,15 @@ use domain::{
 use serde::{Deserialize, Serialize};
 
 use crate::AppState;
+mod delivery;
+pub use delivery::deliveries;
+pub(crate) mod goals;
+mod proactive;
+mod usage_watch;
+mod wake;
+use proactive::Suggestion;
+pub use proactive::dismiss;
+pub use wake::update_wake;
 
 /// 알릴 것이 있는지 살피는 간격.
 const TICK: Duration = Duration::from_secs(20);
@@ -94,6 +103,11 @@ impl Default for Rules {
 pub struct Settings {
     /// 아침 보고를 보낼지.
     pub enabled: bool,
+    pub proactive: bool,
+    pub pc_wake: bool,
+    pub wake_from: String,
+    pub suggestions: proactive::Preferences,
+    pub fallback_time: String,
     /// `HH:MM`
     pub time: String,
     pub quiet: bool,
@@ -106,6 +120,11 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             enabled: true,
+            proactive: true,
+            pc_wake: cfg!(windows),
+            wake_from: "06:00".into(),
+            suggestions: proactive::Preferences::default(),
+            fallback_time: "12:00".into(),
             time: "07:30".into(),
             quiet: true,
             quiet_from: "23:00".into(),
@@ -121,9 +140,18 @@ fn clock(text: &str) -> Option<NaiveTime> {
 
 impl Settings {
     fn valid(&self) -> bool {
-        [&self.time, &self.quiet_from, &self.quiet_to]
-            .into_iter()
-            .all(|text| clock(text).is_some())
+        [
+            &self.time,
+            &self.quiet_from,
+            &self.quiet_to,
+            &self.fallback_time,
+            &self.wake_from,
+        ]
+        .into_iter()
+        .all(|text| clock(text).is_some())
+            && (!self.pc_wake
+                || (clock(&self.wake_from) < clock(&self.fallback_time)
+                    && clock(&self.wake_from).is_some_and(|v| v.hour() < 16)))
     }
 
     /// 조용한 시간인지. 자정을 넘는 구간도 된다.
@@ -148,9 +176,12 @@ pub struct Report {
     pub at: i64,
     pub headline: String,
     pub lines: Vec<String>,
+    /// 보고에는 바로가기만 남긴다. 푸시와 지난 보고에 목표 내용은 복사하지 않는다.
+    #[serde(default)]
+    pub has_goal: bool,
 }
 
-#[derive(Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 struct Saved {
     settings: Settings,
@@ -159,6 +190,10 @@ struct Saved {
     alerted: Vec<String>,
     /// 바로 알리지 않고 다음 보고에 넣을 글.
     held: Vec<String>,
+    wake: wake::Activity,
+    deliveries: Vec<delivery::Delivery>,
+    daily: proactive::Daily,
+    suggestion: Option<Suggestion>,
 }
 
 impl Saved {
@@ -189,6 +224,7 @@ pub struct Work {
     project_name: String,
     title: String,
     activity: Option<String>,
+    outcome: Option<TurnEndReason>,
     /// 진행 중이면 시작한 시각, 끝난 일이면 끝난 시각(Unix 밀리초).
     at: Option<u64>,
 }
@@ -203,8 +239,13 @@ pub struct Line {
     href: &'static str,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Default, Serialize)]
 pub struct Overview {
+    goal: Option<goals::Focus>,
+    wake: Option<wake::Summary>,
+    wake_at: Option<i64>,
+    wake_pending: bool,
+    suggestion: Option<Suggestion>,
     now: i64,
     /// 오늘 아침 보고를 남긴 시각.
     reported_at: Option<i64>,
@@ -236,7 +277,7 @@ pub struct Brief {
     saved: Mutex<Saved>,
     sources: Sources,
     /// 마지막으로 읽은 계정 사용량. 화면을 열 때마다 다시 묻지 않는다.
-    usages: Mutex<Vec<AccountUsage>>,
+    usages: Mutex<usage_watch::Watch>,
     /// 저장 파일이 없던 첫 실행인지. 그때 있던 것은 한꺼번에 알리지 않는다.
     fresh: bool,
 }
@@ -285,6 +326,21 @@ impl Brief {
         }
     }
 
+    /// 화면에서 요청한 변경은 디스크 저장이 성공해야 적용한다.
+    fn commit<T>(
+        &self,
+        change: impl FnOnce(&mut Saved) -> Result<T, &'static str>,
+    ) -> Result<T, (StatusCode, String)> {
+        let mut saved = self.lock();
+        let mut next = saved.clone();
+        let result =
+            change(&mut next).map_err(|message| (StatusCode::CONFLICT, message.to_owned()))?;
+        self.store(&next)
+            .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error))?;
+        *saved = next;
+        Ok(result)
+    }
+
     pub fn settings(&self) -> Settings {
         self.lock().settings.clone()
     }
@@ -331,12 +387,11 @@ impl Brief {
                     options,
                 }),
                 None => running.push(Work {
-                    title: item
-                        .title
-                        .unwrap_or_else(|| format!("{project_name} 대화")),
+                    title: item.title.unwrap_or_else(|| format!("{project_name} 대화")),
                     session: item.session,
                     project_name,
                     activity: item.activity,
+                    outcome: None,
                     at: item.since,
                 }),
             }
@@ -356,7 +411,7 @@ impl Brief {
             .filter(|link| link.role == ProjectRole::Thread && link.pending.is_none())
             .filter_map(|link| {
                 let session = sessions.get(&link.session)?;
-                let at = session.log().last_at().filter(|at| *at >= since)?;
+                let (at, reason) = session.log().last_finish().filter(|(at, _)| *at >= since)?;
                 if session.is_running()
                     || (!link.resolved && session.log().open_decision().is_some())
                 {
@@ -371,6 +426,7 @@ impl Brief {
                         .unwrap_or_default(),
                     session: link.session,
                     activity: None,
+                    outcome: Some(reason),
                     at: Some(at),
                 })
             })
@@ -465,14 +521,28 @@ impl Brief {
             None => {}
         }
         notes.extend(usage_line(&self.last_usages()));
-        let reported_at = self
-            .lock()
+        let goal = goals::focus(&self.path, today).unwrap_or_else(|_| {
+            problems.push("목표를 읽지 못했어요. 목표 관리에서 다시 확인해 주세요.".into());
+            None
+        });
+        let saved = self.lock();
+        let reported_at = saved
             .reports
             .first()
             .filter(|report| report.date == day(today))
             .map(|report| report.at);
+        let wake = saved.wake.summary(&saved.settings, now);
+        let wake_at = wake.as_ref().and_then(|v| v.at);
+        let wake_pending = wake.as_ref().is_some_and(|v| v.pending);
+        let suggestion = saved.current_suggestion(now.timestamp_millis());
+        drop(saved);
         Overview {
+            goal,
+            wake,
+            wake_at,
+            wake_pending,
             now: now.timestamp_millis(),
+            suggestion,
             reported_at,
             headline: headline(asks.len() + confirms.len(), running.len(), lines.len()),
             asks,
@@ -489,6 +559,7 @@ impl Brief {
         self.usages
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
+            .latest
             .clone()
     }
 
@@ -498,43 +569,76 @@ impl Brief {
             return;
         };
         if let Ok(next) = tokio::time::timeout(USAGE_WAIT, source.usages()).await {
-            *self.usages.lock().unwrap_or_else(PoisonError::into_inner) = next;
+            self.usages
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .record(Local::now().timestamp_millis(), next);
         }
     }
 
     /// 아침 보고를 쓸 때면 쓴다. 푸시할 글을 돌려준다.
     fn report_if_due(&self, now: DateTime<Local>) -> Option<PushMessage> {
-        let settings = self.settings();
-        let at = clock(&settings.time)?;
+        let saved = self.lock();
+        let settings = saved.settings.clone();
+        let at = saved.wake.report_time(&settings, now)?;
         let date = day(now.date_naive());
-        let written = self
-            .lock()
+        let written = saved
             .reports
             .first()
             .is_some_and(|report| report.date >= date);
         if !settings.enabled || now.time() < at || written {
             return None;
         }
+        drop(saved);
         let view = self.overview();
+        let late = now.time().signed_duration_since(at).num_hours() >= LATE_HOURS;
         let mut report = None;
         self.edit(|saved| {
+            if saved.settings != settings
+                || saved.reports.first().is_some_and(|r| r.date >= date)
+                || saved
+                    .wake
+                    .report_time(&settings, now)
+                    .is_none_or(|due| now.time() < due)
+            {
+                return false;
+            }
             let held = std::mem::take(&mut saved.held);
             // 보고에 든 질문은 다시 알리지 않는다.
             for ask in &view.asks {
                 saved.first(&ask_key(&ask.session, &ask.question));
             }
+            let mut lines = report_lines(&view, held, &settings.rules);
+            if settings.pc_wake {
+                if let Some(wake) = view
+                    .wake_at
+                    .and_then(|ms| Local.timestamp_millis_opt(ms).single())
+                {
+                    let source = if view.wake.as_ref().is_some_and(|w| w.manual) {
+                        "직접 기록한 기상 시각"
+                    } else {
+                        "PC 활동 기준 기상 추정"
+                    };
+                    lines.push(format!("{source} · {}", wake.format("%H:%M")));
+                } else {
+                    lines.push("PC 활동이 확인되지 않아 예비 시각에 보고했어요.".into());
+                }
+            }
+            if !late {
+                saved.morning_card(&view, now);
+            }
             let next = Report {
+                has_goal: view.goal.is_some(),
                 date,
                 at: now.timestamp_millis(),
-                headline: view.headline.clone(),
-                lines: report_lines(&view, held, &settings.rules),
+                headline: morning_headline(&view, &settings.rules),
+                lines,
             };
             saved.reports.insert(0, next.clone());
             saved.reports.truncate(KEEP_REPORTS);
             report = Some(next);
             true
         });
-        let late = now.time().signed_duration_since(at).num_hours() >= LATE_HOURS;
         report.filter(|_| !late).map(|report| {
             let mut parts = vec![report.headline];
             parts.extend(report.lines);
@@ -607,13 +711,20 @@ impl Brief {
         }
         // 처음 연결하면 여러 통이 한꺼번에 나오므로 한 알림으로 묶는다.
         let mail = if self.now(|rules| rules.mail) {
-            self.sources.mail.as_ref().and_then(|mail| mail.for_brief().ok()).unwrap_or_default()
+            self.sources
+                .mail
+                .as_ref()
+                .and_then(|mail| mail.for_brief().ok())
+                .unwrap_or_default()
         } else {
             Vec::new()
         };
         let mut messages = Vec::new();
         self.edit(|saved| {
-            let new: Vec<_> = mail.iter().filter(|item| saved.first(&format!("mail:{}", item.id))).collect();
+            let new: Vec<_> = mail
+                .iter()
+                .filter(|item| saved.first(&format!("mail:{}", item.id)))
+                .collect();
             if let Some(first) = new.first() {
                 let title = if new.len() == 1 {
                     format!("메일 · {}", first.title)
@@ -621,7 +732,11 @@ impl Brief {
                     format!("메일에서 확인할 것 {}건", new.len())
                 };
                 let body = format!("{} · {}", first.title, first.body);
-                let url = if first.target == "ledger" { "/#ledger" } else { "/#jobs" };
+                let url = if first.target == "ledger" {
+                    "/#ledger"
+                } else {
+                    "/#jobs"
+                };
                 messages.push(push(title, &body, "peter-mail".into(), url.into()));
             }
             for (key, message) in found {
@@ -662,7 +777,11 @@ impl Brief {
     }
 
     /// 아침 보고와 바로 알림을 보낸다. 끝나지 않는다.
-    pub async fn run(self: Arc<Self>, push: Option<Arc<PushService>>) {
+    pub async fn run(
+        self: Arc<Self>,
+        push: Option<Arc<PushService>>,
+        idle_ms: fn() -> Option<u32>,
+    ) {
         if self.fresh {
             // 처음 켰을 때 이미 있던 질문·지원을 한꺼번에 알리지 않는다.
             let asks = self.work().map(|(asks, _)| asks).unwrap_or_default();
@@ -683,6 +802,7 @@ impl Brief {
                 true
             });
         }
+        let mut outbox = delivery::Outbox::default();
         let mut tick = 0_u64;
         loop {
             if tick.is_multiple_of(USAGE_TICKS) {
@@ -690,14 +810,14 @@ impl Brief {
             }
             tick += 1;
             tokio::time::sleep(TICK).await;
-            let mut messages: Vec<_> = self.report_if_due(Local::now()).into_iter().collect();
+            let now = Local::now();
+            self.sample_pc(now, idle_ms);
+            let mut messages: Vec<_> = self.report_if_due(now).into_iter().collect();
             messages.extend(self.due_alerts(&self.last_usages()));
-            if let Some(push) = &push {
-                for message in &messages {
-                    let sent = push.notify(message, None).await;
-                    tracing::info!(title = %message.title, sent, "sent a Peter alert");
-                }
+            if messages.is_empty() && tick % 3 == 1 {
+                messages.extend(self.suggest(Local::now()));
             }
+            outbox.dispatch(&self, push.as_deref(), &messages).await;
         }
     }
 }
@@ -722,7 +842,10 @@ impl AlertGate for Brief {
         if self.now(pick) {
             return true;
         }
-        if !completed && pick(&self.settings().rules) != When::Off {
+        if !completed
+            && notice.reason != TurnEndReason::Cancelled
+            && pick(&self.settings().rules) != When::Off
+        {
             let line = format!("작업 실패: {}", notice.title.as_deref().unwrap_or("대화"));
             self.edit(|saved| {
                 let new = !saved.held.contains(&line);
@@ -764,7 +887,11 @@ fn mail_line(item: &::mail::SuggestionView) -> Line {
         kind: "mail",
         title: item.title.clone(),
         detail: item.body.clone(),
-        href: if item.target == "ledger" { "#ledger" } else { "#jobs" },
+        href: if item.target == "ledger" {
+            "#ledger"
+        } else {
+            "#jobs"
+        },
     }
 }
 
@@ -788,6 +915,67 @@ fn headline(asks: usize, running: usize, today: usize) -> String {
     }
 }
 
+impl Work {
+    fn needs_review(&self) -> bool {
+        !matches!(
+            self.outcome,
+            None | Some(TurnEndReason::Completed | TurnEndReason::Cancelled)
+        )
+    }
+
+    fn report_label(&self) -> &'static str {
+        match self.outcome {
+            Some(TurnEndReason::Completed) => "응답 완료",
+            Some(TurnEndReason::Cancelled) => "취소",
+            Some(TurnEndReason::MaxIterations | TurnEndReason::MaxTokens) => "한도 중단",
+            Some(TurnEndReason::Refusal) => "요청 거절",
+            Some(TurnEndReason::Error) => "오류",
+            None => "진행 중",
+        }
+    }
+}
+
+fn morning_headline(view: &Overview, rules: &Rules) -> String {
+    let mut parts = Vec::new();
+    if rules.ask != When::Off && !view.asks.is_empty() {
+        parts.push(format!("결정 대기 {}건", view.asks.len()));
+    }
+    let interrupted = view.done.iter().filter(|item| item.needs_review()).count();
+    let completed = view
+        .done
+        .iter()
+        .filter(|item| item.outcome == Some(TurnEndReason::Completed))
+        .count();
+    if rules.failure != When::Off && interrupted > 0 {
+        parts.push(format!("중단된 작업 {interrupted}건"));
+    }
+    if rules.done != When::Off && completed > 0 {
+        parts.push(format!("응답 완료 {completed}건"));
+    }
+    if !view.running.is_empty() {
+        parts.push(format!("진행 중 {}건", view.running.len()));
+    }
+    let events = view.today.iter().filter(|l| l.kind == "calendar").count();
+    let jobs = view.today.iter().filter(|l| l.kind == "jobs").count();
+    if events > 0 {
+        parts.push(format!("오늘 일정 {events}건"));
+    }
+    if jobs > 0 && rules.deadline != When::Off {
+        parts.push(format!("지원 마감 {jobs}곳"));
+    }
+    if rules.mail != When::Off && !view.confirms.is_empty() {
+        parts.push(format!("확인할 메일 {}건", view.confirms.len()));
+    }
+    if !view.problems.is_empty() {
+        parts.push("일부 자료 확인 필요".into());
+    }
+    if parts.is_empty() {
+        "오늘은 급히 확인할 일정이나 작업이 없어요.".into()
+    } else {
+        parts.join(" · ")
+    }
+}
+
 fn report_lines(view: &Overview, held: Vec<String>, rules: &Rules) -> Vec<String> {
     let mut lines: Vec<String> = view
         .asks
@@ -796,13 +984,27 @@ fn report_lines(view: &Overview, held: Vec<String>, rules: &Rules) -> Vec<String
         .map(|ask| format!("답 필요: {} ({})", ask.question, ask.project_name))
         .collect();
     if rules.mail != When::Off {
-        lines.extend(view.confirms.iter().map(|line| format!("확인 필요: {} ({})", line.title, line.detail)));
+        lines.extend(
+            view.confirms
+                .iter()
+                .map(|line| format!("확인 필요: {} ({})", line.title, line.detail)),
+        );
     }
-    lines.extend(held);
-    if rules.done != When::Off && !view.done.is_empty() {
-        let titles: Vec<_> = view.done.iter().map(|item| item.title.as_str()).collect();
-        lines.push(format!("끝난 일: {}", titles.join(", ")));
+    if rules.failure != When::Off {
+        lines.extend(held);
     }
+    lines.extend(
+        view.done
+            .iter()
+            .filter(|item| {
+                if item.needs_review() {
+                    rules.failure != When::Off
+                } else {
+                    rules.done != When::Off
+                }
+            })
+            .map(|item| format!("{} · {}", item.report_label(), item.title)),
+    );
     lines.extend(
         view.today
             .iter()
@@ -816,6 +1018,7 @@ fn report_lines(view: &Overview, held: Vec<String>, rules: &Rules) -> Vec<String
                 "ledger" => rules.ledger != When::Off,
                 "jobs" => rules.silent != When::Off,
                 "mail" => rules.mail != When::Off,
+                "tokens" => rules.failure != When::Off,
                 _ => true,
             })
             .map(|line| format!("{} ({})", line.title, line.detail)),
@@ -972,18 +1175,23 @@ pub async fn settings(State(state): State<AppState>) -> Json<Settings> {
     Json(state.brief.settings())
 }
 
-pub async fn set_settings(
-    State(state): State<AppState>,
-    Json(next): Json<Settings>,
-) -> Response {
+pub async fn set_settings(State(state): State<AppState>, Json(next): Json<Settings>) -> Response {
     if !next.valid() {
-        return (StatusCode::BAD_REQUEST, "시각은 HH:MM으로 적어 주세요").into_response();
+        return (
+            StatusCode::BAD_REQUEST,
+            "시각은 HH:MM으로 입력하고 감지 시작을 예비 보고보다 앞에 설정해 주세요.",
+        )
+            .into_response();
     }
-    let mut saved = state.brief.lock();
-    let before = std::mem::replace(&mut saved.settings, next.clone());
-    if let Err(error) = state.brief.store(&saved) {
-        saved.settings = before;
-        return (StatusCode::INTERNAL_SERVER_ERROR, error).into_response();
+    if let Err(error) = state.brief.commit(|saved| {
+        if !next.pc_wake || !next.enabled {
+            saved.wake = wake::Activity::default();
+        }
+        saved.drop_disabled_suggestion(&next);
+        saved.settings = next.clone();
+        Ok(())
+    }) {
+        return error.into_response();
     }
     Json(next).into_response()
 }
@@ -1062,7 +1270,12 @@ mod tests {
             href: "#",
         };
         let view = Overview {
+            goal: None,
+            wake: None,
+            wake_at: None,
+            wake_pending: false,
             now: 0,
+            suggestion: None,
             reported_at: None,
             headline: String::new(),
             asks: Vec::new(),
@@ -1070,7 +1283,10 @@ mod tests {
             running: Vec::new(),
             done: Vec::new(),
             today: vec![line("calendar", "11:00 치과")],
-            notes: vec![line("ledger", "어제 1,000원"), line("jobs", "답 없는 곳 1곳")],
+            notes: vec![
+                line("ledger", "어제 1,000원"),
+                line("jobs", "답 없는 곳 1곳"),
+            ],
             problems: Vec::new(),
         };
         let rules = Rules {

@@ -16,7 +16,7 @@ tokio.workspace = true
 tracing.workspace = true
 
 [target.'cfg(windows)'.dependencies]
-windows.workspace = true
+windows = { workspace = true, features = ["Win32_System_SystemInformation"] }
 
 # Win32 API는 unsafe 없이 부를 수 없다. 워크스페이스는 unsafe를 금지(forbid)하므로
 # 이 크레이트만 deny로 낮추고, Win32 호출을 모은 `win32` 모듈에서만 허용한다.

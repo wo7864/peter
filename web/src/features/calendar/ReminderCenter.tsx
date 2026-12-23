@@ -54,11 +54,18 @@ export function ReminderCenter() {
   const pushing = useRef(false)
   useEffect(() => {
     let cancelled = false
-    void syncPushSubscription().then((on) => {
-      if (!cancelled) pushing.current = on
-    })
+    const sync = () => {
+      void syncPushSubscription().then((on) => {
+        if (!cancelled) pushing.current = on
+      }).catch(() => {
+        if (!cancelled) pushing.current = false
+      })
+    }
+    sync()
+    window.addEventListener('online', sync)
     return () => {
       cancelled = true
+      window.removeEventListener('online', sync)
     }
   }, [])
 
