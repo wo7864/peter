@@ -133,7 +133,7 @@
   color: var(--text);
 }
 
-.shell:has(> .side-reopen) .columns > :first-child .col-head {
+.shell:has(> .side-reopen) .project-view > :first-child .col-head {
   padding-left: 44px;
 }
 
@@ -325,8 +325,8 @@
   margin-top: 0;
 }
 
-/* 칸 */
-.columns {
+/* 작업 공간: 프로젝트 대화와 붙은 탭 칸 */
+.project-view {
   flex: 1;
   min-width: 0;
   display: flex;
@@ -334,7 +334,7 @@
   animation: mo-fade var(--dur-fast) var(--ease-out);
 }
 
-.columns-empty {
+.project-view-empty {
   margin: auto;
   color: var(--muted);
 }
@@ -349,7 +349,7 @@
   border-right: 1px solid var(--border);
 }
 
-/* 드래그 분할·배치 미리보기 오버레이 (Windows Snap / VS Code 스타일) */
+/* 드래그 분할 미리보기 오버레이 (Windows Snap / VS Code 스타일) */
 .drop-preview {
   position: absolute;
   z-index: 12;
@@ -369,8 +369,7 @@
   inset: 6px 6px 50% 6px;
 }
 
-.drop-preview[data-zone='bottom'],
-.drop-preview[data-zone='below'] {
+.drop-preview[data-zone='bottom'] {
   inset: 50% 6px 6px 6px;
 }
 
@@ -384,14 +383,6 @@
 
 .drop-preview[data-zone='center'] {
   inset: 6px;
-}
-
-.drop-preview[data-zone='before'] {
-  inset: 6px 72% 6px 6px;
-}
-
-.drop-preview[data-zone='after'] {
-  inset: 6px 6px 6px 72%;
 }
 
 .drop-preview-label {
@@ -503,44 +494,8 @@
   border-color: color-mix(in srgb, var(--accent) 90%, transparent);
 }
 
-/* 위아래로 나눈 칸: 맨 위 칸 아래에 붙은 칸들이 높이를 나눠 갖는다. */
-.col-stack {
-  flex: 1 1 0;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  border-right: 1px solid var(--border);
-}
-
-.col-stack > .col {
-  flex: 1 1 0;
-  min-height: 0;
-  border-right: 0;
-}
-
-.col-stack > .col + .col,
-.col-stack > .col + .col-stack,
-.col-stack > .col-stack + .col,
-.col-stack > .col-stack + .col-stack {
-  border-top: 1px solid var(--border);
-}
-
-.col-stack > .col-stack {
-  flex: 1 1 0;
-  min-height: 0;
-  border-right: 0;
-}
-
-.col-head[draggable='true'] {
-  cursor: grab;
-}
-
 .col[data-grouped='true'] {
   border-right: 1px dashed var(--border-strong);
-}
-
-.col.pane {
-  background: var(--pane);
 }
 
 .col > .chat,
@@ -679,29 +634,6 @@
   padding: 0;
   border: 0;
   background: none;
-}
-
-.crumb {
-  display: flex;
-  align-items: center;
-  gap: 3px;
-  height: 30px;
-  padding: 0 6px;
-  border: 0;
-  border-radius: 6px;
-  background: none;
-  color: var(--muted);
-  font-size: calc(13 / 14 * var(--fs));
-  font-weight: 400;
-}
-
-.crumb:hover {
-  background: var(--surface);
-  color: var(--text);
-}
-
-.crumb-sep {
-  color: var(--border-strong);
 }
 
 /* 칸의 탭 고르기: 지금 탭 이름을 누르면 열린 탭 목록이 뜬다. */
@@ -907,76 +839,6 @@
   cursor: pointer;
 }
 
-/* 뒤 칸: 오른쪽에 좁고 흐리게 겹쳐 쌓인다. */
-.back-stack {
-  flex: none;
-  display: flex;
-  align-items: stretch;
-  padding-left: 8px;
-  background: var(--rail);
-}
-
-.back-card {
-  position: relative;
-  width: 118px;
-  height: auto;
-  flex: none;
-  box-sizing: border-box;
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  gap: 8px;
-  margin: 10px 0 0 -8px;
-  padding: 12px 10px;
-  border: 1px solid var(--border-strong);
-  border-right: 0;
-  border-radius: 12px 0 0 0;
-  background: var(--pane);
-  box-shadow: -10px 0 22px rgb(0 0 0 / 0.35);
-  color: var(--muted);
-  font-weight: 400;
-  text-align: left;
-}
-
-.back-card::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  border-radius: 12px 0 0 0;
-  background: rgb(0 0 0 / 0.28);
-  pointer-events: none;
-  transition: opacity 120ms;
-}
-
-.back-card:hover::after {
-  opacity: 0.4;
-}
-
-.back-name {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  color: var(--text);
-  font-size: calc(12.5 / 14 * var(--fs));
-  font-weight: 500;
-}
-
-.back-sub,
-.back-text {
-  font-size: calc(11.5 / 14 * var(--fs));
-  line-height: 1.45;
-  overflow-wrap: anywhere;
-}
-
-.back-text {
-  display: -webkit-box;
-  -webkit-line-clamp: 6;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-  padding-top: 8px;
-  border-top: 1px solid var(--border);
-}
-
 .badge-wait {
   align-self: flex-start;
   padding: 1px 7px;
@@ -985,13 +847,6 @@
   color: var(--inverse-text);
   font-size: calc(10.5 / 14 * var(--fs));
   font-weight: 600;
-}
-
-.back-more {
-  align-self: center;
-  padding: 0 10px;
-  color: var(--muted);
-  font-size: calc(12 / 14 * var(--fs));
 }
 
 .modal.schedule-dialog {

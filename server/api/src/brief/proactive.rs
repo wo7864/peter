@@ -372,13 +372,12 @@ pub async fn dismiss(State(state): State<AppState>, Json(request): Json<Reply>) 
     let target = if matches!(request.action, Action::Accept) {
         let Some(session) = state
             .projects
-            .list()
+            .chief_project()
             .ok()
-            .and_then(|projects| projects.into_iter().find(|p| p.is_default))
             .and_then(|p| p.coordinator)
             .and_then(|id| state.sessions.get(&id))
         else {
-            return (StatusCode::CONFLICT, "기본 프로젝트 대화를 찾지 못했어요.").into_response();
+            return (StatusCode::CONFLICT, "Peter 대화를 찾지 못했어요.").into_response();
         };
         Some(session)
     } else {
@@ -394,7 +393,7 @@ pub async fn dismiss(State(state): State<AppState>, Json(request): Json<Reply>) 
     if let Some(session) = target {
         state
             .projects
-            .send_from_user(&session, format!("[Peter 탭] {prompt}"), Vec::new(), None);
+            .send_from_user(&session, prompt, Vec::new(), None);
     }
     Json(true).into_response()
 }

@@ -76,7 +76,7 @@ for (const action of ['좋아요', '건너뛰기']) {
     const card = page.getByRole('region', { name: 'Peter의 제안' })
     await card.getByRole('button', { name: action }).click()
     await expect(card).toHaveCount(0)
-    expect(backend.sent.map((item) => item.text)).toEqual(action === '좋아요' ? ['[Peter 탭] 오후 계획을 추천해 주세요.'] : [])
+    expect(backend.sent.map((item) => item.text)).toEqual(action === '좋아요' ? ['오후 계획을 추천해 주세요.'] : [])
     if (action === '좋아요') await expect(page.getByText('가짜 답변', { exact: false })).toBeVisible()
   })
 }

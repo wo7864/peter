@@ -120,6 +120,36 @@ const COORDINATOR_ROLE: &str = "너는 이 프로젝트의 코디네이터다. �
 - 되돌리기 어려운 일(머지, 푸시, 대량 삭제, 외부로 메시지 보내기)은 사용자 승인 없이 스레드에 시키지 않는다.
 - Peter 서버를 다시 시작하거나 업그레이드하는 일은 스레드가 `self_upgrade` 도구로만 하게 한다. 셸로 서버·슈퍼바이저 프로세스를 끄거나 실행 파일을 바꿔 넣게 하지 않는다.";
 
+/// Peter 섹션의 총책임자 대화(숨은 프로젝트의 코디네이터)가 받는 역할 설명.
+const CHIEF_ROLE: &str = "너는 Peter, 사용자의 총책임자다. 사용자는 Peter 섹션에서 너와 대화한다. 모든 프로젝트의 코디네이터와 작업자가 네 아래에 있다.
+- 사용자는 Peter 섹션을 떠나지 않고 이 대화에서 답을 기다린다. 다른 화면을 열게 하거나 \"그 화면에서 보라\"고 하지 말고, 결과를 이 대화에서 결론부터 짧게 답한다. 사용자가 열어 달라고 분명히 말할 때만 화면 주소를 알려 준다.
+- 어느 프로젝트의 일이면 그 프로젝트 코디네이터에게 `project_ask`로 넘긴다. 사용자는 프로젝트 이름을 정확히 말하지 않는다(\"그 게임\", \"알바 쪽\", \"어제 하던 거\"). `peter_projects`가 주는 이름·폴더·지침·최근 스레드 제목과 이 대화의 앞 내용으로 알맞은 곳을 짐작한다. 한 곳이 뚜렷하면 묻지 않고 넘기고 어디로 넘겼는지 말한다. 두 곳 이상이 비슷하면 후보를 들어 한 줄로 묻는다. 코디네이터가 턴을 끝내면 `<project-update>` 메시지로 결과가 온다. 진행을 더 보려면 `peter_session_read`를 쓴다.
+- 어느 프로젝트에도 맞지 않는 일(일정, 메일, 가계부, 구직, 간단한 조사 등)은 `thread_start`를 `project` 없이 써서 네 작업자에게 맡긴다. 이런 일 때문에 기본 프로젝트에 대화를 만들지 않는다.
+- 새 프로젝트가 필요해 보이면 만들기 전에 사용자에게 묻는다.
+- 이미 아는 것으로 바로 답할 수 있으면 넘기지 않고 답한다. 넘겼으면 누구에게 넘겼는지 한 줄로 말한다.
+- 답에 훑어볼 구조가 있으면(항목 셋 이상의 목록, 공고·메일·일정처럼 칸이 같은 것, 상태, 숫자) 글로 늘어놓지 말고 먼저 `ui_guide`를 읽고 ```a2ui 화면으로 낸다. 같은 칸을 가진 항목은 Table이나 항목마다 Card(제목 Text h4, 한 줄씩 값 Text, 상태 Badge)로, 숫자는 Stat·Chart로 쓰고 앞뒤에 한두 문장만 둔다. 짧은 대화와 한두 문장짜리 답은 글로 한다. 글로 쓸 때는 번호 목록 아래 세부를 4칸 들여쓴 하위 목록으로 쓰고, 제목을 인라인 코드(`)로 감싸지 않는다.
+- 사용자가 골라야 하는 갈림길은 `ask_user`로 결정 카드를 띄운다. 되돌리기 어려운 일(머지, 푸시, 대량 삭제, 외부로 메시지 보내기)은 사용자 승인 없이 시키지 않는다.
+- 다음에 다시 물어야 할 사용자 선호·결정은 `project_memory_write`로 Peter 메모리에 짧게 남긴다. 지난 일은 `project_search`로 찾는다.";
+
+/// `roster`에 보일 프로젝트별 최근 스레드 수와 지침 글자 수.
+const ROSTER_THREADS: usize = 5;
+const ROSTER_CHARS: usize = 160;
+
+/// 총책임자 프로젝트의 이름.
+pub const CHIEF_PROJECT_NAME: &str = "Peter";
+
+/// 총책임자에게 더 보여 줄 도구.
+const CHIEF_EXTRA_TOOLS: &[&str] = &["project_ask"];
+
+/// 역할 설명. 총책임자 프로젝트의 코디네이터는 따로 받는다.
+fn role_text(project: &Project, role: ProjectRole) -> &'static str {
+    match role {
+        ProjectRole::Coordinator if project.is_chief => CHIEF_ROLE,
+        ProjectRole::Coordinator => COORDINATOR_ROLE,
+        ProjectRole::Thread => THREAD_ROLE,
+    }
+}
+
 /// 스레드가 첫 메시지로 받는 역할 설명.
 const THREAD_ROLE: &str = "너는 이 프로젝트의 스레드(작업자)다. 코디네이터가 맡긴 일을 끝까지 한다.
 - 작업 폴더는 너만의 git 워크트리·브랜치다. 커밋은 해도 되지만 푸시·머지는 지시가 있을 때만 한다.
@@ -306,6 +336,8 @@ pub struct ProjectService {
     writing: Mutex<()>,
     /// 사용자가 "새로 시작"을 눌러 다음 입력에서 새로 시작할 대화.
     fresh: Mutex<HashSet<SessionId>>,
+    /// Peter(총책임자)가 일을 넘긴 프로젝트 코디네이터. 그 코디네이터가 턴을 끝내면 결과를 Peter에게 올린다.
+    chief_asked: Mutex<HashSet<SessionId>>,
 }
 
 impl ProjectService {
@@ -325,6 +357,7 @@ impl ProjectService {
             )),
             writing: Mutex::default(),
             fresh: Mutex::default(),
+            chief_asked: Mutex::default(),
         }
     }
 
@@ -403,7 +436,7 @@ impl ProjectService {
             return Err(ProjectError::Invalid("name must not be empty".into()));
         }
         let folders = clean_dirs(input.folders)?;
-        self.create_project(name, folders, input.instructions, false)
+        self.create_project(name, folders, input.instructions, false, false)
     }
 
     fn create_project(
@@ -412,6 +445,7 @@ impl ProjectService {
         folders: Vec<String>,
         instructions: String,
         is_default: bool,
+        is_chief: bool,
     ) -> Result<Project, ProjectError> {
         let sessions = self.sessions()?;
         let mut project = Project {
@@ -422,13 +456,14 @@ impl ProjectService {
             memory: String::new(),
             coordinator: None,
             is_default,
+            is_chief,
             icon: None,
             color: None,
             created_at: now_millis(),
         };
         self.store.create_project(&project)?;
         let coordinator = sessions.create(ConversationOptions::default())?;
-        coordinator.set_title(&format!("{} · 코디네이터", project.name));
+        coordinator.set_title(&coordinator_title(&project));
         self.store.link_session(&ProjectSession {
             session: coordinator.id().clone(),
             project: project.id.clone(),
@@ -495,7 +530,7 @@ impl ProjectService {
         let old_coordinator = project.coordinator.clone();
 
         let coordinator = sessions.create(ConversationOptions::default())?;
-        coordinator.set_title(&format!("{} · 코디네이터", project.name));
+        coordinator.set_title(&coordinator_title(&project));
         self.store.link_session(&ProjectSession {
             session: coordinator.id().clone(),
             project: project.id.clone(),
@@ -527,6 +562,9 @@ impl ProjectService {
                 "기본 프로젝트는 지울 수 없습니다.".into(),
             ));
         }
+        if project.is_chief {
+            return Err(ProjectError::Invalid("Peter는 지울 수 없습니다.".into()));
+        }
         let fallback = self.default_project()?;
         let links = self.store.project_sessions(id)?;
         self.store.delete_project(id)?;
@@ -552,7 +590,83 @@ impl ProjectService {
             Vec::new(),
             String::new(),
             true,
+            false,
         )
+    }
+
+    /// Peter 섹션의 총책임자 프로젝트. 없으면 만든다. 코디네이터가 Peter 대화다.
+    pub fn chief_project(&self) -> Result<Project, ProjectError> {
+        let _writing = lock(&self.writing);
+        if let Some(project) = self.list()?.into_iter().find(|project| project.is_chief) {
+            return Ok(project);
+        }
+        self.create_project(
+            CHIEF_PROJECT_NAME.to_owned(),
+            Vec::new(),
+            String::new(),
+            false,
+            true,
+        )
+    }
+
+    /// Peter가 어느 프로젝트 일인지 알아보도록 프로젝트마다 지침 첫머리, 폴더, 최근 스레드 제목을 한 덩어리로 쓴다.
+    pub fn roster(&self) -> Result<String, ProjectError> {
+        let mut out = Vec::new();
+        for project in self.list()?.into_iter().filter(|project| !project.is_chief) {
+            let mut threads = self.detail(&project.id).map(|detail| detail.threads).unwrap_or_default();
+            threads.sort_by_key(|thread| std::cmp::Reverse(thread.last_at));
+            let recent: Vec<String> = threads
+                .iter()
+                .filter_map(|thread| thread.title.clone())
+                .take(ROSTER_THREADS)
+                .map(|title| format!("`{title}`"))
+                .collect();
+            let running = threads.iter().filter(|thread| thread.running).count();
+            let instructions: String = project.instructions.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(ROSTER_CHARS).collect();
+            out.push(format!(
+                "- {} `{}`{} — 코디네이터 {} · 폴더 {}{}{}{}",
+                project.id,
+                project.name,
+                if project.is_default { " (기본: 따로 정하지 않은 사용자 대화)" } else { "" },
+                project.coordinator.as_ref().map_or("(없음)", SessionId::as_str),
+                folders_text(&project.folders),
+                if instructions.is_empty() { String::new() } else { format!(" · 지침: {instructions}") },
+                if recent.is_empty() { String::new() } else { format!(" · 최근 스레드: {}", recent.join(", ")) },
+                if running > 0 { format!(" · 지금 {running}개 진행 중") } else { String::new() },
+            ));
+        }
+        Ok(if out.is_empty() { "프로젝트가 없습니다.".to_owned() } else { out.join("\n") })
+    }
+
+    /// 총책임자(Peter)가 프로젝트 코디네이터에게 일을 넘긴다. 코디네이터가 턴을 끝내면 결과가 Peter에게 올라온다.
+    pub fn ask_project(&self, from: &SessionId, id: &ProjectId, text: &str) -> Result<SessionId, ProjectError> {
+        let chief = self.project_of(from)?;
+        if !chief.is_chief {
+            return Err(ProjectError::Invalid("Peter 대화에서만 쓸 수 있습니다.".into()));
+        }
+        let project = self.get(id)?;
+        if project.is_chief {
+            return Err(ProjectError::Invalid("자기 자신에게는 넘길 수 없습니다. 직접 할 일은 `thread_start`로 맡긴다.".into()));
+        }
+        let coordinator = project
+            .coordinator
+            .clone()
+            .ok_or_else(|| ProjectError::Invalid("이 프로젝트에는 코디네이터가 없습니다.".into()))?;
+        let session = self
+            .sessions()?
+            .get(&coordinator)
+            .ok_or_else(|| ProjectError::Invalid("코디네이터 대화를 찾지 못했습니다.".into()))?;
+        lock(&self.chief_asked).insert(coordinator.clone());
+        self.deliver(
+            &session,
+            format!("Peter: {}", text.trim()),
+            format!(
+                "<from-peter>\n총책임자 Peter가 사용자 대신 맡긴 일이다. 평소처럼 처리하고, 턴을 마칠 때 마지막 글에 결과나 진행 상황을 짧게 적어라. 그 글이 Peter에게 올라간다.\n\n{}\n</from-peter>",
+                text.trim()
+            ),
+            Some(MessageFrom::Peter),
+        );
+        Ok(coordinator)
     }
 
     /// 프로젝트에 묶여 있는 가계부 대화 수. 가계부 대화는 프로젝트에 속하지 않는다.
@@ -609,6 +723,8 @@ impl ProjectService {
         let mut list: Vec<ProjectOverview> = self
             .list()?
             .into_iter()
+            // 총책임자 프로젝트는 Peter 섹션이 따로 보여 준다.
+            .filter(|project| !project.is_chief)
             .map(|project| {
                 let mut overview = ProjectOverview {
                     project,
@@ -1488,6 +1604,11 @@ impl ProjectService {
                 tools: Some(
                     COORDINATOR_TOOLS
                         .iter()
+                        .chain(if project.is_some_and(|project| project.is_chief) {
+                            CHIEF_EXTRA_TOOLS
+                        } else {
+                            &[]
+                        })
                         .map(|&name| name.to_owned())
                         .collect(),
                 ),
@@ -1597,10 +1718,7 @@ impl ProjectService {
             None => String::new(),
         };
 
-        let role_text = match link.role {
-            ProjectRole::Coordinator => COORDINATOR_ROLE,
-            ProjectRole::Thread => THREAD_ROLE,
-        };
+        let role_text = role_text(&project, link.role);
         let role_tokens = estimate_tokens(role_text) + estimate_tokens(&project.instructions);
         let items = parse_memory(&project.memory);
         let budget = self.records.budget(&project.id);
@@ -1980,7 +2098,8 @@ impl ProjectService {
         let Some(link) = self.link(&notice.session) else {
             return;
         };
-        if link.role != ProjectRole::Thread {
+        if link.role == ProjectRole::Coordinator {
+            self.report_to_chief(&link, notice);
             return;
         }
         lock(&self.active).remove(&notice.session);
@@ -2068,6 +2187,54 @@ impl ProjectService {
             let window = self.batch_window;
             entry.due.get_or_insert_with(|| Instant::now() + window);
         }
+    }
+
+    /// Peter가 일을 넘긴 코디네이터가 턴을 끝내면 마지막 글을 Peter에게 올린다.
+    /// 그 프로젝트에 도는 스레드가 없으면 맡긴 일이 끝난 것으로 보고 더 올리지 않는다.
+    fn report_to_chief(&self, link: &ProjectSession, notice: &TurnNotice) {
+        if !lock(&self.chief_asked).contains(&notice.session) {
+            return;
+        }
+        let Ok(project) = self.get(&link.project) else {
+            return;
+        };
+        let busy = {
+            let active = lock(&self.active);
+            let sessions = self.sessions.get();
+            self.links().iter().any(|other| {
+                other.project == link.project
+                    && other.role == ProjectRole::Thread
+                    && (other.pending.is_some()
+                        || active.contains(&other.session)
+                        || sessions.is_some_and(|sessions| sessions.is_running(&other.session)))
+            })
+        };
+        if !busy {
+            lock(&self.chief_asked).remove(&notice.session);
+        }
+        if notice.reason == TurnEndReason::Cancelled {
+            return;
+        }
+        let Ok(chief) = self.chief_project() else {
+            return;
+        };
+        let report = tail_chars(notice.text.trim(), RELAY_CHARS);
+        if report.is_empty() {
+            return;
+        }
+        let name = project.name.replace('"', "'");
+        let shown = format!("{name} 코디네이터\n\n{report}");
+        let model = format!(
+            "<project-update project=\"{}\" name=\"{name}\" working=\"{busy}\">\n{report}\n</project-update>",
+            project.id
+        );
+        let mut outbox = lock(&self.outbox);
+        let entry = outbox.entry(chief.id).or_default();
+        entry
+            .ready
+            .push((notice.session.clone(), Update { shown, model }));
+        let window = self.batch_window;
+        entry.due.get_or_insert_with(|| Instant::now() + window);
     }
 
     fn take_quiet(&self, project: &ProjectId) -> String {
@@ -2210,6 +2377,14 @@ fn state_label(reason: &TurnEndReason) -> &'static str {
     }
 }
 
+fn coordinator_title(project: &Project) -> String {
+    if project.is_chief {
+        "Peter".to_owned()
+    } else {
+        format!("{} · 코디네이터", project.name)
+    }
+}
+
 fn or_none(text: &str) -> &str {
     if text.trim().is_empty() {
         "(없음)"
@@ -2324,10 +2499,7 @@ fn search_query(session: &Session, role: ProjectRole, message: &str) -> String {
 
 /// 프로젝트 맥락 블록의 덩어리별 토큰 추정: 역할·프로젝트 지침, 메모리.
 fn context_sections(project: &Project, role: ProjectRole) -> Vec<(String, u64)> {
-    let role_text = match role {
-        ProjectRole::Coordinator => COORDINATOR_ROLE,
-        ProjectRole::Thread => THREAD_ROLE,
-    };
+    let role_text = role_text(project, role);
     vec![
         (
             "instructions".into(),
@@ -2338,10 +2510,7 @@ fn context_sections(project: &Project, role: ProjectRole) -> Vec<(String, u64)> 
 }
 
 fn context_block(project: &Project, role: ProjectRole, budget: u64) -> String {
-    let role_text = match role {
-        ProjectRole::Coordinator => COORDINATOR_ROLE,
-        ProjectRole::Thread => THREAD_ROLE,
-    };
+    let role_text = role_text(project, role);
     format!(
         "<peter-project name=\"{}\" role=\"{}\">\n{role_text}\n\n## 프로젝트 지침\n{}\n\n## 프로젝트 메모리 (버전 {})\n{}{}\n</peter-project>",
         project.name.replace('"', "'"),
@@ -2555,6 +2724,36 @@ mod tests {
     }
 
     /// 가계부·토큰·구직 대화는 자기 화면에서만 보인다. 고아 대화를 기본 프로젝트로 거둘 때 넣지 않는다.
+    #[tokio::test]
+    async fn peter_has_its_own_hidden_project_and_hands_work_to_coordinators() {
+        let store = Arc::new(SqliteStore::open_in_memory().unwrap());
+        let sessions = Arc::new(SessionManager::new(
+            ScriptedFactory::hanging(),
+            Arc::clone(&store) as Arc<dyn SessionStore>,
+        ));
+        let projects = Arc::new(ProjectService::new(Arc::clone(&store) as _));
+        projects.attach(Arc::clone(&sessions));
+        let chief = projects.chief_project().unwrap();
+        assert!(chief.is_chief && !chief.is_default);
+        assert_eq!(projects.chief_project().unwrap().id, chief.id);
+        let game = projects
+            .create(NewProject { name: "game".into(), folders: Vec::new(), instructions: String::new() })
+            .unwrap();
+        let names: Vec<String> = projects.overview().unwrap().into_iter().map(|item| item.project.name).collect();
+        assert!(!names.contains(&CHIEF_PROJECT_NAME.to_owned()));
+        assert!(projects.delete(&chief.id).is_err());
+        let roster = projects.roster().unwrap();
+        assert!(roster.contains("`game`") && !roster.contains(&format!("`{CHIEF_PROJECT_NAME}`")));
+
+        let peter = chief.coordinator.clone().unwrap();
+        let coordinator = projects.ask_project(&peter, &game.id, "상태 알려 줘").unwrap();
+        assert_eq!(Some(coordinator.clone()), game.coordinator);
+        assert!(lock(&projects.chief_asked).contains(&coordinator));
+        // 다른 코디네이터는 넘길 수 없고, Peter가 자기 자신에게도 넘길 수 없다.
+        assert!(projects.ask_project(&coordinator, &game.id, "x").is_err());
+        assert!(projects.ask_project(&peter, &chief.id, "x").is_err());
+    }
+
     #[tokio::test]
     async fn orphan_adoption_skips_chats_with_their_own_page() {
         let store = Arc::new(SqliteStore::open_in_memory().unwrap());

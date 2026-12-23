@@ -109,6 +109,21 @@ impl GmailClient {
         .await
     }
 
+    /// 받은편지함에 새 메일이 오면 Pub/Sub 토픽으로 알리게 한다. 최대 7일 유효하니 하루마다 다시 부른다.
+    pub async fn watch(&self, topic: &str) -> Result<()> {
+        self.post(
+            "watch",
+            &json!({"topicName": topic, "labelIds": ["INBOX"], "labelFilterBehavior": "include"}),
+        )
+        .await
+        .map(drop)
+    }
+
+    /// Google API를 직접 부를 때 쓰는 액세스 토큰(같은 새로고침 토큰, 같은 캐시).
+    pub async fn token(&self) -> Result<String> {
+        self.access_token().await
+    }
+
     /// 계정 주소와 지금의 `historyId`.
     pub async fn profile(&self) -> Result<Profile> {
         self.get("profile", &[]).await

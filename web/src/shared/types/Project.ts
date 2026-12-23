@@ -24,6 +24,10 @@ coordinator: SessionId | null,
  */
 is_default: boolean, 
 /**
+ * Peter 섹션의 총책임자 대화를 담는 숨은 프로젝트(하나뿐). 프로젝트 목록에 보이지 않고 지울 수 없다.
+ */
+is_chief: boolean, 
+/**
  * 사용자가 고른 아이콘 이름. 없으면 폴더 아이콘이다.
  */
 icon: string | null, 

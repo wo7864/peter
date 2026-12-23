@@ -215,8 +215,10 @@ async fn from_consent_to_applying_a_suggestion() {
                 client_secret: "secret".into(),
                 token_url: format!("{base}/token"),
                 redirect_uri: "http://127.0.0.1:7878/api/mail/oauth/callback".into(),
+                pubsub: false,
             },
             api_base: base,
+            push: None,
         }),
         Arc::clone(&calendar) as _,
         Arc::default(),
@@ -263,4 +265,60 @@ async fn from_consent_to_applying_a_suggestion() {
     let status = service.status().unwrap_or_else(|e| panic!("{e}"));
     assert!(!status.connected && status.email.is_none() && status.rules == 0);
     assert!(store.meta("refresh_token").is_none());
+}
+
+#[tokio::test]
+async fn a_push_notice_sets_up_the_topic_and_wakes_the_sync() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let pulls = Arc::new(AtomicUsize::new(0));
+    let calls: Arc<Mutex<Vec<String>>> = Arc::default();
+    let log = Arc::clone(&calls);
+    let counter = Arc::clone(&pulls);
+    let app = Router::new()
+        .route("/token", post(|| async { Json(json!({ "access_token": "a", "expires_in": 3600 })) }))
+        .route(
+            "/gmail/v1/users/me/watch",
+            post({
+                let log = Arc::clone(&log);
+                move |Json(body): Json<Value>| async move {
+                    log.lock().map(|mut l| l.push(format!("watch {}", body["topicName"]))).ok();
+                    Json(json!({ "historyId": "9" }))
+                }
+            }),
+        )
+        .route(
+            "/v1/{*path}",
+            axum::routing::any({
+                let log = Arc::clone(&log);
+                move |Path(path): Path<String>, _body: axum::body::Bytes| {
+                    let (log, counter) = (Arc::clone(&log), Arc::clone(&counter));
+                    async move {
+                        log.lock().map(|mut l| l.push(path.clone())).ok();
+                        if path.ends_with(":pull") {
+                            let first = counter.fetch_add(1, Ordering::SeqCst) == 0;
+                            let messages = if first { json!([{ "ackId": "x" }]) } else { json!([]) };
+                            return Json(json!({ "receivedMessages": messages }));
+                        }
+                        Json(json!({}))
+                    }
+                }
+            }),
+        );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap_or_else(|e| panic!("{e}"));
+    let base = format!("http://{}", listener.local_addr().unwrap_or_else(|e| panic!("{e}")));
+    tokio::spawn(async move { axum::serve(listener, app).await });
+
+    let mut credentials = google_oauth::Credentials::new("id".into(), "secret".into(), "r".into());
+    credentials.token_url = format!("{base}/token");
+    let client = gmail::GmailClient::new(gmail::GmailConfig { credentials, api_base: base.clone() });
+    let push = crate::Push { project: "demo".into(), base };
+    let http = reqwest::Client::new();
+    crate::push::setup(&push, &client, &http).await.unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!(crate::push::wait(&push, &client, &http).await, Ok(1));
+    assert_eq!(crate::push::wait(&push, &client, &http).await, Ok(0));
+    let seen = calls.lock().map(|l| l.clone()).unwrap_or_default();
+    assert!(seen.iter().any(|c| c == "projects/demo/topics/peter-gmail"));
+    assert!(seen.iter().any(|c| c.ends_with(":setIamPolicy")));
+    assert!(seen.iter().any(|c| c.contains("subscriptions/peter-gmail-pull:acknowledge")));
+    assert!(seen.iter().any(|c| c == "watch \"projects/demo/topics/peter-gmail\""));
 }

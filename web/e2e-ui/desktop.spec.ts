@@ -18,7 +18,7 @@ test('사이드바에 프로젝트와 답 필요 표시가 보이고, 기본 프
   await expect(page.getByText('안녕하세요! 무엇을 도와드릴까요?')).toBeVisible()
 })
 
-test('프로젝트를 누르면 칸이 열리고 그 프로젝트의 대화 기록이 보인다', async ({ page }) => {
+test('프로젝트를 누르면 그 프로젝트의 대화 기록이 보인다', async ({ page }) => {
   await page.goto('/')
   await sidebar(page).getByTitle('쇼핑몰 리뉴얼').click()
   await expect(page.getByPlaceholder('쇼핑몰 리뉴얼에 지시하기')).toBeVisible()
@@ -45,22 +45,19 @@ test('새 프로젝트를 만들면 사이드바에 생기고 대화창이 열�
   await expect(sidebar(page).getByTitle('새로 만든 곳')).toBeVisible()
 })
 
-test('칸을 여러 개 열면 넘치는 칸은 뒤 칸으로 가고, 뒤 칸을 누르면 앞으로 온다', async ({ page, backend }) => {
-  backend.addProject({ name: '넷째' })
-  backend.addProject({ name: '다섯째' })
+test('다른 프로젝트를 누르면 화면이 그 프로젝트로 바뀌고 이전 프로젝트는 보이지 않는다', async ({ page }) => {
   await page.goto('/')
   const side = sidebar(page)
-  for (const name of ['쇼핑몰 리뉴얼', '가계부', '넷째', '다섯째']) await side.getByTitle(name).click()
-  // 폭에 다 못 담는 칸은 뒤 칸 카드로 쌓인다. 카드를 누르면 그 칸이 앞으로 온다.
-  const back = page.getByLabel('뒤 칸')
-  await expect(back).toBeVisible()
-  await expect(page.getByPlaceholder('다섯째에 지시하기')).toBeVisible()
-  await expect(page.getByPlaceholder('받은 대화에 지시하기')).toHaveCount(0)
-  await back.getByRole('button', { name: /받은 대화.*앞으로 가져오기/ }).click()
   await expect(page.getByPlaceholder('받은 대화에 지시하기')).toBeVisible()
+  await side.getByTitle('쇼핑몰 리뉴얼').click()
+  await expect(page.getByPlaceholder('쇼핑몰 리뉴얼에 지시하기')).toBeVisible()
+  await expect(page.getByPlaceholder('받은 대화에 지시하기')).toHaveCount(0)
+  await side.getByTitle('받은 대화').click()
+  await expect(page.getByPlaceholder('받은 대화에 지시하기')).toBeVisible()
+  await expect(page.getByPlaceholder('쇼핑몰 리뉴얼에 지시하기')).toHaveCount(0)
 })
 
-test('스레드를 만들면 프로젝트 옆에 자기 칸이 열리고 대화가 이어진다', async ({ page, backend }) => {
+test('스레드를 만들면 프로젝트 대화 옆에 열리고 대화가 이어진다', async ({ page, backend }) => {
   await page.goto('/')
   await sidebar(page).getByTitle('쇼핑몰 리뉴얼').click()
   await page.getByRole('button', { name: '스레드' }).last().click()

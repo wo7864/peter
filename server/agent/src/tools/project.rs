@@ -15,7 +15,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::parse_input;
-use crate::{DeleteOutcome, NewProject, ProjectPatch, ProjectService, Publish, folders_text};
+use crate::{DeleteOutcome, NewProject, ProjectPatch, ProjectService, Publish};
 
 type Handler =
     dyn Fn(&ProjectService, Value, Option<&SessionId>, &dyn EventSink) -> ToolOutput + Send + Sync;
@@ -259,6 +259,29 @@ pub fn project_toolset(projects: &Arc<ProjectService>) -> Toolset {
                     thread.id(),
                     thread.meta().branch.as_deref().unwrap_or("없음")
                 )),
+                Err(error) => failed(error),
+            }
+        },
+    ))
+    .with(tool(
+        projects,
+        "project_ask",
+        ToolKind::Act,
+        "(Peter 대화 전용) 프로젝트 코디네이터에게 일이나 질문을 넘긴다. 코디네이터가 턴을 끝내면 결과가 `<project-update>` 메시지로 돌아온다.",
+        object(
+            json!({
+                "project": {"type": "string", "description": "프로젝트 id(`peter_projects`)."},
+                "text": {"type": "string", "description": "맡길 일이나 물을 것. 사용자가 한 말과 완료 기준을 담는다."}
+            }),
+            &["project", "text"],
+        ),
+        |projects, input, session, _| {
+            let input: ProjectAsk = try_out!(parse_input(input));
+            if input.text.trim().is_empty() {
+                return ToolOutput::error("text가 비었습니다.");
+            }
+            match projects.ask_project(try_out!(caller(session)), &ProjectId::new(input.project), &input.text) {
+                Ok(coordinator) => ToolOutput::text(format!("코디네이터({coordinator})에게 넘겼습니다. 결과는 `<project-update>`로 옵니다.")),
                 Err(error) => failed(error),
             }
         },
@@ -521,9 +544,14 @@ fn read_pdf(path: &Path) -> Result<String, String> {
     Ok(base64::engine::general_purpose::STANDARD.encode(bytes))
 }
 
-const PETER_INSTRUCTIONS: &str = "- 사용자가 Peter 앱 자체를 조작해 달라고 하면(프로젝트 만들기·고치기, 대화 목록 보기, 지우기) `peter_*` 도구를 쓴다. 새 작업은 `thread_start`로 알맞은 프로젝트(따로 없으면 기본 프로젝트)에 띄운다.
-- 메시지가 `[Peter 탭]`으로 시작하면 사용자는 Peter 탭에서 화면을 옮기지 않고 이 대화의 답을 기다린다. 다른 화면을 열게 하거나 \"그 화면에서 보라\"고 하지 말고, 그 일을 맡은 프로젝트의 코디네이터나 대화(세션)에 `peter_session_message`로 물어 `peter_session_read`로 결과를 읽거나 `thread_start`로 맡긴 뒤, 결과를 이 대화에서 직접 짧게 답한다. 사용자가 열어 달라고 분명히 말할 때만 화면을 연다.
+const PETER_INSTRUCTIONS: &str = "- 사용자가 Peter 앱 자체를 조작해 달라고 하면(프로젝트 만들기·고치기, 대화 목록 보기, 지우기) `peter_*` 도구를 쓴다. 새 작업은 `thread_start`로 알맞은 프로젝트에 띄운다.
 - 대화를 지우면 그 대화의 전용 워크트리·브랜치도 지워진다. 지우기 전에 사용자에게 확인받는다.";
+
+#[derive(Deserialize)]
+struct ProjectAsk {
+    project: String,
+    text: String,
+}
 
 #[derive(Deserialize)]
 struct ProjectCreate {
@@ -570,27 +598,9 @@ pub fn peter_toolset(projects: &Arc<ProjectService>) -> Toolset {
         projects,
         "peter_projects",
         ToolKind::Observe,
-        "모든 프로젝트(id, 이름, 폴더, 코디네이터 대화 id, 기본 프로젝트 여부)를 본다.",
+        "모든 프로젝트를 본다: id, 이름, 기본 여부, 폴더, 지침 첫머리, 최근 스레드 제목, 진행 중인 수. 사용자가 이름을 정확히 말하지 않을 때 어느 프로젝트인지 짐작하는 데 쓴다.",
         object(json!({}), &[]),
-        |projects, _, _, _| match projects.list() {
-            Ok(list) if list.is_empty() => ToolOutput::text("프로젝트가 없습니다."),
-            Ok(list) => ToolOutput::text(
-                list.iter()
-                    .map(|project| {
-                        format!(
-                            "- {} `{}`{} 폴더 {} 코디네이터 {}",
-                            project.id,
-                            project.name,
-                            if project.is_default { " (기본)" } else { "" },
-                            folders_text(&project.folders),
-                            project.coordinator.as_ref().map_or("(없음)", SessionId::as_str)
-                        )
-                    })
-                    .collect::<Vec<_>>()
-                    .join("\n"),
-            ),
-            Err(error) => failed(error),
-        },
+        |projects, _, _, _| projects.roster().map_or_else(failed, ToolOutput::text),
     ))
     .with(tool(
         projects,

@@ -3,7 +3,7 @@ import { dismiss, enter, markGhost } from '../../shared/ui/motion'
 import type { PaneNode } from './layout'
 
 /**
- * 칸이 늘고 줄고 자리를 바꿀 때의 움직임. 바뀌기 전 자리를 재 두었다가 새 자리로 미끄러지게 한다.
+ * 탭 칸이 생기고 사라지고 분할이 바뀔 때의 움직임. 바뀌기 전 자리를 재 두었다가 새 자리로 미끄러지게 한다.
  * 크기는 늘이지 않고 자리만 옮겨, 긴 대화의 줄바꿈은 처음 한 번만 다시 계산된다.
  */
 interface Box {
@@ -15,12 +15,12 @@ interface Box {
 
 const moving = new WeakMap<HTMLElement, Animation>()
 
-/** 칸·뒤 칸 카드·분할 영역의 지금 자리. */
+/** 칸·분할 영역의 지금 자리. */
 export function readBoxes(root: HTMLElement): Map<string, Box> {
   const boxes = new Map<string, Box>()
-  for (const element of root.querySelectorAll<HTMLElement>('[data-col-key], [data-back-key], [data-leaf-key]')) {
-    const { colKey, backKey, leafKey, attached } = element.dataset
-    const key = colKey ? `col:${colKey}${attached ? '#pane' : ''}` : backKey ? `back:${backKey}` : `leaf:${leafKey}`
+  for (const element of root.querySelectorAll<HTMLElement>('[data-col-key], [data-leaf-key]')) {
+    const { colKey, leafKey, attached } = element.dataset
+    const key = colKey ? `col:${colKey}${attached ? '#pane' : ''}` : `leaf:${leafKey}`
     boxes.set(key, { element, rect: element.getBoundingClientRect(), seen: colKey ? seenItems(element) : null })
   }
   return boxes
@@ -109,7 +109,7 @@ export function paneShape(node: PaneNode | null): unknown {
 
 interface Props {
   root: RefObject<HTMLElement | null>
-  /** 칸 배치를 나타내는 값. 이 값이 바뀐 그리기에서만 움직인다. */
+  /** 분할 모양을 나타내는 값. 이 값이 바뀐 그리기에서만 움직인다. */
   structure: string
   children: ReactNode
 }

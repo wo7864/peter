@@ -24,7 +24,7 @@ use serde_json::Value;
 // 9: 프로젝트·세션 연결·아티팩트. 10: project_sessions.pending(스레드 대기열).
 // 13: attachments(세션 첨부 이미지 메타데이터). 14: memory_chunks(검색 색인)·project_docs(검색할 기록).
 // 15: memory_items(항목 시각)·memory_budgets(프로젝트별 메모리 예산).
-const SCHEMA_VERSION: i32 = 15;
+const SCHEMA_VERSION: i32 = 16;
 
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS sessions (
@@ -181,6 +181,11 @@ fn migrate(connection: &Connection) -> rusqlite::Result<()> {
         if !has_column(connection, "projects", "icon")? {
             connection.execute_batch(
                 "ALTER TABLE projects ADD COLUMN icon TEXT; ALTER TABLE projects ADD COLUMN color TEXT",
+            )?;
+        }
+        if !has_column(connection, "projects", "is_chief")? {
+            connection.execute_batch(
+                "ALTER TABLE projects ADD COLUMN is_chief INTEGER NOT NULL DEFAULT 0",
             )?;
         }
         connection.pragma_update(None, "user_version", SCHEMA_VERSION)?;

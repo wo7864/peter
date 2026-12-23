@@ -1,52 +1,56 @@
 import { beforeEach, describe, expect, it } from 'vitest'
-import { detectPaneZone } from './dragColumns'
-import { arrange, collectLeaves, resolvePane, useLayout, type Group } from './layout'
+import { detectPaneZone } from './dragPane'
+import { collectLeaves, migrateLayout, resolvePane, useLayout } from './layout'
 
 const thread = (id: string) => ({ id, title: id, kind: { type: 'thread' as const, session: id } })
 
-describe('arrange', () => {
-  const columns = [{ project: 'a' }, { project: 'b' }, { project: 'c' }, { project: 'd' }, { project: 'e' }]
-
-  it('keeps the most recently seen columns in front, in their own order', () => {
-    const seen = { a: 5, b: 1, c: 4, d: 3, e: 2 }
-    const { front, back } = arrange(columns, {}, seen, 4)
-    expect(front.map((column) => column.project)).toEqual(['a', 'c', 'd', 'e'])
-    expect(back.map((column) => column.project)).toEqual(['b'])
+describe('project screen', () => {
+  beforeEach(() => {
+    useLayout.setState({ project: null, groups: {} })
   })
 
-  it('counts a project with attached tabs as two columns', () => {
-    const groups: Record<string, Group> = { a: { tabs: [thread('t')], active: 't', detached: [] } }
-    const seen = { a: 5, b: 4, c: 3, d: 2, e: 1 }
-    const { front, back } = arrange(columns, groups, seen, 4)
-    expect(front.map((column) => column.project)).toEqual(['a', 'b', 'c'])
-    expect(back.map((column) => column.project)).toEqual(['d', 'e'])
+  it('shows one project at a time and keeps each project\'s tabs', () => {
+    const store = useLayout.getState()
+    store.openProject('a')
+    store.openTab('a', thread('t1'))
+    store.openProject('b')
+    expect(useLayout.getState().project).toBe('b')
+    expect(useLayout.getState().groups.a.tabs.map((tab) => tab.id)).toEqual(['t1'])
   })
 
-  it('always shows the latest column even when it is wider than the screen', () => {
-    const groups: Record<string, Group> = { a: { tabs: [thread('t')], active: 't', detached: [] } }
-    const { front } = arrange([{ project: 'a' }], groups, { a: 1 }, 1)
-    expect(front).toHaveLength(1)
+  it('opens a tab without changing the project on screen', () => {
+    const store = useLayout.getState()
+    store.openProject('a')
+    store.openTab('b', thread('t1'))
+    expect(useLayout.getState().project).toBe('a')
+  })
+
+  it('forgets a deleted project and clears the screen if it was showing', () => {
+    const store = useLayout.getState()
+    store.openProject('a')
+    store.openTab('a', thread('t1'))
+    store.forgetProject('a')
+    expect(useLayout.getState().project).toBeNull()
+    expect(useLayout.getState().groups.a).toBeUndefined()
+  })
+
+  it('migrates the saved multi-column layout to the most recently seen project, keeping detached tabs attached', () => {
+    const stored = {
+      columns: [{ project: 'a' }, { project: 'b' }, { project: 'b', tab: 't3' }],
+      seen: { a: 5, b: 9, 'b/t3': 1 },
+      groups: { b: { tabs: [thread('t1'), thread('t3')], active: 't1', detached: ['t3'] } },
+    }
+    const state = migrateLayout(stored)
+    expect(state.project).toBe('b')
+    expect(state.groups.b).not.toHaveProperty('detached')
+    const pane = resolvePane(state.groups.b)
+    expect(pane).toMatchObject({ type: 'leaf', tabs: ['t1', 't3'] })
   })
 })
 
-describe('pane splitting & backward compatibility', () => {
+describe('pane splitting', () => {
   beforeEach(() => {
-    useLayout.setState({ columns: [], groups: {}, seen: {} })
-  })
-
-  it('resolves legacy localStorage groups without a pane field into a single leaf', () => {
-    const legacy: Group = {
-      tabs: [thread('t1'), thread('t2'), thread('t3')],
-      active: 't2',
-      detached: ['t3'],
-    }
-    const pane = resolvePane(legacy)
-    expect(pane).toEqual({
-      type: 'leaf',
-      id: 'pane-main',
-      tabs: ['t1', 't2'],
-      active: 't2',
-    })
+    useLayout.setState({ project: null, groups: {} })
   })
 
   it('splits a single-column attached pane vertically (bottom and top) and horizontally (left and right)', () => {
@@ -116,7 +120,7 @@ describe('pane splitting & backward compatibility', () => {
     }
   })
 
-  it('auto-collapses split when all tabs in a split leaf are closed or detached', () => {
+  it('auto-collapses split when all tabs in a split leaf are closed', () => {
     const store = useLayout.getState()
     store.openTab('p1', thread('t1'))
     store.openTab('p1', thread('t2'))
@@ -131,22 +135,6 @@ describe('pane splitting & backward compatibility', () => {
     if (afterClose.type === 'leaf') {
       expect(afterClose.tabs).toEqual(['t1'])
     }
-
-    // 다시 분할한 뒤 꺼내기(detach)해도 자동으로 합쳐진다
-    useLayout.getState().openTab('p1', thread('t3'))
-    useLayout.getState().splitPane('p1', 't3', afterClose.id, 'right')
-    expect(resolvePane(useLayout.getState().groups.p1)?.type).toBe('split')
-
-    useLayout.getState().detach('p1', 't3')
-    const afterDetach = resolvePane(useLayout.getState().groups.p1)!
-    expect(afterDetach.type).toBe('leaf')
-    expect(useLayout.getState().groups.p1.detached).toEqual(['t3'])
-
-    // 꺼낸 탭을 다시 붙은 패널의 아래쪽으로 끌어 분할하면 detached에서 제거되고 분할된다
-    useLayout.getState().splitPane('p1', 't3', afterDetach.id, 'bottom')
-    expect(useLayout.getState().groups.p1.detached).toEqual([])
-    expect(resolvePane(useLayout.getState().groups.p1)?.type).toBe('split')
-    expect(useLayout.getState().columns.some((col) => col.tab === 't3')).toBe(false)
   })
 
   it('does not split a single-tab leaf with itself', () => {

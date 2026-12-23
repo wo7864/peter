@@ -34,6 +34,9 @@ export interface MockSession {
   running?: boolean
 }
 
+/** Peter 섹션 대화(총책임자). */
+const CHIEF = 'peter-chief'
+
 export class Backend {
   mailData: { status?: unknown; suggested?: unknown[]; applied?: unknown[] } | null = null
   mailCalls: { call: string; body: Record<string, unknown> }[] = []
@@ -213,6 +216,10 @@ export class Backend {
       this.sessions.set(id, { id, title: '토큰 상담', project: '', role: 'thread', events: [] })
       return this.respond(route, { session_id: id })
     }
+    if (path === '/api/peter') {
+      if (!this.sessions.has(CHIEF)) this.sessions.set(CHIEF, { id: CHIEF, title: 'Peter', project: 'peter-chief', role: 'coordinator', events: [] })
+      return this.respond(route, { project: 'peter-chief', session: CHIEF })
+    }
     if (path === '/api/brief') return this.respond(route, { ...BRIEF, wake: this.wake, suggestion: this.suggestion, goal: this.goal })
     if (path === '/api/brief/goals') {
       if (method === 'POST') {
@@ -239,9 +246,9 @@ export class Backend {
       if (!this.suggestion || this.suggestion.id !== change.id) return this.respond(route, '이미 처리한 제안이에요.', 409)
       this.suggestionReplies.push(change)
       if (change.action === 'accept') {
-        const session = this.projects.find((p) => p.is_default)?.coordinator
-        if (!session) return this.respond(route, '기본 대화를 찾지 못했어요.', 409)
-        const text = `[Peter 탭] ${this.suggestion.prompt}`
+        if (!this.sessions.has(CHIEF)) this.sessions.set(CHIEF, { id: CHIEF, title: 'Peter', project: 'peter-chief', role: 'coordinator', events: [] })
+        const session = CHIEF
+        const text = this.suggestion.prompt
         this.sent.push({ session, text })
         this.converse(session, text)
       }

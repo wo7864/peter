@@ -85,6 +85,8 @@ export interface Overview {
   running: Work[]
   done: Work[]
   today: Line[]
+  /** 오늘 남은 일정이 없을 때 가장 가까운 앞날 일정. */
+  next?: Line | null
   notes: Line[]
   problems: string[]
 }

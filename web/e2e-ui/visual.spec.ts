@@ -24,17 +24,6 @@ test.describe('데스크톱', () => {
     await expect(page).toHaveScreenshot('workspace.png')
   })
 
-  test('여러 칸과 뒤 칸', async ({ page, backend }) => {
-    backend.addProject({ name: '넷째', color: '#c7a6ff' })
-    backend.addProject({ name: '다섯째', color: '#d9c27f' })
-    await page.goto('/')
-    const side = page.getByRole('navigation', { name: '프로젝트' })
-    for (const name of ['쇼핑몰 리뉴얼', '가계부', '넷째', '다섯째']) await side.getByTitle(name).click()
-    await expect(page.getByLabel('뒤 칸')).toBeVisible()
-    await settle(page)
-    await expect(page).toHaveScreenshot('columns-and-back-stack.png')
-  })
-
   test('스레드 칸', async ({ page }) => {
     await page.goto('/')
     await page.getByRole('navigation', { name: '프로젝트' }).getByTitle('쇼핑몰 리뉴얼').click()

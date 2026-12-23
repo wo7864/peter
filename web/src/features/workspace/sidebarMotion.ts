@@ -7,7 +7,7 @@ const SIDE = '.sidebar:not(.motion-ghost), .titlebar-side:not(.motion-ghost)'
 
 export function withSidebarMotion(change: () => void): void {
   for (const ghost of document.querySelectorAll('.sidebar.motion-ghost, .titlebar-side.motion-ghost')) ghost.remove()
-  const columns = document.querySelector<HTMLElement>('.columns')
+  const columns = document.querySelector<HTMLElement>('.project-view')
   const page = document.querySelector<HTMLElement>('.shell > .page')
   const boxes = columns && readBoxes(columns)
   const left = page?.getBoundingClientRect().left
