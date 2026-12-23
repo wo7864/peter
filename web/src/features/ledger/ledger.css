@@ -32,6 +32,7 @@
 .ledger-total strong { font-size: calc(24 / 14 * var(--fs)); font-weight: 600; font-variant-numeric: tabular-nums; }
 .ledger-actions { margin-left: auto; display: flex; align-items: center; gap: 8px; }
 .ledger-status { margin: 12px 0 0; color: var(--muted); font-size: calc(12 / 14 * var(--fs)); }
+.ledger-status.warn { color: var(--warn); }
 .ledger-chip { height: auto; padding: 5px 12px; border-color: var(--border-strong); border-radius: 99px; background: none; color: var(--wait); font-size: calc(12 / 14 * var(--fs)); white-space: nowrap; }
 .ledger-icon { width: 36px; padding: 0; display: grid; place-items: center; border: none; background: none; color: var(--muted); }
 .ledger-chip:hover, .ledger-icon:hover, .ledger-icon[aria-pressed='true'], .ledger-icon[aria-expanded='true'] { background: var(--surface); }

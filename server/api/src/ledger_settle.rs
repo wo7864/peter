@@ -133,7 +133,9 @@ fn message(report: &Report) -> PushMessage {
     let day = NaiveDate::parse_from_str(&report.date, "%Y-%m-%d")
         .map(|date| format!("{}월 {}일", chrono::Datelike::month(&date), chrono::Datelike::day(&date)))
         .unwrap_or_else(|_| report.date.clone());
-    let head = if report.count == 0 {
+    let head = if report.count == 0 && !report.facts.unread.is_empty() {
+        "확인 필요 · 읽지 못한 시간 있음".to_owned()
+    } else if report.count == 0 {
         "결제 없음".to_owned()
     } else {
         format!("{} · {}건", ledger::won(report.spent), report.count)

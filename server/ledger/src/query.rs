@@ -125,6 +125,17 @@ fn describe(span: Option<(NaiveDate, NaiveDate)>) -> String {
 }
 
 pub fn query(ledger: &Ledger, input: &QueryInput) -> Result<String, String> {
+    let mut out = query_rows(ledger, input)?;
+    // 최근 한 달 안에 채팅방을 읽지 못한 시간이 있으면, 없다·적다는 답을 단정하지 못하게 알린다.
+    let today = chrono::Local::now().date_naive();
+    let gaps = ledger.unread(today - chrono::Days::new(31), today);
+    if !gaps.is_empty() {
+        out.push_str(&format!("{}. 내역이 없거나 적다고 단정하지 말고 이 점을 함께 알린다.\n", crate::unread_sentence(&gaps)));
+    }
+    Ok(out)
+}
+
+fn query_rows(ledger: &Ledger, input: &QueryInput) -> Result<String, String> {
     let group_by = input.group_by.as_deref();
     if let Some(name) = group_by
         && !["merchant", "category", "month", "day"].contains(&name)

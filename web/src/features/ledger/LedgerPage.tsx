@@ -125,13 +125,19 @@ export function LedgerPage() {
             눌러야만 엽니다. 카카오톡이 앞으로 나옵니다
           </p>
         )}
+        {data?.unread && data.unread.length > 0 && (
+          <p className="ledger-status warn">
+            삼성카드 채팅방을 읽지 못한 시간이 있어 결제가 빠졌을 수 있어요: {data.unread.slice(0, 3).join(', ')}
+            {data.unread.length > 3 && ` 외 ${data.unread.length - 3}곳`}
+          </p>
+        )}
         {(error || view.error) && <p className="hint error">{error ?? view.error}</p>}
         <div className="ledger-body">
           <LedgerMail />
           {month === thisMonth() && reports.data && <Settlements reports={reports.data} />}
           {data && data.days.length === 0 && (
             <p className="ledger-empty">
-              이 달 내역이 없습니다.
+              {data.unread?.length ? '읽은 내역이 없습니다. 결제가 없었다고 확신할 수 없어요.' : '이 달 내역이 없습니다.'}
               {month === thisMonth() && ` 카카오톡에서 '${status.data?.chat_title ?? '삼성카드'}' 채팅방을 열어 두면 결제 알림을 읽어 옵니다.`}
             </p>
           )}
