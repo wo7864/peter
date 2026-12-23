@@ -80,9 +80,26 @@ function Home({ mobile, onView, onOpen, onOpenSession }: Required<Omit<Props, 'v
   const asks = data?.asks.filter((ask) => !mine(ask.session) && !answered.includes(keyOf(ask))) ?? []
   const team = data ? teamOf(data.running.filter((work) => !mine(work.session)), data.done) : []
   const lines = (list: Line[]) => list.map((line, index) => <LineRow key={`${line.kind}:${index}`} line={line} onOpen={onOpen} />)
+  const teamSection = team.length > 0 && data && (
+    <Section title="팀 현황">
+      {team.map((group) => (
+        <TeamRow key={group.name} group={group} now={data.now} onOpenSession={onOpenSession} />
+      ))}
+    </Section>
+  )
   const aside = data && (
     <>
-      <Section title="오늘">{data.today.length > 0 ? lines(data.today) : <li className="pt-none">남은 일정이 없어요.</li>}</Section>
+      <Section title="오늘">
+        {data.today.length > 0 ? (
+          lines(data.today)
+        ) : (
+          <>
+            <li className="pt-none">남은 일정이 없어요.</li>
+            {data.next && <LineRow line={data.next} onOpen={onOpen} />}
+          </>
+        )}
+      </Section>
+      {!mobile && teamSection}
       {data.notes.length > 0 && <Section title="살펴본 것">{lines(data.notes)}</Section>}
       {data.problems.map((problem) => (
         <p key={problem} className="pt-none">
@@ -138,15 +155,9 @@ function Home({ mobile, onView, onOpen, onOpenSession }: Required<Omit<Props, 'v
                   </Section>
                 )}
                 {(data.confirms?.length ?? 0) > 0 && <Section title="확인할 메일">{lines(data.confirms ?? [])}</Section>}
-                {team.length > 0 && (
-                  <Section title="팀 현황">
-                    {team.map((group) => (
-                      <TeamRow key={group.name} group={group} now={data.now} onOpenSession={onOpenSession} />
-                    ))}
-                  </Section>
-                )}
+                {mobile && teamSection}
                 {mobile && aside}
-                {chief && <Conversation sessionId={chief.session} project={chief.project} scroller={scroller} />}
+                {chief && <Conversation sessionId={chief.session} project={chief.project} scroller={scroller} openAtEnd={!mobile} />}
               </div>
               {!mobile && <aside>{aside}</aside>}
             </div>
@@ -266,7 +277,7 @@ function LineRow({ line, onOpen }: { line: Line; onOpen: (href: string) => void 
 const SHOWN_ITEMS = 40
 
 /** Peter와 나눈 대화. 보고 아래로 이어지고, 일을 넘긴 곳은 작은 표시로만 보인다. */
-function Conversation({ sessionId, project, scroller }: { sessionId: string; project: string; scroller: RefObject<HTMLDivElement | null> }) {
+function Conversation({ sessionId, project, scroller, openAtEnd }: { sessionId: string; project: string; scroller: RefObject<HTMLDivElement | null>; openAtEnd: boolean }) {
   useChatSession(sessionId, project, () => undefined)
   const items = useChatStore((state) => state.items)
   const running = useChatStore((state) => state.running)
@@ -275,14 +286,15 @@ function Conversation({ sessionId, project, scroller }: { sessionId: string; pro
   const last = items.at(-1)
   const started = useRef(false)
   useEffect(() => {
-    // 처음 기록을 받았을 때는 보고가 먼저 보이게 그대로 두고, 그 뒤 새 말이 오면 아래로 내린다.
+    // 처음 기록을 받았을 때: 넓은 화면은 최근 대화가 보이게 맨 아래로(보고는 오른쪽 칸에 따라다닌다), 휴대폰은 보고가 먼저 보이게 그대로 둔다. 그 뒤 새 말이 오면 아래로 내린다.
     if (!loaded) return
     if (!started.current) {
       started.current = true
+      if (openAtEnd) scroller.current?.scrollTo({ top: scroller.current.scrollHeight })
       return
     }
     scrollDown(scroller.current)
-  }, [last, running, loaded, scroller])
+  }, [last, running, loaded, scroller, openAtEnd])
   const shown = items.filter(visible)
   const cut = all ? 0 : Math.max(0, shown.length - SHOWN_ITEMS)
   if (!loaded || (shown.length === 0 && !running)) return null

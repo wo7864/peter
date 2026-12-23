@@ -114,5 +114,5 @@
 .pt-relay[open] summary .icon { transform: rotate(90deg); }
 .pt-relay[open] > :not(summary) { margin-top: 8px; padding: 2px 0 2px 12px; border-left: 2px solid var(--border-strong); color: var(--text); font-size: var(--fs); overflow-wrap: anywhere; word-break: keep-all; }
 .pt-busy { margin: 0; color: var(--muted); font-size: calc(12.5 / 14 * var(--fs)); }
-.pt-grid > aside { padding-top: 14px; }
-.pt[data-mobile] .pt-grid > aside { padding-top: 0; }
+.pt-grid > aside { padding-top: 14px; position: sticky; top: 0; max-height: calc(100dvh - 140px); overflow-y: auto; }
+.pt[data-mobile] .pt-grid > aside { padding-top: 0; position: static; max-height: none; overflow: visible; }

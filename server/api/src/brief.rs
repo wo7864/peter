@@ -42,6 +42,8 @@ const KEEP_ALERTED: usize = 400;
 const LATE_HOURS: i64 = 4;
 /// 끝난 일은 어제 이 시각부터 보여 준다.
 const NIGHT_HOUR: u32 = 22;
+/// 오늘 일정이 없을 때 가까운 일정을 찾아볼 날 수.
+const NEXT_DAYS: u64 = 60;
 const MAX_DONE: usize = 6;
 const BODY_CHARS: usize = 160;
 const WEEKDAYS: [&str; 7] = ["월", "화", "수", "목", "금", "토", "일"];
@@ -215,6 +217,8 @@ pub struct Overview {
     running: Vec<Work>,
     done: Vec<Work>,
     today: Vec<Line>,
+    /// 오늘 남은 일정이 없을 때, 앞으로 가장 가까운 일정. 등록한 일정을 공휴일보다 먼저 고른다.
+    next: Option<Line>,
     notes: Vec<Line>,
     /// 읽지 못한 기능. 화면에 알린다.
     problems: Vec<String>,
@@ -387,6 +391,55 @@ impl Brief {
         Ok(list)
     }
 
+    /// 내일부터 두 달 안에서 가장 가까운 일정. 직접 등록한 일정이 있으면 공휴일은 건너뛴다.
+    fn next_event(&self, now: DateTime<Local>) -> Result<Option<Line>, String> {
+        let today = now.date_naive();
+        let from = day_start(today + Days::new(1));
+        let to = day_start(today + Days::new(NEXT_DAYS));
+        let service = &self.sources.calendar;
+        let holidays: Vec<_> = service
+            .calendars()
+            .map_err(|error| error.to_string())?
+            .into_iter()
+            .filter(|view| is_holiday(&view.calendar))
+            .map(|view| view.calendar.id)
+            .collect();
+        let mut found: Vec<_> = service
+            .list_events(from, to, &EventFilter::default())
+            .map_err(|error| error.to_string())?
+            .into_iter()
+            .filter_map(|event| Some((starts_at(&event)?, event)))
+            .collect();
+        found.sort_by_key(|(at, _)| *at);
+        let pick = found
+            .iter()
+            .position(|(_, event)| !holidays.contains(&event.calendar_id))
+            .unwrap_or(0);
+        let Some((at, event)) = found.into_iter().nth(pick) else {
+            return Ok(None);
+        };
+        let date = DateTime::from_timestamp_millis(at)
+            .map_or(today, |at| at.with_timezone(&Local).date_naive());
+        let ahead = (date - today).num_days();
+        let weekday = ["월", "화", "수", "목", "금", "토", "일"]
+            [date.weekday().num_days_from_monday() as usize];
+        let when = format!("{}월 {}일({weekday})", date.month(), date.day());
+        let title = match DateTime::from_timestamp_millis(at) {
+            Some(start) if !event.all_day => format!(
+                "{when} {} {}",
+                start.with_timezone(&Local).format("%H:%M"),
+                event.title
+            ),
+            _ => format!("{when} {}", event.title),
+        };
+        Ok(Some(Line {
+            kind: "calendar",
+            title,
+            detail: if ahead == 1 { "내일".into() } else { format!("{ahead}일 뒤") },
+            href: "#calendar",
+        }))
+    }
+
     /// 오늘 남은 일정.
     fn events(&self, now: DateTime<Local>) -> Result<Vec<Line>, String> {
         let end = day_start(now.date_naive() + Days::new(1));
@@ -457,6 +510,14 @@ impl Brief {
             }
             Err(error) => note("구직", error),
         }
+        let next = if lines.is_empty() {
+            self.next_event(now).unwrap_or_else(|error| {
+                note("캘린더", error);
+                None
+            })
+        } else {
+            None
+        };
         let mut confirms = Vec::new();
         match self.sources.mail.as_ref().map(|mail| mail.for_brief()) {
             Some(Ok(found)) => {
@@ -487,6 +548,7 @@ impl Brief {
             running,
             done,
             today: lines,
+            next,
             notes,
             problems,
         }
@@ -759,6 +821,27 @@ fn push(title: String, body: &str, tag: String, url: String) -> PushMessage {
         body,
         tag,
         url,
+    }
+}
+
+/// 공휴일 캘린더인지(읽기 전용이고 이름이나 Google ID에 공휴일 표시가 있다).
+fn is_holiday(calendar: &::domain::calendar::Calendar) -> bool {
+    !calendar.access.writable()
+        && (calendar.name.contains("공휴일")
+            || calendar.name.to_lowercase().contains("holiday")
+            || calendar
+                .remote_id
+                .as_deref()
+                .is_some_and(|id| id.contains("holiday")))
+}
+
+/// 일정 시작 시각(Unix 밀리초).
+fn starts_at(event: &::domain::calendar::EventView) -> Option<i64> {
+    if event.all_day {
+        let date = NaiveDate::parse_from_str(&event.start, "%Y-%m-%d").ok()?;
+        Some(day_start(date))
+    } else {
+        Some(DateTime::parse_from_rfc3339(&event.start).ok()?.timestamp_millis())
     }
 }
 
@@ -1077,6 +1160,7 @@ mod tests {
             running: Vec::new(),
             done: Vec::new(),
             today: vec![line("calendar", "11:00 치과")],
+            next: None,
             notes: vec![line("ledger", "어제 1,000원"), line("jobs", "답 없는 곳 1곳")],
             problems: Vec::new(),
         };
