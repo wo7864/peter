@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent, type ReactNode, type RefObject } from 'react'
+import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode, type RefObject } from 'react'
 import { getJson, postJson } from '../../shared/api/http'
 import { getPushState, onPushOpen, type PushState } from '../../shared/platform/push'
 import { usePolled } from '../../shared/api/usePolled'
@@ -65,6 +65,26 @@ function Home({ mobile, onView, onOpen, onOpenSession }: Required<Omit<Props, 'v
   /** 방금 답한 질문. 서버가 반영할 때까지 다시 보이지 않게 한다. */
   const [answered, setAnswered] = useState<string[]>([])
   const scroller = useRef<HTMLDivElement>(null)
+  /** 넓은 화면에서 대화를 내리면 위 고정 줄을 한 줄로 줄인다. 오르내림이 맞물려 떨리지 않게 문턱을 둘로 둔다. */
+  const [stuck, setStuck] = useState(false)
+  /** 최근 대화에서 멀리 올라와 있으면 아래로 가는 단추를 보인다. */
+  const [away, setAway] = useState(false)
+  const onScroll = useCallback(() => {
+    const element = scroller.current
+    if (!element) return
+    const top = element.scrollTop
+    setStuck((was) => (was ? top > 24 : top > 140))
+    setAway(element.scrollHeight - top - element.clientHeight > 600)
+  }, [])
+  // 보고나 대화가 늘고 줄 때도 단추를 맞춘다(휴대폰은 처음에 보고부터 보여 스크롤이 없다).
+  useEffect(() => {
+    const content = scroller.current?.firstElementChild
+    if (!content) return
+    const observer = new ResizeObserver(() => onScroll())
+    observer.observe(content)
+    return () => observer.disconnect()
+    // Peter 대화가 붙으면 화면이 새로 그려져 스크롤 칸도 바뀐다.
+  }, [onScroll, chief])
   const [device, setDevice] = useState<PushState>()
   useEffect(() => {
     const check = () => {
@@ -131,8 +151,8 @@ function Home({ mobile, onView, onOpen, onOpenSession }: Required<Omit<Props, 'v
   )
 
   const page = (
-    <div className="pt" data-mobile={mobile || undefined}>
-      <div className="pt-scroll m-scroll" ref={scroller}>
+    <div className="pt" data-mobile={mobile || undefined} data-stuck={(!mobile && stuck) || undefined}>
+      <div className="pt-scroll m-scroll" ref={scroller} onScroll={onScroll}>
         <div className="pt-wide">
           <header className="pt-head">
             <span>{data && [dayName(data.now), data.reported_at && !mobile && `${clock(data.reported_at)} 보고`, `${clock(data.now)} 새로 고침`].filter(Boolean).join(' · ')}</span>
@@ -203,6 +223,11 @@ function Home({ mobile, onView, onOpen, onOpenSession }: Required<Omit<Props, 'v
           )}
         </div>
       </div>
+      {chief && away && (
+        <button type="button" className="pt-jump" aria-label="최근 대화로" title="최근 대화로" onClick={() => scrollDown(scroller.current)}>
+          <Icon name="down" size={18} />
+        </button>
+      )}
       {chief && <Composer session={chief.session} project={chief.project} onSent={() => scrollDown(scroller.current)} />}
     </div>
   )
@@ -339,7 +364,7 @@ function Conversation({ sessionId, project, scroller, openAtEnd }: { sessionId: 
   if (!loaded || (shown.length === 0 && !running)) return null
   return (
     <section className="pt-talk" aria-label="Peter와 나눈 대화">
-      <div className="pt-divider">대화</div>
+      <div className="pt-divider" />
       {cut > 0 && (
         <button type="button" className="pt-quiet pt-more" onClick={() => setAll(true)}>
           지난 대화 {cut}개 더 보기

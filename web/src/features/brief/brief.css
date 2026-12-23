@@ -123,3 +123,32 @@
 .pt:not([data-mobile]) .pt-pin { position: sticky; top: 34px; z-index: 2; background: var(--bg); padding-bottom: 12px; margin-bottom: 18px; border-bottom: 1px solid var(--border); }
 .pt:not([data-mobile]) .pt-pin .pt-headline { margin-bottom: 14px; }
 .pt:not([data-mobile]) .pt-grid > aside { top: 34px; max-height: calc(100dvh - 180px); }
+
+/* 날짜 줄 높이에 맞춰 고정 줄이 그 밑에 붙는다(겹쳐 잘리지 않게). */
+.pt:not([data-mobile]) .pt-head { height: 44px; box-sizing: border-box; }
+.pt:not([data-mobile]) .pt-pin { top: 44px; display: flow-root; padding-bottom: 0; }
+.pt:not([data-mobile]) .pt-grid > aside { top: 44px; max-height: calc(100dvh - 190px); }
+.pt:not([data-mobile]) .pt-pin .pt-wake { margin-bottom: 0; border-bottom: 0; }
+.pt-pin .pt-headline { transition: font-size 0.15s, margin 0.15s; }
+/* 대화를 내린 동안: 한 줄 요약은 한 줄로. */
+.pt[data-stuck] .pt-pin .pt-headline { margin: 8px 0 6px; overflow: hidden; font-size: calc(17 / 14 * var(--fs)); text-overflow: ellipsis; white-space: nowrap; }
+/* 위 고정 줄이 이미 경계라, 대화 앞 구분선은 휴대폰에서만 그린다. */
+.pt:not([data-mobile]) .pt-divider { display: none; }
+.pt[data-mobile] .pt-divider { height: 1px; background: var(--border); }
+.pt[data-mobile] .pt-divider::before, .pt[data-mobile] .pt-divider::after { display: none; }
+.pt[data-mobile] .pt-pin > .pt-quiet { margin-left: -10px; }
+/* 팀 현황은 두 줄까지만. */
+.pt aside .pt-row .pt-main > small { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+/* 오른쪽 칸 스크롤 막대는 올렸을 때만. */
+.pt-grid > aside { scrollbar-width: thin; scrollbar-color: transparent transparent; }
+.pt-grid > aside:hover { scrollbar-color: var(--border-strong) transparent; }
+/* 입력창은 대화 칸 너비에 맞춘다. */
+.pt:not([data-mobile]) > .pt-composer { padding-right: calc(36px + 290px + 64px); }
+@media (max-width: 1180px) { .pt:not([data-mobile]) > .pt-composer { padding-right: calc(36px + 240px + 36px); } }
+/* 최근 대화로 내려가는 단추. */
+.pt { position: relative; }
+.pt-jump { position: absolute; z-index: 4; bottom: 88px; left: 50%; display: grid; place-items: center; width: 36px; height: 36px; padding: 0; border: 1px solid var(--border-strong); border-radius: 50%; background: var(--bg); color: var(--muted); box-shadow: 0 2px 10px rgb(0 0 0 / 0.18); transform: translateX(-50%); }
+.pt-jump:hover { color: var(--text); }
+.pt:not([data-mobile]) .pt-jump { left: calc(max(36px, (100% - 1140px) / 2 + 36px) + (min(100%, 1140px) - 72px - 354px) / 2); }
+@media (max-width: 1180px) { .pt:not([data-mobile]) .pt-jump { left: calc(36px + (100% - 72px - 276px) / 2); } }
+.pt[data-mobile] .pt-jump { bottom: 74px; }
