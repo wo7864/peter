@@ -3,13 +3,15 @@
 
 mod classify;
 mod oauth;
+mod push;
 mod service;
 mod store;
 #[cfg(test)]
 mod tests;
 
 pub use classify::{Fields, Kind, Stage};
-pub use oauth::{OAuthClient, SCOPE};
+pub use oauth::{OAuthClient, PUBSUB_SCOPE, SCOPE};
+pub use push::Push;
 pub use service::{
     ApplyRequest, CalendarEvent, CalendarPort, Judge, MailAccess, MailService, MailStatus,
     SuggestionView,

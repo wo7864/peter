@@ -70,14 +70,25 @@ pub fn build(
         .as_ref()
         .map(|google| &google.credentials)
         .or_else(|| config.gmail.as_ref().map(|gmail| &gmail.credentials));
+    // 새 메일 실시간 알림: Pub/Sub이 켜진 Google Cloud 프로젝트 id를 주면 켠다.
+    let push = std::env::var("PETER_GMAIL_PUBSUB_PROJECT")
+        .ok()
+        .map(|project| project.trim().to_owned())
+        .filter(|project| !project.is_empty())
+        .map(|project| mail::Push {
+            project,
+            base: mail::Push::DEFAULT_BASE.to_owned(),
+        });
     let access = credentials.map(|credentials| MailAccess {
         client: OAuthClient {
             client_id: credentials.client_id.clone(),
             client_secret: credentials.client_secret.clone(),
             token_url: credentials.token_url.clone(),
             redirect_uri: format!("http://127.0.0.1:{port}/api/mail/oauth/callback"),
+            pubsub: push.is_some(),
         },
         api_base: ::gmail::GmailConfig::DEFAULT_API_BASE.to_owned(),
+        push,
     });
     Ok(Arc::new(MailService::new(
         Arc::new(store),

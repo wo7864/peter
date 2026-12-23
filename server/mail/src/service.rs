@@ -57,6 +57,8 @@ pub trait Judge: Send + Sync {
 pub struct MailAccess {
     pub client: OAuthClient,
     pub api_base: String,
+    /// 새 메일을 바로 알려 받는 설정. 없으면 5분마다 확인한다.
+    pub push: Option<crate::Push>,
 }
 
 #[derive(Debug, Serialize)]
@@ -376,6 +378,41 @@ impl MailService {
 
     /// 5분마다, 또는 연결 직후에 동기화한다. 끝나지 않는다.
     pub async fn run(self: Arc<Self>) {
+        tokio::join!(self.poll(), self.listen());
+    }
+
+    /// 실시간 알림이 켜져 있으면 알림이 올 때마다 동기화를 깨운다. 꺼져 있으면 바로 끝난다.
+    async fn listen(&self) {
+        let Some(push) = self.access.as_ref().and_then(|access| access.push.clone()) else {
+            return;
+        };
+        let http = reqwest::Client::new();
+        let mut renewed: Option<Instant> = None;
+        loop {
+            let Some(client) = lock(&self.gmail).clone() else {
+                renewed = None;
+                tokio::time::sleep(Duration::from_secs(30)).await;
+                continue;
+            };
+            let step = async {
+                if renewed.is_none_or(|at| at.elapsed() >= crate::push::RENEW) {
+                    crate::push::setup(&push, &client, &http).await?;
+                    renewed = Some(Instant::now());
+                }
+                crate::push::wait(&push, &client, &http).await
+            };
+            match step.await {
+                Ok(0) => {}
+                Ok(_) => self.wake.notify_one(),
+                Err(error) => {
+                    tracing::warn!(%error, "mail push failed");
+                    tokio::time::sleep(Duration::from_secs(60)).await;
+                }
+            }
+        }
+    }
+
+    async fn poll(&self) {
         loop {
             if let Err(error) = self.sync().await {
                 tracing::warn!(%error, "mail sync failed");

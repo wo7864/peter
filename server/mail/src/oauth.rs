@@ -13,6 +13,8 @@ use sha2::{Digest, Sha256};
 use crate::Result;
 
 pub const SCOPE: &str = "https://www.googleapis.com/auth/gmail.readonly";
+/// 실시간 알림(Pub/Sub 구독)을 만들고 읽는 데 쓴다. 알림을 켠 경우에만 함께 요청한다.
+pub const PUBSUB_SCOPE: &str = "https://www.googleapis.com/auth/pubsub";
 const AUTH_URL: &str = "https://accounts.google.com/o/oauth2/v2/auth";
 /// 동의 화면에서 돌아오기를 기다리는 시간.
 const PENDING: Duration = Duration::from_secs(10 * 60);
@@ -24,6 +26,8 @@ pub struct OAuthClient {
     pub token_url: String,
     /// 예: `http://127.0.0.1:7878/api/mail/oauth/callback`
     pub redirect_uri: String,
+    /// 실시간 알림을 켠 경우 동의 화면에 Pub/Sub 권한도 올린다.
+    pub pubsub: bool,
 }
 
 struct Pending {
@@ -50,13 +54,18 @@ impl Consent {
     pub fn start(&self, client: &OAuthClient) -> Result<String> {
         let (state, verifier) = (random(), random());
         let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
+        let scope = if client.pubsub {
+            format!("{SCOPE} {PUBSUB_SCOPE}")
+        } else {
+            SCOPE.to_owned()
+        };
         let url = reqwest::Url::parse_with_params(
             AUTH_URL,
             &[
                 ("client_id", client.client_id.as_str()),
                 ("redirect_uri", client.redirect_uri.as_str()),
                 ("response_type", "code"),
-                ("scope", SCOPE),
+                ("scope", scope.as_str()),
                 ("access_type", "offline"),
                 ("prompt", "consent"),
                 ("state", state.as_str()),
