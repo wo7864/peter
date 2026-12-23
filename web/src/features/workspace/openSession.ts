@@ -17,6 +17,11 @@ export function threadTab(session: string, title: string | null): PaneTab {
 export async function openSession(id: string): Promise<void> {
   const session = await findSession(id)
   if (!session) return
+  // Peter 총책임자 프로젝트는 목록에 없다. 그 대화(Peter 대화·작업자)는 Peter 화면에서 본다.
+  if (!useProjects.getState().list.some((item) => item.project.id === session.project)) {
+    window.location.hash = '#peter'
+    return
+  }
   const layout = useLayout.getState()
   layout.openProject(session.project)
   if (session.role !== 'coordinator') layout.openTab(session.project, threadTab(session.id, session.title))
@@ -27,7 +32,7 @@ export async function findSession(id: string): Promise<(SessionInfo & { project:
   try {
     const sessions = await getJson<SessionInfo[]>('/api/sessions')
     const session = sessions.find((item) => item.id === id)
-    void useProjects.getState().refresh()
+    await useProjects.getState().refresh()
     if (session?.project) return { ...session, project: session.project }
     showToast('대화를 아직 찾을 수 없습니다. 잠시 뒤 다시 열어 보세요.', 'error')
   } catch (cause) {
