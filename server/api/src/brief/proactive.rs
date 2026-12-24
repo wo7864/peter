@@ -90,6 +90,15 @@ pub(super) struct Suggestion {
 }
 
 impl Suggestion {
+    /// 수락했을 때 대화창에 보이는 말. 모델에게 가는 지시문(`prompt`)은 보이지 않는다.
+    fn shown(&self) -> String {
+        if self.label.is_empty() {
+            self.question.clone()
+        } else {
+            format!("{} · {}", self.label, self.question)
+        }
+    }
+
     pub(super) fn matches(&self, message: &PushMessage, settings: &Settings, at: i64) -> bool {
         self.visible(settings, at) && self.notification() == *message
     }
@@ -200,7 +209,11 @@ impl Saved {
         true
     }
 
-    fn respond(&mut self, now: DateTime<Local>, request: &Reply) -> Result<String, &'static str> {
+    fn respond(
+        &mut self,
+        now: DateTime<Local>,
+        request: &Reply,
+    ) -> Result<(String, String), &'static str> {
         let item = self
             .suggestion
             .as_mut()
@@ -223,7 +236,7 @@ impl Saved {
                 }
             }
         }
-        Ok(item.prompt.clone())
+        Ok((item.shown(), item.prompt.clone()))
     }
 }
 
@@ -391,17 +404,17 @@ pub async fn dismiss(State(state): State<AppState>, Json(request): Json<Reply>) 
     } else {
         None
     };
-    let prompt = match state
+    let (shown, prompt) = match state
         .brief
         .commit(|saved| saved.respond(Local::now(), &request))
     {
-        Ok(prompt) => prompt,
+        Ok(sent) => sent,
         Err(error) => return error.into_response(),
     };
     if let Some(session) = target {
         state
             .projects
-            .send_from_user(&session, prompt, Vec::new(), None);
+            .send_with_hidden_context(&session, shown, prompt);
     }
     Json(true).into_response()
 }
@@ -481,7 +494,7 @@ mod tests {
                 )
                 .is_err()
         );
-        assert_eq!(saved.respond(now, &request), Ok("점검".into()));
+        assert_eq!(saved.respond(now, &request), Ok((String::new(), "점검".into())));
         assert!(saved.respond(now, &request).is_err());
     }
     #[test]

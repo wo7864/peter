@@ -993,6 +993,16 @@ impl ProjectService {
         self.send_from_user(session, text, attachments, None);
     }
 
+    /// 화면에는 `shown`만 사용자 말풍선으로 보이고, 모델에는 `text`가 간다.
+    /// Peter가 대신 만든 지시문(작업 ID가 든 것 등)을 사용자가 쓴 말처럼 보이지 않게 한다.
+    pub fn send_with_hidden_context(&self, session: &Session, shown: String, text: String) {
+        if let Some(brief) = self.link(session.id()).and_then(|link| link.pending) {
+            let _ = self.store.set_pending(session.id(), None);
+            self.dispatch(session, brief);
+        }
+        self.deliver_with_attachments(session, shown, text, None, Vec::new(), None);
+    }
+
     /// [`Self::send_with_attachments`]에, 음성으로 보냈으면 녹음 길이(ms)를 더한다.
     pub fn send_from_user(
         &self,

@@ -68,10 +68,14 @@ pub(super) fn quota(now: DateTime<Local>, warning: Warning) -> Suggestion {
     }
 }
 
+/// 모든 지시문 끝에 붙인다. 작업 ID는 모델이 대화를 찾는 데만 쓰고 사용자에게는 보이지 않는다.
+const STYLE: &str = " 답에는 작업 ID나 UUID를 쓰지 말고 작업 제목으로 부르세요. 마크다운 기호(**, `)는 쓰지 말고 쉬운 말로 짧게 쓰세요.";
+
+/// 모델이 대화를 찾아 읽도록 `제목(ID)`로 적는다. 이 글은 화면에 나오지 않는다.
 fn session_ids<'a>(items: impl Iterator<Item = &'a Work>) -> String {
     items
         .take(6)
-        .map(|item| item.session.as_str())
+        .map(|item| format!("{}({})", item.title, item.session.as_str()))
         .collect::<Vec<_>>()
         .join(", ")
 }
@@ -87,7 +91,7 @@ fn review(view: &Overview, settings: &Settings) -> Option<Suggestion> {
             label: "중단 원인 확인".into(),
             detail: "작업 기록 · 오류와 한도 확인".into(),
             prompt: format!(
-                "중단된 작업 대화({ids})에서 마지막으로 성공한 단계와 중단 원인을 확인해 주세요. 이미 수행한 작업을 중복하지 않도록 안전하게 이어 갈 단계 하나를 추천하고, 실행이나 재시도는 하지 마세요."
+                "중단된 작업 대화({ids})에서 마지막으로 성공한 단계와 중단 원인을 확인해 주세요. 이미 수행한 작업을 중복하지 않도록 안전하게 이어 갈 단계 하나를 추천하고, 실행이나 재시도는 하지 마세요.{STYLE}"
             ),
             ..Default::default()
         });
@@ -108,9 +112,9 @@ fn review(view: &Overview, settings: &Settings) -> Option<Suggestion> {
             completed.len()
         ),
         label: "결과 검토".into(),
-        detail: "개발 작업 · 테스트와 배포 여부 확인".into(),
+        detail: "작업 기록 · 확인된 결과 정리".into(),
         prompt: format!(
-            "최근 작업 대화({ids})를 읽고 각 작업을 ‘구현 완료 / 테스트 통과 / 실제 배포’로 나눠 근거가 있는 항목만 표시해 주세요. 확인할 수 없는 부분과 다음에 할 일 하나를 알려 주세요. 코드를 바꾸거나 배포하지는 마세요."
+            "최근 작업 대화({ids})를 읽고 각 작업이 무엇이었는지와 실제로 확인된 결과만 알려 주세요. 코드 작업이면 ‘구현 완료 / 테스트 통과 / 실제 배포’로 나누고, 일정·메일·구직 정리 같은 일상 작업이면 ‘한 일 / 확인된 결과’로 나누세요. 근거 없는 항목은 적지 말고, 확인할 수 없는 부분과 다음에 할 일 하나를 알려 주세요. 코드를 바꾸거나 배포하지는 마세요.{STYLE}"
         ),
         ..Default::default()
     })
@@ -144,7 +148,7 @@ fn candidate(
             .asks
             .iter()
             .take(6)
-            .map(|ask| ask.session.as_str())
+            .map(|ask| format!("{}({})", ask.title.as_deref().unwrap_or("제목 없음"), ask.session.as_str()))
             .collect::<Vec<_>>()
             .join(", ");
         return Some(Suggestion {
@@ -156,7 +160,7 @@ fn candidate(
             detail: "작업 대기 · 선택지 비교".into(),
             label: "우선순위 보기".into(),
             prompt: format!(
-                "답을 기다리는 작업({ids})에서 먼저 결정하면 다른 작업도 진행되는 항목 하나를 골라 주세요. 선택지의 차이와 추천 이유만 알려 주고 직접 결정하지 마세요."
+                "답을 기다리는 작업({ids})에서 먼저 결정하면 다른 작업도 진행되는 항목 하나를 골라 주세요. 선택지의 차이와 추천 이유만 알려 주고 직접 결정하지 마세요.{STYLE}"
             ),
             ..Default::default()
         });
@@ -195,7 +199,7 @@ fn candidate(
             detail: "개발 · 최근 진행 상황".into(),
             label: "진행 확인".into(),
             prompt: format!(
-                "작업 대화({ids})의 마지막 진행 기록과 결과를 확인해 주세요. 아직 실행 중인지, 대기 중인지, 같은 오류를 반복하는지 구분하고 제가 개입할 곳만 먼저 알려 주세요. 작업을 멈추거나 재실행하지는 마세요."
+                "작업 대화({ids})의 마지막 진행 기록과 결과를 확인해 주세요. 아직 실행 중인지, 대기 중인지, 같은 오류를 반복하는지 구분하고 제가 개입할 곳만 먼저 알려 주세요. 작업을 멈추거나 재실행하지는 마세요.{STYLE}"
             ),
             ..Default::default()
         });
