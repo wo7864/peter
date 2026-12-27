@@ -10,7 +10,7 @@ test.beforeEach(({}, info) => {
 })
 
 test('Peter 위젯에서 답하고, 일을 시키고, 줄을 숨긴다', async ({ page, backend }) => {
-  const [inbox, shop] = backend.projects
+  const [, shop] = backend.projects
   const ask = { session: shop.threads[0], project: shop.id, title: '결제 화면 개편', question: '초안대로 병합할까요?', options: ['병합', '더 고치기'], running: false, activity: null, since: NOW }
   const run = { session: shop.coordinator, project: shop.id, title: '첫 화면 문구 정리', question: null, options: [], running: true, activity: '빌드 확인 중', since: NOW - 12 * 60_000 }
   await page.route('**/api/widget', (route) => route.fulfill(json(backend.sent.length === 0 ? [ask, run] : [run])))
@@ -33,7 +33,7 @@ test('Peter 위젯에서 답하고, 일을 시키고, 줄을 숨긴다', async (
   await page.getByRole('textbox', { name: '할 일' }).fill('메일 정리해 줘')
   await page.getByRole('button', { name: '보내기' }).click()
   await expect(page.getByText('다 했어요.')).toBeVisible()
-  expect(backend.sent[1]).toEqual({ session: inbox.coordinator, text: '메일 정리해 줘' })
+  expect(backend.sent[1]).toEqual({ session: 'peter-chief', text: '메일 정리해 줘' })
 
   await page.getByLabel('받는 곳').selectOption('jobs')
   await page.getByRole('textbox', { name: '할 일' }).fill('후보 정리해 줘')
@@ -94,4 +94,32 @@ test('캘린더 위젯에서 날짜를 고르고 일정을 추가한다', async 
   await page.getByRole('button', { name: '접기' }).click()
   await expect(page.getByText('1차 면접')).toBeVisible()
   if (process.env.WIDGET_SHOT) await page.screenshot({ path: `${process.env.WIDGET_SHOT}/calendar-folded.png` })
+})
+
+test('Peter 위젯 첫 연결 실패 후 전송 시 재연결하고 새 초안을 유지한다', async ({ page, backend }) => {
+  let offline = true
+  let release!: () => void
+  const wait = new Promise<void>(resolve => { release = resolve })
+  await page.route('**/api/widget', route => route.fulfill(json([])))
+  await page.route('**/api/ledger?*', route => route.fulfill(json({ month: '2026-12', spent: 0, days: [] })))
+  await page.route('**/api/widget/replies/*', route => route.fulfill(json({ running: false, activity: null, text: '완료했어요.' })))
+  await page.route('**/api/peter', route => offline ? route.fulfill({status:503}) : route.fallback())
+  await page.route('**/api/sessions/peter-chief/messages', async route => {
+    await wait
+    await route.fallback()
+  })
+  const first = page.waitForResponse('**/api/peter')
+  await page.goto('/?widget=peter')
+  expect((await first).status()).toBe(503)
+  const input = page.getByRole('textbox', { name: '할 일' })
+  await input.fill('첫 요청')
+  offline = false
+  const request = page.waitForRequest('**/api/sessions/peter-chief/messages')
+  await page.getByRole('button', { name: '보내기' }).click()
+  await request
+  await input.fill('다음 요청')
+  release()
+  await expect(page.getByText('완료했어요.')).toBeVisible()
+  await expect(input).toHaveValue('다음 요청')
+  expect(backend.sent).toEqual([{session:'peter-chief',text:'첫 요청'}])
 })

@@ -1,0 +1,26 @@
+import { useState } from 'react'
+import { Icon } from '../../shared/ui/icons'
+
+interface Props {
+  label: string
+  error: string | null
+  cached: boolean
+  refresh: () => Promise<void>
+}
+
+export function ReportStatus({ label, error, cached, refresh }: Props) {
+  const [busy, setBusy] = useState(false)
+  if (!error) return cached ? null : <p className="pt-none" role="status">{label} 불러오는 중…</p>
+  return (
+    <div role="alert" className="pt-retry">
+      <Icon name="alert" size={16} />
+      <span>{label} 연결 실패{cached ? ' · 마지막으로 받은 내용을 표시하고 있어요.' : ' · 연결 상태를 확인해 주세요.'}</span>
+      <button type="button" className="pt-quiet" disabled={busy} onClick={async () => {
+        setBusy(true)
+        try { await refresh() } finally { setBusy(false) }
+      }}>
+        {busy ? '확인 중…' : '다시 시도'}
+      </button>
+    </div>
+  )
+}

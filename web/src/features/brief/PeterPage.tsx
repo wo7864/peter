@@ -1,9 +1,9 @@
-import { useEffect, useRef, useState, type FormEvent, type ReactNode, type RefObject } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { getJson, postJson } from '../../shared/api/http'
 import { getPushState, onPushOpen, type PushState } from '../../shared/platform/push'
 import { usePolled } from '../../shared/api/usePolled'
 import { Icon } from '../../shared/ui/icons'
-import { useNarrowScreen } from '../../shared/platform/viewport'
+import { PeterComposer } from './PeterComposer'
 import { showToast } from '../../shared/ui/toastStore'
 import { AlertSettings } from './AlertSettings'
 import { ChatItemView } from '../chat/ChatItemView'
@@ -14,9 +14,11 @@ import { useChatSession } from '../chat/useChatSession'
 import type { PeterView } from '../games/route'
 import { ProjectIcon } from '../projects/ProjectIcon'
 import { useProjects } from '../projects/useProjects'
-import { useChatVoice } from '../voice/ChatVoice'
-import { elapsed } from '../widget/model'
-import { clock, dayName, LINE_ICON, PETER_TITLE, type Ask, type Line, type Overview, type Report, type Work } from './model'
+import { usePeterScroll, visible } from './usePeterScroll'
+import { findSession, type LocatedSession } from '../workspace/openSession'
+import { TeamStatus } from './TeamStatus'
+import { ReportStatus } from './ReportStatus'
+import { clock, dayName, LINE_ICON, PETER_TITLE, type Ask, type Line, type Overview, type Report } from './model'
 import '../chat/chat.css'
 import './brief.css'
 import { SuggestionCard, WakeCard } from './AssistantCards'
@@ -30,7 +32,7 @@ interface Props {
   onView: (view: PeterView) => void
   /** 다른 화면(`#ledger` 등)을 연다. */
   onOpen: (href: string) => void
-  onOpenSession: (id: string) => void
+  onOpenSession: (session: LocatedSession) => void
   /** 휴대폰은 제목 줄을 화면 틀이 그린다. */
   mobile?: boolean
 }
@@ -59,55 +61,62 @@ export function PeterPage({ view, onView, onOpen, onOpenSession, mobile = false 
   )
 }
 
-function Home({ mobile, onView, onOpen, onOpenSession }: Required<Omit<Props, 'view'>>) {
+type HomeProps = Required<Omit<Props, 'view'>>
+
+function Home(props: HomeProps) {
+  const connection = useChief()
+  return (
+    <ChatStoreProvider sessionId={connection.chief?.session ?? ''}>
+      <HomeContent {...props} {...connection} />
+    </ChatStoreProvider>
+  )
+}
+
+function HomeContent({ mobile, onView, onOpen, onOpenSession: open, chief, failed, retry }: HomeProps & ReturnType<typeof useChief>) {
   const { data, error, refresh } = usePolled<Overview>('/api/brief', { intervalMs: POLL_MS, errorLabel: '보고를 읽지 못했습니다' })
-  const chief = useChief()
-  /** 방금 답한 질문. 서버가 반영할 때까지 다시 보이지 않게 한다. */
-  const [answered, setAnswered] = useState<string[]>([])
-  const scroller = useRef<HTMLDivElement>(null)
+  const { scroller, content, navigation, report, latest, atTop, atEnd, unseen, showJumps } = usePeterScroll(mobile)
+  // 대화가 사라졌거나 다른 화면으로 옮겼으면 현재 화면을 유지한다.
+  const pending = useRef(0)
+  useEffect(() => () => { pending.current++ }, [])
+  const onOpenSession = async (id: string) => {
+    const request = ++pending.current
+    const hash = window.location.hash
+    const session = await findSession(id)
+    if (session && request === pending.current && hash === window.location.hash) open(session)
+  }
   const [device, setDevice] = useState<PushState>()
   useEffect(() => {
     const check = () => {
       if (mobile && !document.hidden) void getPushState().then(setDevice).catch(() => setDevice(undefined))
     }
     check()
-    document.addEventListener('visibilitychange', check)
+    const resume = () => {
+      if (document.hidden) return
+      check()
+      void refresh()
+    }
+    document.addEventListener('visibilitychange', resume)
+    window.addEventListener('online', resume)
     const unsubscribe = onPushOpen((url) => {
       if (url.endsWith('#peter')) {
-        scroller.current?.scrollTo(0, 0)
+        report()
         void refresh()
       }
     })
     return () => {
-      document.removeEventListener('visibilitychange', check)
+      document.removeEventListener('visibilitychange', resume)
+      window.removeEventListener('online', resume)
       unsubscribe()
     }
-  }, [mobile, refresh])
-
-  const answer = async (ask: Ask, option: string) => {
-    const key = keyOf(ask)
-    setAnswered((list) => [...list, key])
-    try {
-      await postJson(`/api/sessions/${ask.session}/messages`, { text: answerText(ask.question, option) })
-      await refresh()
-    } catch (cause) {
-      showToast(`답을 보내지 못했습니다: ${reason(cause)}`, 'error')
-    }
-    setAnswered((list) => list.filter((other) => other !== key))
-  }
+  }, [mobile, refresh, report])
 
   // Peter 대화 자신의 질문과 진행은 아래 대화에 보이므로 보고에서 뺀다.
   const mine = (session: string) => session === chief?.session
-  const asks = data?.asks.filter((ask) => !mine(ask.session) && !answered.includes(keyOf(ask))) ?? []
-  const team = data ? teamOf(data.running.filter((work) => !mine(work.session)), data.done) : []
-  const lines = (list: Line[]) => list.map((line, index) => <LineRow key={`${line.kind}:${index}`} line={line} onOpen={onOpen} />)
-  const teamSection = team.length > 0 && data && (
-    <Section title="팀 현황">
-      {team.map((group) => (
-        <TeamRow key={group.name} group={group} now={data.now} onOpenSession={onOpenSession} />
-      ))}
-    </Section>
+  const asks = data?.asks.filter((ask) => !mine(ask.session)) ?? []
+  const teamSection = data && (
+    <TeamStatus running={data.running.filter(work => !mine(work.session))} done={data.done} now={data.now} onOpenSession={onOpenSession} />
   )
+  const lines = (list: Line[]) => list.map((line, index) => <LineRow key={`${line.kind}:${index}`} line={line} onOpen={onOpen} />)
   const aside = data && (
     <>
       <Section title="오늘">
@@ -130,12 +139,20 @@ function Home({ mobile, onView, onOpen, onOpenSession }: Required<Omit<Props, 'v
     </>
   )
 
-  const page = (
+  return (
     <div className="pt" data-mobile={mobile || undefined}>
       <div className="pt-scroll m-scroll" ref={scroller}>
-        <div className="pt-wide">
+        <div className="pt-wide" ref={content}>
           <header className="pt-head">
-            <span>{data && [dayName(data.now), data.reported_at && !mobile && `${clock(data.reported_at)} 보고`, `${clock(data.now)} 새로 고침`].filter(Boolean).join(' · ')}</span>
+            <span className="pt-dates">
+              {data && (
+                <>
+                  <span>{dayName(data.now)}</span>
+                  {data.reported_at && !mobile && <span>{clock(data.reported_at)} 보고</span>}
+                  <span>{clock(data.now)} 기준</span>
+                </>
+              )}
+            </span>
             <button type="button" className="pt-quiet pt-goal-link" onClick={() => onView('goals')}>
               <Icon name="pin" size={16} /> 목표 관리
             </button>
@@ -150,69 +167,101 @@ function Home({ mobile, onView, onOpen, onOpenSession }: Required<Omit<Props, 'v
               </>
             )}
           </header>
-          {error && (
-            <p className="pt-error" role="alert">
-              {error}
-            </p>
-          )}
-          {data && (
-            <div className="pt-grid">
-              <div className="pt-flow">
-                <h1 className="pt-headline">{data.headline}</h1>
-                {(device === 'off' || device === 'denied') && (
-                  <button className="pt-quiet" type="button" onClick={() => onView('settings')}>
-                    <Icon name="bell" size={16} /> 이 기기의 푸시 알림이 꺼져 있어요 · 설정 보기
-                  </button>
-                )}
-                {data.wake && (
-                  <WakeCard key={data.wake.date} wake={data.wake} now={data.now} reported={data.reported_at} refresh={refresh} settings={() => onView('settings')} />
-                )}
-                {data.suggestion && (
-                  <SuggestionCard key={data.suggestion.id} item={data.suggestion} now={data.now} refresh={refresh}
-                    onOpen={onOpen} onAccept={() => scrollDown(scroller.current)} connected={!!chief} />
-                )}
-                {data.goal && <GoalPreview goal={data.goal} onOpen={() => onView('goals')} />}
-                {asks.length > 0 && (
-                  <Section title="답해 주실 것">
-                    {asks.map((ask) => (
-                      <li key={keyOf(ask)} className="pt-ask">
-                        <button type="button" className="pt-open" title="대화 열기" onClick={() => onOpenSession(ask.session)}>
-                          <small>{[ask.project_name, ask.title].filter(Boolean).join(' · ')}</small>
-                          <strong>{ask.question}</strong>
-                        </button>
-                        <div className="pt-options">
-                          {ask.options.map((option, index) => (
-                            <button key={option} type="button" className={index === 0 ? 'pt-first' : undefined} onClick={() => void answer(ask, option)}>
-                              {option}
-                            </button>
-                          ))}
-                        </div>
-                      </li>
-                    ))}
-                  </Section>
-                )}
-                {(data.confirms?.length ?? 0) > 0 && <Section title="확인할 메일">{lines(data.confirms ?? [])}</Section>}
-                {mobile && teamSection}
-                {mobile && aside}
-                {chief && <Conversation sessionId={chief.session} project={chief.project} scroller={scroller} openAtEnd={!mobile} />}
-              </div>
-              {!mobile && <aside>{aside}</aside>}
+          <ReportStatus label="오늘 보고" error={error} cached={!!data} refresh={refresh} />
+          <div className="pt-grid">
+            <div className="pt-flow">
+              {data && (
+                <>
+                  <h1 className="pt-headline">{data.headline}</h1>
+                  {(device === 'off' || device === 'denied') && (
+                    <button className="pt-quiet" type="button" onClick={() => onView('settings')}>
+                      <Icon name="bell" size={16} /> 이 기기의 푸시 알림이 꺼져 있어요 · 설정 보기
+                    </button>
+                  )}
+                  {data.wake && (
+                    <WakeCard key={data.wake.date} wake={data.wake} now={data.now} reported={data.reported_at} refresh={refresh} settings={() => onView('settings')} />
+                  )}
+                  {asks.length > 0 && (
+                    <Section title="답해 주실 것">
+                      {asks.map((ask) => (
+                        <Question key={JSON.stringify([ask.session, ask.question, ask.options])} ask={ask} onOpenSession={onOpenSession} refresh={refresh} />
+                      ))}
+                    </Section>
+                  )}
+                  {(data.confirms?.length ?? 0) > 0 && <Section title="확인할 메일">{lines(data.confirms ?? [])}</Section>}
+                  {data.suggestion && (
+                    <SuggestionCard key={data.suggestion.id} item={data.suggestion} now={data.now} refresh={refresh}
+                      onOpen={onOpen} onAccept={latest} connected={!!chief} />
+                  )}
+                  {data.goal && <GoalPreview goal={data.goal} onOpen={() => onView('goals')} />}
+                  {mobile && teamSection}
+                  {mobile && aside}
+                </>
+              )}
+              {chief && <Conversation sessionId={chief.session} project={chief.project} scroller={scroller} />}
             </div>
-          )}
+            {!mobile && data && <aside aria-label="일정과 팀 현황">{aside}</aside>}
+          </div>
         </div>
       </div>
-      {chief && <Composer session={chief.session} project={chief.project} onSent={() => scrollDown(scroller.current)} />}
+      {showJumps && (
+        <nav ref={navigation} className="pt-jumps" aria-label="Peter 바로가기">
+          <button type="button" disabled={atTop} onClick={report}><Icon name="up" size={15} />오늘 보고</button>
+          <button type="button" disabled={atEnd} onClick={latest} data-unseen={unseen || undefined}>
+            {unseen ? '새 메시지 · 최근 대화' : '최근 대화'}<Icon name="down" size={15} />
+          </button>
+        </nav>
+      )}
+      {failed && (
+        <div className="pt-connection" role="alert">
+          대화를 열지 못했어요.
+          <button type="button" className="pt-quiet" onClick={retry}>다시 연결</button>
+        </div>
+      )}
+      {!chief && !failed && <div className="pt-connection" role="status">Peter 대화 연결 중…</div>}
+      {chief && <PeterComposer session={chief.session} project={chief.project} mobile={mobile} onSent={latest} />}
     </div>
   )
-  return chief ? <ChatStoreProvider sessionId={chief.session}>{page}</ChatStoreProvider> : page
 }
 
-function keyOf(ask: Ask): string {
-  return `${ask.session}:${ask.question}`
-}
-
-function scrollDown(element: HTMLElement | null) {
-  element?.scrollTo({ top: element.scrollHeight, behavior: 'smooth' })
+function Question({ ask, refresh, onOpenSession }: {
+  ask: Ask
+  refresh: () => Promise<void>
+  onOpenSession: (id: string) => void
+}) {
+  const [choice, setChoice] = useState<string | null>(null)
+  const [sent, setSent] = useState(false)
+  const answer = async (option: string) => {
+    if (choice !== null) return
+    setChoice(option)
+    try {
+      await postJson(`/api/sessions/${ask.session}/messages`, { text: answerText(ask.question, option) })
+      setSent(true)
+      await refresh()
+    } catch (cause) {
+      setChoice(null)
+      showToast(`답을 보내지 못했습니다: ${reason(cause)}`, 'error')
+    }
+  }
+  return (
+    <li className="pt-ask">
+      <button type="button" className="pt-open" title="대화 열기" onClick={() => onOpenSession(ask.session)}>
+        <small>{[ask.project_name, ask.title].filter(Boolean).join(' · ')}</small>
+        <strong>{ask.question}</strong>
+      </button>
+      {choice !== null ? (
+        <span className="pt-answer" role="status">{choice} · {sent ? '전송 완료' : '보내는 중…'}</span>
+      ) : (
+        <div className="pt-options">
+          {ask.options.map((option, index) => (
+            <button key={index} type="button" className={index === 0 ? 'pt-first' : undefined} onClick={() => void answer(option)}>
+              {option}
+            </button>
+          ))}
+        </div>
+      )}
+    </li>
+  )
 }
 
 interface Chief {
@@ -221,65 +270,27 @@ interface Chief {
 }
 
 /** Peter 섹션의 대화. 프로젝트 대화와 따로 서버가 하나 만들어 둔다. */
-function useChief(): Chief | null {
+function useChief() {
   const [chief, setChief] = useState<Chief | null>(null)
+  const [failed, setFailed] = useState(false)
+  const [attempt, setAttempt] = useState(0)
   useEffect(() => {
     let live = true
     getJson<Chief>('/api/peter')
       .then((found) => live && setChief(found))
-      .catch((cause: unknown) => showToast(`Peter 대화를 열지 못했습니다: ${reason(cause)}`, 'error'))
-    return () => {
-      live = false
-    }
-  }, [])
-  return chief
-}
-
-/** Peter가 직접 띄운 일의 묶음 이름. */
-const CHIEF_NAME = 'Peter'
-
-interface Team {
-  name: string
-  running: Work[]
-  done: Work[]
-}
-
-/** 하고 있는 일과 끝난 일을 프로젝트별로 묶는다. 일하는 곳이 먼저다. */
-export function teamOf(running: Work[], done: Work[]): Team[] {
-  const groups = new Map<string, Team>()
-  const group = (name: string) => {
-    const found = groups.get(name) ?? { name, running: [], done: [] }
-    groups.set(name, found)
-    return found
+      .catch(() => live && setFailed(true))
+    return () => { live = false }
+  }, [attempt])
+  const retry = () => {
+    setFailed(false)
+    setAttempt(value => value + 1)
   }
-  for (const work of running) group(work.project_name).running.push(work)
-  for (const work of done) group(work.project_name).done.push(work)
-  return [...groups.values()].sort((a, b) => Number(b.running.length > 0) - Number(a.running.length > 0))
-}
-
-function TeamRow({ group, now, onOpenSession }: { group: Team; now: number; onOpenSession: (id: string) => void }) {
-  const project = useProjects((state) => state.list.find((item) => item.project.name === group.name)?.project)
-  const working = group.running.length > 0
-  const first = working ? group.running[0] : group.done[0]
-  const started = Math.min(...group.running.map((work) => work.at ?? now))
-  const titles = (working ? group.running : group.done).map((work) => work.title)
-  const detail = working
-    ? `${group.running.length > 1 ? `스레드 ${group.running.length}개 · ` : ''}${titles.join(', ')}`
-    : `${titles.join(', ')} · 끝남`
-  return (
-    <li>
-      <button type="button" className="pt-row" onClick={() => first && onOpenSession(first.session)}>
-        <span className="pt-team-icon">{project ? <ProjectIcon project={project} size={24} /> : <img src="/favicon.svg" width={24} height={24} alt="" />}</span>
-        <span className="pt-main">
-          <span>{group.name === CHIEF_NAME ? 'Peter가 직접' : group.name}</span>
-          <small>
-            {working ? <i className="pt-dot" data-tone="run" /> : <Icon name="check" size={13} />} {detail}
-          </small>
-        </span>
-        <time>{working ? elapsed(started, now).replace(/(분|시간)$/, '$1째') : first?.at ? clock(first.at) : ''}</time>
-      </button>
-    </li>
-  )
+  useEffect(() => {
+    if (!failed) return
+    window.addEventListener('online', retry)
+    return () => window.removeEventListener('online', retry)
+  }, [failed])
+  return { chief, failed, retry }
 }
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
@@ -314,60 +325,53 @@ function LineRow({ line, onOpen }: { line: Line; onOpen: (href: string) => void 
 const SHOWN_ITEMS = 40
 
 /** Peter와 나눈 대화. 보고 아래로 이어지고, 일을 넘긴 곳은 작은 표시로만 보인다. */
-function Conversation({ sessionId, project, scroller, openAtEnd }: { sessionId: string; project: string; scroller: RefObject<HTMLDivElement | null>; openAtEnd: boolean }) {
+function Conversation({ sessionId, project, scroller }: { sessionId: string; project: string; scroller: RefObject<HTMLDivElement | null> }) {
   useChatSession(sessionId, project, () => undefined)
   const items = useChatStore((state) => state.items)
   const running = useChatStore((state) => state.running)
   const loaded = useChatStore((state) => state.loaded)
-  const [all, setAll] = useState(false)
-  const last = items.at(-1)
-  const started = useRef(false)
-  useEffect(() => {
-    // 처음 기록을 받았을 때: 넓은 화면은 최근 대화가 보이게 맨 아래로(보고는 오른쪽 칸에 따라다닌다), 휴대폰은 보고가 먼저 보이게 그대로 둔다. 그 뒤 새 말이 오면 아래로 내린다.
-    if (!loaded) return
-    if (!started.current) {
-      started.current = true
-      if (openAtEnd) scroller.current?.scrollTo({ top: scroller.current.scrollHeight })
-      return
-    }
-    scrollDown(scroller.current)
-  }, [last, running, loaded, scroller, openAtEnd])
+  if (!loaded) return null
   const shown = items.filter(visible)
-  const cut = all ? 0 : Math.max(0, shown.length - SHOWN_ITEMS)
-  if (!loaded || (shown.length === 0 && !running)) return null
+  if (!shown.length && !running) return null
+  return <History shown={shown} sessionId={sessionId} running={running} scroller={scroller} />
+}
+
+function History({ shown, sessionId, running, scroller }: {
+  shown: ChatItem[]
+  sessionId: string
+  running: boolean
+  scroller: RefObject<HTMLDivElement | null>
+}) {
+  const [cut, setCut] = useState(() => Math.max(0, shown.length - SHOWN_ITEMS))
+  const before = useRef<{ top: number; height: number } | null>(null)
+  const more = () => {
+    const el = scroller.current
+    if (el) before.current = { top: el.scrollTop, height: el.scrollHeight }
+    setCut(value => Math.max(0, value - SHOWN_ITEMS))
+  }
+  useLayoutEffect(() => {
+    const el = scroller.current
+    if (el && before.current) el.scrollTo(0, before.current.top + el.scrollHeight - before.current.height)
+    before.current = null
+  }, [cut, scroller])
   return (
     <section className="pt-talk" aria-label="Peter와 나눈 대화">
       <div className="pt-divider">대화</div>
       {cut > 0 && (
-        <button type="button" className="pt-quiet pt-more" onClick={() => setAll(true)}>
-          지난 대화 {cut}개 더 보기
+        <button type="button" className="pt-quiet pt-more" onClick={more}>
+          지난 대화 {Math.min(cut, SHOWN_ITEMS)}개 더 보기
         </button>
       )}
       {shown.slice(cut).map((item) =>
         item.kind === 'tool' && item.name !== 'ask_user' ? (
           <Handoff key={item.key} name={item.name} input={item.input} />
-        ) : item.kind === 'user' && item.from ? null : (
+        ) : (
           <ChatItemView key={item.key} item={item} sessionId={sessionId} />
         ),
       )}
-      {running && <p className="pt-busy">Peter가 알아보는 중…</p>}
+      {running && <p className="pt-busy" role="status">Peter가 알아보는 중…</p>}
     </section>
   )
-}
-
-/** 대화에 보일 것: 말, 오류, 결정 카드, 일을 넘긴 표시. 생각과 다른 도구는 보이지 않는다. */
-function visible(item: ChatItem): boolean {
-  switch (item.kind) {
-    case 'user':
-    case 'assistant':
-      return true
-    case 'tool':
-      return item.name === 'ask_user' || item.name === 'project_ask' || item.name === 'thread_start'
-    case 'notice':
-      return item.level === 'error'
-    default:
-      return false
-  }
 }
 
 /** Peter가 코디네이터나 작업자에게 일을 넘긴 표시. */
@@ -383,50 +387,21 @@ function Handoff({ name, input }: { name: string; input: unknown }) {
   )
 }
 
-/** Peter 대화에 보낸다. 답은 위 대화에 이어진다. */
-function Composer({ session, project, onSent }: { session: string; project: string; onSent: () => void }) {
-  const voice = useChatVoice(project, session, useNarrowScreen())
-  const running = useChatStore((state) => state.running)
-  const [text, setText] = useState('')
-  const [sending, setSending] = useState(false)
-
-  const send = async (event: FormEvent) => {
-    event.preventDefault()
-    const body = text.trim()
-    if (!body || sending) return
-    setSending(true)
-    try {
-      await postJson(`/api/sessions/${session}/messages`, { text: body })
-      setText('')
-      onSent()
-    } catch (cause) {
-      showToast(`보내지 못했습니다: ${reason(cause)}`, 'error')
-    }
-    setSending(false)
-  }
-
+function Reports({ onGoals }: { onGoals: () => void }) {
+  const { data, error, refresh } = usePolled<Report[]>('/api/brief/reports', { intervalMs: SLOW_MS, errorLabel: '지난 보고를 읽지 못했습니다' })
+  const status = <ReportStatus label="지난 보고" error={error} cached={!!data} refresh={refresh} />
   return (
     <>
-      {voice.panel}
-      <form className="pt-composer" onSubmit={(event) => void send(event)}>
-        {voice.inline}
-        <input hidden={voice.inline !== null} aria-label="Peter에게 말하기" placeholder={running ? 'Peter가 일하는 중 · 이어서 말하기' : 'Peter에게 말하기'} value={text} onChange={(event) => setText(event.target.value)} />
-        {voice.mic}
-        <button type="submit" aria-label="보내기" disabled={!text.trim() || sending}>
-          <Icon name="send" size={19} />
-        </button>
-      </form>
+      {status}
+      {data?.length === 0 && <p className="pt-none">아직 남은 보고가 없어요. 아침 보고가 오면 여기에 모여요.</p>}
+      {data?.map(report => <ReportEntry key={report.date} report={report} onGoals={onGoals} />)}
     </>
   )
 }
 
-function Reports({ onGoals }: { onGoals: () => void }) {
-  const { data, error } = usePolled<Report[]>('/api/brief/reports', { intervalMs: SLOW_MS, errorLabel: '지난 보고를 읽지 못했습니다' })
-  if (error) return <p className="pt-error">{error}</p>
-  if (!data) return null
-  if (data.length === 0) return <p className="pt-none">아직 남은 보고가 없어요. 아침 보고가 오면 여기에 모여요.</p>
-  return data.map((report) => (
-    <section key={report.date} className="pt-report">
+function ReportEntry({ report, onGoals }: { report: Report; onGoals: () => void }) {
+  return (
+    <section className="pt-report">
       <h2>
         {dayName(report.date)} <small>{clock(report.at)}</small>
       </h2>
@@ -444,5 +419,5 @@ function Reports({ onGoals }: { onGoals: () => void }) {
         </ul>
       )}
     </section>
-  ))
+  )
 }

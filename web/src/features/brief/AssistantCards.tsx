@@ -4,6 +4,7 @@ import { postJson } from '../../shared/api/http'
 import { Icon, type IconName } from '../../shared/ui/icons'
 import { showToast } from '../../shared/ui/toastStore'
 import { clock, type Suggestion, type WakeSummary } from './model'
+import { ReportStatus } from './ReportStatus'
 import './assistantCards.css'
 
 interface Delivery {
@@ -20,16 +21,17 @@ function deliveryLabel(item: Delivery) {
 }
 
 export function DeliveryHistory() {
-  const { data, error } = usePolled<Delivery[]>('/api/brief/deliveries', { intervalMs: 30_000 })
+  const { data, error, refresh } = usePolled<Delivery[]>('/api/brief/deliveries', { intervalMs: 30_000, errorLabel: '푸시 기록을 읽지 못했어요' })
   const latest = data?.[0]
-  if (!latest && !error) return null
+  const status = error && <ReportStatus label="푸시 기록" cached={!!latest} error={error} refresh={refresh} />
+  if (!latest) return status
   return (
     <details className="pt-history">
       <summary>
         <span>최근 푸시 기록</span>
         {latest && <small data-failed={!latest.accepted || undefined}>{deliveryLabel(latest)}</small>}
       </summary>
-      {error && <p role="alert">기록을 불러오지 못했어요.</p>}
+      {status}
       <ul>
         {data?.map((item, i) => (
           <li key={item.at + ':' + i}>
@@ -77,7 +79,7 @@ interface WakeProps {
 
 export function WakeCard({ wake, now, reported, refresh, settings }: WakeProps) {
   const [open, setOpen] = useState(false)
-  const [time, setTime] = useState('')
+  const [time, setTime] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const update = async (action: WakeAction, value?: string) => {
@@ -86,7 +88,7 @@ export function WakeCard({ wake, now, reported, refresh, settings }: WakeProps) 
     setError('')
     try {
       await postJson('/api/brief/wake', { date: wake.date, action, time: value })
-      setTime('')
+      setTime(null)
       setOpen(false)
       showToast(action === 'rest' ? '두 시간 뒤부터 다시 확인할게요.' : action === 'resume' ? '기상 감지를 재개했어요.' : '기상 시각을 기록했어요.')
     } catch (cause) {
@@ -116,8 +118,8 @@ export function WakeCard({ wake, now, reported, refresh, settings }: WakeProps) 
         <div className="pt-wake-body">
           <p>{wakeDetail(wake, reported)}</p>
           {wake.typical && <p>지난 7일 중 {wake.days}일의 기상 기록 중앙값은 <strong>{wake.typical}</strong>예요.</p>}
-          <form onSubmit={(event) => { event.preventDefault(); void update('awake', time || clock(wake.at ?? now)) }}>
-            <label>오늘 기상 <input type="time" max={clock(now)} required value={time || clock(wake.at ?? now)} onChange={(e) => setTime(e.target.value)} /></label>
+          <form onSubmit={(event) => { event.preventDefault(); void update('awake', time ?? clock(wake.at ?? now)) }}>
+            <label>오늘 기상 <input type="time" max={clock(now)} required disabled={busy} value={time ?? clock(wake.at ?? now)} onChange={(e) => setTime(e.target.value)} /></label>
             <button type="submit" disabled={busy}>저장</button>
           </form>
           <div className="pt-wake-actions">

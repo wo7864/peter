@@ -38,15 +38,21 @@ export function usePolled<T>(path: string | null, options: PolledOptions<T>): Po
   useEffect(() => {
     latest.current = { errorLabel, keep }
   })
+  // 자동 갱신과 수동 재시도가 겹쳐도 이미 반영한 응답이나 직접 저장한 값보다
+  // 오래된 요청이 나중에 도착해 화면을 되돌리지 않게 한다.
+  const issued = useRef(0)
+  const applied = useRef(0)
   const load = useRef<() => Promise<void>>(() => Promise.resolve())
 
   useEffect(() => {
     if (path === null) return
     let cancelled = false
-    load.current = () =>
-      getJson<T>(path).then(
+    load.current = () => {
+      const request = ++issued.current
+      return getJson<T>(path).then(
         (data) => {
-          if (cancelled) return
+          if (cancelled || request < applied.current) return
+          applied.current = request
           setState((previous) => {
             const before = previous?.path === path ? previous.data : null
             const { keep } = latest.current
@@ -55,7 +61,8 @@ export function usePolled<T>(path: string | null, options: PolledOptions<T>): Po
         },
         (cause: unknown) => {
           const { errorLabel } = latest.current
-          if (cancelled || errorLabel === undefined) return
+          if (cancelled || request < applied.current || errorLabel === undefined) return
+          applied.current = request
           const message = cause instanceof Error ? cause.message : String(cause)
           setState((previous) => ({
             path,
@@ -64,6 +71,7 @@ export function usePolled<T>(path: string | null, options: PolledOptions<T>): Po
           }))
         },
       )
+    }
     void load.current()
     const timer = window.setInterval(() => void load.current(), intervalMs)
     return () => {
@@ -76,6 +84,7 @@ export function usePolled<T>(path: string | null, options: PolledOptions<T>): Po
   const setData = useCallback(
     (update: (previous: T | null) => T | null) => {
       if (path === null) return
+      applied.current = ++issued.current
       setState((previous) => ({
         path,
         data: update(previous?.path === path ? previous.data : null),
