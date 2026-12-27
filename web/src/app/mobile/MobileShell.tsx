@@ -16,7 +16,7 @@ import { NewProjectDialog } from '../../features/projects/ProjectDialogs'
 import { clearCoordinator, projectColor, projectStatus, useProject, useProjects } from '../../features/projects/useProjects'
 import type { useSchedules } from '../../features/schedules/useSchedules'
 import { useLayout } from '../../features/workspace/layout'
-import { findSession, useSessionLinks } from '../../features/workspace/openSession'
+import { findSession, useSessionLinks, type LocatedSession } from '../../features/workspace/openSession'
 import { postJson } from '../../shared/api/http'
 import { usePolled } from '../../shared/api/usePolled'
 import { goBack, markOwnNavigation, pushHash, switchHash } from '../../shared/navigation/history'
@@ -133,11 +133,11 @@ export function MobileShell({ schedules, usage }: Props) {
     if (summary.project.coordinator) openChat({ project: summary.project.id, session: summary.project.coordinator, thread: null })
   }
 
+  const openLocatedChat = (session: LocatedSession) =>
+    openChat({ project: session.project, session: session.id, thread: session.role === 'thread' ? (session.title ?? '스레드') : null })
+
   useSessionLinks((id) => {
-    void findSession(id).then((session) => {
-      if (!session) return
-      openChat({ project: session.project, session: session.id, thread: session.role === 'thread' ? (session.title ?? '스레드') : null })
-    })
+    void findSession(id).then(session => { if (session) openLocatedChat(session) })
   })
 
   // 프로젝트 목록 없이 대화 주소로 들어왔는데 열 대화가 없으면 목록으로 간다.
@@ -186,7 +186,7 @@ export function MobileShell({ schedules, usage }: Props) {
 
   const showSession = (id: string) => {
     void findSession(id).then((session) => {
-      if (session) openChat({ project: session.project, session: session.id, thread: session.role === 'thread' ? (session.title ?? '스레드') : null })
+      if (session) openLocatedChat(session)
     })
   }
 
@@ -213,7 +213,7 @@ export function MobileShell({ schedules, usage }: Props) {
             ) : (
               <TopBar title={PETER_TITLE[route.view]} back={{ label: 'Peter', onBack: () => goBack('#peter') }} />
             )}
-            <PeterPage view={route.view} mobile onView={(view) => pushHash(routeHash({ page: 'peter', view }))} onOpen={pushHash} onOpenSession={showSession} />
+            <PeterPage view={route.view} mobile onView={(view) => pushHash(routeHash({ page: 'peter', view }))} onOpen={pushHash} onOpenSession={openLocatedChat} />
           </>
         )}
         {route.page === 'sessions' && <ProjectHome scrollRef={scroller} onOpen={openProject} />}

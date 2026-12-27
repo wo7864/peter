@@ -2,7 +2,7 @@
 // 응답 모양은 `src/shared/types`(ts-rs가 만든 서버 타입)를 따른다.
 import type { Page, Route, WebSocketRoute } from '@playwright/test'
 import type { Goals } from '../src/features/brief/goals'
-import type { GoalFocus } from '../src/features/brief/model'
+import type { GoalFocus, Overview } from '../src/features/brief/model'
 import { JOBS, JOB_EVENTS, JOB_USE } from './jobs-fixture'
 import { TOKEN_REPORT } from './token-fixture'
 
@@ -164,6 +164,7 @@ export class Backend {
   }
 
   /** Peter 탭의 알림 설정. */
+  brief: Partial<Overview> = {}
   wake: Json | null = null
   deliveries: Json[] = []
   wakeCalls: Json[] = []
@@ -220,7 +221,7 @@ export class Backend {
       if (!this.sessions.has(CHIEF)) this.sessions.set(CHIEF, { id: CHIEF, title: 'Peter', project: 'peter-chief', role: 'coordinator', events: [] })
       return this.respond(route, { project: 'peter-chief', session: CHIEF })
     }
-    if (path === '/api/brief') return this.respond(route, { ...BRIEF, wake: this.wake, suggestion: this.suggestion, goal: this.goal })
+    if (path === '/api/brief') return this.respond(route, { ...BRIEF, ...this.brief, wake: this.wake, suggestion: this.suggestion, goal: this.goal })
     if (path === '/api/brief/goals') {
       if (method === 'POST') {
         const update = body()
@@ -305,7 +306,7 @@ export class Backend {
       '/api/status': [],
       '/api/router': { think: 'mock-think', code: 'mock-code', options: [{ id: 'mock-think', label: 'Mock Think' }, { id: 'mock-code', label: 'Mock Code' }] },
       '/api/toolsets': [],
-      '/api/sessions': [],
+      '/api/sessions': Array.from(this.sessions.keys(), id => this.sessionInfo(id)),
       '/api/playbooks': [],
       '/api/devices': [],
       '/api/emulators': [],

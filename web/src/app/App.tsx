@@ -14,7 +14,7 @@ import { useProjectPolling, useProjects } from '../features/projects/useProjects
 import { useSchedules } from '../features/schedules/useSchedules'
 import { useAccountUsage } from '../features/usage/useAccountUsage'
 import { useLayout } from '../features/workspace/layout'
-import { openSession, useSessionLinks } from '../features/workspace/openSession'
+import { openLocatedSession, openSession, useSessionLinks } from '../features/workspace/openSession'
 import { ProjectView } from '../features/workspace/ProjectView'
 import { Sidebar, type SidePage } from '../features/workspace/Sidebar'
 import { useSidebar } from '../features/workspace/useSidebar'
@@ -187,7 +187,10 @@ function DesktopShell({ schedules, usage }: { schedules: ReturnType<typeof useSc
             onOpen={(href) => {
               window.location.hash = href
             }}
-            onOpenSession={showSession}
+            onOpenSession={(session) => {
+              openLocatedSession(session)
+              navigate({ page: 'work' })
+            }}
           />
         </div>
       ) : route.page === 'calendar' ? (

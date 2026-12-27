@@ -257,9 +257,12 @@ function Ask({ onSent, onError }: { onSent: (watch: Watch) => void; onError: (me
     setSending(true)
     try {
       if (target === 'peter') {
-        if (!chief) throw new Error('Peter 대화를 찾지 못했습니다')
-        await postJson(`/api/sessions/${chief}/messages`, { text: body })
-        onSent({ session: chief, name: 'Peter', target: '#peter' })
+        // 위젯을 열 때 연결이 끊겨 있었어도 보낼 때 다시 확인한다.
+        const session = chief ?? (await getJson<{ session: string }>('/api/peter')).session
+        if (!session) throw new Error('Peter 대화를 찾지 못했습니다')
+        setChief(session)
+        await postJson(`/api/sessions/${session}/messages`, { text: body })
+        onSent({ session, name: 'Peter', target: '#peter' })
       } else if (target === 'ledger') {
         const session = await talk('ledger', LEDGER_TALK, withLedger(body, thisMonth(), null))
         onSent({ session, name: '가계부', target: '#ledger' })
@@ -271,7 +274,7 @@ function Ask({ onSent, onError }: { onSent: (watch: Watch) => void; onError: (me
         await postJson(`/api/sessions/${project.coordinator}/messages`, { text: body })
         onSent({ session: project.coordinator, name: project.name, target: `session:${project.coordinator}` })
       }
-      setText('')
+      setText(current => current === text ? '' : current)
     } catch (cause) {
       onError(`보내지 못했습니다: ${reason(cause)}`)
     } finally {

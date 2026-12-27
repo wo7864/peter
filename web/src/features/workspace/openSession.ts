@@ -16,7 +16,12 @@ export function threadTab(session: string, title: string | null): PaneTab {
  */
 export async function openSession(id: string): Promise<void> {
   const session = await findSession(id)
-  if (!session) return
+  if (session) openLocatedSession(session)
+}
+
+export type LocatedSession = SessionInfo & { project: string }
+
+export function openLocatedSession(session: LocatedSession): void {
   // Peter 총책임자 프로젝트는 목록에 없다. 그 대화(Peter 대화·작업자)는 Peter 화면에서 본다.
   if (!useProjects.getState().list.some((item) => item.project.id === session.project)) {
     window.location.hash = '#peter'
@@ -28,7 +33,7 @@ export async function openSession(id: string): Promise<void> {
 }
 
 /** 대화와 그 프로젝트를 찾는다. 못 찾으면 알리고 `null`. */
-export async function findSession(id: string): Promise<(SessionInfo & { project: string }) | null> {
+export async function findSession(id: string): Promise<LocatedSession | null> {
   try {
     const sessions = await getJson<SessionInfo[]>('/api/sessions')
     const session = sessions.find((item) => item.id === id)
