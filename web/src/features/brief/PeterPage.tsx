@@ -75,15 +75,6 @@ function Home(props: HomeProps) {
 function HomeContent({ mobile, onView, onOpen, onOpenSession: open, chief, failed, retry }: HomeProps & ReturnType<typeof useChief>) {
   const { data, error, refresh } = usePolled<Overview>('/api/brief', { intervalMs: POLL_MS, errorLabel: '보고를 읽지 못했습니다' })
   const { scroller, content, navigation, report, latest, atTop, atEnd, unseen, showJumps } = usePeterScroll(mobile)
-  /** 넓은 화면에서 대화를 내리면 위 고정 줄을 한 줄로 줄인다. 오르내림이 떨리지 않게 문턱을 둘로 둔다. */
-  const [stuck, setStuck] = useState(false)
-  useEffect(() => {
-    const element = scroller.current
-    if (!element || mobile) return
-    const onScroll = () => setStuck((was) => (was ? element.scrollTop > 24 : element.scrollTop > 140))
-    element.addEventListener('scroll', onScroll, { passive: true })
-    return () => element.removeEventListener('scroll', onScroll)
-  }, [scroller, mobile])
   // 대화가 사라졌거나 다른 화면으로 옮겼으면 현재 화면을 유지한다.
   const pending = useRef(0)
   useEffect(() => () => { pending.current++ }, [])
@@ -149,7 +140,7 @@ function HomeContent({ mobile, onView, onOpen, onOpenSession: open, chief, faile
   )
 
   return (
-    <div className="pt" data-mobile={mobile || undefined} data-stuck={(!mobile && stuck) || undefined}>
+    <div className="pt" data-mobile={mobile || undefined}>
       <div className="pt-scroll m-scroll" ref={scroller}>
         <div className="pt-wide" ref={content}>
           <header className="pt-head">
