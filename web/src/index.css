@@ -31,6 +31,7 @@
   --z-modal: 50;
   --z-sheet: 200;
   --z-toast: 300;
+  --z-lightbox: 1000;
   --z-chrome: 2000;
   --scrollbar-thumb: rgb(27 27 26 / 0.2);
   --scrollbar-thumb-hover: rgb(27 27 26 / 0.36);

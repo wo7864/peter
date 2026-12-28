@@ -268,22 +268,11 @@
   padding-bottom: 0;
 }
 
-.more-panel > .right-panel {
-  flex: 1;
-  min-height: 0;
-  border: none;
-}
-
-.more-panel .right-panel-actions .panel-add-btn {
-  display: none;
-}
-
 /* 게임존 */
 .m-games > .game-zone {
   height: auto;
   min-height: 100%;
 }
-
 
 /* 가로로 돌리면(화면·브라우저 보기) 상단 바를 숨기고 화면만 크게 본다. */
 @media (orientation: landscape) and (max-height: 500px) {
@@ -294,73 +283,6 @@
   .more-panel {
     padding: 0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
   }
-}
-
-@media (orientation: landscape) and (max-height: 500px) and (pointer: coarse) {
-  .more-panel .right-panel-bar {
-    display: none;
-  }
-}
-
-/* 프로젝트 홈: 프로젝트마다 이름과 한 줄 상태 */
-.m-projects-home li + li {
-  border-top: 1px solid var(--border);
-}
-
-.m-project {
-  box-sizing: border-box;
-  width: 100%;
-  height: auto;
-  min-height: 60px;
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  gap: 3px;
-  padding: 12px 16px;
-  border: 0;
-  border-radius: 0;
-  background: none;
-  font-weight: 400;
-  text-align: left;
-}
-
-.m-project:active {
-  background: var(--surface);
-}
-
-.m-project-line {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-
-.m-project-name {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  font-size: calc(17 / 14 * var(--fs));
-  font-weight: 500;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.m-project-status {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  padding-left: 18px;
-  color: var(--muted);
-  font-size: calc(14 / 14 * var(--fs));
-}
-
-.m-project-status > span:last-child {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.m-project-status[data-tone='wait'] {
-  color: var(--text);
 }
 
 /* 대화 화면 위의 상태 줄: 진행 중인 일·기다리는 질문. 누르면 스레드 시트. */

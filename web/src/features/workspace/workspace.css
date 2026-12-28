@@ -520,7 +520,6 @@
 }
 
 .side-count,
-.badge-wait,
 .col-badge {
   animation: mo-fade var(--dur-press) var(--ease-out);
 }
@@ -835,16 +834,6 @@
 
 .menu-done summary {
   cursor: pointer;
-}
-
-.badge-wait {
-  align-self: flex-start;
-  padding: 1px 7px;
-  border-radius: 8px;
-  background: var(--wait);
-  color: var(--inverse-text);
-  font-size: calc(10.5 / 14 * var(--fs));
-  font-weight: 600;
 }
 
 .modal.schedule-dialog {

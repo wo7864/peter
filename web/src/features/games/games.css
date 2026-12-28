@@ -92,7 +92,6 @@
   color: var(--muted);
 }
 
-
 .game-empty {
   padding: 18px 20px;
 }
@@ -212,8 +211,7 @@
   gap: 4px 10px;
 }
 
-.toolset-head h3,
-.toolset-others h3 {
+.toolset-head h3 {
   margin: 0;
   font-size: 14px;
   font-weight: 650;
@@ -314,14 +312,6 @@
   font-size: 11px;
 }
 
-.toolset-others {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding-top: 16px;
-  border-top: 1px solid var(--border);
-}
-
 .toolset-fold {
   border: 1px solid var(--border);
   border-radius: 10px;
@@ -347,30 +337,6 @@
   padding: 0 14px 14px;
 }
 
-/* 헤더의 작업 공간 / 게임존 전환 */
-.page-nav {
-  display: flex;
-  gap: 2px;
-  padding: 3px;
-  border-radius: 9px;
-  background: var(--surface);
-}
-
-.page-nav button {
-  height: 30px;
-  padding: 0 12px;
-  border: none;
-  border-radius: 7px;
-  background: none;
-  color: var(--muted);
-}
-
-.page-nav button[aria-current='page'] {
-  background: var(--panel);
-  color: var(--text);
-  box-shadow: 0 1px 2px rgb(0 0 0 / 0.08);
-}
-
 /* 게임존의 기기 화면은 패널 영역을 채워 ResizeObserver가 0으로 접히지 않게 한다. */
 .game-zone .screen {
   flex: 1;
@@ -390,7 +356,6 @@
 .game-zone .screen-frame[data-platform='android'] canvas {
   max-height: calc(100dvh - 180px);
 }
-
 
 /* ── 한 페이지 ── */
 .gz-page {
