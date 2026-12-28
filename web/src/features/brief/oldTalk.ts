@@ -52,6 +52,8 @@ function plain(text: string): string {
     .join(' ')
   return prose
     .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/\s*\(\s*[0-9a-f]{8}(?:[\s-]+[0-9a-f]{4}){3}[\s-]+[0-9a-f]{12}(?:\s*[,，]\s*[0-9a-f]{8}(?:[\s-]+[0-9a-f]{4}){3}[\s-]+[0-9a-f]{12})*\s*\)/gi, '')
+    .replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, '')
     .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
     .replace(/[*_`#>|~-]+/g, ' ')
     .replace(/\s+/g, ' ')

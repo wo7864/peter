@@ -29,4 +29,9 @@ describe('오래된 대화 접기', () => {
     const [turn] = groupTurns([user('1', 1), peter('2', 1)], all)
     expect(summaryOf(turn)).toBe('일정 알려줘 → 오늘은 회의가 두 개 있어요.')
   })
+  it('요약 줄에 내부 대화 ID를 드러내지 않는다', () => {
+    const text = '최근 작업 대화(9ee75ebe-c873-4a31-ba38-c72aa0786e9f, 713a4757-5ffd-4f00-8a11-0123456789ab)를 읽었어요. 끝.'
+    const [turn] = groupTurns([peter('1', now, text)], all)
+    expect(summaryOf(turn)).toBe('최근 작업 대화를 읽었어요.')
+  })
 })
