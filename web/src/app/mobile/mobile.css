@@ -488,3 +488,8 @@
     transition: none;
   }
 }
+
+/* 머리줄이 없는 화면(Peter 홈)은 상태 표시줄 아래부터 시작한다. */
+.m-screen > .pt:first-child {
+  padding-top: env(safe-area-inset-top);
+}

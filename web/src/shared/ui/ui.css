@@ -26,8 +26,7 @@
   align-items: center;
   gap: 2px;
   padding: env(safe-area-inset-top) max(6px, env(safe-area-inset-right)) 0 max(6px, env(safe-area-inset-left));
-  border-bottom: 1px solid var(--border);
-  background: var(--panel);
+  background: var(--bg);
 }
 
 .m-topbar .m-title {
@@ -43,7 +42,7 @@
 .m-topbar h1 {
   margin: 0;
   overflow: hidden;
-  font-size: calc(17 / 14 * var(--fs));
+  font-size: calc(16 / 14 * var(--fs));
   font-weight: 600;
   line-height: 1.25;
   text-overflow: ellipsis;
@@ -92,8 +91,12 @@
 }
 
 .m-back {
-  margin-right: -6px;
-  color: var(--accent-text);
+  width: 36px;
+  height: 36px;
+  margin: 0 2px 0 4px;
+  border-radius: 50%;
+  background: var(--glass-hover);
+  color: var(--text);
 }
 
 /* 누름 피드백: iOS 사파리에는 진동 API가 없어 배경·크기 변화로 대신한다. */
