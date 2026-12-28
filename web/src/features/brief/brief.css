@@ -146,8 +146,8 @@
 .pt[data-mobile] .pt-divider { height: 1px; background: var(--border); }
 .pt[data-mobile] .pt-divider::before, .pt[data-mobile] .pt-divider::after { display: none; }
 .pt[data-mobile] .pt-pin > .pt-quiet { margin-left: -10px; }
-/* 팀 현황은 두 줄까지만. */
-.pt aside .pt-row .pt-main > small { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+/* 줄 설명은 두 줄까지만, 넘치는 글자는 잘라 아래 칸을 침범하지 않게. */
+.pt .pt-row .pt-main > small { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 /* 오른쪽 칸 스크롤 막대는 올렸을 때만. */
 .pt-grid > aside { scrollbar-width: thin; scrollbar-color: transparent transparent; }
 .pt-grid > aside:hover { scrollbar-color: var(--border-strong) transparent; }
@@ -166,6 +166,10 @@
 .pt-jumps button[data-unseen] { color: var(--accent); font-weight: 600; }
 .pt-jumps button:enabled:hover { background: var(--surface); }
 .pt-send-error, .pt-connection { flex-wrap: wrap; padding: 6px 0; }
+/* 연결 중에는 입력 칸이 들어올 높이를 미리 잡아 둔다. */
+.pt-connection[role=status] { min-height: 80px; padding: 0; }
+.pt[data-mobile] .pt-connection[role=status] { min-height: 66px; }
+.pt-loading { color: var(--pt-secondary); font-weight: 500; }
 .pt-send-error span { flex: 1 1 160px; }
 .pt-send-error button, .pt-connection button { color: var(--accent); }
 .pt[data-mobile] :is(.pt-jumps, .pt-send-error, .pt-connection) { width: calc(100% - 32px); }

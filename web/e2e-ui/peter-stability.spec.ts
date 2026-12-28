@@ -321,3 +321,19 @@ test('긴 코드는 코드 영역 안에서만 스크롤하고 복사 버튼이 
   expect(await code.evaluate(el => el.scrollWidth > el.clientWidth)).toBe(true)
   expect(await page.locator('.pt-scroll').evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThan(2)
 })
+
+test('보고를 불러오는 동안과 뒤의 첫 줄·입력 칸 자리가 같고 긴 설명은 두 줄로 잘린다', async ({ page, backend }) => {
+  backend.brief = { notes: [{ kind: 'ledger', title: '어제 결제는 확인 필요해요', detail: '삼성카드 채팅방을 읽지 못한 시간이 있어 결제가 빠졌을 수 있어요 · 평소보다 54,354원 적어요 · 확인해 주세요 · 한 번 더 길게 이어지는 설명', href: '#ledger' } as never] }
+  await page.route('**/api/brief', async route => {
+    await new Promise(resolve => setTimeout(resolve, 600))
+    await route.fallback()
+  })
+  await page.goto('/#peter')
+  const headline = page.locator('.pt-headline')
+  await expect(headline).toContainText('불러오는 중')
+  const before = (await headline.boundingBox())!.y
+  await expect(headline).not.toContainText('불러오는 중')
+  expect((await headline.boundingBox())!.y).toBe(before)
+  const small = page.locator('.pt-main > small').filter({ hasText: '삼성카드' })
+  expect(await small.evaluate(el => getComputedStyle(el).overflow)).toBe('hidden')
+})

@@ -6,11 +6,13 @@ interface Props {
   error: string | null
   cached: boolean
   refresh: () => Promise<void>
+  /** 불러오는 중 문구를 직접 그리는 화면은 자리를 따로 차지하지 않게 숨긴다. */
+  quiet?: boolean
 }
 
-export function ReportStatus({ label, error, cached, refresh }: Props) {
+export function ReportStatus({ label, error, cached, refresh, quiet }: Props) {
   const [busy, setBusy] = useState(false)
-  if (!error) return cached ? null : <p className="pt-none" role="status">{label} 불러오는 중…</p>
+  if (!error) return cached || quiet ? null : <p className="pt-none" role="status">{label} 불러오는 중…</p>
   return (
     <div role="alert" className="pt-retry">
       <Icon name="alert" size={16} />

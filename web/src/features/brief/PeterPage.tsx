@@ -168,9 +168,14 @@ function HomeContent({ mobile, onView, onOpen, onOpenSession: open, chief, faile
               </>
             )}
           </header>
-          <ReportStatus label="오늘 보고" error={error} cached={!!data} refresh={refresh} />
+          <ReportStatus label="오늘 보고" error={error} cached={!!data} refresh={refresh} quiet />
           <div className="pt-grid">
             <div className="pt-flow">
+              {!data && !error && (
+                <div className="pt-pin">
+                  <h1 className="pt-headline pt-loading" role="status">오늘 보고 불러오는 중…</h1>
+                </div>
+              )}
               {data && (
                 <>
                   <div className="pt-pin">
