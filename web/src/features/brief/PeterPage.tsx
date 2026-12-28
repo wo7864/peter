@@ -140,6 +140,18 @@ function HomeContent({ mobile, onView, onOpen, onOpenSession: open, chief, faile
     </>
   )
 
+  // 스크롤바가 차지하는 폭만큼 입력창을 같이 줄여, 입력창이 대화 열과 같은 너비를 유지하게 한다.
+  useEffect(() => {
+    const el = scroller.current
+    const root = el?.parentElement
+    if (!el || !root) return
+    const sync = () => root.style.setProperty('--pt-sb', `${el.offsetWidth - el.clientWidth}px`)
+    sync()
+    const observer = new ResizeObserver(sync)
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [])
+
   return (
     <div className="pt" data-mobile={mobile || undefined}>
       <div className="pt-scroll m-scroll" ref={scroller}>

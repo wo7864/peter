@@ -107,8 +107,8 @@
 /* 데스크톱 보고 화면: 입력창이 가운데 대화 열(오른쪽 열 제외)의 왼쪽·오른쪽 끝에 맞는다. */
 .pt:not([data-mobile]):has(.pt-grid) .pt-composer {
   max-width: none; margin-right: auto;
-  width: calc(min(100%, 1140px) - 2 * var(--pt-pad) - var(--pt-aside));
-  margin-left: max(var(--pt-pad), calc((100% - 1140px) / 2 + var(--pt-pad)));
+  width: calc(min(100% - var(--pt-sb, 0px), 1140px) - 2 * var(--pt-pad) - var(--pt-aside));
+  margin-left: max(var(--pt-pad), calc((100% - var(--pt-sb, 0px) - 1140px) / 2 + var(--pt-pad)));
 }
 .pt[data-mobile] .pt-composer textarea { font-size: 16px; }
 
