@@ -993,3 +993,8 @@
 .side-peter .side-project {
   padding-right: 40px !important;
 }
+
+/* 오른쪽 위에 떠 있는 창 조절 단추 아래로 상세 패널의 첫 줄을 내린다. */
+.has-titlebar .cal-det {
+  padding-top: 40px;
+}
