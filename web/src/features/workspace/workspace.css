@@ -61,11 +61,11 @@
 }
 
 .side-peter .side-project:hover {
-  background: color-mix(in srgb, var(--surface) 60%, transparent) !important;
+  background: var(--glass-hover) !important;
 }
 
 .side-peter .side-project[aria-current='page'] {
-  background: var(--surface) !important;
+  background: var(--glass-hover) !important;
 }
 
 .side-new {
@@ -86,7 +86,7 @@
 }
 
 .side-new:hover {
-  background: color-mix(in srgb, var(--surface) 60%, transparent) !important;
+  background: var(--glass-hover) !important;
 }
 
 .side-icon,
@@ -106,7 +106,7 @@
 .side-icon:hover,
 .side-nav-item:hover,
 .col-btn:hover {
-  background: var(--surface) !important;
+  background: var(--glass-hover) !important;
   color: var(--text);
 }
 
@@ -174,11 +174,11 @@
 }
 
 .side-row:hover {
-  background: color-mix(in srgb, var(--surface) 60%, transparent);
+  background: var(--glass-hover);
 }
 
 .side-row[data-open='true'] {
-  background: var(--surface);
+  background: var(--glass-hover);
 }
 
 .side-project {
@@ -294,7 +294,7 @@
 }
 
 .side-nav-item[aria-current='page'] {
-  background: var(--surface) !important;
+  background: var(--glass-hover) !important;
   color: var(--text) !important;
 }
 
@@ -949,7 +949,7 @@
 }
 
 .has-titlebar .sidebar {
-  padding-top: 2px;
+  margin-top: 0;
 }
 
 .has-titlebar .app {
@@ -963,22 +963,8 @@
   height: var(--titlebar);
   display: flex;
   align-items: center;
-  border-bottom: 1px solid var(--border);
   background: var(--bg);
   user-select: none;
-}
-
-/* 사이드바가 창 맨 위까지 이어져 보이게, 상단바의 왼쪽을 사이드바 색과 경계선으로 덮는다. */
-.titlebar-side {
-  position: absolute;
-  top: 0;
-  bottom: -1px;
-  left: 0;
-  width: var(--sidebar-w, 248px);
-  box-sizing: border-box;
-  border-right: 1px solid var(--border);
-  background: var(--rail);
-  pointer-events: none;
 }
 
 .titlebar-drag {
@@ -998,7 +984,7 @@
 }
 
 .titlebar button:hover {
-  background: var(--surface);
+  background: var(--glass-hover);
   color: var(--text);
 }
 
@@ -1009,9 +995,8 @@
   border-radius: 7px;
 }
 
-.titlebar .titlebar-side + .titlebar-btn,
 .titlebar .titlebar-btn:first-child {
-  margin-left: 8px;
+  margin-left: 10px;
 }
 
 .titlebar .titlebar-win {

@@ -3,10 +3,10 @@ import { enter, leave } from '../../shared/ui/motion'
 import { playBoxes, readBoxes } from './columnMotion'
 
 /** 사이드바를 접고 펼 때 사이드바와 상단바의 사이드바 색 띠, 본문을 함께 민다. */
-const SIDE = '.sidebar:not(.motion-ghost), .titlebar-side:not(.motion-ghost)'
+const SIDE = '.sidebar:not(.motion-ghost)'
 
 export function withSidebarMotion(change: () => void): void {
-  for (const ghost of document.querySelectorAll('.sidebar.motion-ghost, .titlebar-side.motion-ghost')) ghost.remove()
+  for (const ghost of document.querySelectorAll('.sidebar.motion-ghost')) ghost.remove()
   const columns = document.querySelector<HTMLElement>('.project-view')
   const page = document.querySelector<HTMLElement>('.shell > .page')
   const boxes = columns && readBoxes(columns)

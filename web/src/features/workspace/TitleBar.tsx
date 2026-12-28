@@ -21,7 +21,6 @@ export function TitleBar() {
   const label = hidden ? '사이드바 펼치기' : '사이드바 접기'
   return (
     <header className="titlebar" data-tauri-drag-region>
-      {mounted && !hidden && <span className="titlebar-side" aria-hidden="true" />}
       {mounted && (
         <button type="button" className="titlebar-btn" aria-label={label} title={label} onClick={toggle}>
           <Icon name="sidebar" size={18} />
