@@ -55,7 +55,7 @@ export interface Suggestion {
   id: string
   at: number
   until: number
-  topic: 'interview' | 'jobs' | 'questions' | 'running' | 'review' | 'recovery' | 'quota' | 'plan'
+  topic: 'interview' | 'jobs' | 'silent' | 'questions' | 'running' | 'review' | 'recovery' | 'quota' | 'plan'
   question: string
   detail: string
   label: string

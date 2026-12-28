@@ -44,6 +44,7 @@ impl Default for Preferences {
 pub(super) enum Topic {
     Interview,
     Jobs,
+    Silent,
     Questions,
     Running,
     Review,
@@ -60,6 +61,7 @@ impl Topic {
             && match self {
                 Self::Interview => p.hiring,
                 Self::Jobs => p.hiring && s.rules.deadline != When::Off,
+                Self::Silent => p.hiring && s.rules.silent != When::Off,
                 Self::Questions => p.projects && s.rules.ask != When::Off,
                 Self::Recovery => p.projects && s.rules.failure != When::Off,
                 Self::Review => p.projects && s.rules.done != When::Off,
@@ -347,11 +349,21 @@ impl Brief {
                 return None;
             }
             // 건너뛴 종류와 오늘 이미 물은 종류는 빼고 다음으로 중요한 것을 고른다.
-            let skipped = if saved.daily.date == date {
+            let mut skipped = if saved.daily.date == date {
                 [saved.daily.skipped.as_slice(), &saved.daily.offered].concat()
             } else {
                 Vec::new()
             };
+            // 답 없는 지원은 매일 같은 말이 되므로 사흘에 한 번만 꺼낸다.
+            let recent = |back: u64| {
+                let past = now.date_naive() - chrono::Days::new(back);
+                saved
+                    .alerted
+                    .contains(&format!("checkin:{}:{:?}", day(past), Topic::Silent))
+            };
+            if recent(1) || recent(2) {
+                skipped.push(Topic::Silent);
+            }
             (saved.settings.clone(), skipped)
         };
         let view = self.overview();
@@ -459,6 +471,25 @@ mod tests {
         assert!(!saved.ready(now.with_hour(23).unwrap()));
         saved.settings.proactive = false;
         assert!(!saved.ready(now));
+    }
+
+    #[test]
+    fn silent_applications_are_offered_every_third_day() {
+        let now = noon();
+        let view = super::super::Overview {
+            notes: vec![super::super::Line {
+                kind: "jobs",
+                title: "2주 넘게 답 없는 곳 3곳".into(),
+                detail: String::new(),
+                href: "#jobs",
+            }],
+            ..Default::default()
+        };
+        let settings = Settings::default();
+        let id = |topic| format!("checkin:{}:{topic:?}", day(now.date_naive()));
+        let item = suggestions::checkin(&view, &settings, false, &[], now, id).unwrap();
+        assert_eq!(item.topic, Topic::Silent);
+        assert!(suggestions::checkin(&view, &settings, false, &[Topic::Silent], now, id).is_none());
     }
 
     fn noon() -> DateTime<Local> {

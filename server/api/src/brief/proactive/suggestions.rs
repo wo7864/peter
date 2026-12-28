@@ -188,6 +188,23 @@ fn candidate(
             ..Default::default()
         });
     }
+    if enabled(Topic::Silent)
+        && let Some(line) = view
+            .notes
+            .iter()
+            .find(|l| l.kind == "jobs" && l.title.starts_with("2주 넘게 답 없는 곳"))
+    {
+        return Some(Suggestion {
+            topic: Topic::Silent,
+            question: format!("{}. 후속 연락할 곳을 골라 볼까요?", line.title),
+            detail: "구직 · 지원 후 2주 넘게 소식 없음".into(),
+            label: "후속 점검".into(),
+            prompt: format!(
+                "지원 후 2주 넘게 답이 없는 곳을 구직 기록에서 읽고, 후속 연락이 가치 있는 곳 한두 곳과 이미 접어도 되는 곳을 나눠 주세요. 공고 마감이나 채용 상태는 확인된 것만 쓰고 모르면 모른다고 하세요. 메일을 보내거나 기록을 바꾸지는 마세요.{STYLE}"
+            ),
+            ..Default::default()
+        });
+    }
     if enabled(Topic::Running) && !view.running.is_empty() {
         let ids = session_ids(view.running.iter());
         return Some(Suggestion {
