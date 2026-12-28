@@ -8,8 +8,8 @@ export type ToolStatus = 'pending' | 'running' | 'done' | 'error'
 
 export type ChatItem =
   /** `from`이 있으면 사용자가 아니라 코디네이터나 Peter가 보낸 메시지. */
-  | { kind: 'user'; key: string; text: string; queued: boolean; from?: MessageFrom; attachments?: ImageAttachment[]; voiceMs?: number }
-  | { kind: 'assistant'; key: string; text: string }
+  | { kind: 'user'; key: string; text: string; queued: boolean; from?: MessageFrom; attachments?: ImageAttachment[]; voiceMs?: number; at?: number }
+  | { kind: 'assistant'; key: string; text: string; at?: number }
   | { kind: 'thinking'; key: string; text: string }
   | {
       kind: 'tool'
@@ -19,6 +19,7 @@ export type ChatItem =
       input: unknown
       status: ToolStatus
       summary: string | null
+      at?: number
     }
   | { kind: 'notice'; key: string; level: 'info' | 'error'; text: string }
   /** 작업 폴더를 되돌릴 수 있는 지점. `before`가 `turn`이면 턴 시작 전, `restore`면 되돌리기 직전 상태. */
@@ -68,7 +69,7 @@ export function removeWorkspaceTab(
 }
 
 /** 세션 이벤트를 화면 상태에 반영한다. 이미 반영한 seq는 무시한다(재접속 중복 대비). */
-export function reduceChat(state: ChatState, { seq, event }: SessionEvent): ChatState {
+export function reduceChat(state: ChatState, { seq, at_ms: at, event }: SessionEvent): ChatState {
   if (seq <= state.lastSeq) return state
   const next = { ...state, lastSeq: seq }
   const key = String(seq)
@@ -87,21 +88,22 @@ export function reduceChat(state: ChatState, { seq, event }: SessionEvent): Chat
             from: event.from,
             attachments: event.attachments,
             voiceMs: event.voice_ms,
+            at,
           },
         ],
       }
     case 'turn_started':
       return { ...next, running: true }
     case 'text_delta':
-      return { ...next, items: appendText(state.items, 'assistant', key, event.text) }
+      return { ...next, items: appendText(state.items, 'assistant', key, event.text, at) }
     case 'thinking_delta':
-      return { ...next, items: appendText(state.items, 'thinking', key, event.text) }
+      return { ...next, items: appendText(state.items, 'thinking', key, event.text, at) }
     case 'tool_call_started':
       return {
         ...next,
         items: [
           ...state.items,
-          { kind: 'tool', key, id: event.id, name: event.name, input: undefined, status: 'pending', summary: null },
+          { kind: 'tool', key, id: event.id, name: event.name, input: undefined, status: 'pending', summary: null, at },
         ],
       }
     case 'tool_call_running':
@@ -164,12 +166,12 @@ export function reduceChat(state: ChatState, { seq, event }: SessionEvent): Chat
 }
 
 /** 마지막 항목이 같은 종류면 이어 붙이고, 아니면 새 항목을 만든다. */
-function appendText(items: ChatItem[], kind: 'assistant' | 'thinking', key: string, text: string): ChatItem[] {
+function appendText(items: ChatItem[], kind: 'assistant' | 'thinking', key: string, text: string, at?: number): ChatItem[] {
   const last = items.at(-1)
   if (last?.kind === kind) {
-    return [...items.slice(0, -1), { ...last, text: last.text + text }]
+    return [...items.slice(0, -1), { ...last, text: last.text + text, ...(kind === 'assistant' && at !== undefined ? { at } : {}) }]
   }
-  return [...items, { kind, key, text }]
+  return [...items, { kind, key, text, ...(kind === 'assistant' ? { at } : {}) }]
 }
 
 export type ToolItem = Extract<ChatItem, { kind: 'tool' }>

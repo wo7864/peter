@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { getJson, postJson } from '../../shared/api/http'
 import { getPushState, onPushOpen, type PushState } from '../../shared/platform/push'
 import { usePolled } from '../../shared/api/usePolled'
@@ -15,6 +15,7 @@ import type { PeterView } from '../games/route'
 import { ProjectIcon } from '../projects/ProjectIcon'
 import { useProjects } from '../projects/useProjects'
 import { usePeterScroll, visible } from './usePeterScroll'
+import { groupTurns, isOld, readLastSeen, summaryOf, turnDate, writeSeen, type Turn } from './oldTalk'
 import { findSession, type LocatedSession } from '../workspace/openSession'
 import { TeamStatus } from './TeamStatus'
 import { ReportStatus } from './ReportStatus'
@@ -335,17 +336,44 @@ function Conversation({ sessionId, project, scroller }: { sessionId: string; pro
   if (!loaded) return null
   const shown = items.filter(visible)
   if (!shown.length && !running) return null
-  return <History shown={shown} sessionId={sessionId} running={running} scroller={scroller} />
+  return <History shown={shown} turns={groupTurns(items, visible)} sessionId={sessionId} running={running} scroller={scroller} />
 }
 
-function History({ shown, sessionId, running, scroller }: {
+function History({ shown, turns, sessionId, running, scroller }: {
   shown: ChatItem[]
+  turns: Turn[]
   sessionId: string
   running: boolean
   scroller: RefObject<HTMLDivElement | null>
 }) {
   const [cut, setCut] = useState(() => Math.max(0, shown.length - SHOWN_ITEMS))
   const before = useRef<{ top: number; height: number } | null>(null)
+  const [readUntil] = useState(readLastSeen)
+  const [opened, setOpened] = useState<ReadonlySet<string>>(new Set())
+  useEffect(() => {
+    writeSeen()
+    const save = () => writeSeen()
+    const timer = window.setInterval(save, 60_000)
+    window.addEventListener('pagehide', save)
+    document.addEventListener('visibilitychange', save)
+    return () => {
+      window.clearInterval(timer)
+      window.removeEventListener('pagehide', save)
+      document.removeEventListener('visibilitychange', save)
+      save()
+    }
+  }, [])
+  // 오래 전에 읽은 묶음은 한 줄 요약으로 접는다. 요약은 글에서 바로 뽑아 모델을 부르지 않는다.
+  const folded = new Map<string, Turn>()
+  const now = Date.now()
+  for (const turn of turns) {
+    if (isOld(turn, now, readUntil)) for (const item of turn.items) folded.set(item.key, turn)
+  }
+  const toggle = (key: string) => setOpened((value) => {
+    const next = new Set(value)
+    if (!next.delete(key)) next.add(key)
+    return next
+  })
   const more = () => {
     const el = scroller.current
     if (el) before.current = { top: el.scrollTop, height: el.scrollHeight }
@@ -364,13 +392,32 @@ function History({ shown, sessionId, running, scroller }: {
           지난 대화 {Math.min(cut, SHOWN_ITEMS)}개 더 보기
         </button>
       )}
-      {shown.slice(cut).map((item) =>
-        item.kind === 'tool' && item.name !== 'ask_user' ? (
-          <Handoff key={item.key} name={item.name} input={item.input} />
-        ) : (
-          <ChatItemView key={item.key} item={item} sessionId={sessionId} />
-        ),
-      )}
+      {shown.slice(cut).map((item) => {
+        const turn = folded.get(item.key)
+        if (turn && !opened.has(turn.key)) {
+          return item === turn.items.find((entry) => shown.indexOf(entry) >= cut) ? (
+            <button key={`old-${turn.key}`} type="button" className="pt-old" aria-expanded={false} onClick={() => toggle(turn.key)}>
+              <time>{turnDate(turn)}</time>
+              <span>{summaryOf(turn)}</span>
+            </button>
+          ) : null
+        }
+        return (
+          <Fragment key={item.key}>
+            {turn && item === turn.items[0] && (
+              <button type="button" className="pt-old" aria-expanded onClick={() => toggle(turn.key)}>
+                <time>{turnDate(turn)}</time>
+                <span>접기</span>
+              </button>
+            )}
+            {item.kind === 'tool' && item.name !== 'ask_user' ? (
+              <Handoff name={item.name} input={item.input} />
+            ) : (
+              <ChatItemView item={item} sessionId={sessionId} />
+            )}
+          </Fragment>
+        )
+      })}
       {running && <p className="pt-busy" role="status">Peter가 알아보는 중…</p>}
     </section>
   )

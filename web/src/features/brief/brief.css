@@ -232,3 +232,9 @@
 .pt-talk .md-copy:hover { color: var(--text); }
 .pt[data-mobile] .md-copy { height: 44px; min-width: 52px; }
 .pt[data-mobile] .md-code pre { padding-block: 17px; }
+
+/* 오래전에 읽은 대화는 한 줄 요약으로 접혀 있고, 누르면 원문이 펼쳐진다. */
+.pt-old { display: flex; align-items: baseline; gap: 10px; width: 100%; box-sizing: border-box; padding: 6px 10px; border: none; border-radius: 8px; background: none; color: var(--muted); font-size: calc(12.5 / 14 * var(--fs)); text-align: left; }
+.pt-old:hover { background: var(--surface); color: var(--text); }
+.pt-old time { flex: none; font-variant-numeric: tabular-nums; }
+.pt-old span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
