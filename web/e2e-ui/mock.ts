@@ -396,7 +396,7 @@ const BRIEF = {
   ],
   notes: [
     { kind: 'ledger', title: '어제 42,300원', detail: '평소보다 4,300원 많아요 · 확인할 결제 1건', href: '#ledger' },
-    { kind: 'tokens', title: 'Claude 주간 한도 62%', detail: '월요일 09:00에 다시 채워져요', href: '#tokens' },
+    { kind: 'tokens', title: 'Claude 주간 62% 사용', detail: '월요일 09:00에 다시 채워져요', href: '#tokens' },
   ],
   problems: [],
 }

@@ -1244,7 +1244,7 @@ fn usage_line(usages: &[AccountUsage]) -> Option<Line> {
     Some(Line {
         kind: "tokens",
         title: format!(
-            "{} {span}한도 {:.0}%",
+            "{} {span}{:.0}% 사용",
             provider_name(usage),
             window.used_percent
         ),
