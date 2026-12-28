@@ -69,7 +69,7 @@ export function useChatSession(sessionId: string, project: string | null, onSess
         if (message.type !== 'event') return
         if (message.seq <= seen) return
         seen = message.seq
-        queue.push({ seq: message.seq, event: message.event })
+        queue.push({ seq: message.seq, at_ms: message.at_ms, event: message.event })
         schedule()
         if (message.event.type === 'turn_finished' && message.event.reason !== 'cancelled') {
           const fresh = message.at_ms !== undefined && Date.now() - message.at_ms < FRESH_EVENT_MS
