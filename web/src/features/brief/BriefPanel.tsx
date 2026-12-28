@@ -13,6 +13,9 @@ import { ReportStatus } from './ReportStatus'
 import { workRows, type WorkRow } from './work'
 import './brief.css'
 
+/** 확인할 메일이 이보다 많으면 한 줄로 접어 작업과 오늘 일정이 밀려나지 않게 한다. */
+const SHOWN_MAIL = 2
+
 interface Props {
   data: Overview | null
   error: string | null
@@ -56,7 +59,9 @@ export function BriefPanel({ data, error, refresh, chief, mobile = false, pushOf
                 {asks.map((ask) => (
                   <Question key={JSON.stringify([ask.session, ask.question, ask.options])} ask={ask} onOpenSession={onOpenSession} refresh={refresh} />
                 ))}
-                {lines(confirms)}
+                {confirms.length > SHOWN_MAIL
+                  ? <Fold icon={<Icon name={LINE_ICON.mail} size={14} />} label={`확인할 메일 ${confirms.length}개`}>{lines(confirms)}</Fold>
+                  : lines(confirms)}
                 {data.suggestion && (
                   <li>
                     <SuggestionCard key={data.suggestion.id} item={data.suggestion} now={data.now} refresh={refresh}

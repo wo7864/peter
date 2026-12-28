@@ -244,3 +244,18 @@ test('긴 대화에서 최근 답변과 여러 줄 입력창을 함께 본다', 
   await expect(page.getByText('어떤 문제를 해결했고, 결과를 어떻게 확인했나요?')).toBeInViewport()
   await checkScreen(page, `peter-chat-${info.project.name}.png`)
 })
+
+test('확인할 메일이 많으면 한 줄로 접는다', async ({ page, backend }, info) => {
+  const mail = (count: number) => Array.from({ length: count }, (_, i) => ({ kind: 'mail', title: `회사 ${i + 1} · 서류 결과`, detail: '지원함 → 탈락', href: '#jobs' }))
+  backend.brief = { confirms: mail(2) }
+  await page.goto('/#peter')
+  await page.getByRole('button', { name: info.project.name === 'mobile' ? /^메뉴 열기/ : /^오늘 보고 열기/ }).click()
+  await expect(page.getByText('회사 2 · 서류 결과')).toBeVisible()
+  backend.brief = { confirms: mail(12) }
+  await page.clock.fastForward(10_000)
+  const fold = page.getByRole('button', { name: '확인할 메일 12개' })
+  await expect(fold).toHaveAttribute('aria-expanded', 'false')
+  await expect(page.getByText('회사 2 · 서류 결과')).toHaveCount(0)
+  await fold.click()
+  await expect(page.getByText('회사 12 · 서류 결과')).toBeVisible()
+})
