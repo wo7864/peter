@@ -942,7 +942,7 @@
   position: fixed;
   inset: 0 0 auto;
   z-index: 2000;
-  height: 30px;
+  height: 32px;
   display: flex;
   align-items: flex-start;
   pointer-events: none;
@@ -961,7 +961,7 @@
   align-items: center;
   justify-content: center;
   width: 46px;
-  height: 30px;
+  height: 32px;
   padding: 0;
   border: 0;
   border-radius: 0;
