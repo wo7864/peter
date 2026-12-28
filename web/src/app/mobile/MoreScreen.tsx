@@ -1,7 +1,6 @@
 import { RouterRolesView } from '../../features/models/RouterRoles'
 import { useRouterRoles } from '../../features/models/useRouterRoles'
 import type { RefObject } from 'react'
-import { CALENDAR_PREFIX } from '../../features/calendar/route'
 import { NotificationSettings } from '../../features/calendar/Sidebar'
 import { ThemePicker } from '../../shared/ui/ThemePicker'
 import type { MoreSection } from '../../features/games/route'
@@ -32,7 +31,7 @@ interface Props {
 
 const TITLE: Record<MoreSection, string> = { schedules: '예약 실행', panel: '화면', notify: '알림' }
 
-/** 휴대폰 더보기 탭: 예약 실행, 화면·브라우저, 알림, 사용량·연결 상태. */
+/** 휴대폰 설정 화면: 예약 실행, 화면·브라우저, 알림, 사용량·연결 상태. */
 export function MoreScreen({ section, schedules, usage, scrollRef, panelProject, onOpenPanel, onOpenSession }: Props) {
   const cliStatus = useCliStatus(OPEN_POLL_MS)
   const roles = useRouterRoles()
@@ -42,7 +41,7 @@ export function MoreScreen({ section, schedules, usage, scrollRef, panelProject,
   if (section) {
     return (
       <>
-        <TopBar title={TITLE[section]} back={{ label: '더보기', onBack: () => goBack('#more') }} />
+        <TopBar title={TITLE[section]} back={{ label: '설정', onBack: () => goBack('#more') }} />
         <div className={`m-scroll more-section more-${section}`} ref={scrollRef}>
           {section === 'schedules' && <SchedulePanel schedules={schedules} onOpenSession={onOpenSession} />}
           {section === 'notify' && (
@@ -78,18 +77,13 @@ export function MoreScreen({ section, schedules, usage, scrollRef, panelProject,
 
   return (
     <>
-      <TopBar title="더보기" large />
+      <TopBar title="설정" back={{ label: 'Peter', onBack: () => goBack('#peter') }} />
       <div className="m-scroll more-root" ref={scrollRef}>
         <ul className="m-list more-list">
-          <MoreRow icon="calendar" label="캘린더" onClick={() => pushHash(CALENDAR_PREFIX)} />
-          <MoreRow icon="ledger" label="가계부" onClick={() => pushHash('#ledger')} />
-          <MoreRow icon="jobs" label="구직" onClick={() => pushHash('#jobs')} />
-          <MoreRow icon="tokens" label="토큰" onClick={() => pushHash('#tokens')} />
-          <MoreRow icon="games" label="게임존" onClick={() => pushHash('#games')} />
           <MoreRow icon="clock" label="예약 실행" detail={`${schedules.list.length}개`} onClick={() => pushHash('#more/schedules')} />
           <MoreRow icon="screen" label="에뮬레이터 화면" onClick={() => onOpenPanel('emulator')} />
           <MoreRow icon="globe" label="브라우저" onClick={() => onOpenPanel('browser')} />
-          <MoreRow icon="bell" label="알림" onClick={() => pushHash('#more/notify')} />
+          <MoreRow icon="bell" label="일정 알림" onClick={() => pushHash('#more/notify')} />
         </ul>
         <h2 className="m-section-title">화면</h2>
         <div className="more-card">

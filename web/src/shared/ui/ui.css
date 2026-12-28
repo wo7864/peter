@@ -4,7 +4,6 @@
 :root {
   --m-touch: 44px;
   --m-topbar-h: 48px;
-  --m-tabbar-h: 52px;
   --m-radius: 14px;
   --m-press: rgb(24 24 27 / 0.06);
   --m-sheet-bg: var(--panel);

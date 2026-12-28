@@ -9,7 +9,8 @@ test.use({
 async function open(page: Page, project: string) {
   if (project === 'mobile') {
     await page.goto('/')
-    await page.getByRole('button', { name: /받은 대화/ }).first().click()
+    await page.getByRole('button', { name: '메뉴 열기' }).click()
+    await page.getByRole('navigation').getByRole('button', { name: /받은 대화/ }).click()
   } else await page.goto('/')
 }
 

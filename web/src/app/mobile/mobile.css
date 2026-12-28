@@ -1,4 +1,4 @@
-/* 휴대폰 화면 틀(MobileShell): 화면 + 하단 탭 바. 좁은 화면에서만 그려진다. */
+/* 휴대폰 화면 틀(MobileShell): 화면 한 장 + 오른쪽 사이드바. 좁은 화면에서만 그려진다. */
 
 .m-shell {
   position: fixed;
@@ -8,7 +8,7 @@
   flex-direction: column;
   overflow: hidden;
   background: var(--bg);
-  font-size: calc(15 / 14 * var(--fs));
+  font-size: var(--fs);
   -webkit-text-size-adjust: 100%;
 }
 
@@ -35,71 +35,154 @@
   padding-bottom: 12px;
 }
 
-/* 하단 탭 바 */
-.m-tabbar {
-  flex-shrink: 0;
-  display: flex;
-  box-sizing: border-box;
-  padding: 0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
-  border-top: 1px solid var(--border);
-  background: color-mix(in srgb, var(--panel) 92%, transparent);
-  -webkit-backdrop-filter: saturate(180%) blur(16px);
-  backdrop-filter: saturate(180%) blur(16px);
-}
-
-.m-tabbar button {
-  flex: 1;
-  height: var(--m-tabbar-h);
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 2px;
+/* 오른쪽 가장자리에서 밀어 여는 사이드바 */
+.m-drawer-handle {
+  position: absolute;
+  z-index: 20;
+  top: 50%;
+  right: 0;
+  width: 18px;
+  height: 80px;
+  margin-top: -40px;
   padding: 0;
   border: none;
   border-radius: 0;
   background: none;
+}
+
+.m-drawer-handle::after {
+  content: '';
+  position: absolute;
+  top: 18px;
+  right: 5px;
+  width: 4px;
+  height: 44px;
+  border-radius: 2px;
+  background: var(--text);
+  opacity: 0.2;
+}
+
+.m-drawer-handle[data-hidden='true'] {
+  display: none;
+}
+
+.m-drawer-scrim {
+  position: absolute;
+  inset: 0;
+  z-index: 30;
+  background: rgb(0 0 0 / 0.45);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--dur-base, 200ms) var(--ease-out, ease-out);
+}
+
+.m-drawer-scrim[data-open='true'] {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.m-drawer {
+  position: absolute;
+  z-index: 31;
+  top: calc(env(safe-area-inset-top) + 8px);
+  right: 8px;
+  bottom: calc(env(safe-area-inset-bottom) + 8px);
+  width: min(300px, calc(100% - 56px));
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  border-radius: var(--r-panel);
+  outline: none;
+  transform: translateX(calc(100% + 16px));
+  transition: transform var(--dur-screen, 280ms) var(--ease-out, ease-out);
+}
+
+.m-drawer[data-open='true'] {
+  transform: none;
+}
+
+.m-drawer-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  overflow-y: auto;
+  padding: 14px 8px 10px;
+}
+
+.m-drawer-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 44px;
+  padding: 0 12px;
+  border: none;
+  border-radius: var(--r-item);
+  background: none;
+  color: var(--text);
+  font-size: calc(14 / 14 * var(--fs));
+  text-align: left;
+}
+
+.m-drawer-item > span:not([class]) {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.m-drawer-item svg {
+  flex: none;
   color: var(--muted);
 }
 
-.m-tabbar button[aria-current='page'] {
-  color: var(--accent-text);
+.m-drawer-item.muted {
+  color: var(--muted);
 }
 
-.m-shell .m-tabbar button:active {
-  background: none;
-  transform: none;
-  opacity: 0.6;
+.m-drawer-item[data-active='true'] {
+  background: var(--glass-hover);
+  font-weight: 600;
 }
 
-.m-tab-icon {
-  position: relative;
-  display: flex;
+.m-drawer-item[data-active='true'] svg {
+  color: var(--text);
 }
 
-.m-tab-dot {
-  position: absolute;
-  top: -1px;
-  right: -4px;
-  width: 8px;
-  height: 8px;
-  border: 2px solid var(--panel);
-  border-radius: 50%;
-  background: var(--accent);
+.m-drawer-swatch {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  margin: 0 4.5px;
+  border-radius: 3px;
 }
 
-.m-tab-dot[data-tone='wait'] {
+.m-drawer-badge {
+  margin-left: auto;
+  padding: 1px 7px;
+  border-radius: 999px;
   background: var(--wait);
+  color: #151514;
+  font-size: calc(11 / 14 * var(--fs));
+  font-weight: 700;
 }
 
-.m-tab-label {
-  font-size: calc(10.5 / 14 * var(--fs));
-  font-weight: 500;
-  line-height: 1;
+.m-drawer-label {
+  padding: 16px 12px 6px;
+  color: var(--muted);
+  font-size: calc(12 / 14 * var(--fs));
+  font-weight: 600;
 }
 
-/* 키보드가 열리면 탭 바를 숨겨 입력창이 키보드 바로 위에 붙게 한다. */
-.keyboard-open .m-tabbar {
+.m-drawer-tools {
+  margin-top: auto;
+  padding-top: 8px;
+  border-top: 0.5px solid var(--border);
+}
+
+.keyboard-open .m-drawer-handle {
   display: none;
 }
 
@@ -202,10 +285,9 @@
 }
 
 
-/* 가로로 돌리면(화면·브라우저 보기) 상단 바와 탭 바를 숨기고 화면만 크게 본다. */
+/* 가로로 돌리면(화면·브라우저 보기) 상단 바를 숨기고 화면만 크게 본다. */
 @media (orientation: landscape) and (max-height: 500px) {
-  .m-shell[data-tab='more'] .m-tabbar,
-  .m-shell[data-tab='more'] .m-screen:has(.more-panel) > .m-topbar {
+  .m-shell .m-screen:has(.more-panel) > .m-topbar {
     display: none;
   }
 
@@ -398,4 +480,11 @@
 .m-panel-body > * {
   flex: 1;
   min-height: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .m-drawer,
+  .m-drawer-scrim {
+    transition: none;
+  }
 }

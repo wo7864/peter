@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test'
-import { test, expect } from './fixtures'
+import { test, expect, peterAction } from './fixtures'
 import { NOW } from './mock'
 import { join } from 'node:path'
 
@@ -44,7 +44,7 @@ test('질문에 버튼으로 답하고, 시킨 일은 Peter 대화로 가서 그
 
 test('알림 설정을 바꾸면 저장된다', async ({ page, backend }, info) => {
   await page.goto('/#peter')
-  await page.getByRole('button', { name: '알림 설정' }).click()
+  await peterAction(page, '알림 설정')
   await page.getByRole('group', { name: '가계부 정산' }).getByRole('button', { name: '바로' }).click()
   await expect.poll(() => (backend.briefSettings.rules as Record<string, string>).ledger).toBe('now')
   await page.evaluate(() => document.fonts.ready)
@@ -53,7 +53,7 @@ test('알림 설정을 바꾸면 저장된다', async ({ page, backend }, info) 
 
 test('지난 보고를 다시 본다', async ({ page }) => {
   await page.goto('/#peter')
-  await page.getByRole('button', { name: '지난 보고' }).click()
+  await peterAction(page, '지난 보고')
   await expect(page.getByText('지금은 답하실 것도, 오늘 남은 일정도 없어요.')).toBeVisible()
 })
 

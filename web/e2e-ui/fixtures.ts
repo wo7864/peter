@@ -1,5 +1,16 @@
 import { test as base, expect } from '@playwright/test'
+import type { Page } from '@playwright/test'
 import { Backend, NOW, seedDefault } from './mock'
+
+/** Peter 화면의 '지난 보고'·'알림 설정'. 데스크톱은 화면 위 버튼, 모바일은 사이드바의 '최근 기록'·'알림'이다. */
+export async function peterAction(page: Page, action: '지난 보고' | '알림 설정'): Promise<void> {
+  if ((page.viewportSize()?.width ?? 1280) < 900) {
+    await page.getByRole('button', { name: '메뉴 열기' }).click()
+    await page.getByRole('navigation').getByRole('button', { name: action === '지난 보고' ? '최근 기록' : '알림', exact: true }).click()
+    return
+  }
+  await page.getByRole('button', { name: action }).click()
+}
 
 interface Fixtures {
   backend: Backend

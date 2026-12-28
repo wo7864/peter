@@ -32,8 +32,8 @@ test('제안 줄에서 읽은 것을 열고 일정과 상태를 함께 반영한
   const narrow = info.project.name === 'mobile'
   await page.goto('/')
   if (narrow) {
-    await page.getByRole('navigation', { name: '탭' }).getByRole('button', { name: '더보기' }).click()
-    await page.getByText('구직', { exact: true }).click()
+    await page.getByRole('button', { name: '메뉴 열기' }).click()
+    await page.getByRole('navigation').getByRole('button', { name: '구직', exact: true }).click()
   } else {
     await page.getByRole('navigation', { name: '프로젝트' }).getByRole('button', { name: '구직' }).click()
   }

@@ -18,6 +18,14 @@
   --ok: #2f8a4c;
   --warn: #9a6700;
   --error: #b3261e;
+  --glass: rgb(255 255 255 / 0.62);
+  --glass-edge: rgb(255 255 255 / 0.7);
+  --glass-hover: rgb(27 27 26 / 0.07);
+  --glass-shadow: 0 8px 30px rgb(27 27 26 / 0.14);
+  /* 곡률: 큰 패널·카드·목록 줄·알약 순서. 한 곳에서 바꾼다. */
+  --r-panel: 26px;
+  --r-card: 22px;
+  --r-item: 14px;
   --scrollbar-thumb: rgb(27 27 26 / 0.2);
   --scrollbar-thumb-hover: rgb(27 27 26 / 0.36);
   --mono: ui-monospace, 'Cascadia Code', 'JetBrains Mono', Consolas, monospace;
@@ -60,6 +68,10 @@
   --ok: #8fd6a8;
   --warn: #f0b35a;
   --error: #f08a80;
+  --glass: rgb(44 44 42 / 0.55);
+  --glass-edge: rgb(255 255 255 / 0.16);
+  --glass-hover: rgb(255 255 255 / 0.1);
+  --glass-shadow: 0 8px 30px rgb(0 0 0 / 0.35);
   --scrollbar-thumb: rgb(255 255 255 / 0.18);
   --scrollbar-thumb-hover: rgb(255 255 255 / 0.32);
 }
@@ -162,5 +174,21 @@ pre {
     --fs-narrow: 15px;
     --pane-pad-narrow: 16px;
     --msg-gap-narrow: 22px;
+  }
+}
+
+/* iOS 27 Liquid Glass: 떠 있는 것(사이드바·입력창·상단 버튼)만 유리로, 내용은 평평한 바탕 위에 둔다. */
+.glass {
+  background: var(--glass);
+  -webkit-backdrop-filter: blur(28px) saturate(1.6);
+  backdrop-filter: blur(28px) saturate(1.6);
+  box-shadow: inset 0 1px 0 var(--glass-edge), inset 0 0 0 0.5px var(--glass-edge), var(--glass-shadow);
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .glass {
+    background: var(--panel);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
   }
 }

@@ -1,7 +1,7 @@
 /* Peter 탭: 보고 한 장, 지난 보고, 알림 설정. 휴대폰은 `data-mobile`로 한 줄로 쌓는다. */
 .pt { --pt-secondary: color-mix(in srgb, var(--muted) 78%, var(--text)); flex: 1; min-height: 0; display: flex; flex-direction: column; font-variant-numeric: tabular-nums; }
 .pt-scroll { flex: 1; min-height: 0; overflow-y: auto; }
-.pt-wide, .pt-narrow, .pt-composer { box-sizing: border-box; width: 100%; max-width: 1140px; margin: 0 auto; padding: 0 36px; }
+.pt-wide, .pt-narrow { box-sizing: border-box; width: 100%; max-width: 1140px; margin: 0 auto; padding: 0 36px; }
 .pt-wide, .pt-narrow { padding-top: 24px; padding-bottom: 32px; }
 .pt-narrow { max-width: 680px; }
 .pt ul { margin: 0; padding: 0; list-style: none; }
@@ -14,7 +14,7 @@
 .pt-dates span + span::before { position: absolute; left: -8px; content: '·'; }
 .pt-quiet { display: inline-flex; align-items: center; gap: 7px; height: 34px; padding: 0 10px; border: none; border-radius: 8px; background: none; color: var(--muted); font-size: calc(13 / 14 * var(--fs)); font-weight: 400; }
 .pt-quiet:hover { background: var(--surface); color: var(--text); }
-.pt-headline { margin: 10px 0 26px; text-wrap: balance; overflow-wrap: anywhere; font-size: calc(26 / 14 * var(--fs)); font-weight: 650; letter-spacing: -0.02em; line-height: 1.35; word-break: keep-all; }
+.pt-headline { margin: 10px 0 26px; text-wrap: balance; overflow-wrap: anywhere; font-size: calc(24 / 14 * var(--fs)); font-weight: 650; letter-spacing: -0.02em; line-height: 1.35; word-break: keep-all; }
 .pt-grid { display: grid; grid-template-columns: minmax(0, 1fr) 290px; gap: 0 64px; align-items: start; }
 
 .pt-section { margin-bottom: 26px; }
@@ -45,23 +45,25 @@
 .pt-none { margin: 0; padding: 12px 0; color: var(--pt-secondary); word-break: keep-all; }
 .pt-error { color: var(--error, #e5675f); }
 
-.pt-composer { flex: none; align-items: flex-end; display: flex; gap: 8px; padding-top: 8px; padding-bottom: 24px; }
-.pt-entry {
-  flex: 1; min-width: 0; box-sizing: border-box; padding: 12px 16px; cursor: text;
-  border: 1px solid var(--border-strong); border-radius: 14px; background: var(--panel);
+/* 입력창: 평평한 바탕 위에 떠 있는 유리 막대. 안의 글칸·버튼은 막대에 얹힌다. */
+.pt-composer {
+  flex: none; align-items: center; display: flex; gap: 6px; box-sizing: border-box;
+  width: calc(100% - 32px); max-width: 728px; margin: 0 auto 20px; padding: 6px 6px 6px 20px;
+  border-radius: var(--r-card); background: var(--glass);
+  -webkit-backdrop-filter: blur(28px) saturate(1.6); backdrop-filter: blur(28px) saturate(1.6);
+  box-shadow: inset 0 1px 0 var(--glass-edge), inset 0 0 0 0.5px var(--glass-edge), var(--glass-shadow);
 }
-.pt-entry:focus-within { border-color: var(--accent); }
+.pt-composer:focus-within { box-shadow: inset 0 0 0 1px var(--accent), var(--glass-shadow); }
+.pt-entry { flex: 1; min-width: 0; box-sizing: border-box; padding: 9px 0; cursor: text; border: none; background: none; }
 .pt-entry textarea {
   display: block; width: 100%; min-height: 22px; max-height: 132px; resize: none; padding: 0;
   border: none; outline: none; background: none; color: var(--text); font: inherit; line-height: 22px;
 }
 .pt-entry textarea::placeholder { color: var(--pt-secondary); }
-.pt-composer button { flex: none; display: grid; place-items: center; width: 48px; height: 48px; padding: 0; border: none; border-radius: 14px; background: var(--inverse); color: var(--inverse-text); }
-.pt-composer button.mic { border: 1px solid var(--border-strong); border-radius: 14px; background: var(--panel); color: var(--muted); }
-.pt-composer button.mic[aria-pressed='true'] { background: var(--surface); color: var(--text); }
-.pt-composer .voice-inline { height: 48px; box-sizing: border-box; padding: 0 16px; border: 1px solid var(--border-strong); border-radius: 14px; background: var(--panel); }
-.pt > .voice-panel { box-sizing: border-box; width: calc(100% - 72px); max-width: 1068px; margin: 0 auto 8px; }
-.pt[data-mobile] > .voice-panel { width: calc(100% - 32px); }
+.pt-composer button { flex: none; display: grid; place-items: center; align-self: flex-end; width: 38px; height: 38px; padding: 0; border: none; border-radius: 50%; background: var(--inverse); color: var(--inverse-text); }
+.pt-composer button.mic { background: none; color: var(--muted); }
+.pt-composer button.mic[aria-pressed='true'] { background: var(--glass-hover); color: var(--text); }
+.pt-composer .voice-inline { height: 38px; box-sizing: border-box; padding: 0 14px; border: none; border-radius: 19px; background: var(--glass-hover); }
 .pt-composer button:disabled { background: var(--surface); color: var(--muted); }
 
 .pt-sub { display: flex; align-items: center; gap: 4px; margin: 0 0 20px -10px; }
@@ -92,14 +94,14 @@
 
 .pt[data-mobile] .pt-wide, .pt[data-mobile] .pt-narrow { padding: 0 20px 20px; }
 .pt[data-mobile] .pt-head { min-height: 0; padding-top: 6px; }
-.pt[data-mobile] .pt-headline { margin: 5px 0 22px; font-size: calc(18 / 14 * var(--fs)); line-height: 1.5; }
+.pt[data-mobile] .pt-headline { margin: 5px 0 20px; font-size: calc(17 / 14 * var(--fs)); line-height: 1.5; }
 .pt[data-mobile] .pt-grid { display: block; }
 .pt[data-mobile] .pt-section { margin-bottom: 18px; }
 .pt[data-mobile] .pt-options button { min-height: 44px; padding-inline: 16px; }
 .pt[data-mobile] .pt-seg button { height: 44px; }
 .pt[data-mobile] .pt-set input[type='time'] { height: 44px; font-size: 16px; }
 .pt[data-mobile] .pt-set { flex-wrap: wrap; }
-.pt[data-mobile] .pt-composer { padding: 8px 16px 10px; }
+.pt[data-mobile] .pt-composer { margin-bottom: 14px; }
 .pt[data-mobile] .pt-composer textarea { font-size: 16px; }
 
 /* 보고 아래로 이어지는 Peter와의 대화. */
@@ -212,7 +214,7 @@
   .pt .pt-seg button { flex: 1; }
 }
 @media (min-width: 900px) and (max-width: 1090px) {
-  .pt-wide, .pt-composer { padding-inline: 24px; }
+  .pt-wide { padding-inline: 24px; }
   .pt-jumps, .pt-connection, .pt-send-error { width: calc(100% - 48px); }
   .pt-grid { grid-template-columns: minmax(0, 1fr) 215px; column-gap: 24px; }
   .pt-headline { font-size: calc(22 / 14 * var(--fs)); }

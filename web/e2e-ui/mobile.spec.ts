@@ -1,3 +1,4 @@
+import type { Page } from '@playwright/test'
 import { test, expect } from './fixtures'
 import { NOW } from './mock'
 
@@ -6,18 +7,45 @@ test.beforeEach(({}, info) => {
   test.skip(info.project.name !== 'mobile', '모바일 화면 시험')
 })
 
-test('프로젝트 목록에 답이 필요한 프로젝트가 표시된다', async ({ page }) => {
+const openMenu = (page: Page) => page.getByRole('button', { name: '메뉴 열기' }).click()
+
+test('사이드바에 프로젝트가 답이 필요한 표시와 함께 나오고, 하단 탭은 없다', async ({ page }) => {
   await page.goto('/')
-  const list = page.getByRole('list', { name: '프로젝트' })
-  await expect(list.getByText('쇼핑몰 리뉴얼')).toBeVisible()
-  await expect(list.getByText('답 필요')).toBeVisible()
-  await expect(list.getByText('이번 달 예산을 정할까요?')).toBeVisible()
-  await expect(page.getByRole('navigation', { name: '탭' })).toBeVisible()
+  await expect(page.getByRole('navigation', { name: '탭' })).toHaveCount(0)
+  await openMenu(page)
+  const menu = page.getByRole('navigation').filter({ hasText: '프로젝트' })
+  await expect(menu.getByRole('button', { name: /쇼핑몰 리뉴얼/ })).toBeVisible()
+  await expect(menu.getByText('답 필요').first()).toBeVisible()
+  await expect(menu.getByRole('button', { name: '알림' })).toBeVisible()
+  await expect(menu.getByRole('button', { name: '최근 기록' })).toBeVisible()
 })
 
-test('프로젝트를 열어 보내면 답이 오고, 뒤로 가면 목록으로 돌아온다', async ({ page, backend }) => {
+test('오른쪽 가장자리에서 왼쪽으로 밀면 사이드바가 열리고, 오른쪽으로 밀면 닫힌다', async ({ page }) => {
   await page.goto('/')
-  await page.getByRole('button', { name: /쇼핑몰 리뉴얼/ }).click()
+  await expect(page.getByRole('button', { name: '메뉴 열기' })).toBeVisible()
+  const swipe = (from: number, to: number) =>
+    page.evaluate(([a, b]) => {
+      const touch = (x: number) => new Touch({ identifier: 1, target: document.body, clientX: x, clientY: 400 })
+      const fire = (type: string, x: number) =>
+        window.dispatchEvent(new TouchEvent(type, { touches: type === 'touchend' ? [] : [touch(x)], changedTouches: [touch(x)], bubbles: true }))
+      fire('touchstart', a)
+      fire('touchmove', (a + b) / 2)
+      fire('touchmove', b)
+      fire('touchend', b)
+    }, [from, to])
+  const width = page.viewportSize()!.width
+  await swipe(width / 2, width / 2 - 120)
+  await expect(page.locator('.m-drawer[data-open="true"]')).toHaveCount(0)
+  await swipe(width - 6, width - 140)
+  await expect(page.locator('.m-drawer[data-open="true"]')).toHaveCount(1)
+  await swipe(width / 2, width / 2 + 140)
+  await expect(page.locator('.m-drawer[data-open="true"]')).toHaveCount(0)
+})
+
+test('프로젝트를 열어 보내면 답이 오고, 사이드바로 Peter에 돌아온다', async ({ page, backend }) => {
+  await page.goto('/')
+  await openMenu(page)
+  await page.getByRole('navigation').getByRole('button', { name: /쇼핑몰 리뉴얼/ }).click()
   await expect(page.getByText('단계를 두 개로 줄입니다.')).toBeVisible()
 
   const box = page.getByPlaceholder('쇼핑몰 리뉴얼에 지시하기')
@@ -28,30 +56,34 @@ test('프로젝트를 열어 보내면 답이 오고, 뒤로 가면 목록으로
   await expect(page.getByText('가짜 답변', { exact: false })).toBeVisible()
   expect(backend.sent.map((item) => item.text)).toEqual(['모바일에서 안녕'])
 
-  await page.getByRole('button', { name: '프로젝트' }).first().click()
-  await expect(page.getByRole('list', { name: '프로젝트' })).toBeVisible()
+  await openMenu(page)
+  await page.getByRole('navigation').getByRole('button', { name: 'Peter' }).click()
+  await expect(page.getByText('답해 주실 것', { exact: false }).first()).toBeVisible()
 })
 
 test('스레드 시트에서 스레드를 열면 그 대화가 나온다', async ({ page }) => {
   await page.goto('/')
-  await page.getByRole('button', { name: /쇼핑몰 리뉴얼/ }).click()
+  await openMenu(page)
+  await page.getByRole('navigation').getByRole('button', { name: /쇼핑몰 리뉴얼/ }).click()
   await page.getByRole('button', { name: '스레드', exact: true }).click()
   await page.getByRole('button', { name: /결제 화면 개편/ }).click()
   await expect(page.getByText('초안을 만들었습니다.', { exact: false })).toBeVisible()
   await expect(page.getByPlaceholder('이 스레드에 지시하기')).toBeVisible()
 })
 
-test('더보기 화면에서 설정 항목이 보인다', async ({ page }) => {
+test('설정 화면에서 설정 항목이 보인다', async ({ page }) => {
   await page.goto('/')
-  await page.getByRole('navigation', { name: '탭' }).getByRole('button', { name: '더보기' }).click()
+  await openMenu(page)
+  await page.getByRole('navigation').getByRole('button', { name: '설정' }).click()
   await expect(page.getByRole('heading', { name: '화면' })).toBeVisible()
   await expect(page.getByRole('heading', { name: '모델 선택' })).toBeVisible()
-  await expect(page.getByText('캘린더')).toBeVisible()
+  await expect(page.getByText('예약 실행')).toBeVisible()
 })
 
 test('새 프로젝트를 만든다', async ({ page }) => {
   await page.goto('/')
-  await page.getByRole('button', { name: '새 프로젝트' }).click()
+  await openMenu(page)
+  await page.getByRole('navigation').getByRole('button', { name: '새 프로젝트' }).click()
   await page.getByPlaceholder('예: 쇼핑몰 리뉴얼').fill('폰에서 만든 곳')
   await page.getByRole('button', { name: '만들기' }).click()
   await expect(page.getByPlaceholder('폰에서 만든 곳에 지시하기')).toBeVisible()

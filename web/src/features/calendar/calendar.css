@@ -1342,10 +1342,10 @@ button.link {
     padding-bottom: 10px;
   }
 
-  /* 비서 알림 카드: 탭 바 바로 위, 화면 폭에 맞춘다. */
+  /* 비서 알림 카드: 입력창 위, 화면 폭에 맞춘다. */
   .reminders {
     right: 10px;
-    bottom: calc(var(--m-tabbar-h, 52px) + env(safe-area-inset-bottom) + 8px);
+    bottom: calc(env(safe-area-inset-bottom) + 76px);
     left: 10px;
     width: auto;
     font-size: calc(15 / 14 * var(--fs));

@@ -5,8 +5,8 @@ import { test, expect } from './fixtures'
 async function openTokens(page: import('@playwright/test').Page, narrow: boolean) {
   await page.goto('/')
   if (narrow) {
-    await page.getByRole('navigation', { name: '탭' }).getByRole('button', { name: '더보기' }).click()
-    await page.getByText('토큰', { exact: true }).click()
+    await page.getByRole('button', { name: '메뉴 열기' }).click()
+    await page.getByRole('navigation').getByRole('button', { name: '토큰', exact: true }).click()
   } else {
     await page.getByRole('navigation', { name: '프로젝트' }).getByRole('button', { name: '토큰' }).click()
   }

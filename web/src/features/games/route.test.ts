@@ -2,8 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { parseRoute, routeHash } from './route'
 
 describe('app route', () => {
-  it('reads the phone-only sessions and more screens', () => {
-    expect(parseRoute('#sessions')).toEqual({ page: 'sessions' })
+  it('reads the phone-only more screen', () => {
     expect(parseRoute('#more')).toEqual({ page: 'more', section: null })
     expect(parseRoute('#more/schedules')).toEqual({ page: 'more', section: 'schedules' })
     expect(parseRoute('#more/unknown')).toEqual({ page: 'more', section: null })
@@ -12,7 +11,7 @@ describe('app route', () => {
   })
 
   it('round-trips hashes and keeps the workspace hash empty', () => {
-    for (const hash of ['#sessions', '#more', '#more/panel', '#more/notify', '#games/irpg/guide/intro']) {
+    for (const hash of ['#more', '#more/panel', '#more/notify', '#games/irpg/guide/intro']) {
       expect(routeHash(parseRoute(hash))).toBe(hash)
     }
     expect(routeHash({ page: 'work' })).toBe('')

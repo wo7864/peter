@@ -12,8 +12,7 @@ import { TokensPage } from '../../features/tokens/TokensPage'
 import { GameZone } from '../../features/games/GameZone'
 import { routeHash, useRoute, type Route } from '../../features/games/route'
 import { createBrowserTab, createDiffTab, createEmulatorTab } from '../../features/panels/tabs'
-import { NewProjectDialog } from '../../features/projects/ProjectDialogs'
-import { clearCoordinator, projectColor, projectStatus, useProject, useProjects } from '../../features/projects/useProjects'
+import { clearCoordinator, projectStatus, useProject, useProjects } from '../../features/projects/useProjects'
 import type { useSchedules } from '../../features/schedules/useSchedules'
 import { useLayout } from '../../features/workspace/layout'
 import { findSession, useSessionLinks, type LocatedSession } from '../../features/workspace/openSession'
@@ -27,18 +26,15 @@ import type { ProjectSummary } from '../../shared/types/ProjectSummary'
 import type { StartThreadRequest } from '../../shared/types/StartThreadRequest'
 import { BottomSheet } from '../../shared/ui/BottomSheet'
 import { ConfirmHost } from '../../shared/ui/ConfirmHost'
-import { EmptyState, SkeletonList } from '../../shared/ui/EmptyState'
 import { Icon } from '../../shared/ui/icons'
-import { scrollBehavior } from '../../shared/ui/motion'
-import { PullToRefresh } from '../../shared/ui/PullToRefresh'
 import { ToastHost } from '../../shared/ui/Toast'
 import { showToast } from '../../shared/ui/toastStore'
-import { IconButton, TopBar } from '../../shared/ui/TopBar'
+import { TopBar } from '../../shared/ui/TopBar'
 import { useEdgeSwipeBack } from '../../shared/ui/useEdgeSwipeBack'
 import { ConnectionBanner } from './ConnectionBanner'
 import { MoreScreen } from './MoreScreen'
 import { ScreenTransition } from './ScreenTransition'
-import { TabBar, type MobileTab } from './TabBar'
+import { MobileDrawer } from './Drawer'
 import '../../shared/ui/ui.css'
 import './mobile.css'
 
@@ -66,30 +62,11 @@ function storedChat(): OpenChat | null {
   }
 }
 
-function tabOf(route: Route): MobileTab {
-  switch (route.page) {
-    case 'peter':
-      return 'peter'
-    case 'work':
-    case 'sessions':
-      return 'chat'
-    case 'calendar':
-    case 'ledger':
-    case 'jobs':
-    case 'tokens':
-    case 'games':
-    case 'more':
-      return 'more'
-  }
-}
-
 /** 화면을 가리키는 값과 단계(목록 0, 대화·더보기 안쪽 1, 스레드 2). 화면이 넘어가는 방향을 정한다. */
 function screenOf(route: Route, chat: OpenChat | null): { id: string; depth: number } {
   switch (route.page) {
     case 'peter':
       return { id: `peter:${route.view}`, depth: route.view === 'home' ? 0 : 1 }
-    case 'sessions':
-      return { id: 'sessions', depth: 0 }
     case 'work':
       return { id: `chat:${chat?.session}`, depth: chat?.thread ? 2 : 1 }
     case 'more':
@@ -99,24 +76,16 @@ function screenOf(route: Route, chat: OpenChat | null): { id: string; depth: num
   }
 }
 
-/** 각 탭을 처음 누를 때 여는 화면. 프로젝트 탭은 프로젝트 목록에서 시작한다. */
-const TAB_HOME: Record<MobileTab, string> = { peter: '#peter', chat: '#sessions', more: '#more' }
-
-/** 휴대폰(아이폰 PWA) 화면 틀: 프로젝트 목록 → 대화, 하단 탭 바, 가장자리 스와이프 뒤로, 연결 상태. */
+/** 휴대폰(아이폰 PWA) 화면 틀: 한 번에 한 화면, 오른쪽 가장자리에서 밀어 여는 사이드바, 왼쪽 가장자리 스와이프 뒤로, 연결 상태. */
 export function MobileShell({ schedules, usage }: Props) {
   const [route] = useRoute()
   const screen = useRef<HTMLElement>(null)
   const scroller = useRef<HTMLDivElement>(null)
-  const active = tabOf(route)
-  const lastHash = useRef<Record<MobileTab, string>>({ ...TAB_HOME })
+  const [drawer, setDrawer] = useState(false)
   const [chat, setChat] = useState<OpenChat | null>(storedChat)
   const projects = useProjects((state) => state.list)
   const waiting = projects.some((item) => (item.waiting ?? 0) > 0 || item.question)
-  const working = projects.some((item) => item.running > 0 || item.coordinator_running)
 
-  useEffect(() => {
-    lastHash.current[active] = window.location.hash
-  }, [active, route])
 
   const openChat = (next: OpenChat) => {
     if (next.session !== chat?.session) markOwnNavigation()
@@ -142,12 +111,12 @@ export function MobileShell({ schedules, usage }: Props) {
 
   // 프로젝트 목록 없이 대화 주소로 들어왔는데 열 대화가 없으면 목록으로 간다.
   useEffect(() => {
-    if (route.page === 'work' && !chat) switchHash('#sessions')
+    if (route.page === 'work' && !chat) switchHash('#peter')
   }, [route.page, chat])
 
   const back =
     route.page === 'work'
-      ? () => goBack('#sessions')
+      ? () => goBack('#peter')
       : route.page === 'peter' && route.view !== 'home'
       ? () => goBack('#peter')
       : (route.page === 'more' && route.section) ||
@@ -156,26 +125,9 @@ export function MobileShell({ schedules, usage }: Props) {
           route.page === 'jobs' ||
           route.page === 'tokens' ||
           (route.page === 'calendar' && !parseCalendarHash(window.location.hash).event)
-        ? () => goBack('#more')
+        ? () => goBack(route.page === 'more' ? '#more' : '#peter')
         : null
   useEdgeSwipeBack(screen, isStandalone() ? back : null)
-
-  const scrollToTop = () => {
-    const target = screen.current?.querySelector<HTMLElement>('.m-scroll, .messages')
-    target?.scrollTo({ top: 0, behavior: scrollBehavior() })
-  }
-
-  const selectTab = (tab: MobileTab) => {
-    if (tab !== active) {
-      switchHash(lastHash.current[tab])
-      return
-    }
-    // 지금 탭을 다시 누르면 그 탭의 첫 화면으로, 이미 첫 화면이면 맨 위로.
-    if (route.page === 'work') switchHash('#sessions')
-    else if (route.page === 'peter' && route.view !== 'home') switchHash('#peter')
-    else if ((route.page === 'more' && route.section) || route.page === 'calendar' || route.page === 'ledger' || route.page === 'jobs' || route.page === 'tokens' || route.page === 'games') switchHash('#more')
-    else scrollToTop()
-  }
 
   /** 기기 화면은 지금 연 프로젝트(없으면 기본 프로젝트)에 붙여 더보기의 화면에서 보인다. */
   const panelProject = chat?.project ?? projects.find((item) => item.project.is_default)?.project.id ?? null
@@ -191,32 +143,14 @@ export function MobileShell({ schedules, usage }: Props) {
   }
 
   return (
-    <div className="m-shell" data-tab={active}>
-      <ScreenTransition screen={screen} tab={active} {...screenOf(route, chat)}>
+    <div className="m-shell">
+      <ScreenTransition screen={screen} {...screenOf(route, chat)}>
         {route.page === 'peter' && (
           <>
-            {route.view === 'home' ? (
-              <TopBar
-                title="Peter"
-                large
-                actions={
-                  <>
-                    <IconButton label="지난 보고" onClick={() => pushHash('#peter/reports')}>
-                      <Icon name="history" />
-                    </IconButton>
-                    <IconButton label="알림 설정" onClick={() => pushHash('#peter/settings')}>
-                      <Icon name="bell" />
-                    </IconButton>
-                  </>
-                }
-              />
-            ) : (
-              <TopBar title={PETER_TITLE[route.view]} back={{ label: 'Peter', onBack: () => goBack('#peter') }} />
-            )}
+            {route.view !== 'home' && <TopBar title={PETER_TITLE[route.view]} back={{ label: 'Peter', onBack: () => goBack('#peter') }} />}
             <PeterPage view={route.view} mobile onView={(view) => pushHash(routeHash({ page: 'peter', view }))} onOpen={pushHash} onOpenSession={openLocatedChat} />
           </>
         )}
-        {route.page === 'sessions' && <ProjectHome scrollRef={scroller} onOpen={openProject} />}
         {route.page === 'work' && chat && (
           <ChatStoreProvider sessionId={chat.session}>
             <MobileChat chat={chat} usage={usage} onOpen={openChat} onOpenPanel={openPanel} />
@@ -226,25 +160,25 @@ export function MobileShell({ schedules, usage }: Props) {
         {route.page === 'calendar' && <CalendarPage onOpenSession={showSession} />}
         {route.page === 'ledger' && (
           <>
-            <TopBar title="가계부" back={{ label: '더보기', onBack: () => goBack('#more') }} />
+            <TopBar title="가계부" back={{ label: 'Peter', onBack: () => goBack('#peter') }} />
             <LedgerPage />
           </>
         )}
         {route.page === 'jobs' && (
           <>
-            <TopBar title="구직" back={{ label: '더보기', onBack: () => goBack('#more') }} />
+            <TopBar title="구직" back={{ label: 'Peter', onBack: () => goBack('#peter') }} />
             <JobsPage />
           </>
         )}
         {route.page === 'tokens' && (
           <>
-            <TopBar title="토큰" back={{ label: '더보기', onBack: () => goBack('#more') }} />
+            <TopBar title="토큰" back={{ label: 'Peter', onBack: () => goBack('#peter') }} />
             <TokensPage />
           </>
         )}
         {route.page === 'games' && (
           <>
-            <TopBar title="게임존" back={{ label: '더보기', onBack: () => goBack('#more') }} />
+            <TopBar title="게임존" back={{ label: 'Peter', onBack: () => goBack('#peter') }} />
             <div className="m-scroll m-games">
               <GameZone
                 route={route}
@@ -269,68 +203,19 @@ export function MobileShell({ schedules, usage }: Props) {
         )}
         {route.page !== 'work' && <ConnectionBanner watchChat={false} />}
       </ScreenTransition>
-      <TabBar active={active} working={working} waiting={waiting} onSelect={selectTab} />
+      <MobileDrawer
+        open={drawer}
+        onOpenChange={setDrawer}
+        currentProject={route.page === 'work' ? (chat?.project ?? null) : null}
+        isPeter={route.page === 'peter'}
+        waiting={waiting}
+        onGo={(hash) => (hash === '#peter' ? switchHash(hash) : pushHash(hash))}
+        onOpenProject={openProject}
+      />
       <ReminderCenter />
       <ConfirmHost />
       <ToastHost />
     </div>
-  )
-}
-
-/** 프로젝트 탭의 첫 화면: 프로젝트마다 한 줄 상태. 답이 필요한 것이 맨 위에 온다. */
-function ProjectHome({ scrollRef, onOpen }: { scrollRef: React.RefObject<HTMLDivElement | null>; onOpen: (summary: ProjectSummary) => void }) {
-  const list = useProjects((state) => state.list)
-  const loaded = useProjects((state) => state.loaded)
-  const refresh = useProjects((state) => state.refresh)
-  const [creating, setCreating] = useState(false)
-
-  return (
-    <>
-      <TopBar
-        title="프로젝트"
-        large
-        actions={
-          <IconButton label="새 프로젝트" className="accent" onClick={() => setCreating(true)}>
-            <Icon name="plus" />
-          </IconButton>
-        }
-      />
-      <PullToRefresh className="m-scroll" onRefresh={refresh} scrollRef={scrollRef}>
-        {!loaded && <SkeletonList label="프로젝트를 불러오는 중" />}
-        {loaded && list.length === 0 && <EmptyState icon="folder" title="프로젝트가 없습니다" description="새 프로젝트를 만들어 보세요." />}
-        <ul className="m-list m-projects-home" aria-label="프로젝트">
-          {list.map((summary) => {
-            const status = projectStatus(summary)
-            return (
-              <li key={summary.project.id}>
-                <button type="button" className="m-project" onClick={() => onOpen(summary)}>
-                  <span className="m-project-line">
-                    <span className="swatch" style={{ background: projectColor(summary.project) }} aria-hidden="true" />
-                    <span className="m-project-name">{summary.project.name}</span>
-                    {status.tone === 'wait' && <span className="badge-wait">답 필요</span>}
-                  </span>
-                  {status.text && (
-                    <span className="m-project-status" data-tone={status.tone}>
-                      {status.tone !== 'idle' && <span className="dot" data-tone={status.tone} aria-hidden="true" />}
-                      <span>{status.text}</span>
-                    </span>
-                  )}
-                </button>
-              </li>
-            )
-          })}
-        </ul>
-      </PullToRefresh>
-      {creating && (
-        <NewProjectDialog
-          onClose={() => setCreating(false)}
-          onCreated={(project) => {
-            setCreating(false)
-            if (project.coordinator) onOpen({ project, running: 0, queued: 0, coordinator_running: false, activity: null, question: null, waiting: 0, last_title: null, last_at: null })
-          }}
-        />
-      )}
-    </>
   )
 }
 
@@ -374,7 +259,7 @@ function MobileChat({
         sessionId={chat.session}
         project={chat.project}
         placeholder={chat.thread ? '이 스레드에 지시하기' : `${name}에 지시하기`}
-        onSessionLost={() => switchHash('#sessions')}
+        onSessionLost={() => switchHash('#peter')}
         onClear={handleClear ? () => void handleClear() : undefined}
         strip={
           status && status.tone !== 'idle' ? (
@@ -390,9 +275,9 @@ function MobileChat({
           model: null,
           usage,
           panelCount,
-          backLabel: chat.thread ? name : '프로젝트',
+          backLabel: chat.thread ? name : 'Peter',
           onBack: () =>
-            chat.thread && coordinator ? onOpen({ project: chat.project, session: coordinator, thread: null }) : goBack('#sessions'),
+            chat.thread && coordinator ? onOpen({ project: chat.project, session: coordinator, thread: null }) : goBack('#peter'),
           onThreads: () => setThreads(true),
           onOpenPanel,
           onOpenChanges: chat.thread

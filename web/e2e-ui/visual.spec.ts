@@ -82,16 +82,18 @@ test.describe('모바일', () => {
     test.skip(!mobileOnly(info.project.name), '모바일 전용')
   })
 
-  test('프로젝트 목록', async ({ page }) => {
+  test('사이드바', async ({ page }) => {
     await page.goto('/')
-    await expect(page.getByText('이번 달 예산을 정할까요?')).toBeVisible()
+    await page.getByRole('button', { name: '메뉴 열기' }).click()
+    await expect(page.getByRole('navigation').getByRole('button', { name: /쇼핑몰 리뉴얼/ })).toBeVisible()
     await settle(page)
-    await expect(page).toHaveScreenshot('projects.png')
+    await expect(page).toHaveScreenshot('drawer.png')
   })
 
   test('대화 화면', async ({ page }) => {
     await page.goto('/')
-    await page.getByRole('button', { name: /쇼핑몰 리뉴얼/ }).click()
+    await page.getByRole('button', { name: '메뉴 열기' }).click()
+    await page.getByRole('navigation').getByRole('button', { name: /쇼핑몰 리뉴얼/ }).click()
     await expect(page.getByText('단계를 두 개로 줄입니다.')).toBeVisible()
     await settle(page)
     await expect(page).toHaveScreenshot('chat.png')
@@ -99,7 +101,8 @@ test.describe('모바일', () => {
 
   test('스레드 시트', async ({ page }) => {
     await page.goto('/')
-    await page.getByRole('button', { name: /쇼핑몰 리뉴얼/ }).click()
+    await page.getByRole('button', { name: '메뉴 열기' }).click()
+    await page.getByRole('navigation').getByRole('button', { name: /쇼핑몰 리뉴얼/ }).click()
     await page.getByRole('button', { name: '스레드', exact: true }).click()
     await expect(page.getByRole('button', { name: /새 스레드/ })).toBeVisible()
     await settle(page)
@@ -108,8 +111,8 @@ test.describe('모바일', () => {
 
   test('토큰 화면', async ({ page }) => {
     await page.goto('/')
-    await page.getByRole('navigation', { name: '탭' }).getByRole('button', { name: '더보기' }).click()
-    await page.getByText('토큰', { exact: true }).click()
+    await page.getByRole('button', { name: '메뉴 열기' }).click()
+    await page.getByRole('navigation').getByRole('button', { name: '토큰', exact: true }).click()
     await expect(page.getByText('18.4M')).toBeVisible()
     await settle(page)
     await expect(page).toHaveScreenshot('tokens.png')
@@ -117,16 +120,17 @@ test.describe('모바일', () => {
 
   test('구직 화면', async ({ page }) => {
     await page.goto('/')
-    await page.getByRole('navigation', { name: '탭' }).getByRole('button', { name: '더보기' }).click()
-    await page.getByText('구직', { exact: true }).click()
+    await page.getByRole('button', { name: '메뉴 열기' }).click()
+    await page.getByRole('navigation').getByRole('button', { name: '구직', exact: true }).click()
     await expect(page.getByRole('row', { name: /가나랩/ })).toBeVisible()
     await settle(page)
     await expect(page).toHaveScreenshot('jobs.png')
   })
 
-  test('더보기 화면', async ({ page }) => {
+  test('설정 화면', async ({ page }) => {
     await page.goto('/')
-    await page.getByRole('navigation', { name: '탭' }).getByRole('button', { name: '더보기' }).click()
+    await page.getByRole('button', { name: '메뉴 열기' }).click()
+    await page.getByRole('navigation').getByRole('button', { name: '설정' }).click()
     await expect(page.getByRole('heading', { name: '모델 선택' })).toBeVisible()
     await settle(page)
     await expect(page).toHaveScreenshot('more.png')

@@ -1,4 +1,4 @@
-import { test, expect } from './fixtures'
+import { test, expect, peterAction } from './fixtures'
 import type { Backend } from './mock'
 
 const id = 'peter-chief'
@@ -42,7 +42,7 @@ test('여러 줄 작성과 한글 조합 중 Enter를 구별하고 화면을 오
   await input.press(info.project.name === 'mobile' ? 'Enter' : 'Shift+Enter')
   await input.pressSequentially('abc')
   await expect(input).toHaveValue('첫 문장\nabc')
-  await page.getByRole('button', { name: '지난 보고' }).click()
+  await peterAction(page, '지난 보고')
   await expect(page.locator('.pt-report').first()).toBeVisible()
   await page.goBack()
   await expect(input).toHaveValue('첫 문장\nabc')
@@ -249,7 +249,7 @@ test('대화 찾기가 늦어도 사용자가 새로 연 지난 보고를 덮지
   const request = page.waitForRequest('**/api/sessions')
   await page.getByRole('button', { name: /테스트 작업/ }).click()
   await request
-  await page.getByRole('button', { name:'지난 보고' }).click()
+  await peterAction(page, '지난 보고')
   await expect(page.locator('.pt-report').first()).toBeVisible()
   const response = page.waitForResponse('**/api/sessions')
   release()
