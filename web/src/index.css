@@ -26,6 +26,12 @@
   --r-panel: 26px;
   --r-card: 22px;
   --r-item: 14px;
+  /* 겹치는 순서. 겹쳐 뜨는 것은 Layer(body 직속)로 그리고 z-index는 이 값만 쓴다. */
+  --z-popover: 30;
+  --z-modal: 50;
+  --z-sheet: 200;
+  --z-toast: 300;
+  --z-chrome: 2000;
   --scrollbar-thumb: rgb(27 27 26 / 0.2);
   --scrollbar-thumb-hover: rgb(27 27 26 / 0.36);
   --mono: ui-monospace, 'Cascadia Code', 'JetBrains Mono', Consolas, monospace;

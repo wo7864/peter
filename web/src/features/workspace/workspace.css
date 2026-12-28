@@ -745,14 +745,14 @@
 .menu-backdrop {
   position: fixed;
   inset: 0;
-  z-index: 30;
+  z-index: var(--z-popover);
 }
 
 .menu {
   position: absolute;
   top: calc(100% + 6px);
   right: 0;
-  z-index: 31;
+  z-index: calc(var(--z-popover) + 1);
   width: 300px;
   max-height: 60vh;
   overflow-y: auto;
@@ -880,7 +880,7 @@
 /* 우클릭 메뉴: 누른 자리에 뜬다. */
 .ctx-menu {
   position: fixed;
-  z-index: 31;
+  z-index: calc(var(--z-popover) + 1);
   width: max-content;
   min-width: 150px;
   padding: 5px;
@@ -941,7 +941,7 @@
 .titlebar {
   position: fixed;
   inset: 0 0 auto;
-  z-index: 2000;
+  z-index: var(--z-chrome);
   height: 32px;
   display: flex;
   align-items: flex-start;
