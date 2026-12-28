@@ -42,12 +42,6 @@
   font-weight: inherit;
 }
 
-.side-head {
-  display: flex;
-  align-items: center;
-  padding: 0 2px 8px;
-}
-
 /* 새 프로젝트는 프로젝트 줄과 같은 모양의 첫 줄. */
 .side-peter {
   flex: none;
@@ -939,46 +933,39 @@
   text-align: center;
 }
 
-/* 데스크톱 앱의 상단바(OS 제목 표시줄 대신). 대화상자 위에서도 창을 옮기고 닫을 수 있게 맨 위에 둔다. */
-.has-titlebar {
-  --titlebar: 40px;
-}
-
-.has-titlebar #root {
-  padding-top: var(--titlebar);
-}
-
-.has-titlebar .sidebar {
-  margin-top: 0;
-}
-
-.has-titlebar .app {
-  min-height: calc(100dvh - var(--titlebar));
+/* 데스크톱 앱의 창 조절(OS 제목 표시줄 대신). 높이를 차지하지 않고 맨 위에 떠 있다. */
+.has-titlebar .pt-wide,
+.has-titlebar .pt-narrow {
+  padding-top: 36px;
 }
 
 .titlebar {
   position: fixed;
   inset: 0 0 auto;
   z-index: 2000;
-  height: var(--titlebar);
+  height: 30px;
   display: flex;
-  align-items: center;
-  background: var(--bg);
+  align-items: flex-start;
+  pointer-events: none;
   user-select: none;
 }
 
 .titlebar-drag {
   flex: 1;
-  align-self: stretch;
+  height: 12px;
+  pointer-events: auto;
 }
 
 .titlebar button {
-  position: relative;
+  pointer-events: auto;
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  width: 46px;
+  height: 30px;
   padding: 0;
   border: 0;
+  border-radius: 0;
   background: none;
   color: var(--muted);
 }
@@ -988,24 +975,22 @@
   color: var(--text);
 }
 
-.titlebar .titlebar-btn {
-  width: 30px;
-  height: 30px;
-  margin-left: 4px;
-  border-radius: 7px;
-}
-
-.titlebar .titlebar-btn:first-child {
-  margin-left: 10px;
-}
-
-.titlebar .titlebar-win {
-  width: 46px;
-  height: 100%;
-  border-radius: 0;
-}
-
 .titlebar .titlebar-close:hover {
   background: #c42b1c;
   color: #fff;
+}
+
+/* 사이드바 접기 단추: Peter 줄의 오른쪽 끝 */
+.side-peter {
+  position: relative;
+}
+
+.side-peter .side-fold {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+}
+
+.side-peter .side-project {
+  padding-right: 40px !important;
 }

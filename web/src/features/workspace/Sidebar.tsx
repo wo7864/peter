@@ -2,7 +2,6 @@ import { useState } from 'react'
 import type { ProjectSummary } from '../../shared/types/ProjectSummary'
 import { Icon, type IconName } from '../../shared/ui/icons'
 import { Modal } from '../../shared/ui/Modal'
-import { hasTitleBar } from '../../shared/platform/window'
 import type { AccountUsage } from '../../shared/types/AccountUsage'
 import { NewProjectDialog } from '../projects/ProjectDialogs'
 import { ProjectIcon } from '../projects/ProjectIcon'
@@ -58,11 +57,8 @@ export function Sidebar({ hidden, onToggle, current, page, onPage, schedules, us
     { icon: 'gear', label: '설정', alert: trouble, onClick: () => setSettings(true) },
   ]
 
-  // 데스크톱 앱은 접기·펼치기 단추가 상단바에 있다.
-  const titleBar = hasTitleBar()
-
   if (hidden) {
-    return titleBar ? null : (
+    return (
       <button type="button" className="side-reopen" aria-label="사이드바 펼치기" title="사이드바 펼치기" onClick={onToggle}>
         <Icon name="sidebar" size={17} />
       </button>
@@ -71,13 +67,6 @@ export function Sidebar({ hidden, onToggle, current, page, onPage, schedules, us
 
   return (
     <nav className="sidebar" aria-label="프로젝트">
-      {!titleBar && (
-        <div className="side-head">
-          <button type="button" className="side-icon" aria-label="사이드바 접기" title="사이드바 접기" onClick={onToggle}>
-            <Icon name="sidebar" size={17} />
-          </button>
-        </div>
-      )}
       <div className="side-peter">
         <button type="button" className="side-project" aria-current={page === 'peter' ? 'page' : undefined} onClick={() => onPage('peter')}>
           <img src="/favicon.svg" width={28} height={28} alt="" />
@@ -87,6 +76,9 @@ export function Sidebar({ hidden, onToggle, current, page, onPage, schedules, us
               {waiting}
             </span>
           )}
+        </button>
+        <button type="button" className="side-icon side-fold" aria-label="사이드바 접기" title="사이드바 접기" onClick={onToggle}>
+          <Icon name="sidebar" size={17} />
         </button>
       </div>
       <button type="button" className="side-new" onClick={() => setCreating(true)}>
