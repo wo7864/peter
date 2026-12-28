@@ -6,11 +6,6 @@
   background: var(--panel);
 }
 
-.sidebar > .session-list {
-  flex: 1;
-  border-right: none;
-}
-
 .schedule-panel {
   flex-shrink: 0;
   max-height: 45%;
@@ -270,50 +265,5 @@
 
   .schedule-panel {
     max-height: none;
-  }
-
-  /* 더보기 > 예약 실행: 화면 전체를 쓰고 터치 대상을 44pt로 키운다. */
-  .more-schedules .schedule-panel {
-    padding: 8px 12px;
-    border-top: none;
-    font-size: calc(15 / 14 * var(--fs));
-  }
-
-  .more-schedules .schedule-panel h2 {
-    font-size: calc(13 / 14 * var(--fs));
-  }
-
-  .more-schedules .schedule-panel button.icon {
-    width: 44px;
-    height: 44px;
-    font-size: calc(18 / 14 * var(--fs));
-  }
-
-  .more-schedules .schedule-panel li {
-    min-height: 60px;
-  }
-
-  .more-schedules .toggle {
-    width: 44px;
-    height: 26px;
-    margin-right: 6px;
-  }
-
-  .more-schedules .toggle span {
-    border-radius: 13px;
-  }
-
-  .more-schedules .toggle span::after {
-    width: 22px;
-    height: 22px;
-    border-radius: 50%;
-  }
-
-  .more-schedules .toggle input:checked + span::after {
-    transform: translateX(18px);
-  }
-
-  .more-schedules .schedule-form button[type='submit'] {
-    height: 44px;
   }
 }

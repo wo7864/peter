@@ -1,4 +1,5 @@
 import { showToast } from '../../shared/ui/toastStore'
+import { Layer } from '../../shared/ui/Layer'
 import { Leaving } from '../../shared/ui/Leaving'
 import { confirmDialog } from '../../shared/ui/confirmStore'
 import { useEffect, useState } from 'react'
@@ -135,29 +136,31 @@ function AttachmentGallery({
         ))}
       </div>
       {expanded && (
-        <Leaving
-          kind="fade"
-          className="image-lightbox"
-          role="dialog"
-          aria-modal="true"
-          aria-label={expanded.name}
-          onClick={() => setExpanded(null)}
-        >
-          <div className="image-lightbox-inner" onClick={(event) => event.stopPropagation()}>
-            <div className="image-lightbox-bar">
-              <span className="image-lightbox-title">{expanded.name}</span>
-              <div className="image-lightbox-actions">
-                <a href={expanded.url} target="_blank" rel="noreferrer">
-                  새 탭에서 열기
-                </a>
-                <button type="button" aria-label="닫기" onClick={() => setExpanded(null)}>
-                  ×
-                </button>
+        <Layer>
+          <Leaving
+            kind="fade"
+            className="image-lightbox"
+            role="dialog"
+            aria-modal="true"
+            aria-label={expanded.name}
+            onClick={() => setExpanded(null)}
+          >
+            <div className="image-lightbox-inner" onClick={(event) => event.stopPropagation()}>
+              <div className="image-lightbox-bar">
+                <span className="image-lightbox-title">{expanded.name}</span>
+                <div className="image-lightbox-actions">
+                  <a href={expanded.url} target="_blank" rel="noreferrer">
+                    새 탭에서 열기
+                  </a>
+                  <button type="button" aria-label="닫기" onClick={() => setExpanded(null)}>
+                    ×
+                  </button>
+                </div>
               </div>
+              <img src={expanded.url} alt={expanded.name} />
             </div>
-            <img src={expanded.url} alt={expanded.name} />
-          </div>
-        </Leaving>
+          </Leaving>
+        </Layer>
       )}
     </>
   )

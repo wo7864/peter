@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react'
+import { Layer } from './Layer'
 import { useLeave } from './motion'
 import { useToastStore, type ToastMessage } from './toastStore'
 import './ui.css'
@@ -17,9 +18,11 @@ export function ToastHost() {
   }, [message, clear])
 
   return (
-    <div className="m-toast-host" role="status" aria-live="polite">
-      {message && <Toast key={message.id} message={message} onClose={clear} />}
-    </div>
+    <Layer>
+      <div className="m-toast-host" role="status" aria-live="polite">
+        {message && <Toast key={message.id} message={message} onClose={clear} />}
+      </div>
+    </Layer>
   )
 }
 

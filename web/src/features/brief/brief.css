@@ -18,8 +18,10 @@
 .pt-home:not([data-mobile]) .pt-view { padding-top: calc(var(--pt-top) + 46px); }
 /* 스크롤 막대 자리를 양쪽에 잡아 대화 열과 입력창의 가운데를 맞춘다. */
 .pt-home .pt-scroll { display: flex; flex-direction: column; scrollbar-gutter: stable both-edges; }
+/* 위로 넘어가는 글이 줄 가운데서 끊겨 보이지 않게 흐려진다. */
+.pt-home .pt-scroll { mask-image: linear-gradient(transparent, #000 24px); }
 /* 짧은 대화는 입력창 옆 아래에 붙는다. */
-.pt-chat { box-sizing: border-box; flex: none; width: calc(100% - 52px); max-width: 760px; min-height: 0; margin: auto auto 0; padding: 0 0 20px; }
+.pt-chat { box-sizing: border-box; flex: none; width: calc(100% - 52px); max-width: 760px; min-height: 0; margin: auto auto 0; padding: 24px 0 20px; }
 .pt-chat:has(.pt-empty) { margin-block: auto; }
 .pt-empty { margin: 0; color: var(--pt-secondary); text-align: center; word-break: keep-all; }
 .pt-latest {

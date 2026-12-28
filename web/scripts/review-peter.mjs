@@ -10,7 +10,7 @@ const { values } = parseArgs({ options: {
   capture: { type: 'boolean' }, grep: { type: 'string' },
 } })
 if (values.soak && (values.full || values.capture)) throw Error('--soak은 별도 실행하세요.')
-const suite = values.soak ? 'goal-soak|peter-soak' : values.full ? '(?!goal-soak)[^/\\\\]+' : 'peter|peter-stability|peter-soak|widget|mobile|goals'
+const suite = values.soak ? 'goal-soak|peter-soak' : values.full ? '(?!goal-soak)[^/\\\\]+' : 'peter|peter-stability|peter-soak|widget|mobile|goals|overlay'
 const dir = resolve('test-results', 'peter', Date.now().toString())
 const log = resolve(dir, 'playwright.log')
 mkdirSync(dir, { recursive: true })

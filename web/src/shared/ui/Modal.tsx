@@ -1,4 +1,5 @@
 import { useEffect, useRef, type ReactNode } from 'react'
+import { Layer } from './Layer'
 import { useLeave } from './motion'
 import './ui.css'
 
@@ -65,29 +66,31 @@ export function Modal({ title, onClose, children, className, backdropClassName, 
   const pressedOutside = useRef(false)
 
   return (
-    <div
-      ref={backdrop}
-      className={backdropClassName ? `modal-backdrop ${backdropClassName}` : 'modal-backdrop'}
-      role="presentation"
-      onMouseDown={(event) => {
-        pressedOutside.current = event.target === event.currentTarget
-      }}
-      onClick={(event) => {
-        if (pressedOutside.current && event.target === event.currentTarget) onClose()
-        pressedOutside.current = false
-      }}
-    >
-      <div ref={panel} className={className ? `modal ${className}` : 'modal'} role="dialog" aria-modal="true" aria-label={title} tabIndex={-1}>
-        {header && (
-          <div className="modal-head">
-            <h2>{title}</h2>
-            <button type="button" className="modal-close tiny" onClick={onClose} aria-label="닫기">
-              ✕
-            </button>
-          </div>
-        )}
-        {children}
+    <Layer>
+      <div
+        ref={backdrop}
+        className={backdropClassName ? `modal-backdrop ${backdropClassName}` : 'modal-backdrop'}
+        role="presentation"
+        onMouseDown={(event) => {
+          pressedOutside.current = event.target === event.currentTarget
+        }}
+        onClick={(event) => {
+          if (pressedOutside.current && event.target === event.currentTarget) onClose()
+          pressedOutside.current = false
+        }}
+      >
+        <div ref={panel} className={className ? `modal ${className}` : 'modal'} role="dialog" aria-modal="true" aria-label={title} tabIndex={-1}>
+          {header && (
+            <div className="modal-head">
+              <h2>{title}</h2>
+              <button type="button" className="modal-close tiny" onClick={onClose} aria-label="닫기">
+                ✕
+              </button>
+            </div>
+          )}
+          {children}
+        </div>
       </div>
-    </div>
+    </Layer>
   )
 }

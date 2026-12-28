@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState } from 'react'
+import { Layer } from '../../shared/ui/Layer'
 import { useLeave } from '../../shared/ui/motion'
 import { Icon, type IconName } from '../../shared/ui/icons'
 
@@ -24,7 +25,7 @@ export function ContextMenu({ x, y, title, items, onClose }: { x: number; y: num
   }, [x, y])
 
   return (
-    <>
+    <Layer>
       <div
         className="menu-backdrop"
         onClick={onClose}
@@ -60,6 +61,6 @@ export function ContextMenu({ x, y, title, items, onClose }: { x: number; y: num
           </button>
         ))}
       </div>
-    </>
+    </Layer>
   )
 }
