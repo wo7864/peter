@@ -134,12 +134,25 @@ pub(super) struct Daily {
     offered: Vec<Topic>,
 }
 
-/// 먼저 묻는 시간(09:00~21:59). 조용한 시간이 꺼져 있어도 밤에는 묻지 않는다.
+/// 하루가 바뀌는 시각. 새벽 5시 전은 전날 생활의 연장으로 센다.
+pub(super) const DAY_STARTS: u32 = 5;
+
+/// 새벽에 물은 것도 전날 한도·"하루 한 번"에 센다.
+pub(super) fn life_day(now: DateTime<Local>) -> chrono::NaiveDate {
+    let date = now.date_naive();
+    if now.hour() < DAY_STARTS {
+        date - chrono::Days::new(1)
+    } else {
+        date
+    }
+}
+
+/// 먼저 묻는 시간(12:00~다음 날 04:59). 조용한 시간이 꺼져 있어도 새벽 5시~낮 12시에는 묻지 않는다.
 /// 19시부터는 저녁으로 보고 끝난 작업 검토도 고른다.
 fn slot(time: NaiveTime) -> Option<bool> {
     match time.hour() {
-        9..=18 => Some(false),
-        19..=21 => Some(true),
+        12..=18 => Some(false),
+        19..=23 | 0..DAY_STARTS => Some(true),
         _ => None,
     }
 }
@@ -185,7 +198,7 @@ impl Saved {
 
     fn allowed(&self, now: DateTime<Local>, topic: Topic) -> bool {
         topic.enabled(&self.settings)
-            && (self.daily.date != day(now.date_naive())
+            && (self.daily.date != day(life_day(now))
                 || (self.daily.count < MAX_DAILY && !self.daily.skipped.contains(&topic)))
     }
 
@@ -196,7 +209,7 @@ impl Saved {
         {
             return false;
         }
-        let date = day(now.date_naive());
+        let date = day(life_day(now));
         if self.daily.date != date {
             self.daily = Daily {
                 date,
@@ -290,7 +303,7 @@ impl Brief {
             return Some(msg);
         }
         let at = now.timestamp_millis();
-        let date = day(now.date_naive());
+        let date = day(life_day(now));
         let key = format!("interview:{date}");
         let check_interview = {
             let saved = self.lock();
@@ -356,7 +369,7 @@ impl Brief {
             };
             // 답 없는 지원은 매일 같은 말이 되므로 사흘에 한 번만 꺼낸다.
             let recent = |back: u64| {
-                let past = now.date_naive() - chrono::Days::new(back);
+                let past = life_day(now) - chrono::Days::new(back);
                 saved
                     .alerted
                     .contains(&format!("checkin:{}:{:?}", day(past), Topic::Silent))
@@ -463,11 +476,14 @@ mod tests {
         let now = Local.with_ymd_and_hms(2026, 12, 23, 12, 30, 0).unwrap();
         assert!(saved.ready(now));
         assert_eq!(slot(now.time()), Some(false));
-        assert_eq!(slot(clock("08:59").unwrap()), None);
+        assert_eq!(slot(clock("11:59").unwrap()), None);
         assert_eq!(slot(clock("15:00").unwrap()), Some(false));
         assert_eq!(slot(clock("19:00").unwrap()), Some(true));
-        assert_eq!(slot(clock("21:59").unwrap()), Some(true));
-        assert_eq!(slot(clock("22:00").unwrap()), None);
+        assert_eq!(slot(clock("23:30").unwrap()), Some(true));
+        assert_eq!(slot(clock("04:59").unwrap()), Some(true));
+        assert_eq!(slot(clock("05:00").unwrap()), None);
+        let late = Local.with_ymd_and_hms(2026, 12, 24, 1, 0, 0).unwrap();
+        assert_eq!(life_day(late), now.date_naive());
         assert!(!saved.ready(now.with_hour(23).unwrap()));
         saved.settings.proactive = false;
         assert!(!saved.ready(now));
@@ -486,7 +502,7 @@ mod tests {
             ..Default::default()
         };
         let settings = Settings::default();
-        let id = |topic| format!("checkin:{}:{topic:?}", day(now.date_naive()));
+        let id = |topic| format!("checkin:{}:{topic:?}", day(life_day(now)));
         let item = suggestions::checkin(&view, &settings, false, &[], now, id).unwrap();
         assert_eq!(item.topic, Topic::Silent);
         assert!(suggestions::checkin(&view, &settings, false, &[Topic::Silent], now, id).is_none());

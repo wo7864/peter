@@ -31,7 +31,7 @@ pub(super) fn interview(now: DateTime<Local>, title: &str, start: &str) -> Optio
     }
     let time = start.format("%H:%M");
     Some(Suggestion {
-        id: format!("interview:{}", day(now.date_naive())),
+        id: format!("interview:{}", day(super::life_day(now))),
         at,
         until,
         topic: Topic::Interview,
@@ -130,7 +130,7 @@ pub(in crate::brief) fn morning(
     }
     let at = now.timestamp_millis();
     Some(Suggestion {
-        id: format!("review:{}", day(now.date_naive())),
+        id: format!("review:{}", day(super::life_day(now))),
         at,
         until: at + 120 * MINUTE,
         ..review(view, settings)?
@@ -266,7 +266,8 @@ pub(super) fn checkin(
     Some(Suggestion {
         id: id(item.topic),
         at,
-        until: (at + 240 * MINUTE).min(day_start(now.date_naive() + Days::new(1))),
+        until: (at + 240 * MINUTE)
+            .min(day_start(super::life_day(now) + Days::new(1)) + i64::from(super::DAY_STARTS) * 60 * MINUTE),
         ..item
     })
 }
