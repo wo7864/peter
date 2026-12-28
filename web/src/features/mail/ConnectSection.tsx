@@ -79,6 +79,7 @@ export function ConnectSection() {
       </div>
       {!data.configured && <p className="tk-note">서버에 GOOGLE_CLIENT_ID·GOOGLE_CLIENT_SECRET이 있어야 연결할 수 있어요.</p>}
       {data.error && <p className="hint error">{data.error}</p>}
+      {data.notice && !data.error && <p className="tk-note">{data.notice}</p>}
       {consent && !data.connected && (
         <p className="tk-note">
           <a href={consent} target="_blank" rel="noreferrer">

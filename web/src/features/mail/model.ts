@@ -46,6 +46,7 @@ export interface MailStatus {
   email: string | null
   synced_at: string | null
   error: string | null
+  notice?: string | null
   redirect_uri: string | null
   settings: MailSettings
   stats: { fetched: number; ruled: number; model_calls: number; tokens: number; ignored: number }

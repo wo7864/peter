@@ -25,6 +25,20 @@ use crate::{
 };
 
 const PERIOD: Duration = Duration::from_secs(5 * 60);
+/// 사용자별 분당 한도에 걸렸을 때 다시 시도하기 전까지.
+const LIMITED_PERIOD: Duration = Duration::from_secs(90);
+/// 메일 한 통을 읽은 뒤 쉬는 시간. 처음에 많이 읽어도 분당 한도를 넘지 않게 한다.
+const PACE: Duration = Duration::from_millis(250);
+/// 한도에 걸린 메일 한 통을 기다렸다 다시 읽는 횟수. 기다림은 15·30·60·120초로 늘어난다.
+const LIMIT_RETRIES: u32 = 4;
+const READING: &str = "메일을 나눠 읽는 중이에요. 잠시 쉬었다가 읽던 곳부터 이어서 읽어요.";
+
+/// Gmail의 사용 한도(분당 비용·속도) 초과인지.
+fn rate_limited(error: &str) -> bool {
+    error.starts_with("Gmail API returned 429")
+        || (error.starts_with("Gmail API returned 403")
+            && (error.contains("rateLimitExceeded") || error.contains("userRateLimitExceeded")))
+}
 /// 처음 연결할 때(또는 기록이 끊겼을 때) 돌아보는 기간.
 const BACKFILL_DAYS: u32 = 60;
 const BACKFILL_MAX: u32 = 200;
@@ -69,6 +83,7 @@ pub struct MailStatus {
     pub email: Option<String>,
     pub synced_at: Option<String>,
     pub error: Option<String>,
+    pub notice: Option<String>,
     pub redirect_uri: Option<String>,
     pub settings: Settings,
     /// 최근 7일.
@@ -143,6 +158,10 @@ pub struct MailService {
     syncing: tokio::sync::Mutex<()>,
     wake: Notify,
     error: Mutex<Option<String>>,
+    /// 오류가 아니라 잠시 쉬는 중이라는 안내.
+    notice: Mutex<Option<String>>,
+    /// 이번 동기화에서 이미 읽은 메일. 한도에 걸려 멈춰도 다음에는 읽은 곳부터 이어 간다.
+    handled: Mutex<std::collections::HashSet<String>>,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -291,6 +310,8 @@ impl MailService {
             syncing: tokio::sync::Mutex::new(()),
             wake: Notify::new(),
             error: Mutex::default(),
+            notice: Mutex::default(),
+            handled: Mutex::default(),
         };
         if let Some(token) = service.store.meta("refresh_token") {
             *lock(&service.gmail) = service.client(token);
@@ -325,6 +346,7 @@ impl MailService {
             email: account.as_ref().map(|(email, _, _)| email.clone()),
             synced_at: account.and_then(|(_, _, at)| at),
             error: lock(&self.error).clone(),
+            notice: lock(&self.notice).clone(),
             redirect_uri: self.access.as_ref().map(|a| a.client.redirect_uri.clone()),
             settings: self.store.settings(),
             stats: self.store.stats(7)?,
@@ -414,11 +436,15 @@ impl MailService {
 
     async fn poll(&self) {
         loop {
+            let mut wait = PERIOD;
             if let Err(error) = self.sync().await {
                 tracing::warn!(%error, "mail sync failed");
+                if rate_limited(&error) {
+                    wait = LIMITED_PERIOD;
+                }
             }
             tokio::select! {
-                () = tokio::time::sleep(PERIOD) => {}
+                () = tokio::time::sleep(wait) => {}
                 () = self.wake.notified() => {}
             }
         }
@@ -432,7 +458,9 @@ impl MailService {
         let started = (millis(), Instant::now());
         let mut stats = Stats::default();
         let result = self.pull(&client, &mut stats).await;
-        *lock(&self.error) = result.as_ref().err().cloned();
+        let limited = result.as_ref().err().is_some_and(|error| rate_limited(error));
+        *lock(&self.error) = result.as_ref().err().filter(|_| !limited).cloned();
+        *lock(&self.notice) = limited.then(|| READING.to_owned());
         if stats != Stats::default() {
             self.store.count(&stats)?;
             self.trace(started.0, started.1.elapsed(), &stats, result.as_ref().err());
@@ -485,21 +513,34 @@ impl MailService {
         queue.dedup();
         let applications = self.jobs.store().applications()?;
         for id in queue {
-            if self.store.seen(&id) {
+            if self.store.seen(&id) || lock(&self.handled).contains(&id) {
                 continue;
             }
             // 연결을 끊는 중이면 멈춘다.
             if lock(&self.gmail).is_none() {
                 return Ok(());
             }
-            if let Err(error) = self.one(client, &id, &applications, stats).await {
-                // 그새 지운 메일 하나 때문에 나머지를 멈추지 않는다.
-                if !error.starts_with("Gmail API returned 404") {
-                    return Err(error);
+            let mut waits = 0;
+            loop {
+                match self.one(client, &id, &applications, stats).await {
+                    Ok(()) => break,
+                    // 그새 지운 메일 하나 때문에 나머지를 멈추지 않는다.
+                    Err(error) if error.starts_with("Gmail API returned 404") => break,
+                    // 한도에 걸리면 쉬었다가 같은 메일부터 다시 읽는다. 끝내 안 되면 읽은 곳은 남기고 멈춘다.
+                    Err(error) if rate_limited(&error) && waits < LIMIT_RETRIES => {
+                        *lock(&self.notice) = Some(READING.to_owned());
+                        tokio::time::sleep(Duration::from_secs(15 << waits)).await;
+                        waits += 1;
+                    }
+                    Err(error) => return Err(error),
                 }
             }
+            lock(&self.handled).insert(id);
+            tokio::time::sleep(PACE).await;
         }
-        self.store.synced(&next)
+        self.store.synced(&next)?;
+        lock(&self.handled).clear();
+        Ok(())
     }
 
     async fn one(&self, client: &GmailClient, id: &str, applications: &[Application], stats: &mut Stats) -> Result<()> {
@@ -797,5 +838,18 @@ impl MailService {
             return Ok(Vec::new());
         }
         self.suggestions("suggested")
+    }
+}
+
+#[cfg(test)]
+mod limit_tests {
+    use super::rate_limited;
+
+    #[test]
+    fn only_quota_errors_are_retried() {
+        assert!(rate_limited("Gmail API returned 403 Forbidden: {\"reason\": \"rateLimitExceeded\"}"));
+        assert!(rate_limited("Gmail API returned 429 Too Many Requests: x"));
+        assert!(!rate_limited("Gmail API returned 403 Forbidden: insufficientPermissions"));
+        assert!(!rate_limited("Gmail API returned 404 Not Found"));
     }
 }
