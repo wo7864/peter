@@ -173,6 +173,7 @@ dependencies = [
  "base64 0.22.1",
  "chrono",
  "chrono-tz",
+ "coding-watch",
  "domain",
  "futures-util",
  "jobs",
@@ -207,6 +208,7 @@ dependencies = [
  "chrono",
  "chrono-tz",
  "cli-agents",
+ "coding-watch",
  "device-android",
  "device-browser",
  "device-windows",
@@ -602,6 +604,16 @@ dependencies = [
  "libc",
  "wasix",
  "wasm-bindgen",
+]
+
+[[package]]
+name = "coding-watch"
+version = "0.1.0"
+dependencies = [
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tracing",
 ]
 
 [[package]]

@@ -1,23 +1,9 @@
-/* Peter 홈에는 다음 행동 하나만, 상세 기록은 목표 관리에만 표시한다. */
+/* 지난 보고의 '현재 목표 보기' */
 .pt-goal-link { min-height: 44px; flex: none; }
-.pt-goal-preview {
-  display: flex; align-items: center; justify-content: space-between; gap: 12px;
-  width: 100%; height: auto; margin: 12px 0 24px; padding: 14px 16px;
-  border: 1px solid var(--border); border-radius: 14px;
-  background: var(--surface); color: var(--text); text-align: left;
-}
-.pt-goal-preview:hover { border-color: var(--border-strong); }
-.pt-goal-preview > span { min-width: 0; }
-.pt-goal-preview > svg { flex: none; color: var(--muted); }
-.pt-goal-preview small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pt-goal-preview strong {
-  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden;
-  margin-top: 4px; font-size: calc(16 / 14 * var(--fs)); line-height: 1.5; font-weight: 600; overflow-wrap: anywhere;
-}
 
 .pt-goals { min-width: 0; line-height: 1.5; overflow-wrap: anywhere; word-break: keep-all; color: var(--text); }
-.pt-goals, .pt-goal-preview { --pg-muted: color-mix(in srgb, var(--muted) 72%, var(--text)); }
-.pt .pt-goals small, .pt .pt-goal-preview small { color: var(--pg-muted); }
+.pt-goals { --pg-muted: color-mix(in srgb, var(--muted) 72%, var(--text)); }
+.pt .pt-goals small { color: var(--pg-muted); }
 .pt-goals h2, .pt-goals h3, .pt-goals p { margin: 0; }
 .pt-goals h2, .pt-goals h3 { font-size: calc(15 / 14 * var(--fs)); font-weight: 600; }
 .pt-goals button {
@@ -31,7 +17,7 @@
 .pt-goals button.pg-primary:enabled:hover { background: color-mix(in srgb, var(--inverse) 88%, var(--panel)); }
 .pt-goals button.pg-danger { color: var(--error, #e5675f); border-color: currentColor; }
 .pt-goals button:disabled { opacity: .55; cursor: default; }
-.pt-goals :is(button, summary, input):focus-visible, .pt-goal-preview:focus-visible {
+.pt-goals :is(button, summary, input):focus-visible {
   outline: 2px solid var(--accent); outline-offset: 2px;
 }
 .pt-goals summary { min-height: 44px; padding: 10px 0; box-sizing: border-box; cursor: pointer; }

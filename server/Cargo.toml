@@ -10,6 +10,7 @@ members = [
     "device-browser",
     "store-sqlite",
     "cli-agents",
+    "coding-watch",
     "playbooks",
     "rankingdak",
     "inflation-rpg",
@@ -43,6 +44,7 @@ device-windows = { path = "device-windows" }
 device-browser = { path = "device-browser" }
 store-sqlite = { path = "store-sqlite" }
 cli-agents = { path = "cli-agents" }
+coding-watch = { path = "coding-watch" }
 playbooks = { path = "playbooks" }
 rankingdak = { path = "rankingdak" }
 inflation-rpg = { path = "inflation-rpg" }

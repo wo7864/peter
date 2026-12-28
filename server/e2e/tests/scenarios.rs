@@ -133,6 +133,7 @@ async fn serve_with(
             jobs: Arc::clone(&jobs),
             usage: None,
             mail: None,
+            coding: None,
         },
     ));
     let services = Services {

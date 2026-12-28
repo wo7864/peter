@@ -1,4 +1,4 @@
-import { test, expect } from './fixtures'
+import { test, expect, openBrief, peterAction } from './fixtures'
 import { NOW } from './mock'
 import type { Goal, Goals } from '../src/features/brief/goals'
 
@@ -18,7 +18,7 @@ test('Peter에서 목표를 추가하고 행동을 기록한 뒤 완료·재개�
   backend.goalReplies = [list(1, [goal]), list(2, [advanced]), list(3, [done], null),
     list(4, [{ ...done, next: '20분 걷기', finished_at: null }]), list(5, [], null)]
   await page.goto('/#peter')
-  await page.getByRole('button', { name: '목표 관리' }).click()
+  await peterAction(page, '목표 관리')
   await expect(page).toHaveURL(/#peter\/goals$/)
   await page.getByRole('button', { name: '목표 추가' }).click()
   const dialog = page.getByRole('dialog')
@@ -69,7 +69,7 @@ test('한 가지 행동만 홈에 표시하고 우선순위와 내일 반복을 
     list(5, [{ ...goal, deferred_on: date, steps: 1, history: [{ at: NOW, text: goal.next }] }, { ...second, deferred_on: date }], null)]
   await page.goto('/#peter')
   await expect(page.getByText(second.next)).toHaveCount(0)
-  await page.getByRole('button', { name: /오늘의 한 가지/ }).click()
+  await (await openBrief(page)).getByRole('button', { name: new RegExp(goal.title) }).click()
   const other = page.getByRole('article', { name: second.title })
   await other.getByText('오늘 먼저').click()
   await other.getByText('내일로').click()

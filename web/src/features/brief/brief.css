@@ -1,57 +1,119 @@
-/* Peter 탭: 보고 한 장, 지난 보고, 알림 설정. 휴대폰은 `data-mobile`로 한 줄로 쌓는다. */
-.pt { --pt-secondary: color-mix(in srgb, var(--muted) 78%, var(--text)); flex: 1; min-height: 0; display: flex; flex-direction: column; font-variant-numeric: tabular-nums; }
+/* Peter 탭: 가운데 대화, 오른쪽 칸(휴대폰은 사이드바)의 오늘 보고, 지난 보고, 알림 설정. */
+.pt, .pt-panel { --pt-secondary: color-mix(in srgb, var(--muted) 78%, var(--text)); font-variant-numeric: tabular-nums; }
+.pt { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .pt-scroll { flex: 1; min-height: 0; overflow-y: auto; }
-.pt-wide, .pt-narrow { box-sizing: border-box; width: 100%; max-width: 1140px; margin: 0 auto; padding: 0 36px; }
-.pt-wide, .pt-narrow { padding-top: 24px; padding-bottom: 32px; }
-/* 데스크톱 보고 화면: 맨 위 줄(날짜·버튼)은 스크롤 전에도 맨 위에 붙어 있다. */
-.pt:not([data-mobile]) .pt-wide { padding-top: 0; }
-.pt:not([data-mobile]) .pt-head { height: 32px; min-height: 32px; }
-.pt-narrow { max-width: 680px; }
-.pt ul { margin: 0; padding: 0; list-style: none; }
-.pt small { color: var(--pt-secondary); font-size: calc(12.5 / 14 * var(--fs)); font-weight: 400; }
-
-.pt-head { display: flex; align-items: center; gap: 4px; min-height: 34px; color: var(--pt-secondary); font-size: calc(13 / 14 * var(--fs)); }
-.pt-dates { display: flex; align-items: center; flex-wrap: wrap; gap: 0 12px; margin-right: auto; }
-.pt-dates span { white-space: nowrap; }
-.pt-dates span + span { position: relative; }
-.pt-dates span + span::before { position: absolute; left: -8px; content: '·'; }
+.pt-narrow { box-sizing: border-box; width: 100%; max-width: 680px; margin: 0 auto; padding: 24px 36px 32px; }
+:is(.pt, .pt-panel) ul { margin: 0; padding: 0; list-style: none; }
+:is(.pt, .pt-panel) small { color: var(--pt-secondary); font-size: calc(12.5 / 14 * var(--fs)); font-weight: 400; }
 .pt-quiet { display: inline-flex; align-items: center; gap: 7px; height: 34px; padding: 0 10px; border: none; border-radius: 8px; background: none; color: var(--muted); font-size: calc(13 / 14 * var(--fs)); font-weight: 400; }
 .pt-quiet:hover { background: var(--surface); color: var(--text); }
-.pt-headline { margin: 10px 0 26px; text-wrap: balance; overflow-wrap: anywhere; font-size: calc(24 / 14 * var(--fs)); font-weight: 650; letter-spacing: -0.02em; line-height: 1.35; word-break: keep-all; }
-.pt-grid { display: grid; grid-template-columns: minmax(0, 1fr) 290px; gap: 0 64px; align-items: start; }
 
-.pt-section { margin-bottom: 26px; }
-.pt-section:last-child { margin-bottom: 12px; }
-.pt-section h2, .pt-settings h2 { margin: 0; padding-bottom: 8px; border-bottom: 1px solid var(--border); color: color-mix(in srgb, var(--muted) 68%, var(--text)); font-size: calc(13 / 14 * var(--fs)); font-weight: 600; }
-.pt-section li + li { border-top: 1px solid var(--border); }
-.pt-dot { flex: none; display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--wait); }
-.pt-dot[data-tone='run'] { background: var(--run); }
+/* 홈: 가운데는 대화와 입력창만, 오늘 보고는 오른쪽 칸에서 따로 스크롤한다. */
+.pt-home { --pt-top: 10px; --pt-side: 316px; flex-direction: row; }
+/* 휴대폰에는 걸지 않는다. 음성 시트처럼 화면에 고정된 층이 갇히면 안 된다. */
+.pt-home:not([data-mobile]) { position: relative; overflow: hidden; isolation: isolate; }
+.pt-center { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.pt-view { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
+/* 데스크톱: 대화는 여닫는 단추 줄 아래에서 스크롤해, 좁아도 글이 단추 밑을 지나지 않는다. */
+.pt-home:not([data-mobile]) .pt-view { padding-top: calc(var(--pt-top) + 46px); }
+/* 스크롤 막대 자리를 양쪽에 잡아 대화 열과 입력창의 가운데를 맞춘다. */
+.pt-home .pt-scroll { display: flex; flex-direction: column; scrollbar-gutter: stable both-edges; }
+/* 짧은 대화는 입력창 옆 아래에 붙는다. */
+.pt-chat { box-sizing: border-box; flex: none; width: calc(100% - 52px); max-width: 760px; min-height: 0; margin: auto auto 0; padding: 0 0 20px; }
+.pt-chat:has(.pt-empty) { margin-block: auto; }
+.pt-empty { margin: 0; color: var(--pt-secondary); text-align: center; word-break: keep-all; }
+.pt-latest {
+  position: absolute; bottom: 8px; left: 50%; translate: -50% 0; display: inline-flex; align-items: center; gap: 6px;
+  height: auto; min-height: 36px; padding: 0 14px; border: 1px solid var(--border-strong); border-radius: 999px;
+  background: var(--panel); color: var(--text); font-size: calc(13 / 14 * var(--fs)); white-space: nowrap; box-shadow: var(--glass-shadow);
+}
+.pt-latest[data-unseen] { color: var(--accent); font-weight: 600; }
 
-.pt-ask { display: flex; align-items: center; gap: 12px 24px; padding: 14px 0; }
-.pt-open { min-height: 44px; flex: 1; min-width: 0; height: auto; padding: 0; border: none; background: none; color: var(--text); text-align: left; }
-.pt-open small { display: flex; align-items: center; gap: 8px; }
-.pt-open strong { display: block; margin-top: 3px; font-size: calc(16 / 14 * var(--fs)); font-weight: 600; line-height: 1.5; word-break: keep-all; overflow-wrap: anywhere; }
+/* 오늘 보고: 왼쪽 사이드바를 뒤집은 유리 패널. 자리(.pt-space)의 폭만 움직이고 패널 폭은 그대로라 안의 글이 흔들리지 않는다. */
+.pt-space { flex: none; width: 0; transition: width var(--dur-base) var(--ease-move, var(--ease-out)); }
+.pt-space[data-open=true] { width: calc(var(--pt-side) + 10px); }
+.pt-aside {
+  position: absolute; z-index: 1; top: var(--pt-top); right: 10px; bottom: 10px; box-sizing: border-box; width: var(--pt-side); padding: 16px;
+  display: flex; flex-direction: column; border-radius: var(--r-panel);
+  visibility: hidden; opacity: 0; transform: translateX(calc(100% + 10px));
+  transition: transform var(--dur-base) var(--ease-move, var(--ease-out)), opacity var(--dur-base) var(--ease-move, var(--ease-out)), visibility 0s var(--dur-base);
+}
+.pt-aside[data-open=true] { visibility: visible; opacity: 1; transform: none; transition-delay: 0s; }
+/* 사이드바 접기 단추와 같은 크기. 열면 패널 머리줄의 마지막 자리에 온다. */
+.pt-toggle {
+  position: absolute; z-index: 2; top: calc(var(--pt-top) + 16px); right: 26px; display: grid; place-items: center;
+  width: 28px; height: 28px; padding: 0; border: none; border-radius: 7px; background: none; color: var(--muted);
+}
+.pt-toggle:hover { background: var(--glass-hover); color: var(--text); }
+.pt-toggle[data-waiting]::after { content: ''; position: absolute; top: 2px; right: 2px; width: 8px; height: 8px; border-radius: 50%; background: var(--wait); }
+
+.pt-aside .pt-panel { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.pt-aside .pt-body { flex: 1; min-height: 0; overflow-y: auto; margin-top: 10px; scrollbar-width: thin; scrollbar-color: transparent transparent; }
+.pt-aside .pt-body:hover { scrollbar-color: var(--border-strong) transparent; }
+.pt-head { flex: none; display: flex; align-items: center; gap: 2px; height: 28px; color: var(--pt-secondary); font-size: calc(13 / 14 * var(--fs)); }
+.pt-aside .pt-head { padding-right: 30px; }
+.pt-head > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pt-icon { flex: none; display: grid; place-items: center; width: 28px; height: 28px; padding: 0; border: none; border-radius: 7px; background: none; color: var(--muted); }
+.pt-icon:hover { background: var(--glass-hover); color: var(--text); }
+
+.pt-section { margin: 4px 0 18px; }
+.pt-section h2 { margin: 0 0 4px; color: var(--pt-secondary); font-size: calc(12.5 / 14 * var(--fs)); font-weight: 600; }
+.pt-dot { flex: none; display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--run); vertical-align: 1px; margin-right: 6px; }
+
+.pt-ask { padding: 4px 0 10px; }
+.pt-open { display: block; width: 100%; height: auto; min-height: 44px; padding: 0; border: none; background: none; color: var(--text); text-align: left; }
+.pt-open small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pt-open strong { display: block; margin: 2px 0 8px; font-size: calc(14 / 14 * var(--fs)); font-weight: 600; line-height: 1.5; word-break: keep-all; overflow-wrap: anywhere; text-wrap: pretty; }
 .pt-open:hover strong { text-decoration: underline; text-decoration-color: var(--border-strong); text-underline-offset: 4px; }
-.pt-ask.pt-suggestion { margin: 12px 0 22px; padding: 16px 18px; border: 1px solid var(--border-strong); border-radius: 16px; }
-.pt-options { flex: none; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; max-width: 48%; }
-.pt-options button { max-width: 100%; line-height: 1.4; height: auto; min-height: 38px; padding: 7px 15px; border: 1px solid var(--border-strong); border-radius: 10px; background: none; color: var(--text); font-size: calc(13.5 / 14 * var(--fs)); font-weight: 500; text-align: left; word-break: keep-all; }
+.pt-options { display: flex; flex-wrap: wrap; gap: 8px; }
+.pt-options button { max-width: 100%; line-height: 1.4; height: auto; min-height: 34px; padding: 6px 14px; border: 1px solid var(--border-strong); border-radius: 10px; background: none; color: var(--text); font-size: calc(13 / 14 * var(--fs)); font-weight: 500; text-align: left; word-break: keep-all; overflow-wrap: anywhere; }
 .pt-options button:hover { background: var(--surface); }
 .pt-options .pt-first, .pt-options .pt-first:hover { border-color: var(--inverse); background: var(--inverse); color: var(--inverse-text); }
+.pt-answer { color: var(--accent); overflow-wrap: anywhere; }
+.pt-suggestion .pt-options { gap: 6px; }
+.pt-suggestion .pt-options button { flex: 1 1 auto; padding-inline: 9px; text-align: center; }
 
-.pt-row { display: flex; align-items: center; gap: 12px; width: 100%; height: auto; min-height: 44px; padding: 9px 0; border: none; border-radius: 0; background: none; color: var(--text); font-weight: 400; text-align: left; }
-.pt-row:hover .pt-main > span { text-decoration: underline; text-decoration-color: var(--border-strong); text-underline-offset: 4px; }
-.pt-mark { flex: none; display: flex; justify-content: center; width: 18px; color: var(--muted); }
-.pt-main { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.45; }
-.pt-main > * { word-break: keep-all; overflow-wrap: anywhere; }
-.pt-main > span { font-weight: 500; font-size: calc(14.5 / 14 * var(--fs)); }
+.pt-row { display: flex; align-items: center; gap: 11px; box-sizing: border-box; width: 100%; height: auto; min-height: 44px; padding: 7px 0; border: none; border-radius: 0; background: none; color: var(--text); font-weight: 400; text-align: left; }
+button.pt-row:hover .pt-main > span { text-decoration: underline; text-decoration-color: var(--border-strong); text-underline-offset: 4px; }
+.pt-mark { flex: none; display: flex; justify-content: center; width: 24px; color: var(--muted); }
+.pt-mark img { border-radius: 7px; }
+.pt-tile { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 7px; background: var(--surface); color: var(--pt-secondary); }
+.pt-main { flex: 1; min-width: 0; display: flex; flex-direction: column; line-height: 1.42; }
+.pt-main > * { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; word-break: keep-all; overflow-wrap: anywhere; }
+.pt-main > span { font-weight: 550; }
+/* 작업 줄은 제목과 설명을 한 줄씩만 보인다. */
+.pt-main:has(> small[data-state]) > span { display: block; text-overflow: ellipsis; white-space: nowrap; }
+/* 긴 폴더·프로젝트 이름만 줄이고 상태와 'Codex'는 남긴다. */
+.pt-main > small[data-state] { display: flex; align-items: center; white-space: pre; }
+.pt-main > small[data-state] > * { flex: none; }
+.pt-main > small[data-state] > .pt-place { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.pt-main small[data-state] em { font-style: normal; }
+.pt-main small[data-state='waiting'] em { color: var(--wait); }
+.pt-main small[data-state='waiting'] .pt-dot { background: var(--wait); }
+.pt-main small[data-state='interrupted'] { color: var(--warn); }
+.pt-main small .icon { margin-right: 5px; }
 .pt-row time { flex: none; color: var(--pt-secondary); font-size: calc(12.5 / 14 * var(--fs)); }
-.pt-none { margin: 0; padding: 12px 0; color: var(--pt-secondary); word-break: keep-all; }
+.pt-fold { display: flex; align-items: center; gap: 11px; width: 100%; height: auto; min-height: 38px; padding: 0; border: none; background: none; color: var(--pt-secondary); font-size: calc(12.5 / 14 * var(--fs)); font-weight: 400; text-align: left; }
+.pt-fold:hover { color: var(--text); }
+.pt-fold > span:nth-child(2) { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pt-fold > svg { flex: none; }
+.pt-fold[aria-expanded=true] > svg { transform: rotate(180deg); }
+.pt-none { margin: 0; padding: 8px 0; color: var(--pt-secondary); word-break: keep-all; overflow-wrap: anywhere; }
+.pt-problem { margin: 0 0 8px; color: var(--pt-secondary); font-size: calc(12.5 / 14 * var(--fs)); word-break: keep-all; overflow-wrap: anywhere; }
+.pt-push { box-sizing: border-box; width: 100%; height: auto; min-height: 44px; padding: 4px 0; text-align: left; word-break: keep-all; }
+.pt-push .icon { flex: none; width: 24px; }
 .pt-error { color: var(--error, #e5675f); }
+
+.pt-panel[data-mobile] { padding: 0 4px; }
+.pt-panel[data-mobile] .pt-head { height: 44px; }
+.pt-panel[data-mobile] .pt-icon { width: 44px; height: 44px; }
+.pt-panel[data-mobile] .pt-options button { min-height: 44px; min-width: 76px; text-align: center; }
+.pt-panel[data-mobile] .pt-fold, .pt-panel[data-mobile] .pt-quiet { min-height: 44px; }
 
 /* 입력창: 평평한 바탕 위에 떠 있는 유리 막대. 안의 글칸·버튼은 막대에 얹힌다. */
 .pt-composer {
   flex: none; align-items: center; display: flex; gap: 6px; box-sizing: border-box;
-  width: calc(100% - 32px); max-width: 728px; margin: 0 auto 20px; padding: 6px 6px 6px 20px;
+  width: calc(100% - 72px); max-width: 760px; margin: 0 auto 20px; padding: 6px 6px 6px 20px;
   border-radius: var(--r-card); background: var(--glass);
   -webkit-backdrop-filter: blur(28px) saturate(1.6); backdrop-filter: blur(28px) saturate(1.6);
   box-shadow: inset 0 1px 0 var(--glass-edge), inset 0 0 0 0.5px var(--glass-edge), var(--glass-shadow);
@@ -89,152 +151,69 @@
 .pt-seg button[aria-pressed='true'] { background: var(--border-strong); color: var(--text); }
 .pt .pt-device { width: auto; padding: 0; border: none; background: none; }
 
-.pt:not([data-mobile]):has(.pt-grid) { --pt-pad: 36px; --pt-aside: 354px; }
-@media (max-width: 1180px) {
-  .pt:not([data-mobile]):has(.pt-grid) { --pt-aside: 276px; }
-  .pt-grid { grid-template-columns: minmax(0, 1fr) 240px; gap: 0 36px; }
-  .pt-ask { flex-direction: column; align-items: stretch; }
-  .pt-options { max-width: none; justify-content: flex-start; }
-}
+.pt-settings h2 { margin: 30px 0 0; padding-bottom: 8px; border-bottom: 1px solid var(--border); color: color-mix(in srgb, var(--muted) 68%, var(--text)); font-size: calc(13 / 14 * var(--fs)); font-weight: 600; }
 
-.pt[data-mobile] .pt-wide, .pt[data-mobile] .pt-narrow { padding: 0 20px 20px; }
-.pt[data-mobile] .pt-head { min-height: 0; padding-top: 6px; }
-.pt[data-mobile] .pt-headline { margin: 5px 0 20px; font-size: calc(17 / 14 * var(--fs)); line-height: 1.5; }
-.pt[data-mobile] .pt-grid { display: block; }
-.pt[data-mobile] .pt-section { margin-bottom: 18px; }
-.pt[data-mobile] .pt-options button { min-height: 44px; padding-inline: 16px; }
+.pt[data-mobile] .pt-narrow { padding: 0 20px 20px; }
 .pt[data-mobile] .pt-seg button { height: 44px; }
 .pt[data-mobile] .pt-set input[type='time'] { height: 44px; font-size: 16px; }
 .pt[data-mobile] .pt-set { flex-wrap: wrap; }
-.pt[data-mobile] .pt-composer { margin-bottom: 14px; }
-/* 데스크톱 보고 화면: 입력창이 가운데 대화 열(오른쪽 열 제외)의 왼쪽·오른쪽 끝에 맞는다. */
-.pt:not([data-mobile]):has(.pt-grid) .pt-composer {
-  max-width: none; margin-right: auto;
-  width: calc(min(100% - var(--pt-sb, 0px), 1140px) - 2 * var(--pt-pad) - var(--pt-aside));
-  margin-left: max(var(--pt-pad), calc((100% - var(--pt-sb, 0px) - 1140px) / 2 + var(--pt-pad)));
-}
+.pt[data-mobile] .pt-set label, .pt[data-mobile] .pt-quiet { min-height: 44px; height: auto; }
+.pt[data-mobile] .pt-set input[type=time] { padding: 0 5px; }
+.pt[data-mobile] .pt-set > span { display: flex; gap: 5px; align-items: center; max-width: 100%; }
+.pt[data-mobile] .pt-set > span input { min-width: 0; flex: 1; }
+.pt[data-mobile] .pt-settings { padding-top: 14px; }
+.pt[data-mobile] .pt-chat { width: calc(100% - 40px); }
+.pt[data-mobile] .pt-composer { width: calc(100% - 32px); margin-bottom: 14px; }
 .pt[data-mobile] .pt-composer textarea { font-size: 16px; }
 
-/* 보고 아래로 이어지는 Peter와의 대화. */
-.pt-icon { display: grid; place-items: center; width: 34px; height: 34px; padding: 0; border: none; border-radius: 8px; background: none; color: var(--muted); }
-.pt-icon:hover { background: var(--surface); color: var(--text); }
-.pt-flow { min-width: 0; }
-.pt-team-icon { flex: none; display: flex; width: 24px; }
-.pt-team-icon img { border-radius: 7px; }
-.pt-main small .icon, .pt-main small .pt-dot { vertical-align: -1px; margin-right: 5px; }
-.pt-main small .pt-dot { width: 7px; height: 7px; }
-.pt-talk { display: flex; flex-direction: column; gap: 14px; padding-bottom: 8px; }
+/* Peter와의 대화. */
+.pt-talk { display: flex; flex-direction: column; gap: 14px; }
 .pt-talk > .item { margin: 0; }
-.pt-divider { display: flex; align-items: center; gap: 12px; color: var(--pt-secondary); font-size: calc(12.5 / 14 * var(--fs)); }
-.pt-divider::before, .pt-divider::after { content: ''; flex: 1; height: 1px; background: var(--border); }
 .pt-more { align-self: center; }
-.pt-handoff { align-self: flex-start; display: inline-flex; align-items: center; gap: 7px; margin: 0; padding: 4px 10px; border: 1px solid var(--border); border-radius: 8px; color: var(--muted); font-size: calc(12.5 / 14 * var(--fs)); }
-.pt-relay { align-self: flex-start; max-width: 100%; color: var(--muted); font-size: calc(12.5 / 14 * var(--fs)); }
-.pt-relay summary { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border: 1px solid var(--border); border-radius: 8px; cursor: pointer; list-style: none; }
-.pt-relay summary::-webkit-details-marker { display: none; }
-.pt-relay summary .icon { transition: transform 0.15s; }
-.pt-relay[open] summary .icon { transform: rotate(90deg); }
-.pt-relay[open] > :not(summary) { margin-top: 8px; padding: 2px 0 2px 12px; border-left: 2px solid var(--border-strong); color: var(--text); font-size: var(--fs); overflow-wrap: anywhere; word-break: keep-all; }
+.pt-handoff { align-self: flex-start; display: inline-flex; align-items: center; gap: 7px; max-width: 100%; box-sizing: border-box; margin: 0; padding: 4px 10px; border: 1px solid var(--border); border-radius: 8px; color: var(--muted); font-size: calc(12.5 / 14 * var(--fs)); }
+.pt-handoff .icon { flex: none; }
 .pt-busy { margin: 0; color: var(--muted); font-size: calc(12.5 / 14 * var(--fs)); }
-.pt:not([data-mobile]) .pt-scroll:has(.pt-wide) { container-type: size; }
-.pt-grid > aside { box-sizing: border-box; padding-top: 14px; position: sticky; top: 0; max-height: calc(100cqh - 16px); overflow-y: auto; }
-.pt[data-mobile] .pt-grid > aside { padding-top: 0; position: static; max-height: none; overflow: visible; }
 
-/* 넓은 화면: 날짜 줄과 한 줄 요약·아침 보고는 대화를 내려도 위에 남는다. */
-.pt:not([data-mobile]) .pt-head { position: sticky; top: 0; z-index: 3; background: var(--bg); }
-.pt:not([data-mobile]) .pt-pin { position: sticky; top: 34px; z-index: 2; background: var(--bg); padding-bottom: 12px; margin-bottom: 18px; border-bottom: 1px solid var(--border); }
-.pt:not([data-mobile]) .pt-pin .pt-headline { margin-bottom: 14px; }
-.pt:not([data-mobile]) .pt-grid > aside { top: 34px; max-height: calc(100dvh - 180px); }
-
-/* 날짜 줄 높이에 맞춰 고정 줄이 그 밑에 붙는다(겹쳐 잘리지 않게). */
-.pt:not([data-mobile]) .pt-head { height: 44px; box-sizing: border-box; }
-.pt:not([data-mobile]) .pt-pin { top: 44px; display: flow-root; padding-bottom: 0; }
-.pt:not([data-mobile]) .pt-grid > aside { top: 44px; max-height: calc(100dvh - 190px); }
-.pt:not([data-mobile]) .pt-pin .pt-wake { margin-bottom: 0; border-bottom: 0; }
-.pt-pin .pt-headline { transition: font-size 0.15s, margin 0.15s; }
-/* 대화를 내린 동안: 한 줄 요약은 한 줄로. */
-.pt[data-stuck] .pt-pin .pt-headline { margin: 8px 0 6px; overflow: hidden; font-size: calc(17 / 14 * var(--fs)); text-overflow: ellipsis; white-space: nowrap; }
-/* 위 고정 줄이 이미 경계라, 대화 앞 구분선은 휴대폰에서만 그린다. */
-.pt:not([data-mobile]) .pt-divider { display: none; }
-.pt[data-mobile] .pt-divider { height: 1px; background: var(--border); }
-.pt[data-mobile] .pt-divider::before, .pt[data-mobile] .pt-divider::after { display: none; }
-.pt[data-mobile] .pt-pin > .pt-quiet { margin-left: -10px; }
-/* 줄 설명은 두 줄까지만, 넘치는 글자는 잘라 아래 칸을 침범하지 않게. */
-.pt .pt-row .pt-main > small { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
-/* 오른쪽 칸 스크롤 막대는 올렸을 때만. */
-.pt-grid > aside { scrollbar-width: thin; scrollbar-color: transparent transparent; }
-.pt-grid > aside:hover { scrollbar-color: var(--border-strong) transparent; }
-
-.pt-jumps, .pt-send-error, .pt-connection {
-  flex: none; display: flex; align-items: center; gap: 8px; width: calc(100% - 72px);
-  max-width: 1068px; box-sizing: border-box; margin: 0 auto; color: var(--muted);
+.pt-send-error, .pt-connection {
+  flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; width: calc(100% - 72px);
+  max-width: 760px; box-sizing: border-box; margin: 0 auto; padding: 6px 0; color: var(--muted);
   font-size: calc(13 / 14 * var(--fs)); line-height: 1.5; word-break: keep-all;
 }
-.pt-jumps { justify-content: space-between; border-top: 1px solid var(--border); }
-.pt-jumps button {
-  display: inline-flex; align-items: center; gap: 6px; height: auto; min-height: 36px; padding: 0 8px;
-  border: 0; border-radius: 8px; background: transparent; color: var(--text); font: inherit;
-}
-.pt-jumps button:disabled { color: var(--muted); opacity: .8; }
-.pt-jumps button[data-unseen] { color: var(--accent); font-weight: 600; }
-.pt-jumps button:enabled:hover { background: var(--surface); }
-.pt-send-error, .pt-connection { flex-wrap: wrap; padding: 6px 0; }
 /* 연결 중에는 입력 칸이 들어올 높이를 미리 잡아 둔다. */
 .pt-connection[role=status] { min-height: 80px; padding: 0; }
 .pt[data-mobile] .pt-connection[role=status] { min-height: 66px; }
-.pt-loading { color: var(--pt-secondary); font-weight: 500; }
 .pt-send-error span { flex: 1 1 160px; }
 .pt-send-error button, .pt-connection button { color: var(--accent); }
-.pt[data-mobile] :is(.pt-jumps, .pt-send-error, .pt-connection) { width: calc(100% - 32px); }
-.pt[data-mobile] .pt-jumps button { min-height: 44px; }
-.pt .pt-jumps ~ .pt-composer { padding-top: 0; }
-.pt-options button, .pt-open small, .pt-handoff, .pt-report, .pt-error { overflow-wrap: anywhere; }
-.pt-handoff { max-width: 100%; box-sizing: border-box; }
-.pt-handoff .icon { flex: none; }
-.pt :is(button, summary, input):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.pt[data-mobile] :is(.pt-send-error, .pt-connection) { width: calc(100% - 32px); }
+.pt-handoff, .pt-report, .pt-error { overflow-wrap: anywhere; }
+:is(.pt, .pt-panel) :is(button, summary, input):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
-.pt-answer { color: var(--accent); overflow-wrap: anywhere; }
-.pt-row[aria-expanded] > svg { color: var(--muted); }
-.pt-row[aria-expanded=true] > svg { transform: rotate(180deg); }
-.pt ul.pt-tasks { margin: 0 0 10px 12px; border-left: 1px solid var(--border-strong); padding-left: 16px; }
-.pt .pt-main [data-interrupted] { color: var(--warn); }
-.pt-advice-detail, .pt-none, .pt-retry { overflow-wrap: anywhere; }
 .pt-retry {
   display: flex; align-items: center; gap: 10px; padding: 8px 12px; margin: 12px 0;
   border: 1px solid var(--border-strong); border-radius: 12px; color: var(--text);
-  font-size: calc(13 / 14 * var(--fs)); line-height: 1.5; word-break: keep-all;
+  font-size: calc(13 / 14 * var(--fs)); line-height: 1.5; word-break: keep-all; overflow-wrap: anywhere;
 }
 .pt-retry > svg { flex: none; color: var(--warn); }
 .pt-retry span { flex: 1; }
 .pt-retry button { color: var(--accent); min-height: 44px; flex: none; }
 
-.pt[data-mobile] .pt-settings { padding-top: 14px; }
-.pt .pt-advice > small, .pt .pt-advice-detail button { color: var(--accent-text); }
-.pt .pt-advice strong, .pt .pt-open strong, .pt .pt-goal-preview strong { text-wrap: pretty; }
-.pt[data-mobile] .pt-ask:not(.pt-suggestion) { padding: 10px 0; }
-.pt[data-mobile] .pt-ask:not(.pt-suggestion) .pt-options button { min-width: 76px; text-align: center; }
-.pt[data-mobile] .pt-set label, .pt[data-mobile] .pt-quiet { min-height: 44px; height: auto; }
-.pt[data-mobile] .pt-set input[type=time] { padding: 0 5px; }
-.pt[data-mobile] .pt-set > span { display: flex; gap: 5px; align-items: center; max-width: 100%; }
-.pt[data-mobile] .pt-set > span input { min-width: 0; flex: 1; }
+@media (max-width: 1180px) {
+  .pt-home { --pt-side: 280px; }
+}
+@media (max-width: 999px) {
+  .pt-space[data-open=true] { width: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pt-space, .pt-aside { transition: none; }
+}
 @media (max-width: 370px) {
-  .pt[data-mobile] :is(.pt-wide, .pt-narrow) { padding-inline: 16px; }
-  .pt-dates { flex-direction: column; align-items: flex-start; }
-  .pt-dates span + span::before { display: none; }
+  .pt[data-mobile] .pt-narrow { padding-inline: 16px; }
   .pt .pt-prefs .pt-seg { flex: 1 1 100%; }
   .pt .pt-seg button { flex: 1; }
-}
-@media (min-width: 900px) and (max-width: 1090px) {
-  .pt:not([data-mobile]):has(.pt-grid) { --pt-pad: 24px; --pt-aside: 239px; }
-  .pt-wide { padding-inline: 24px; }
-  .pt-jumps, .pt-connection, .pt-send-error { width: calc(100% - 48px); }
-  .pt-grid { grid-template-columns: minmax(0, 1fr) 215px; column-gap: 24px; }
-  .pt-headline { font-size: calc(22 / 14 * var(--fs)); }
 }
 @media (max-height: 500px) {
   .pt .pt-composer { padding-block: 4px; }
   .pt-entry textarea { max-height: 66px; }
-  .pt[data-mobile] .pt-jumps button { min-height: 36px; }
 }
 
 /* 긴 코드의 첫 줄도 버튼과 겹치지 않게 복사 영역을 따로 둔다. */

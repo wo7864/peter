@@ -934,8 +934,9 @@
 }
 
 /* 데스크톱 앱의 창 조절(OS 제목 표시줄 대신). 높이를 차지하지 않고 맨 위에 떠 있다. */
-.has-titlebar .pt-head {
-  padding-right: 138px;
+/* 오늘 보고와 여닫는 단추는 창 조절 단추 바로 아래에서 시작한다. */
+.has-titlebar .pt-home {
+  --pt-top: 36px;
 }
 
 .titlebar {

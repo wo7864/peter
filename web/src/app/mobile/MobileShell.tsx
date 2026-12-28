@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { PETER_TITLE } from '../../features/brief/model'
+import { POLL_MS, SLOW_MS, useChief, useOpenSession, useOverview } from '../../features/brief/overview'
 import { PeterPage } from '../../features/brief/PeterPage'
 import { CalendarPage } from '../../features/calendar/CalendarPage'
 import { ReminderCenter } from '../../features/calendar/ReminderCenter'
@@ -12,11 +13,12 @@ import { TokensPage } from '../../features/tokens/TokensPage'
 import { GameZone } from '../../features/games/GameZone'
 import { routeHash, useRoute, type Route } from '../../features/games/route'
 import { createBrowserTab, createDiffTab, createEmulatorTab } from '../../features/panels/tabs'
-import { clearCoordinator, projectStatus, useProject, useProjects } from '../../features/projects/useProjects'
+import { clearCoordinator, projectStatus, useProject, useProjects, useWaiting } from '../../features/projects/useProjects'
 import type { useSchedules } from '../../features/schedules/useSchedules'
 import { useLayout } from '../../features/workspace/layout'
 import { findSession, useSessionLinks, type LocatedSession } from '../../features/workspace/openSession'
 import { postJson } from '../../shared/api/http'
+import { onPushOpen } from '../../shared/platform/push'
 import { usePolled } from '../../shared/api/usePolled'
 import { goBack, markOwnNavigation, pushHash, switchHash } from '../../shared/navigation/history'
 import { isStandalone } from '../../shared/platform/viewport'
@@ -84,8 +86,17 @@ export function MobileShell({ schedules, usage }: Props) {
   const [drawer, setDrawer] = useState(false)
   const [chat, setChat] = useState<OpenChat | null>(storedChat)
   const projects = useProjects((state) => state.list)
-  const waiting = projects.some((item) => (item.waiting ?? 0) > 0 || item.question)
+  const waiting = useWaiting()
 
+  // 사이드바와 Peter 화면이 보이는 동안만 자주 읽는다.
+  const brief = useOverview(drawer || route.page === 'peter' ? POLL_MS : SLOW_MS)
+  const { refresh } = brief
+  const { chief } = useChief()
+  useEffect(() => onPushOpen((url) => {
+    if (!url.endsWith('#peter')) return
+    setDrawer(true)
+    void refresh()
+  }), [refresh])
 
   const openChat = (next: OpenChat) => {
     if (next.session !== chat?.session) markOwnNavigation()
@@ -104,6 +115,8 @@ export function MobileShell({ schedules, usage }: Props) {
 
   const openLocatedChat = (session: LocatedSession) =>
     openChat({ project: session.project, session: session.id, thread: session.role === 'thread' ? (session.title ?? '스레드') : null })
+
+  const openFromBrief = useOpenSession(openLocatedChat)
 
   useSessionLinks((id) => {
     void findSession(id).then(session => { if (session) openLocatedChat(session) })
@@ -209,6 +222,9 @@ export function MobileShell({ schedules, usage }: Props) {
         currentProject={route.page === 'work' ? (chat?.project ?? null) : null}
         isPeter={route.page === 'peter'}
         waiting={waiting}
+        brief={brief}
+        chief={chief?.session}
+        onOpenSession={(id) => void openFromBrief(id)}
         onGo={(hash) => (hash === '#peter' ? switchHash(hash) : pushHash(hash))}
         onOpenProject={openProject}
       />

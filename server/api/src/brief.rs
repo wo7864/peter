@@ -257,6 +257,8 @@ pub struct Overview {
     confirms: Vec<Line>,
     running: Vec<Work>,
     done: Vec<Work>,
+    /// 사용자가 이 PC에서 직접 돌리는 Claude Code·Codex 세션. 보여 주기만 하고 알리지 않는다.
+    coding: Vec<coding_watch::Session>,
     today: Vec<Line>,
     /// 오늘 남은 일정이 없을 때, 앞으로 가장 가까운 일정. 등록한 일정을 공휴일보다 먼저 고른다.
     next: Option<Line>,
@@ -274,6 +276,7 @@ pub struct Sources {
     pub usage: Option<Arc<dyn UsageSource>>,
     /// Gmail에서 찾아 확인을 기다리는 제안. 설정에서 끄면 비어 있다.
     pub mail: Option<Arc<::mail::MailService>>,
+    pub coding: Option<Arc<coding_watch::CodingWatch>>,
 }
 
 pub struct Brief {
@@ -545,6 +548,12 @@ impl Brief {
             note("끝난 일", error);
             Vec::new()
         });
+        let coding = self
+            .sources
+            .coding
+            .as_ref()
+            .map(|coding| coding.sessions(night))
+            .unwrap_or_default();
         let mut lines = self.events(now).unwrap_or_else(|error| {
             note("캘린더", error);
             Vec::new()
@@ -617,6 +626,7 @@ impl Brief {
             confirms,
             running,
             done,
+            coding,
             today: lines,
             next,
             notes,
@@ -1377,6 +1387,7 @@ mod tests {
             confirms: Vec::new(),
             running: Vec::new(),
             done: Vec::new(),
+            coding: Vec::new(),
             today: vec![line("calendar", "11:00 치과")],
             next: None,
             notes: vec![

@@ -17,21 +17,24 @@ export function visible(item: ChatItem): boolean {
   }
 }
 
-/** 자동 이동은 사용자가 끝을 보고 있는 동안에만 허용한다. */
-export function usePeterScroll(mobile: boolean) {
+const LATEST = 'peter:latest'
+
+/** 화면 밖(오른쪽 칸·사이드바)에서 대화 끝으로 보낸다. */
+export function showLatest(): void {
+  window.dispatchEvent(new Event(LATEST))
+}
+
+/** 처음에는 최근 대화를 보이고, 자동 이동은 사용자가 끝을 보고 있는 동안에만 한다. */
+export function usePeterScroll() {
   const scroller = useRef<HTMLDivElement>(null)
   const content = useRef<HTMLDivElement>(null)
-  const navigation = useRef<HTMLElement>(null)
-  const following = useRef(false)
-  const started = useRef(false)
+  const following = useRef(true)
   const loaded = useChatStore(state => state.loaded)
   const lastKey = useChatStore(state => state.items.findLast(visible)?.key)
   const running = useChatStore(state => state.running)
   const hasChat = loaded && (!!lastKey || running)
-  const [long, setLong] = useState(false)
   const [seen, setSeen] = useState<string>()
-  const [atTop, setAtTop] = useState(true)
-  const [atEnd, setAtEnd] = useState(false)
+  const [atEnd, setAtEnd] = useState(true)
   const [initialized, setInitialized] = useState(false)
   if (loaded && (!initialized || (atEnd && lastKey !== seen))) {
     setInitialized(true)
@@ -47,57 +50,44 @@ export function usePeterScroll(mobile: boolean) {
     setAtEnd(true)
   }, [])
 
-  const report = useCallback(() => {
-    following.current = false
-    scroller.current?.scrollTo(0, 0)
-  }, [])
-
   useLayoutEffect(() => {
     const el = scroller.current
     const body = content.current
     if (!el || !body) return
-    const measure = () => {
-      const gap = el.scrollHeight - el.clientHeight - el.scrollTop
-      setAtTop(el.scrollTop < 2)
-      setAtEnd(gap < 2)
-    }
+    const gap = () => el.scrollHeight - el.clientHeight - el.scrollTop
+    const measure = () => setAtEnd(gap() < 2)
     let height = el.clientHeight
+    let width = body.clientWidth
     const scroll = () => {
-      // 키보드·회전·입력창 크기 변경 시 브라우저의 보정 스크롤이 ResizeObserver보다
+      // 키보드·회전·입력창·오늘 보고 여닫기로 크기가 바뀔 때 브라우저의 보정 스크롤이 ResizeObserver보다
       // 먼저 올 수 있다. 이 경우 사용자가 위로 읽기 시작한 것으로 판단하지 않는다.
-      if (el.clientHeight !== height) return
-      following.current = el.scrollTop > 0 && el.scrollHeight - el.clientHeight - el.scrollTop < 48
+      if (el.clientHeight !== height || body.clientWidth !== width) return
+      following.current = gap() < 48
       measure()
     }
     const resize = () => {
       height = el.clientHeight
+      width = body.clientWidth
       if (following.current) el.scrollTop = el.scrollHeight
-      // 바로가기 자체 높이 때문에 나타났다 사라지지 않게 한다.
-      const nav = navigation.current
-      setLong(el.scrollHeight - el.clientHeight - (nav?.clientHeight ?? 0) > 64)
       measure()
     }
     const observer = new ResizeObserver(resize)
     observer.observe(el)
     observer.observe(body)
     el.addEventListener('scroll', scroll)
+    window.addEventListener(LATEST, latest)
     resize()
     return () => {
       observer.disconnect()
       el.removeEventListener('scroll', scroll)
+      window.removeEventListener(LATEST, latest)
     }
-  }, [])
+  }, [latest])
 
-  // 첫 기록은 새 메시지로 세지 않는다. 같은 답변의 스트리밍 중에는 높이 변화만 따라간다.
+  // 첫 기록을 받으면 끝에서 시작한다. 같은 답변의 스트리밍 중에는 높이 변화만 따라간다.
   useLayoutEffect(() => {
-    if (!loaded) return
-    if (!started.current) {
-      started.current = true
-      if (!mobile && hasChat && !scroller.current?.scrollTop) latest()
-    } else if (following.current) {
-      latest()
-    }
-  }, [loaded, mobile, hasChat, lastKey, latest])
+    if (loaded && following.current) latest()
+  }, [loaded, lastKey, latest])
 
-  return { scroller, content, navigation, latest, report, atTop, atEnd, unseen, showJumps: hasChat && long }
+  return { scroller, content, latest, unseen, showJump: hasChat && !atEnd }
 }

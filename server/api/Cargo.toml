@@ -7,6 +7,7 @@ publish.workspace = true
 [dependencies]
 domain.workspace = true
 agent.workspace = true
+coding-watch.workspace = true
 playbooks.workspace = true
 langfuse.workspace = true
 ledger.workspace = true

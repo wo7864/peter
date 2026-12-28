@@ -16,8 +16,12 @@ pub use desktop::{InputMode, WindowsDesktop};
 pub use tools::toolset;
 
 #[cfg(windows)]
-pub use win32::idle_ms;
+pub use win32::{idle_ms, pid_alive};
 #[cfg(not(windows))]
 pub fn idle_ms() -> Option<u32> {
     None
+}
+#[cfg(not(windows))]
+pub fn pid_alive(_pid: u32) -> bool {
+    false
 }

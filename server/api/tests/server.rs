@@ -161,6 +161,7 @@ async fn spawn_server_extras(
             jobs: Arc::clone(&jobs),
             usage: None,
             mail: None,
+            coding: None,
         },
     ));
     let services = Services {
@@ -666,6 +667,7 @@ async fn brief_gives_a_page_and_saves_only_valid_settings() {
     assert!(!view["headline"].as_str().unwrap().is_empty());
     assert_eq!(view["asks"], serde_json::json!([]));
     assert_eq!(view["problems"], serde_json::json!([]));
+    assert_eq!(view["coding"], serde_json::json!([]));
     assert_eq!(get("/api/brief/reports").await, serde_json::json!([]));
 
     assert!(view["wake_at"].is_null());

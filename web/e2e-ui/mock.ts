@@ -389,6 +389,10 @@ const BRIEF = {
   asks: [{ session: 'ask-1', project_name: '쇼핑몰 리뉴얼', title: '결제 화면 개편', question: '결제 화면을 main에 합칠까요?', options: ['합치기', '나중에'] }],
   confirms: [{ kind: 'mail', title: '사아증권 · 면접 일정', detail: '지원함 → 면접 2026-12-22 14:00', href: '#jobs' }],
   running: [{ session: 'run-1', project_name: '가계부', title: '예산 표 정리', activity: '파일 읽는 중', at: NOW - 4 * MIN }],
+  coding: [
+    { id: 'c-1', tool: 'claude', title: '가맹점 이름 보정', folder: 'agent', state: 'waiting', at: NOW - 6 * MIN },
+    { id: 'c-2', tool: 'claude', title: '이력서 문구 다듬기', folder: 'resume', state: 'running', at: NOW - 12 * MIN },
+  ],
   done: [{ session: 'done-1', project_name: '쇼핑몰 리뉴얼', title: '쿠폰 입력 오류 고치기', activity: null, at: NOW - 300 * MIN }],
   today: [
     { kind: 'calendar', title: '18:00 치과', detail: '일정', href: '#calendar' },

@@ -1,15 +1,35 @@
 import { test as base, expect } from '@playwright/test'
-import type { Page } from '@playwright/test'
+import type { Locator, Page } from '@playwright/test'
 import { Backend, NOW, seedDefault } from './mock'
 
-/** Peter 화면의 '지난 보고'·'알림 설정'. 데스크톱은 화면 위 버튼, 모바일은 사이드바의 '최근 기록'·'알림'이다. */
-export async function peterAction(page: Page, action: '지난 보고' | '알림 설정'): Promise<void> {
-  if ((page.viewportSize()?.width ?? 1280) < 900) {
-    await page.getByRole('button', { name: '메뉴 열기' }).click()
-    await page.getByRole('navigation').getByRole('button', { name: action === '지난 보고' ? '최근 기록' : '알림', exact: true }).click()
+/** 오늘 보고를 연다. 데스크톱은 오른쪽 위 단추, 모바일은 사이드바 위쪽이다. */
+export async function openBrief(page: Page): Promise<Locator> {
+  const mobile = (page.viewportSize()?.width ?? 1280) < 900
+  if (mobile) await page.getByRole('button', { name: '메뉴 열기' }).click()
+  else {
+    const toggle = page.getByRole('button', { name: /^오늘 보고 (열기|닫기)/ })
+    await expect(toggle).toBeVisible()
+    if ((await toggle.getAttribute('aria-expanded')) === 'false') await toggle.click()
+  }
+  const brief = page.getByRole(mobile ? 'region' : 'complementary', { name: '오늘 보고' })
+  await expect(brief).toBeVisible()
+  return brief
+}
+
+/** 연 오늘 보고(모바일은 사이드바)를 닫는다. */
+export async function closeBrief(page: Page): Promise<void> {
+  if ((page.viewportSize()?.width ?? 1280) >= 900) {
+    await page.getByRole('button', { name: '오늘 보고 닫기' }).click()
     return
   }
-  await page.getByRole('button', { name: action }).click()
+  await page.keyboard.press('Escape')
+  await expect(page.locator('.m-drawer[data-open="true"]')).toHaveCount(0)
+}
+
+/** 오늘 보고 맨 위의 단추. */
+export async function peterAction(page: Page, action: '목표 관리' | '지난 보고' | '알림 설정'): Promise<void> {
+  const brief = await openBrief(page)
+  await brief.getByRole('button', { name: action, exact: true }).click()
 }
 
 interface Fixtures {

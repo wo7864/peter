@@ -442,6 +442,7 @@ pub async fn start(config: Config) -> anyhow::Result<RunningServer> {
             jobs: Arc::clone(&jobs),
             usage: usage.clone(),
             mail: Some(Arc::clone(&mail)),
+            coding: config::coding_watch().map(Arc::new),
         },
     ));
     let brief_loop = tokio::spawn(Arc::clone(&brief).run(push.clone(), device_windows::idle_ms));

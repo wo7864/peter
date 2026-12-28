@@ -1,4 +1,4 @@
-import { test, expect, peterAction } from './fixtures'
+import { test, expect, peterAction, openBrief, closeBrief } from './fixtures'
 import type { Backend } from './mock'
 
 const id = 'peter-chief'
@@ -8,12 +8,14 @@ function seedChat(backend: Backend, count: number) {
   for (let i = 1; i <= count; i++) backend.seedTurn(id, `질문 ${i}`, `답변 ${i}입니다.\n\n다음으로 넘어갈까요?`)
 }
 
-test('기록이 없으면 낮은 창에서도 보고 첫 줄부터 읽는다', async ({ page }, info) => {
+test('기록이 없으면 낮은 창에서도 안내 한 줄과 입력창을 함께 본다', async ({ page }, info) => {
   await page.setViewportSize({ width: info.project.name === 'desktop' ? 920 : 320, height: 510 })
   await page.goto('/#peter')
-  await expect(page.locator('.pt-headline')).toBeVisible()
+  const empty = page.getByText('Peter에게 시킬 일을 적어 주세요.')
+  await expect(empty).toBeInViewport()
   await page.clock.fastForward(1000)
-  await expect(page.locator('.pt-headline')).toBeInViewport()
+  await expect(empty).toBeInViewport()
+  await expect(page.getByRole('textbox', { name: 'Peter에게 말하기' })).toBeInViewport({ ratio: 1 })
   await expect(page.locator('.pt-scroll')).toHaveJSProperty('scrollTop', 0)
 })
 
@@ -53,25 +55,24 @@ test('여러 줄 작성과 한글 조합 중 Enter를 구별하고 화면을 오
   await expect(input).toHaveValue('')
 })
 
-test('보고를 읽을 때 새 답이 와도 위치를 유지하고 최근 대화로 이동할 수 있다', async ({ page, backend }, info) => {
+test('위에서 읽는 동안 새 답이 와도 위치를 유지하고 최근 대화로 이동할 수 있다', async ({ page, backend }) => {
   seedChat(backend, 26)
   await page.goto('/#peter')
   const scroll = page.locator('.pt-scroll')
-  const last = page.getByText('질문 26', { exact: true })
-  await expect(last).toBeVisible()
-  if (info.project.name === 'desktop') await expect(last).toBeInViewport()
-  else await expect(page.locator('.pt-headline')).toBeInViewport()
+  await expect(page.getByText('질문 26', { exact: true })).toBeInViewport()
+  const jump = page.getByRole('button', { name: /최근 대화|새 메시지/ })
+  await expect(jump).toHaveCount(0)
   await scroll.evaluate(e => e.scrollTop = 0)
-  await expect(page.locator('.pt-headline')).toBeInViewport()
+  await expect(jump).toHaveText('최근 대화')
   await page.evaluate(async () => {
     await fetch('/api/sessions/peter-chief/messages', { method: 'POST', body: JSON.stringify({ text: '다른 기기의 메시지' }) })
   })
   await expect(page.getByText('가짜 답변')).toBeVisible()
   await expect(scroll).toHaveJSProperty('scrollTop', 0)
-  await page.getByRole('button', { name: /최근 대화/ }).click()
+  await expect(jump).toHaveText('새 메시지')
+  await jump.click()
   await expect(page.getByText('가짜 답변')).toBeInViewport()
-  await page.getByRole('button', { name: /오늘 보고/ }).click()
-  await expect(page.locator('.pt-headline')).toBeInViewport()
+  await expect(jump).toHaveCount(0)
 })
 
 test('지난 대화는 40개씩 불러오며 읽던 말풍선의 위치가 바뀌지 않는다', async ({ page, backend }) => {
@@ -91,15 +92,14 @@ test('지난 대화는 40개씩 불러오며 읽던 말풍선의 위치가 바�
 test('같은 프로젝트에서 진행 중인 작업과 중단된 작업을 각각 열 수 있다', async ({ page, backend }) => {
   const thread = backend.projects.find(p => p.name === '쇼핑몰 리뉴얼')!
   backend.brief = {
+    coding: [],
     running: [{ session: 'active', project_name: thread.name, title: '화면 작업', activity: null, at: null }],
     done: [{ session: thread.coordinator, project_name: thread.name, title: '주문 동기화', outcome: 'error', activity: null, at: null }],
   }
   await page.goto('/#peter')
-  const team = page.locator('.pt-section').filter({ hasText: '팀 현황' })
-  await expect(team.getByText(/중단 1/)).toBeVisible()
-  await team.getByRole('button', { name: /쇼핑몰 리뉴얼/ }).click()
-  await expect(team.getByText('화면 작업')).toBeVisible()
-  await team.getByRole('button', { name: /주문 동기화.*오류로 중단/ }).click()
+  const brief = await openBrief(page)
+  await expect(brief.getByRole('button', { name: /화면 작업.*쇼핑몰 리뉴얼/ })).toBeVisible()
+  await brief.getByRole('button', { name: /주문 동기화.*오류로 중단/ }).click()
   await expect(page.getByText('결제 화면을 어떻게 바꿀까?', { exact: true })).toBeVisible()
 })
 
@@ -111,9 +111,11 @@ test('보고만 실패한 경우에도 대화가 가능하며 다시 시도하�
   await expect(page.getByText('질문 1', { exact: true })).toBeVisible()
   const input = page.getByRole('textbox', { name: 'Peter에게 말하기' })
   await input.fill('작성 중')
+  const brief = await openBrief(page)
   fail = false
-  await page.getByRole('button', { name: '다시 시도' }).click()
-  await expect(page.locator('.pt-headline')).toBeVisible()
+  await brief.getByRole('button', { name: '다시 시도' }).click()
+  await expect(brief.getByText('결제 화면을 main에 합칠까요?')).toBeVisible()
+  await closeBrief(page)
   await expect(input).toHaveValue('작성 중')
 })
 
@@ -121,7 +123,7 @@ test('대화 초기 연결 실패 후 보고를 유지한 채 다시 연결한�
   let fail = true
   await page.route('**/api/peter', route => fail ? route.fulfill({ status: 503 }) : route.fallback())
   await page.goto('/#peter')
-  await expect(page.locator('.pt-headline')).toBeVisible()
+  await expect(page.locator('.pt-section').first()).toBeAttached()
   await expect(page.getByRole('button', { name: '다시 연결' })).toBeVisible()
   fail = false
   await page.getByRole('button', { name: '다시 연결' }).click()
@@ -131,6 +133,7 @@ test('대화 초기 연결 실패 후 보고를 유지한 채 다시 연결한�
 test('질문에 답한 뒤 서버가 이전 질문을 다시 보내도 중복으로 답하지 않는다', async ({ page, backend }) => {
   backend.sessions.set('ask-1', { id: 'ask-1', title: '결제 화면 개편', project: '', role: 'thread', events: [] })
   await page.goto('/#peter')
+  await openBrief(page)
   const button = page.getByRole('button', { name: '합치기', exact: true })
   await button.click()
   await expect.poll(() => backend.sent.length).toBe(1)
@@ -166,14 +169,14 @@ test('오래 걸린 이전 요청이 재연결 후 받은 보고를 덮어쓰지
   let release!: () => void
   const wait = new Promise<void>((resolve) => { release = resolve })
   let delay = false
-  const base = { now: 1797200000000, asks: [], running: [], done: [], today: [], notes: [], problems: [] }
+  const base = { now: 1797200000000, asks: [], running: [], done: [], today: [], notes: [] }
   await page.route('**/api/brief', async route => {
     const old = delay
     if (old) await wait
-    await route.fulfill({ json: { ...base, headline: old ? '이전 보고' : '최신 보고' } })
+    await route.fulfill({ json: { ...base, problems: [old ? '이전 보고' : '최신 보고'] } })
   })
   await page.goto('/#peter')
-  const title = page.locator('.pt-headline')
+  const title = page.locator('.pt-problem')
   await expect(title).toHaveText('최신 보고')
   delay = true
   const slow = page.waitForRequest('**/api/brief')
@@ -230,9 +233,9 @@ test('푸시 내역만 실패한 경우 설정을 바꿀 수 있고 내역을 �
 
 test('이미 사라진 대화를 선택해도 다른 프로젝트로 넘어가지 않는다', async ({ page }) => {
   await page.goto('/#peter')
-  await page.getByRole('button', { name: /결제 화면을 main에 합칠까요/ }).click()
+  await (await openBrief(page)).getByRole('button', { name: /결제 화면을 main에 합칠까요/ }).click()
   await expect(page.getByText(/대화를 아직 찾을 수 없습니다/)).toBeVisible()
-  await expect(page.locator('.pt-headline')).toBeVisible()
+  await expect(page.getByRole('textbox', { name: 'Peter에게 말하기' })).toBeVisible()
   await expect(page).toHaveURL(/#peter$/)
 })
 
@@ -247,7 +250,7 @@ test('대화 찾기가 늦어도 사용자가 새로 연 지난 보고를 덮지
     await route.fallback()
   })
   const request = page.waitForRequest('**/api/sessions')
-  await page.getByRole('button', { name: /테스트 작업/ }).click()
+  await (await openBrief(page)).getByRole('button', { name: /테스트 작업/ }).click()
   await request
   await peterAction(page, '지난 보고')
   await expect(page.locator('.pt-report').first()).toBeVisible()
@@ -266,7 +269,6 @@ test('창 크기를 바꾸고 긴 초안을 입력해도 마지막 답변과 전
   const last = page.getByText('답변 28입니다.', { exact: true })
   const input = page.getByRole('textbox', { name: 'Peter에게 말하기' })
   await expect(last).toBeVisible()
-  if (mobile) await page.getByRole('button', { name: /최근 대화/ }).click()
   await expect(last).toBeInViewport()
   const text = '새 문장을 작성하고 있습니다.\n'.repeat(12)
   await input.fill(text)
@@ -300,10 +302,11 @@ test('작은 화면에서도 선택 전 질문 전체를 읽을 수 있고 긴 �
   const long = 'ProjectNameWithoutSpaces'.repeat(6)
   backend.brief = { asks: [{session:'ask-1',project_name:long,title:null,question:'중요한 결정에 필요한 정보입니다. '.repeat(10)+'진행할까요?',options:[long,'보류']}] }
   await page.goto('/#peter')
+  await openBrief(page)
   const prompt = page.locator('.pt-open strong')
   await expect(prompt).toBeVisible()
   expect(await prompt.evaluate(e=>e.scrollHeight-e.clientHeight)).toBeLessThan(2)
-  for(const selector of ['.pt-scroll','.pt-ask','.pt-options','.pt-options button:first-child']){
+  for(const selector of [info.project.name === 'desktop' ? '.pt-aside' : '.m-drawer-body','.pt-scroll','.pt-ask','.pt-options','.pt-options button:first-child']){
     expect(await page.locator(selector).evaluate(e=>e.scrollWidth-e.clientWidth)).toBeLessThan(2)
   }
 })
@@ -322,18 +325,25 @@ test('긴 코드는 코드 영역 안에서만 스크롤하고 복사 버튼이 
   expect(await page.locator('.pt-scroll').evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThan(2)
 })
 
-test('보고를 불러오는 동안과 뒤의 첫 줄·입력 칸 자리가 같고 긴 설명은 두 줄로 잘린다', async ({ page, backend }) => {
-  backend.brief = { notes: [{ kind: 'ledger', title: '어제 결제는 확인 필요해요', detail: '삼성카드 채팅방을 읽지 못한 시간이 있어 결제가 빠졌을 수 있어요 · 평소보다 54,354원 적어요 · 확인해 주세요 · 한 번 더 길게 이어지는 설명', href: '#ledger' } as never] }
+test('보고를 기다리지 않고 대화를 열며, 받은 뒤에도 입력 칸은 그대로이고 긴 설명은 두 줄로 잘린다', async ({ page, backend }) => {
+  backend.brief = { notes: [{ kind: 'ledger', title: '어제 결제는 확인 필요해요', detail: '삼성카드 채팅방을 읽지 못한 시간이 있어 결제가 빠졌을 수 있어요 · 평소보다 54,354원 적어요 · 확인해 주세요 · 한 번 더 길게 이어지는 설명', href: '#ledger' }] }
+  let release!: () => void
+  const wait = new Promise<void>(resolve => { release = resolve })
   await page.route('**/api/brief', async route => {
-    await new Promise(resolve => setTimeout(resolve, 600))
+    await wait
     await route.fallback()
   })
   await page.goto('/#peter')
-  const headline = page.locator('.pt-headline')
-  await expect(headline).toContainText('불러오는 중')
-  const before = (await headline.boundingBox())!.y
-  await expect(headline).not.toContainText('불러오는 중')
-  expect((await headline.boundingBox())!.y).toBe(before)
-  const small = page.locator('.pt-main > small').filter({ hasText: '삼성카드' })
+  const input = page.getByRole('textbox', { name: 'Peter에게 말하기' })
+  await expect(input).toBeVisible()
+  const before = (await input.boundingBox())!
+  const brief = await openBrief(page)
+  await expect(brief.getByRole('status')).toContainText('불러오는 중')
+  release()
+  await brief.getByRole('button', { name: '어제 결제는 확인 필요해요' }).click()
+  const small = brief.locator('.pt-main > small').filter({ hasText: '삼성카드' })
   expect(await small.evaluate(el => getComputedStyle(el).overflow)).toBe('hidden')
+  expect(await small.evaluate(el => el.clientHeight / parseFloat(getComputedStyle(el).lineHeight))).toBeLessThan(2.1)
+  await closeBrief(page)
+  expect((await input.boundingBox())!).toEqual(before)
 })

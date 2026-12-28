@@ -20,6 +20,7 @@ device-windows.workspace = true
 device-browser.workspace = true
 store-sqlite.workspace = true
 cli-agents.workspace = true
+coding-watch.workspace = true
 playbooks.workspace = true
 ledger.workspace = true
 jobs.workspace = true

@@ -44,6 +44,25 @@ pub fn idle_ms() -> Option<u32> {
     }
 }
 
+/// 그 pid의 프로세스가 살아 있는지. 열 권한이 없는 프로세스도 살아 있는 것이다.
+pub fn pid_alive(pid: u32) -> bool {
+    use windows::Win32::{
+        Foundation::{CloseHandle, ERROR_ACCESS_DENIED, STILL_ACTIVE},
+        System::Threading::{GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION},
+    };
+    // SAFETY: 인자는 모두 값이다. 받은 핸들은 아래에서 한 번만 닫는다.
+    let process = match unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) } {
+        Ok(process) => process,
+        Err(error) => return error.code() == ERROR_ACCESS_DENIED.to_hresult(),
+    };
+    let mut code = 0;
+    // SAFETY: 열린 핸들과 호출 동안 유지되는 쓰기 가능한 값이다.
+    let read = unsafe { GetExitCodeProcess(process, &mut code) };
+    // SAFETY: 위에서 연 핸들이고 다시 쓰지 않는다.
+    let _ = unsafe { CloseHandle(process) };
+    read.is_err() || code == STILL_ACTIVE.0 as u32
+}
+
 mod capture;
 mod clipboard;
 mod input;

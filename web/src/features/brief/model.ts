@@ -30,6 +30,16 @@ export const OUTCOMES: Record<NonNullable<Work['outcome']>, string> = {
   refusal: '요청 거절',
 }
 
+/** 이 PC에서 도는 Claude Code·Codex 작업. 보기만 한다. */
+export interface Coding {
+  id: string
+  tool: 'claude' | 'codex'
+  title: string | null
+  folder: string
+  state: 'waiting' | 'running' | 'answered'
+  at: number | null
+}
+
 export interface Line {
   kind: 'calendar' | 'jobs' | 'ledger' | 'tokens' | 'mail'
   title: string
@@ -84,6 +94,8 @@ export interface Overview {
   confirms?: Line[]
   running: Work[]
   done: Work[]
+  /** 이전 서버는 보내지 않는다. */
+  coding?: Coding[]
   today: Line[]
   /** 오늘 남은 일정이 없을 때 가장 가까운 앞날 일정. */
   next?: Line | null

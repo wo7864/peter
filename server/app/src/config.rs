@@ -728,6 +728,23 @@ fn agent_home() -> anyhow::Result<PathBuf> {
     Ok(PathBuf::from(home).join(".agent"))
 }
 
+/// 사용자가 직접 돌리는 Claude Code·Codex 세션을 읽는 곳. 홈 폴더를 모르면 없다.
+pub(crate) fn coding_watch() -> Option<coding_watch::CodingWatch> {
+    let peter = agent_home().ok()?;
+    let home = peter.parent()?;
+    Some(coding_watch::CodingWatch {
+        claude_home: home.join(".claude"),
+        codex_home: home.join(".codex"),
+        // `TEMP`가 다른 곳이나 짧은 경로를 가리킬 수 있어 둘 다 뺀다.
+        excluded: vec![
+            std::env::temp_dir(),
+            home.join("AppData/Local/Temp"),
+            peter.clone(),
+        ],
+        alive: device_windows::pid_alive,
+    })
+}
+
 /// `.env` 파일에서 읽은 값. `Config::from_env`가 한 번 채운다.
 static ENV_FILE: OnceLock<HashMap<String, String>> = OnceLock::new();
 

@@ -103,3 +103,8 @@ export async function clearCoordinator(project: Pick<Project, 'id' | 'name'>): P
     return null
   }
 }
+
+/** 답을 기다리는 프로젝트가 있는지. */
+export function useWaiting(): boolean {
+  return useProjects((state) => state.list.some((item) => (item.waiting ?? 0) > 0 || !!item.question))
+}

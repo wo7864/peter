@@ -14,7 +14,7 @@ test(`Peter 홈 90회 갱신 중 초안과 읽기 위치 유지 (${realtime ? '�
   const input = page.getByRole('textbox', { name: 'Peter에게 말하기' })
   const draft = '저녁 회고\n' + info.project.name
   const anchor = page.getByText('연습 33', { exact: true })
-  await expect(page.getByRole('navigation', { name: 'Peter 바로가기' })).toBeVisible()
+  await expect(page.getByText('연습 44', { exact: true })).toBeInViewport()
   await input.fill(draft)
   await anchor.evaluate(el => el.scrollIntoView({ block: 'center' }))
   const y = await anchor.evaluate(el => el.getBoundingClientRect().top)
@@ -34,7 +34,7 @@ test(`Peter 홈 90회 갱신 중 초안과 읽기 위치 유지 (${realtime ? '�
     expect(await page.locator('.pt-scroll').evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThan(2)
     expect(errors).toEqual([])
   }
-  await page.getByRole('button', { name: /최근 대화/ }).click()
+  await page.getByRole('button', { name: /최근 대화|새 메시지/ }).click()
   await expect(page.getByText('새 대화 90', { exact: true })).toBeInViewport()
   await page.getByRole('button', { name: '보내기' }).click()
   await expect(input).toHaveValue('')

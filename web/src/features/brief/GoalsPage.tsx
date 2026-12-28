@@ -2,20 +2,8 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Icon } from '../../shared/ui/icons'
 import { GoalEditor } from './GoalEditor'
 import { useGoals, type Goal, type Goals } from './goals'
-import { clock, dayName, type GoalFocus } from './model'
+import { clock, dayName } from './model'
 import './goals.css'
-
-export function GoalPreview({ goal, onOpen }: { goal: GoalFocus; onOpen: () => void }) {
-  return (
-    <button type="button" className="pt-goal-preview" onClick={onOpen}>
-      <span>
-        <small>{goal.pinned ? '오늘 먼저' : '오늘의 한 가지'} · {goal.title}</small>
-        <strong>{goal.next}</strong>
-      </span>
-      <Icon name="chevron" size={18} />
-    </button>
-  )
-}
 
 function GoalProgress({ goal }: { goal: Goal }) {
   const { target, steps, finished_at } = goal
