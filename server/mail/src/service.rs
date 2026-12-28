@@ -31,6 +31,8 @@ const LIMITED_PERIOD: Duration = Duration::from_secs(90);
 const PACE: Duration = Duration::from_millis(250);
 /// 한도에 걸린 메일 한 통을 기다렸다 다시 읽는 횟수. 기다림은 15·30·60·120초로 늘어난다.
 const LIMIT_RETRIES: u32 = 4;
+/// 어느 지원인지 모르는 메일은 이보다 오래되면 묻지 않는다.
+const STALE_DAYS: i64 = 21;
 const READING: &str = "메일을 나눠 읽는 중이에요. 잠시 쉬었다가 읽던 곳부터 이어서 읽어요.";
 
 /// Gmail의 사용 한도(분당 비용·속도) 초과인지.
@@ -658,6 +660,24 @@ impl MailService {
         };
         if let Some((application, _)) = &matched {
             item.fields.company = Some(application.company.clone());
+        }
+        // 이미 반영된 상태(예: 탈락 → 탈락)나 지난 일정만 있는 옛 메일은 답할 것으로 세지 않는다.
+        let today = Local::now().date_naive();
+        let future = item
+            .fields
+            .datetime
+            .as_deref()
+            .and_then(|at| NaiveDate::parse_from_str(at.get(..10)?, "%Y-%m-%d").ok())
+            .is_some_and(|at| at >= today);
+        let already = matched.as_ref().is_some_and(|(application, _)| {
+            let change = change_for(application, kind, item.fields.result);
+            change.before == change.after && !(kind == Kind::Interview && future)
+        });
+        let stale = matched.is_none() && !future && (today - date).num_days() > STALE_DAYS;
+        if already || stale {
+            item.state = "ignored";
+            stats.ignored += 1;
+            return self.store.put(&item);
         }
         self.store.put(&item)?;
         let (target, change, reasons) = match matched {
