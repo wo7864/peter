@@ -604,8 +604,6 @@ button.send {
     display: none;
   }
 
-  button.send,
-
   .composer-error {
     padding: 0 14px 6px;
   }
