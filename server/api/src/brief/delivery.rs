@@ -190,7 +190,7 @@ async fn received(
     if !crate::guard::host_allowed(&guard, &headers) {
         return StatusCode::FORBIDDEN.into_response();
     }
-    if !matches!(request.tag.as_str(), "peter-brief" | "peter-suggestion") {
+    if !(request.tag.starts_with("peter-") || request.tag.starts_with("test-")) {
         return StatusCode::NO_CONTENT.into_response();
     }
     let at = Local::now().timestamp_millis();
