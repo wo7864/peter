@@ -8,6 +8,7 @@ import { LedgerPage } from '../features/ledger/LedgerPage'
 import { JobsPage } from '../features/jobs/JobsPage'
 import { TokensPage } from '../features/tokens/TokensPage'
 import { ReminderCenter } from '../features/calendar/ReminderCenter'
+import { DesktopAlerts } from '../features/brief/DesktopAlerts'
 import { GameZone } from '../features/games/GameZone'
 import { useRoute } from '../features/games/route'
 import { useProjectPolling, useProjects } from '../features/projects/useProjects'
@@ -217,6 +218,7 @@ function DesktopShell({ schedules, usage }: { schedules: ReturnType<typeof useSc
         <ProjectView />
       )}
       <ReminderCenter />
+      <DesktopAlerts />
       <ConfirmHost />
       <ToastHost />
     </div>
