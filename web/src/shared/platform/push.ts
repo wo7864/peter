@@ -128,6 +128,17 @@ export async function enablePush(): Promise<PushState> {
   return 'on'
 }
 
+/** 구독을 지우고 새로 만든다. 사용자 탭 안에서 호출해야 한다(iOS 권한). */
+export async function resetPush(): Promise<PushState> {
+  const reg = await registration()
+  const subscription = await reg?.pushManager.getSubscription()
+  if (subscription) {
+    await postJson('/api/push/unsubscribe', { endpoint: subscription.endpoint }).catch(() => null)
+    await subscription.unsubscribe()
+  }
+  return enablePush()
+}
+
 export async function disablePush(): Promise<PushState> {
   const reg = await registration()
   const subscription = await reg?.pushManager.getSubscription()

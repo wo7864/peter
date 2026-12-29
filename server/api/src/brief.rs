@@ -30,6 +30,7 @@ use serde::{Deserialize, Serialize};
 use crate::AppState;
 mod delivery;
 pub use delivery::deliveries;
+pub(crate) use delivery::received_routes;
 pub(crate) mod goals;
 mod proactive;
 mod usage_watch;
@@ -194,6 +195,8 @@ struct Saved {
     held: Vec<String>,
     wake: wake::Activity,
     deliveries: Vec<delivery::Delivery>,
+    /// 휴대폰 서비스 워커가 알림을 띄웠다고 알려 온 기록. 최근 것이 앞.
+    receipts: Vec<delivery::Receipt>,
     daily: proactive::Daily,
     suggestion: Option<Suggestion>,
 }

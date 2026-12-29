@@ -66,9 +66,25 @@ self.addEventListener('push', (event) => {
         badge: '/icons/icon-192.png',
         data: { url: message.url || '/' },
       })
-      .then(updateBadge),
+      .then(updateBadge)
+      .then(() => reportReceived(message.tag)),
   )
 })
+
+// 알림을 실제로 띄웠다고 서버에 알린다. 푸시 서버의 접수와 달리 휴대폰에서 표시된 증거가 된다.
+async function reportReceived(tag) {
+  if (!tag) return
+  try {
+    await fetch('/api/push/received', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ tag }),
+      keepalive: true,
+    })
+  } catch {
+    // 서버에 닿지 않으면(PC 꺼짐·VPN 꺼짐) 기록만 못 남긴다.
+  }
+}
 
 // 홈 화면 아이콘 배지: 알림 센터에 남은(아직 확인하지 않은) 알림 수. 앱이 보이면 앱이 지운다.
 async function updateBadge() {

@@ -3,6 +3,7 @@ import { usePolled } from '../../shared/api/usePolled'
 import { postJson } from '../../shared/api/http'
 import { Icon, type IconName } from '../../shared/ui/icons'
 import { showToast } from '../../shared/ui/toastStore'
+import { pushSupported, resetPush } from '../../shared/platform/push'
 import { clock, type Suggestion, type WakeSummary } from './model'
 import { ReportStatus } from './ReportStatus'
 import './assistantCards.css'
@@ -12,12 +13,48 @@ interface Delivery {
   at: number
   accepted: number | null
   retry: boolean
+  /** 휴대폰 서비스 워커가 알림을 띄웠다고 알려 온 시각 */
+  received?: number | null
 }
 
 function deliveryLabel(item: Delivery) {
   if (item.accepted === null) return '서버 푸시 꺼짐'
   if (!item.accepted) return '접수 실패'
+  if (item.received) return `휴대폰 표시 확인 ${clock(item.received)}`
+  // 보낸 지 2분이 지나도 표시 기록이 없으면 휴대폰에 안 떴을 수 있다.
+  if (Date.now() - item.at > 2 * 60_000) return `접수 ${item.accepted}건 · 표시 기록 없음`
   return `구독 ${item.accepted}건 접수`
+}
+
+/** 최근 접수된 푸시가 둘 이상인데 하나도 표시 기록이 없으면 구독이 죽은 것으로 본다. */
+function looksDead(list: Delivery[]) {
+  const old = list.filter((item) => item.accepted && Date.now() - item.at > 2 * 60_000)
+  return old.length >= 2 && old.every((item) => !item.received)
+}
+
+function ResetPush({ refresh }: { refresh: () => Promise<void> }) {
+  const [busy, setBusy] = useState(false)
+  if (!pushSupported()) return <p>휴대폰의 Peter 앱에서 이 설정을 열면 알림을 다시 등록할 수 있어요.</p>
+  return (
+    <p>
+      <button
+        type="button"
+        disabled={busy}
+        onClick={() => {
+          setBusy(true)
+          void resetPush()
+            .then((state) => showToast(state === 'on' ? '이 기기 알림을 새로 등록했어요.' : '알림 권한을 허용해 주세요.', state === 'on' ? 'info' : 'error'))
+            .catch((cause) => showToast(`다시 등록하지 못했어요: ${cause instanceof Error ? cause.message : String(cause)}`, 'error'))
+            .finally(() => {
+              setBusy(false)
+              void refresh()
+            })
+        }}
+      >
+        이 기기 알림 다시 등록
+      </button>
+    </p>
+  )
 }
 
 export function DeliveryHistory() {
@@ -41,7 +78,13 @@ export function DeliveryHistory() {
           </li>
         ))}
       </ul>
-      <small>푸시 서비스가 접수한 건수예요. 휴대폰에 실제로 표시됐는지는 이 기기에서 테스트 알림으로 확인해 주세요.</small>
+      <small>‘접수’는 푸시 서비스가 받았다는 뜻이고, ‘휴대폰 표시 확인’은 휴대폰 앱이 알림을 띄웠다고 알려 온 경우예요.</small>
+      {data && looksDead(data) && (
+        <>
+          <p>최근 알림이 접수됐지만 휴대폰에 표시됐다는 기록이 없어요. 구독이 끊겼을 수 있으니 휴대폰의 Peter 앱에서 다시 등록해 주세요. 그래도 안 되면 설정 → 알림 → Peter와 집중 모드를 확인해 주세요.</p>
+          <ResetPush refresh={refresh} />
+        </>
+      )}
       {latest?.accepted === 0 && <p>아래 푸시 알림 설정에서 기기 구독을 확인해 주세요. 접수된 기기가 없으면 2분 뒤 유효한 알림만 한 번 더 보내요.</p>}
     </details>
   )

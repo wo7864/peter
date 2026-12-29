@@ -129,6 +129,7 @@ pub fn router(guard: GuardConfig, services: Services) -> Router {
     let mcp = mcp::service(services.mcp_tools.clone(), guard.allowed_hosts.clone());
     let web_dist = services.web_dist.clone();
     let mail_service = services.mail.clone();
+    let brief_service = services.brief.clone();
     let api = Router::new()
         .route("/api/health", get(health))
         .route(
@@ -358,7 +359,9 @@ pub fn router(guard: GuardConfig, services: Services) -> Router {
                 .with_state(Arc::clone(&guard)),
         )
         // 토큰 검사 밖: Google 동의 화면이 돌아오는 곳(Host와 `state`로 검사).
-        .merge(mail::callback_routes(Arc::clone(&guard), mail_service));
+        .merge(mail::callback_routes(Arc::clone(&guard), mail_service))
+        // 토큰 검사 밖: 서비스 워커가 알림을 띄웠다고 알린다(Host로 검사).
+        .merge(brief::received_routes(Arc::clone(&guard), brief_service));
     // 토큰 검사 밖: 빌드된 웹 UI(PWA 셸, 서비스 워커, manifest).
     let api = match web_dist {
         Some(root) => api.fallback_service(any(web::serve).with_state(web::WebDist::new(root))),

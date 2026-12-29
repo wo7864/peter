@@ -1,6 +1,13 @@
 //! 보고·제안 푸시의 전송 기록. 민감할 수 있는 본문과 구독 주소는 남기지 않는다.
 use super::{AppState, Brief, PushMessage, PushService, Saved};
-use axum::{Json, extract::State};
+use axum::{
+    Json, Router,
+    extract::State,
+    http::{HeaderMap, StatusCode},
+    response::{IntoResponse, Response},
+    routing::post,
+};
+use std::sync::Arc;
 use chrono::{DateTime, Local};
 use serde::{Deserialize, Serialize};
 
@@ -30,6 +37,25 @@ pub struct Delivery {
     at: i64,
     accepted: Option<usize>,
     retry: bool,
+    /// 휴대폰이 알림을 띄웠다고 알려 온 시각. 서비스 워커가 알려 줄 때만 있다.
+    #[serde(default, skip_deserializing)]
+    received: Option<i64>,
+}
+
+/// 서비스 워커가 알림을 띄운 뒤 알려 온 기록. 본문은 받지 않는다.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(super) struct Receipt {
+    tag: String,
+    at: i64,
+}
+
+impl Kind {
+    fn tag(self) -> &'static str {
+        match self {
+            Self::Report => "peter-brief",
+            Self::Suggestion => "peter-suggestion",
+        }
+    }
 }
 
 struct Retry {
@@ -88,6 +114,7 @@ impl Outbox {
                     at,
                     accepted,
                     retry,
+                    received: None,
                 },
             );
             saved.deliveries.truncate(8);
@@ -126,7 +153,53 @@ impl Outbox {
 }
 
 pub async fn deliveries(State(state): State<AppState>) -> Json<Vec<Delivery>> {
-    Json(state.brief.lock().deliveries.clone())
+    let saved = state.brief.lock();
+    let mut list = saved.deliveries.clone();
+    for item in &mut list {
+        item.received = saved
+            .receipts
+            .iter()
+            .filter(|r| r.tag == item.kind.tag() && r.at >= item.at - 5_000 && r.at <= item.at + RECEIPT_WINDOW)
+            .map(|r| r.at)
+            .min();
+    }
+    Json(list)
+}
+
+const RECEIPT_WINDOW: i64 = 30 * 60_000;
+
+#[derive(Deserialize)]
+struct Received {
+    tag: String,
+}
+
+type ReceivedState = (Arc<crate::guard::GuardConfig>, Arc<Brief>);
+
+/// 토큰 검사 밖: 서비스 워커는 토큰을 읽을 수 없어 Host만 확인한다. 알림 도착 표시만 남기고 아무것도 돌려주지 않는다.
+pub(crate) fn received_routes(guard: Arc<crate::guard::GuardConfig>, brief: Arc<Brief>) -> Router {
+    Router::new()
+        .route("/api/push/received", post(received))
+        .with_state((guard, brief))
+}
+
+async fn received(
+    State((guard, brief)): State<ReceivedState>,
+    headers: HeaderMap,
+    Json(request): Json<Received>,
+) -> Response {
+    if !crate::guard::host_allowed(&guard, &headers) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    if !matches!(request.tag.as_str(), "peter-brief" | "peter-suggestion") {
+        return StatusCode::NO_CONTENT.into_response();
+    }
+    let at = Local::now().timestamp_millis();
+    brief.edit(|saved| {
+        saved.receipts.insert(0, Receipt { tag: request.tag, at });
+        saved.receipts.truncate(32);
+        true
+    });
+    StatusCode::NO_CONTENT.into_response()
 }
 
 #[cfg(test)]
