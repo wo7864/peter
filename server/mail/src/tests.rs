@@ -343,3 +343,11 @@ fn an_application_is_found_by_the_name_in_its_parentheses_too() {
     let found = matching(&list, "Liner <hr@greetinghr.com>", "[Liner] 소중한 지원에 감사드립니다.", "", date("2026-12-10"));
     assert_eq!(found.map(|(item, _)| item.id), Some(id));
 }
+
+#[test]
+fn a_thank_you_for_applying_mail_is_not_taken_as_a_rejection_by_rule() {
+    let sure = classify("example.ai", "[아크미 채용] 지원해 주셔서 감사합니다", "제한된 인원으로 운영되어 아쉽게도", date("2026-12-10"));
+    assert!(sure.ambiguous);
+    let plain = classify("example.ai", "[아크미] 서류 전형 결과 안내", "아쉽게도 함께하지 못하게 되었습니다", date("2026-12-10"));
+    assert!(!plain.ambiguous);
+}
