@@ -1,3 +1,4 @@
+import { DateChip, DateTimeChips } from '../../shared/ui/DateChip'
 import { pad2 as pad } from '../../shared/time'
 import { Modal } from '../../shared/ui/Modal'
 import { useState, type CSSProperties, type FormEvent, type ReactNode } from 'react'
@@ -144,13 +145,6 @@ export function EventEditor({ event, day, hour, calendars, defaultCalendar, onSu
   }
 
   const title_ = event ? '일정 수정' : '새 일정'
-  const openPicker = (input: HTMLInputElement) => {
-    try {
-      input.showPicker?.()
-    } catch {
-      // 이미 열렸거나 지원하지 않으면 그대로 입력받는다.
-    }
-  }
   return (
     <Modal title={title_} onClose={onClose} header={false} className="cal-modal cal-editor" backdropClassName="cal-modal-backdrop cal-editor-backdrop">
       <form className="cal-form" onSubmit={(form) => void submit(form)}>
@@ -179,35 +173,32 @@ export function EventEditor({ event, day, hour, calendars, defaultCalendar, onSu
             <>
               <div className="set-row">
                 <span className="set-row-main"><b>시작</b></span>
-                <input type="date" className="time-chip" value={startDay} onClick={(e) => openPicker(e.currentTarget)} onChange={(input) => setStartDay(input.target.value)} aria-label="시작 날짜" />
+                <DateChip type="date" value={startDay} onChange={setStartDay} label="시작 날짜" />
               </div>
               <div className="set-row">
                 <span className="set-row-main"><b>끝</b></span>
-                <input type="date" className="time-chip" value={lastDay} onClick={(e) => openPicker(e.currentTarget)} onChange={(input) => setLastDay(input.target.value)} aria-label="마지막 날짜" />
+                <DateChip type="date" value={lastDay} onChange={setLastDay} label="마지막 날짜" />
               </div>
             </>
           ) : (
             <>
               <div className="set-row">
                 <span className="set-row-main"><b>시작</b></span>
-                <input
-                  type="datetime-local"
-                  className="time-chip"
+                <DateTimeChips
                   value={start}
-                  onClick={(e) => openPicker(e.currentTarget)}
-                  onChange={(input) => {
+                  label="시작"
+                  onChange={(value) => {
                     // 시작을 옮기면 길이를 지킨다.
                     const length = new Date(end).getTime() - new Date(start).getTime()
-                    setStart(input.target.value)
-                    const next = new Date(new Date(input.target.value).getTime() + Math.max(length, 0))
+                    setStart(value)
+                    const next = new Date(new Date(value).getTime() + Math.max(length, 0))
                     if (!Number.isNaN(next.getTime())) setEnd(toLocalInput(next))
                   }}
-                  aria-label="시작"
                 />
               </div>
               <div className="set-row">
                 <span className="set-row-main"><b>끝</b></span>
-                <input type="datetime-local" className="time-chip" value={end} onClick={(e) => openPicker(e.currentTarget)} onChange={(input) => setEnd(input.target.value)} aria-label="끝" />
+                <DateTimeChips value={end} label="끝" onChange={setEnd} />
               </div>
             </>
           )}
@@ -342,12 +333,7 @@ function RepeatEditor({ form, day, onChange }: { form: RepeatForm; day: string; 
             <option value="count">횟수</option>
           </select>
           {form.end.kind === 'until' && (
-            <input
-              type="date"
-              value={form.end.date}
-              onChange={(input) => onChange({ ...form, end: { kind: 'until', date: input.target.value } })}
-              aria-label="종료 날짜"
-            />
+            <DateChip type="date" value={form.end.date} onChange={(date) => onChange({ ...form, end: { kind: 'until', date } })} label="종료 날짜" />
           )}
           {form.end.kind === 'count' && (
             <input

@@ -228,7 +228,8 @@ test('푸시 내역만 실패한 경우 설정을 바꿀 수 있고 내역을 �
   await expect(page.locator('.pt-retry')).toBeVisible()
   unavailable = false
   await page.getByRole('button', { name: '다시 시도' }).click()
-  await expect(page.locator('.pt-history summary')).toContainText('구독 1건 접수')
+  // 보낸 지 오래된 기록이라 표시 기록이 없다는 문구가 붙는다.
+  await expect(page.locator('.pt-history summary')).toContainText('접수 1건 · 표시 기록 없음')
 })
 
 test('이미 사라진 대화를 선택해도 다른 프로젝트로 넘어가지 않는다', async ({ page }) => {
