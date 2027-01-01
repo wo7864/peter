@@ -722,11 +722,10 @@ impl Brief {
             true
         });
         report.filter(|_| !late).map(|report| {
-            let mut parts = vec![report.headline];
-            parts.extend(report.lines);
+            // 푸시는 한눈에 읽히게 요약만 보낸다. 줄마다 풀어 쓴 내용은 Peter 탭에 있다.
             push(
                 "아침 보고".into(),
-                &parts.join(" · "),
+                &report.headline,
                 "peter-brief".into(),
                 "/#peter".into(),
             )
@@ -808,12 +807,17 @@ impl Brief {
                 .filter(|item| saved.first(&format!("mail:{}", item.id)))
                 .collect();
             if let Some(first) = new.first() {
-                let title = if new.len() == 1 {
-                    format!("메일 · {}", first.title)
+                let (title, body) = if new.len() == 1 {
+                    (format!("메일 · {}", first.title), first.body.clone())
                 } else {
-                    format!("메일에서 확인할 것 {}건", new.len())
+                    let shown: Vec<&str> = new.iter().take(3).map(|item| item.title.as_str()).collect();
+                    let more = new.len() - shown.len();
+                    let mut body = shown.join("\n");
+                    if more > 0 {
+                        body.push_str(&format!("\n외 {more}건"));
+                    }
+                    (format!("메일에서 확인할 것 {}건", new.len()), body)
                 };
-                let body = format!("{} · {}", first.title, first.body);
                 let url = if first.target == "ledger" {
                     "/#ledger"
                 } else {

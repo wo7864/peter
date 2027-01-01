@@ -383,16 +383,17 @@ pub fn matching<'a>(
             if key.chars().count() < 2 {
                 return None;
             }
+            let names = names_of(&item.company, &key);
             let mut score = 0;
             let mut reasons = Vec::new();
             if !platform && key.len() >= 4 && label == key {
                 score += 4;
                 reasons.push(format!("보낸 도메인 {domain}이 회사 이름과 같아요"));
             }
-            if head.contains(&key) {
+            if names.iter().any(|name| head.contains(name)) {
                 score += 4;
                 reasons.push(format!("제목이나 보낸 사람에 \"{}\"가 있어요", item.company));
-            } else if text.contains(&key) {
+            } else if names.iter().any(|name| text.contains(name)) {
                 score += 2;
                 reasons.push(format!("본문에 \"{}\"가 있어요", item.company));
             }
@@ -431,4 +432,86 @@ pub fn matching<'a>(
         return None;
     }
     found.into_iter().next().map(|(_, item, reasons)| (item, reasons))
+}
+
+/// 회사 이름으로 쓸 수 있는 글자들. `라이너(Liner)`는 괄호 안 이름으로도 찾는다.
+fn names_of(company: &str, key: &str) -> Vec<String> {
+    let mut names = vec![key.to_owned()];
+    let mut inside = String::new();
+    let mut depth = 0u32;
+    for ch in company.chars() {
+        match ch {
+            '(' | '（' => depth += 1,
+            ')' | '）' => {
+                depth = depth.saturating_sub(1);
+                let alias = squash(&inside);
+                if alias.chars().count() >= 3 && alias != "주" && !names.contains(&alias) {
+                    names.push(alias);
+                }
+                inside.clear();
+            }
+            _ if depth > 0 => inside.push(ch),
+            _ => {}
+        }
+    }
+    names
+}
+
+/// 채용 플랫폼이 보내는 메일의 보낸 사람 이름. 회사가 아니다.
+const PLATFORM_NAMES: &[&str] = &[
+    "리멤버", "remember", "사람인", "saramin", "원티드", "wanted", "잡코리아", "jobkorea", "점핏", "jumpit",
+    "프로그래머스", "programmers", "랠릿", "rallit", "나인하이어", "ninehire", "두들린", "doodlin", "그리팅", "greeting",
+    "고객센터", "채용팀", "인사팀", "noreply", "no-reply",
+];
+
+fn platform_name(name: &str) -> bool {
+    let text = squash(name);
+    text.is_empty() || PLATFORM_NAMES.iter().any(|known| text.contains(known))
+}
+
+/// 회사 이름에서 법인 표시와 `채용`·`Careers` 같은 꼬리를 뗀다.
+fn tidy_company(name: &str) -> Option<String> {
+    let mut text = name.replace('㈜', "");
+    for word in ["(주)", "（주）", "주식회사", "(유)", "유한회사"] {
+        text = text.replace(word, "");
+    }
+    let mut text = text.trim().trim_matches(|c: char| c == '-' || c == '·').trim().to_owned();
+    for tail in [" 인재영입", " 채용팀", " 채용", " Careers", " careers", " Recruiting", " 공식"] {
+        if let Some(head) = text.strip_suffix(tail) {
+            text = head.trim().to_owned();
+        }
+    }
+    (text.chars().count() >= 2 && text.chars().count() <= 30 && !platform_name(&text)).then_some(text)
+}
+
+static FROM_SUBJECT: LazyLock<Vec<Regex>> = LazyLock::new(|| {
+    [
+        // `(주)회사에서 전형 결과 안내드립니다`
+        r"^(?:re:\s*)?(?:\[[^\]]*\]\s*)?(.{2,30}?)에서\s*(?:전형|서류|결과|채용|면접|합격|불합격|안내)",
+        // `[사람인] 에이전트핏- (주)회사에 입사지원을 제안합니다`
+        r"[-–]\s*(.{2,30}?)에\s*입사\s*지원",
+        // `[회사] 서류 전형 결과`
+        r"^(?:re:\s*)?\[([^\]]{2,30})\]",
+    ]
+    .iter()
+    .filter_map(|pattern| Regex::new(&format!("(?i){pattern}")).ok())
+    .collect()
+});
+
+/// 메일 제목과 보낸 사람에서 회사 이름을 읽는다. 리멤버·사람인처럼 채용 플랫폼이 보낸 메일도 제목에 회사가 있다.
+pub fn company_from(domain: &str, sender: &str, subject: &str) -> Option<String> {
+    for regex in FROM_SUBJECT.iter() {
+        if let Some(name) = regex
+            .captures(subject.trim())
+            .and_then(|caps| caps.get(1))
+            .and_then(|name| tidy_company(name.as_str()))
+        {
+            return Some(name);
+        }
+    }
+    // 채용 도구(그리팅·나인하이어 등)는 회사 이름으로 보낸다. 회사 도메인이나 개인 메일의 보낸 사람은 사람 이름일 수 있어 쓰지 않는다.
+    if under(domain, PLATFORMS) {
+        return tidy_company(sender);
+    }
+    None
 }

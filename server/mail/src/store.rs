@@ -377,6 +377,17 @@ impl Store {
             .map_err(db)
     }
 
+    /// 메일에서 읽은 회사 이름을 채운다.
+    pub fn set_company(&self, mail_id: &str, company: &str) -> Result<()> {
+        self.conn()
+            .execute(
+                "UPDATE mail_item SET fields = json_set(fields, '$.company', ?2) WHERE id = ?1",
+                params![mail_id, company],
+            )
+            .map(drop)
+            .map_err(db)
+    }
+
     /// 아직 결정하지 않은 제안만 바꾼다. 두 번 누르면 두 번째는 거절한다.
     pub fn decide(&self, id: i64, state: &str) -> Result<()> {
         let conn = self.conn();
