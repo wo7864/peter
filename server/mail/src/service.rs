@@ -185,6 +185,12 @@ fn received(message: &Message) -> DateTime<Local> {
         .map_or_else(Local::now, |at| at.with_timezone(&Local))
 }
 
+/// 지원 기록을 만들 만한 메일인지. 플랫폼이 지원을 제안하는 메일은 지원한 것이 아니다.
+fn registrable(mail: &crate::store::StoredMail) -> bool {
+    matches!(mail.kind, Kind::JobResult | Kind::Interview | Kind::Offer)
+        && !["제안", "추천", "스카우트", "입사지원을 ", "지원 요청"].iter().any(|word| mail.subject.contains(word))
+}
+
 fn kind_label(kind: Kind, result: Option<Stage>) -> &'static str {
     match (kind, result) {
         (Kind::JobResult, Some(Stage::Fail)) => "불합격 안내",
@@ -476,7 +482,7 @@ impl MailService {
 
     /// 어느 지원인지 모르던 제안을 지금의 지원 기록으로 다시 맞춘다. 지원을 나중에 더했거나 읽는 방법이 나아졌을 때를 위해 동기화마다 돈다.
     pub(crate) fn relink(&self) -> Result<usize> {
-        let applications = self.jobs.store().applications()?;
+        let mut applications = self.jobs.store().applications()?;
         let mut all = self.store.suggestions("suggested")?;
         all.extend(self.store.suggestions("applied")?);
         // 같은 회사 이름으로 이미 연결된 지원(같은 채용 도구가 보낸 다른 메일).
@@ -494,7 +500,8 @@ impl MailService {
             }
         }
         let mut linked = 0;
-        for item in all.iter().filter(|item| item.state == "suggested" && item.target == "jobs") {
+        // 오래된 메일부터 보아야 처음 지원 기록이 가장 앞선 상태로 만들어지고 뒤 메일이 그 위에 쌓인다.
+        for item in all.iter().rev().filter(|item| item.state == "suggested" && item.target == "jobs") {
             let mail = &item.mail;
             let domain = domain_of(mail);
             let named = classify::company_from(&domain, &mail.sender, &mail.subject);
@@ -518,7 +525,16 @@ impl MailService {
                     let application = applications.iter().find(|application| application.id == *id)?;
                     Some((application, vec!["같은 보낸 이름의 다른 메일이 이 지원에 연결돼 있어요".to_owned()]))
                 });
-            let Some((application, reasons)) = found else { continue };
+            let (application, reasons) = match found {
+                Some(found) => found,
+                None => {
+                    let Some(name) = named.as_deref().filter(|_| registrable(mail)) else { continue };
+                    let Some(made) = self.register(name, mail, date) else { continue };
+                    applications.push(made);
+                    let Some(application) = applications.last() else { continue };
+                    (application, vec!["메일로 지원 기록을 만들었어요".to_owned()])
+                }
+            };
             let change = change_for(application, mail.kind, mail.fields.result);
             let future = mail
                 .fields
@@ -535,6 +551,37 @@ impl MailService {
             linked += 1;
         }
         Ok(linked)
+    }
+
+    /// 지원 기록에 없는 회사의 결과 메일이면 메일로 새 기록을 만든다. 같은 회사가 이미 있으면 만들지 않는다.
+    fn register(&self, company: &str, mail: &crate::store::StoredMail, date: NaiveDate) -> Option<Application> {
+        let domain = classify::domain_of(&mail.from_addr);
+        let site = match domain.as_str() {
+            d if d.ends_with("rememberapp.co.kr") || d.ends_with("remember.co.kr") => jobs::Site::Remember,
+            d if d.ends_with("saramin.co.kr") => jobs::Site::Saramin,
+            d if d.ends_with("wanted.co.kr") || d.ends_with("wantedlab.com") => jobs::Site::Wanted,
+            d if d.ends_with("jobkorea.co.kr") => jobs::Site::Jobkorea,
+            _ => jobs::Site::Direct,
+        };
+        let store = self.jobs.store();
+        let added = store
+            .add(
+                jobs::NewApplication {
+                    company: company.to_owned(),
+                    site,
+                    status: Some(next_status(Status::Applied, mail.kind, mail.fields.result)),
+                    applied_at: Some(date.format("%Y-%m-%d").to_string()),
+                    memo: Some("메일로 만든 기록이에요. 지원한 날은 메일 받은 날로 적었어요.".to_owned()),
+                    ..jobs::NewApplication::default()
+                },
+                "gmail",
+                false,
+            )
+            .ok()?;
+        store
+            .record(added.id, "gmail", &record_line(mail.kind, &mail.fields, &mail.sender))
+            .ok()?;
+        Some(added)
     }
 
     fn trace(&self, start_ms: u64, took: Duration, stats: &Stats, error: Option<&String>) {
