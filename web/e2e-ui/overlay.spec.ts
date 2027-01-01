@@ -14,6 +14,7 @@ test('Peter 화면 위에서 연 설정 창이 가려지지 않고, 긴 오류 �
   await page.getByRole('button', { name: '설정', exact: true }).click()
   const dialog = page.getByRole('dialog', { name: '설정' })
   await expect(dialog).toBeVisible()
+  await dialog.getByRole('button', { name: '연결' }).click()
   await expect(dialog.getByText('Gmail API returned 403')).toBeVisible()
   const view = page.viewportSize()!
   const box = (await dialog.boundingBox())!
@@ -21,8 +22,8 @@ test('Peter 화면 위에서 연 설정 창이 가려지지 않고, 긴 오류 �
   expect(box.y).toBeGreaterThanOrEqual(0)
   expect(box.x + box.width).toBeLessThanOrEqual(view.width)
   expect(box.y + box.height).toBeLessThanOrEqual(view.height)
-  // 네 모서리 바로 안쪽을 누르면 창 자신이 맞아야 한다. 다른 화면의 고정 머리줄이 덮으면 실패한다.
-  for (const [dx, dy] of [[6, 6], [box.width - 6, 6], [6, box.height - 6], [box.width - 6, box.height - 6]]) {
+  // 둥근 네 모서리 바로 안쪽을 누르면 창 자신이 맞아야 한다. 다른 화면의 고정 머리줄이 덮으면 실패한다.
+  for (const [dx, dy] of [[16, 16], [box.width - 16, 16], [16, box.height - 16], [box.width - 16, box.height - 16]]) {
     const hit = await page.evaluate(([x, y]) => !!document.elementFromPoint(x, y)?.closest('.settings-dialog'), [box.x + dx, box.y + dy])
     expect(hit).toBe(true)
   }

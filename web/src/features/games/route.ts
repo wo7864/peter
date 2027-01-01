@@ -36,9 +36,9 @@ export type Route =
 export type PeterView = 'home' | 'goals' | 'reports' | 'settings'
 
 /** 더보기의 하위 화면: 예약 실행, 화면·브라우저 패널, 알림 설정. */
-export type MoreSection = 'schedules' | 'panel' | 'notify'
+export type MoreSection = 'schedules' | 'panel' | 'notify' | 'connect' | 'models' | 'usage'
 
-const MORE_SECTIONS: MoreSection[] = ['schedules', 'panel', 'notify']
+const MORE_SECTIONS: MoreSection[] = ['schedules', 'panel', 'notify', 'connect', 'models', 'usage']
 
 const PETER_PREFIX = '#peter'
 const GAMES_PREFIX = '#games'

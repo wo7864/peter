@@ -1,3 +1,4 @@
+import { Icon } from '../../shared/ui/icons'
 import { confirmDialog } from '../../shared/ui/confirmStore'
 import { useState, type FormEvent } from 'react'
 import type { ScheduleDraft } from '../../shared/types/ScheduleDraft'
@@ -47,16 +48,9 @@ export function SchedulePanel({ schedules, onOpenSession }: Props) {
   return (
     <section className="schedule-panel" aria-label="예약 실행">
       <header>
-        <h2>예약 실행</h2>
-        <button
-          type="button"
-          className="icon"
-          aria-label="예약 추가"
-          title="예약 추가"
-          aria-expanded={adding}
-          onClick={() => setAdding((value) => !value)}
-        >
-          {adding ? '×' : '+'}
+        <span className="schedule-count">{schedules.list.length > 0 ? `예약 ${schedules.list.length}개` : ''}</span>
+        <button type="button" className="btn-sm" aria-label="예약 추가" aria-expanded={adding} onClick={() => setAdding((value) => !value)}>
+          {adding ? '닫기' : '+ 예약 추가'}
         </button>
       </header>
       {adding && (
@@ -70,7 +64,7 @@ export function SchedulePanel({ schedules, onOpenSession }: Props) {
       {schedules.list.length === 0 && !adding ? (
         <p className="schedule-empty">게임 보상 수령이나 아침 메일 정리처럼 반복할 일을 등록하세요.</p>
       ) : (
-        <ul>
+        <ul className="set-group">
           {schedules.list.map((schedule) => (
             <li key={schedule.id} data-enabled={schedule.enabled}>
               <button
@@ -89,15 +83,14 @@ export function SchedulePanel({ schedules, onOpenSession }: Props) {
                 </span>
               </button>
               <div className="actions">
-                <label className="toggle" title={schedule.enabled ? '끄기' : '켜기'}>
-                  <input
-                    type="checkbox"
-                    checked={schedule.enabled}
-                    aria-label={`${schedule.name} 켜기`}
-                    onChange={(event) => void schedules.update(schedule.id, { enabled: event.target.checked })}
-                  />
-                  <span aria-hidden="true" />
-                </label>
+                <input
+                  type="checkbox"
+                  className="switch"
+                  title={schedule.enabled ? '끄기' : '켜기'}
+                  checked={schedule.enabled}
+                  aria-label={`${schedule.name} 켜기`}
+                  onChange={(event) => void schedules.update(schedule.id, { enabled: event.target.checked })}
+                />
                 {schedule.running ? (
                   <button
                     type="button"
@@ -107,7 +100,7 @@ export function SchedulePanel({ schedules, onOpenSession }: Props) {
                     disabled={pending === schedule.id}
                     onClick={() => void pause(schedule)}
                   >
-                    <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
                       <path d="M6 5h4v14H6zm8 0h4v14h-4z" />
                     </svg>
                   </button>
@@ -120,7 +113,7 @@ export function SchedulePanel({ schedules, onOpenSession }: Props) {
                     disabled={pending === schedule.id}
                     onClick={() => void run(schedule)}
                   >
-                    <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
                       <path d="M7 4.5v15l13-7.5z" />
                     </svg>
                   </button>
@@ -132,7 +125,7 @@ export function SchedulePanel({ schedules, onOpenSession }: Props) {
                   title="삭제"
                   onClick={() => confirmDelete(schedule)}
                 >
-                  ×
+                  <Icon name="close" size={16} />
                 </button>
               </div>
             </li>

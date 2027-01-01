@@ -1,6 +1,6 @@
 import {
   ArrowDown, ArrowUp, Bell, History, House, Briefcase, Calendar, Check, ChevronDown, ChevronLeft, ChevronRight, Clock, Columns2, Ellipsis, FileText, Folder, Gamepad2, GitCompare, Globe, Layers, Mic, Minus, Pin, Search, ArrowUpToLine,
-  Copy, ExternalLink, Wallet, ChartColumn, MessageCircle, MessagesSquare, PanelLeft, PanelRight, Plus, RotateCw, Settings, Smartphone, Square, SquarePen, Terminal, TriangleAlert, Wrench, X, type LucideIcon,
+  Copy, ExternalLink, Wallet, ChartColumn, MessageCircle, MessagesSquare, PanelLeft, PanelRight, Plus, RotateCw, Settings, Smartphone, Square, SquarePen, Terminal, TriangleAlert, Wrench, X, Sun, Link2, Sparkles, Gauge, Moon, Mail, type LucideIcon,
 } from 'lucide-react'
 
 /** 탭·동작 아이콘(Lucide). 모두 장식이므로 `aria-hidden`이고, 이름은 버튼의 `aria-label`이 맡는다. */
@@ -49,6 +49,12 @@ const ICONS = {
   restore: Copy,
   open: ExternalLink,
   terminal: Terminal,
+  sun: Sun,
+  link: Link2,
+  spark: Sparkles,
+  gauge: Gauge,
+  moon: Moon,
+  mail: Mail,
 } satisfies Record<string, LucideIcon>
 
 export type IconName = keyof typeof ICONS

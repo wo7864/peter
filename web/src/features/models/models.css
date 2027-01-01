@@ -1,46 +1,22 @@
-.router-roles {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  font-size: calc(13 / 14 * var(--fs));
-}
-
-.router-role {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.router-role-title {
-  font-weight: 600;
-}
-
+/* 역할별 모델 고르기: 줄 오른쪽의 작은 고르기 칸. */
 .router-role select {
-  min-height: 36px;
-  padding: 4px 8px;
-  font: inherit;
-  color: inherit;
-  background: var(--surface, transparent);
-  border: 1px solid var(--border, #8884);
+  flex: none;
+  max-width: 46%;
+  height: 30px;
+  padding: 0 26px 0 10px;
+  border: none;
   border-radius: 8px;
-}
-
-.router-role-hint,
-.router-roles-note {
-  margin: 0;
-  font-size: calc(12 / 14 * var(--fs));
-  color: var(--muted);
-}
-
-.router-roles-error {
-  margin: 0;
-  font-size: calc(12 / 14 * var(--fs));
-  color: var(--error);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: calc(13 / 14 * var(--fs));
+  font-weight: 600;
+  text-overflow: ellipsis;
 }
 
 @media (max-width: 768px) {
   .router-role select {
-    min-height: 44px;
-    font-size: calc(16 / 14 * var(--fs));
+    height: 34px;
+    font-size: 16px;
   }
 }

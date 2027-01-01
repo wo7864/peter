@@ -1,4 +1,4 @@
-import { useEffect, useState, type CSSProperties } from 'react'
+import { useEffect, useState, type CSSProperties, type ReactNode } from 'react'
 import {
   getNotificationPermission,
   requestNotificationPermission,
@@ -14,60 +14,57 @@ import {
   type PushState,
 } from '../../shared/platform/push'
 import { isTauri } from '../../shared/platform/runtime'
+import { Icon } from '../../shared/ui/icons'
 import type { CalendarView } from '../../shared/types/CalendarView'
 import type { SyncStatus } from '../../shared/types/SyncStatus'
-import { WEEKDAYS, addMonths, formatAgo, fromKey, monthWeeks, todayKey } from './dates'
+import { formatAgo, todayKey } from './dates'
 
 interface Props {
-  date: string
   calendars: CalendarView[]
   sync: SyncStatus | null
   showSchedules: boolean
-  onAdd: () => void
-  onPickDate: (day: string) => void
   onToggleCalendar: (calendar: CalendarView) => void
   onToggleSchedules: () => void
   onSyncNow: () => void
   onOpenSettings: () => void
 }
 
+/** 휴대폰 ⚙ 시트: 보이는 캘린더, Google 동기화, 예약 실행 겹쳐 보기. */
 export function CalendarSidebar(props: Props) {
   const { calendars, sync } = props
   const local = calendars.filter((calendar) => calendar.source === 'local')
   const google = calendars.filter((calendar) => calendar.source === 'google' && calendar.enabled)
   return (
     <aside className="cal-side">
-      <button type="button" className="cal-add" onClick={props.onAdd}>
-        + 일정 추가
-      </button>
-      <MiniMonth date={props.date} onPick={props.onPickDate} />
-      <h4>Peter</h4>
-      {local.map((calendar) => (
-        <Layer key={calendar.id} calendar={calendar} onToggle={props.onToggleCalendar} />
-      ))}
-      <h4>
-        <span>
-          <span className="g" aria-hidden="true">
-            G
-          </span>{' '}
-          Google
-        </span>
-        <button type="button" className="tiny" onClick={props.onOpenSettings}>
-          설정
+      <h4 className="set-title">Peter</h4>
+      <div className="set-group">
+        {local.map((calendar) => (
+          <Layer key={calendar.id} calendar={calendar} onToggle={props.onToggleCalendar} />
+        ))}
+      </div>
+      <h4 className="set-title">Google</h4>
+      <div className="set-group">
+        {google.map((calendar) => (
+          <Layer key={calendar.id} calendar={calendar} onToggle={props.onToggleCalendar} />
+        ))}
+        {google.length === 0 && (
+          <div className="set-row">
+            <span className="set-row-main"><small>{googleHint(sync)}</small></span>
+          </div>
+        )}
+        <SyncLine sync={sync} onSyncNow={props.onSyncNow} />
+        <button type="button" className="set-row" onClick={props.onOpenSettings}>
+          <span className="set-row-main"><b>캘린더 설정</b></span>
+          <span className="set-chev"><Icon name="chevron" size={16} /></span>
         </button>
-      </h4>
-      {google.map((calendar) => (
-        <Layer key={calendar.id} calendar={calendar} onToggle={props.onToggleCalendar} />
-      ))}
-      {google.length === 0 && <p className="cal-note">{googleHint(sync)}</p>}
-      <SyncLine sync={sync} onSyncNow={props.onSyncNow} />
-      <h4>겹쳐 보기</h4>
-      <label className="layer">
-        <input type="checkbox" checked={props.showSchedules} onChange={props.onToggleSchedules} />
-        <span className="chk dashed" />
-        예약 실행
-      </label>
-      <NotificationSettings />
+      </div>
+      <h4 className="set-title">겹쳐 보기</h4>
+      <div className="set-group">
+        <label className="set-row">
+          <span className="set-row-main"><b>예약 실행</b></span>
+          <input type="checkbox" className="switch" checked={props.showSchedules} onChange={props.onToggleSchedules} />
+        </label>
+      </div>
     </aside>
   )
 }
@@ -98,35 +95,43 @@ function BrowserNotice() {
   }, [])
 
   if (permission === 'unsupported') return null
+  const text =
+    permission === 'granted'
+      ? desktop ? '켜짐 · 창을 닫아 트레이에 두어도 OS 알림으로 알려요' : '켜짐 · 다른 탭에 있어도 알려요'
+      : permission === 'denied'
+        ? desktop ? '차단됨 · Windows 알림 설정에서 Peter를 허용하세요' : '차단됨 · 주소창 왼쪽 사이트 설정에서 알림을 허용하세요'
+        : '꺼짐'
   return (
-    <>
-      <h4>{desktop ? '데스크톱 알림' : '브라우저 알림'}</h4>
-      {permission === 'granted' && (
-        <>
-          <p className="cal-note">
-            {desktop
-              ? '켜짐 · 창을 닫아 트레이에 두어도 OS 알림으로 알려 드립니다.'
-              : '켜짐 · 다른 탭에 있어도 알려 드립니다.'}
-          </p>
-          {desktop && (
-            <button type="button" onClick={() => void sendTestNotification(todayKey())}>
-              테스트 알림 보내기
-            </button>
-          )}
-        </>
+    <NoticeRow title={desktop ? '데스크톱 알림' : '브라우저 알림'} text={text} tone={permission === 'granted' ? 'ok' : permission === 'denied' ? 'error' : undefined}>
+      {permission === 'granted' && desktop && (
+        <button type="button" className="btn-sm" onClick={() => void sendTestNotification(todayKey())}>
+          테스트 알림 보내기
+        </button>
       )}
       {permission === 'default' && (
-        <button type="button" onClick={() => void requestNotificationPermission().then(setPermission)}>
+        <button type="button" className="btn-sm btn-pri" onClick={() => void requestNotificationPermission().then(setPermission)}>
           {desktop ? '데스크톱 알림 켜기' : '브라우저 알림 켜기'}
         </button>
       )}
-      {permission === 'denied' && (
-        <p className="cal-note">
-          {desktop
-            ? '차단됨 · Windows 알림 설정에서 Peter 알림을 허용하세요.'
-            : '차단됨 · 주소창 왼쪽의 사이트 설정에서 알림을 허용하세요.'}
-        </p>
-      )}
+    </NoticeRow>
+  )
+}
+
+/** 알림 상태 한 줄: 제목과 상태, 오른쪽에 동작 버튼. */
+function NoticeRow({ title, text, tone, note, children }: { title: string; text: string; tone?: 'ok' | 'error'; note?: string | null; children?: ReactNode }) {
+  return (
+    <>
+      <div className="set-group notice-group">
+        <div className="set-row">
+          <span className="set-lead"><Icon name="bell" size={16} /></span>
+          <span className="set-row-main">
+            <b>{title}</b>
+            <small>{tone && <span className="set-dot" data-tone={tone} />}{text}</small>
+          </span>
+          {children && <span className="notice-actions">{children}</span>}
+        </div>
+      </div>
+      {note && <p className="set-note">{note}</p>}
     </>
   )
 }
@@ -170,27 +175,24 @@ function PushNotice() {
   if (state === null) return null
   // 서비스 워커가 없는 환경(개발 서버 등)은 기존 브라우저 알림을 쓴다.
   if (state === 'unsupported') return <BrowserNotice />
+  const text = {
+    'needs-install': '공유 → 홈 화면에 추가로 설치한 Peter 앱에서 켤 수 있어요',
+    off: '꺼짐 · 켜면 앱을 닫아도 제안과 일정 알림을 받아요',
+    on: '켜짐 · 이 기기로 제안과 일정 알림을 보내요',
+    denied: '차단됨 · 설정 → 알림 → Peter에서 허용하세요',
+  }[state]
   return (
-    <>
-      <h4>푸시 알림</h4>
-      {state === 'needs-install' && (
-        <p className="cal-note">
-          공유 버튼 → <b>홈 화면에 추가</b>로 설치한 Peter 앱에서 알림을 켤 수 있어요.
-        </p>
-      )}
+    <NoticeRow title="푸시 알림" text={text} tone={state === 'on' ? 'ok' : state === 'denied' ? 'error' : undefined} note={message}>
       {state === 'off' && (
-        <>
-          <p className="cal-note">앱을 닫아 두거나 잠금화면이어도 Peter의 제안과 일정 알림을 받습니다.</p>
-          <button type="button" disabled={busy} onClick={() => void run(async () => setState(await enablePush()))}>
-            알림 켜기
-          </button>
-        </>
+        <button type="button" className="btn-sm btn-pri" disabled={busy} onClick={() => void run(async () => setState(await enablePush()))}>
+          알림 켜기
+        </button>
       )}
       {state === 'on' && (
         <>
-          <p className="cal-note">켜짐 · 이 기기로 Peter의 제안과 일정 알림을 보냅니다.</p>
           <button
             type="button"
+            className="btn-sm"
             disabled={busy}
             onClick={() =>
               void run(async () => {
@@ -199,16 +201,14 @@ function PushNotice() {
               })
             }
           >
-            테스트 알림 보내기
+            테스트
           </button>
-          <button type="button" disabled={busy} onClick={() => void run(async () => setState(await disablePush()))}>
-            알림 끄기
+          <button type="button" className="btn-sm" disabled={busy} onClick={() => void run(async () => setState(await disablePush()))}>
+            끄기
           </button>
         </>
       )}
-      {state === 'denied' && <p className="cal-note">차단됨 · 설정 → 알림 → Peter에서 알림을 허용하세요.</p>}
-      {message && <p className="cal-note">{message}</p>}
-    </>
+    </NoticeRow>
   )
 }
 
@@ -219,13 +219,15 @@ function googleHint(sync: SyncStatus | null): string {
 }
 
 function Layer({ calendar, onToggle }: { calendar: CalendarView; onToggle: (calendar: CalendarView) => void }) {
+  const tags = [calendar.agent_default && '에이전트 기본', calendar.read_only && '읽기 전용'].filter(Boolean).join(' · ')
   return (
-    <label className="layer" style={{ '--c': calendar.color } as CSSProperties}>
-      <input type="checkbox" checked={calendar.visible} onChange={() => onToggle(calendar)} />
-      <span className="chk" />
-      <span className="layer-name">{calendar.name}</span>
-      {calendar.agent_default && <span className="pill">에이전트 기본</span>}
-      {calendar.read_only && <span className="pill">읽기 전용</span>}
+    <label className="set-row" style={{ '--c': calendar.color } as CSSProperties}>
+      <span className="set-dot cal-layer-dot" />
+      <span className="set-row-main">
+        <b>{calendar.name}</b>
+        {tags && <small>{tags}</small>}
+      </span>
+      <input type="checkbox" className="switch" checked={calendar.visible} onChange={() => onToggle(calendar)} />
     </label>
   )
 }
@@ -239,56 +241,17 @@ function SyncLine({ sync, onSyncNow }: { sync: SyncStatus | null; onSyncNow: () 
     needs_reconnect: '다시 연결 필요',
   }[sync.state]
   return (
-    <div className={`sync ${sync.state}`} title={sync.message ?? undefined}>
-      <span className="dot" />
-      {text} ·{' '}
-      <button type="button" className="link" onClick={onSyncNow} disabled={sync.state === 'syncing'}>
+    <div className="set-row" title={sync.message ?? undefined}>
+      <span className="set-row-main">
+        <b>동기화</b>
+        <small>
+          <span className="set-dot" data-tone={sync.state === 'idle' ? 'ok' : sync.state === 'syncing' ? 'warn' : 'error'} />
+          {text}
+        </small>
+      </span>
+      <button type="button" className="btn-sm" onClick={onSyncNow} disabled={sync.state === 'syncing'}>
         지금 동기화
       </button>
-    </div>
-  )
-}
-
-function MiniMonth({ date, onPick }: { date: string; onPick: (day: string) => void }) {
-  const month = date.slice(0, 7)
-  const today = todayKey()
-  const first = fromKey(`${month}-01`)
-  return (
-    <div className="mini-wrap">
-      <div className="mini-head">
-        <button type="button" className="tiny" onClick={() => onPick(addMonths(date, -1))} aria-label="이전 달">
-          ‹
-        </button>
-        <span>
-          {first.getFullYear()}년 {first.getMonth() + 1}월
-        </span>
-        <button type="button" className="tiny" onClick={() => onPick(addMonths(date, 1))} aria-label="다음 달">
-          ›
-        </button>
-      </div>
-      <div className="mini">
-        {WEEKDAYS.map((day) => (
-          <span key={day} className="w">
-            {day}
-          </span>
-        ))}
-        {monthWeeks(date)
-          .flat()
-          .map((day) => (
-            <button
-              type="button"
-              key={day}
-              className={[
-                day.slice(0, 7) !== month ? 'o' : '',
-                day === today ? 'td' : '',
-                day === date ? 'sel' : '',
-              ].join(' ')}
-              onClick={() => onPick(day)}
-            >
-              {fromKey(day).getDate()}
-            </button>
-          ))}
-      </div>
     </div>
   )
 }

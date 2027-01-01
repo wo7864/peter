@@ -131,7 +131,7 @@ test.describe('모바일', () => {
     await page.goto('/')
     await page.getByRole('button', { name: '메뉴 열기' }).click()
     await page.getByRole('navigation').getByRole('button', { name: '설정' }).click()
-    await expect(page.getByRole('heading', { name: '모델 선택' })).toBeVisible()
+    await expect(page.getByText('예약 실행')).toBeVisible()
     await settle(page)
     await expect(page).toHaveScreenshot('more.png')
   })

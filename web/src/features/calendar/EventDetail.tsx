@@ -1,6 +1,7 @@
 import type { CSSProperties, ReactNode } from 'react'
 import type { EventView } from '../../shared/types/EventView'
 import type { ScheduleRun } from '../../shared/types/ScheduleRun'
+import { Icon } from '../../shared/ui/icons'
 import { formatDay, formatReminder, formatTime, formatWhen } from './dates'
 import { CREATOR_LABEL, describeRecurrence, startDay } from './model'
 
@@ -12,7 +13,7 @@ interface Props {
   onClose: () => void
 }
 
-/** 오른쪽 상세 패널. */
+/** 일정 상세(PC 팝오버, 휴대폰 하위 화면). */
 export function EventDetail({ event, onEdit, onDelete, onOpenSession, onClose }: Props) {
   const reminders = event.reminders.length
     ? event.reminders.map(formatReminder).join(', ') + (event.default_reminders ? ' (캘린더 기본값)' : '')
@@ -23,7 +24,7 @@ export function EventDetail({ event, onEdit, onDelete, onOpenSession, onClose }:
       <div className="det-head">
         <div className="ttl">{event.title}</div>
         <button type="button" className="tiny" onClick={onClose} aria-label="닫기">
-          ✕
+          <Icon name="close" size={16} />
         </button>
       </div>
       <Row label="일시">{formatWhen(event)}</Row>
@@ -124,7 +125,7 @@ export function RunDetail({ runs, onClose }: { runs: ScheduleRun[]; onClose: () 
       <div className="det-head">
         <div className="ttl">⟳ {run.name}</div>
         <button type="button" className="tiny" onClick={onClose} aria-label="닫기">
-          ✕
+          <Icon name="close" size={16} />
         </button>
       </div>
       <Row label="시각">

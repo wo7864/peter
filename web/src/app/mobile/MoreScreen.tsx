@@ -1,16 +1,13 @@
-import { RouterRolesView } from '../../features/models/RouterRoles'
 import { useRouterRoles } from '../../features/models/useRouterRoles'
 import type { RefObject } from 'react'
-import { NotificationSettings } from '../../features/calendar/Sidebar'
+import { SECTIONS, SectionBody, topUsage } from '../../features/settings/Sections'
 import { ThemePicker } from '../../shared/ui/ThemePicker'
 import type { MoreSection } from '../../features/games/route'
 import { groupOf, tabKindLabel, useLayout, type PaneTab } from '../../features/workspace/layout'
 import { TabBody } from '../../features/workspace/TabBody'
 import { SchedulePanel } from '../../features/schedules/SchedulePanel'
 import type { useSchedules } from '../../features/schedules/useSchedules'
-import { CliStatusView } from '../../features/status/CliStatus'
 import { OPEN_POLL_MS, useCliStatus } from '../../features/status/useCliStatus'
-import { UsageBadge } from '../../features/usage/UsageBadge'
 import { goBack, pushHash } from '../../shared/navigation/history'
 import { getServerUrl } from '../../shared/platform/server'
 import type { AccountUsage } from '../../shared/types/AccountUsage'
@@ -29,7 +26,7 @@ interface Props {
   onOpenSession: (id: string) => void
 }
 
-const TITLE: Record<MoreSection, string> = { schedules: '예약 실행', panel: '화면', notify: '알림' }
+const TITLE: Record<MoreSection, string> = { schedules: '예약 실행', panel: '화면', notify: '알림', connect: '연결', models: '모델', usage: '사용량' }
 
 /** 휴대폰 설정 화면: 예약 실행, 화면·브라우저, 알림, 사용량·연결 상태. */
 export function MoreScreen({ section, schedules, usage, scrollRef, panelProject, onOpenPanel, onOpenSession }: Props) {
@@ -44,11 +41,8 @@ export function MoreScreen({ section, schedules, usage, scrollRef, panelProject,
         <TopBar title={TITLE[section]} back={{ label: '설정', onBack: () => goBack('#more') }} />
         <div className={`m-scroll more-section more-${section}`} ref={scrollRef}>
           {section === 'schedules' && <SchedulePanel schedules={schedules} onOpenSession={onOpenSession} />}
-          {section === 'notify' && (
-            <div className="more-notify cal-side">
-              <p className="cal-note">일정 알림을 이 기기로 받습니다. PC가 켜져 있어야 알림이 옵니다.</p>
-              <NotificationSettings />
-            </div>
+          {(section === 'notify' || section === 'connect' || section === 'models' || section === 'usage') && (
+            <SectionBody section={section} usage={usage} roles={roles} status={cliStatus} />
           )}
           {section === 'panel' &&
             (tabs.length > 0 && panelProject ? (
@@ -75,49 +69,49 @@ export function MoreScreen({ section, schedules, usage, scrollRef, panelProject,
     )
   }
 
+  const top = topUsage(usage)
+  const model = roles.roles?.options.find((option) => option.id === roles.roles?.think)?.label
+  const peterRows = SECTIONS.filter((item) => item.id !== 'general').map((item) => ({
+    ...item,
+    detail: item.id === 'models' ? model : item.id === 'usage' && top ? `${top.percent}%` : undefined,
+  }))
   return (
     <>
       <TopBar title="설정" back={{ label: 'Peter', onBack: () => goBack('#peter') }} />
       <div className="m-scroll more-root" ref={scrollRef}>
-        <ul className="m-list more-list">
+        <h2 className="set-title">Peter</h2>
+        <ul className="set-group m-list">
+          {peterRows.map((item) => (
+            <MoreRow
+              key={item.id}
+              icon={item.icon}
+              label={item.label}
+              sub={item.id === 'connect' || item.id === 'notify' ? item.hint : undefined}
+              detail={item.detail}
+              warn={item.id === 'usage' && top?.warn}
+              onClick={() => pushHash(`#more/${item.id}`)}
+            />
+          ))}
+        </ul>
+        <h2 className="set-title">도구</h2>
+        <ul className="set-group m-list">
           <MoreRow icon="clock" label="예약 실행" detail={`${schedules.list.length}개`} onClick={() => pushHash('#more/schedules')} />
           <MoreRow icon="screen" label="에뮬레이터 화면" onClick={() => onOpenPanel('emulator')} />
           <MoreRow icon="globe" label="브라우저" onClick={() => onOpenPanel('browser')} />
-          <MoreRow icon="bell" label="일정 알림" onClick={() => pushHash('#more/notify')} />
         </ul>
-        <h2 className="m-section-title">화면</h2>
-        <div className="more-card">
+        <h2 className="set-title">화면</h2>
+        <div className="set-group">
           <ThemePicker />
         </div>
-        {usage.length > 0 && (
-          <>
-            <h2 className="m-section-title">계정 사용량</h2>
-            <div className="more-card">
-              <UsageBadge usages={usage} />
-            </div>
-          </>
-        )}
-        {roles.roles !== null && (
-          <>
-            <h2 className="m-section-title">모델 선택</h2>
-            <div className="more-card">
-              <RouterRolesView state={roles} />
-            </div>
-          </>
-        )}
-        {cliStatus !== null && cliStatus.length > 0 && (
-          <>
-            <h2 className="m-section-title">모델 상태</h2>
-            <div className="more-card">
-              <CliStatusView status={cliStatus} />
-            </div>
-          </>
-        )}
-        <h2 className="m-section-title">연결</h2>
-        <div className="more-card more-connection">
-          <span className="more-dot" data-online={navigator.onLine} aria-hidden="true" />
-          <span>{navigator.onLine ? 'PC 서버' : '오프라인'}</span>
-          <span className="more-host">{getServerUrl() || window.location.host}</span>
+        <h2 className="set-title">기기</h2>
+        <div className="set-group">
+          <div className="set-row">
+            <span className="set-dot" data-tone={navigator.onLine ? 'ok' : 'error'} aria-hidden="true" />
+            <span className="set-row-main">
+              <b>{navigator.onLine ? 'PC 서버' : '오프라인'}</b>
+              <small>{getServerUrl() || window.location.host}</small>
+            </span>
+          </div>
         </div>
       </div>
     </>
@@ -150,16 +144,25 @@ function PanelTabs({ project, tabs, active }: { project: string; tabs: PaneTab[]
   )
 }
 
-function MoreRow({ icon, label, detail, onClick }: { icon: IconName; label: string; detail?: string; onClick: () => void }) {
+function MoreRow({ icon, label, sub, detail, warn, onClick }: { icon: IconName; label: string; sub?: string; detail?: string; warn?: boolean; onClick: () => void }) {
   return (
     <li>
-      <button type="button" className="m-row" onClick={onClick}>
-        <span className="m-row-icon">
-          <Icon name={icon} size={18} />
+      <button type="button" className="set-row" onClick={onClick}>
+        <span className="set-lead">
+          <Icon name={icon} size={16} />
         </span>
-        <span className="m-row-main">{label}</span>
-        {detail && <span className="m-row-detail">{detail}</span>}
-        <Icon name="chevron" size={18} />
+        <span className="set-row-main">
+          <b>{label}</b>
+          {sub && <small>{sub}</small>}
+        </span>
+        {detail && (
+          <span className="set-value" data-tone={warn ? 'warn' : undefined}>
+            {detail}
+          </span>
+        )}
+        <span className="set-chev">
+          <Icon name="chevron" size={16} />
+        </span>
       </button>
     </li>
   )

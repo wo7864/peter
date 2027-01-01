@@ -1527,3 +1527,14 @@
 .gz-board .hint {
   margin: 0;
 }
+
+/* 휴대폰: 비어 있는 상태 줄은 띠로 남기지 않는다. */
+@media (max-width: 899px) {
+  .gz-statusline:empty {
+    display: none;
+  }
+
+  .gz-stat-v {
+    font-size: 19px;
+  }
+}

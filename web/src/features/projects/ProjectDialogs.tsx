@@ -65,7 +65,7 @@ function FoldersField({ value, onChange }: { value: string[]; onChange: (value: 
                 add(typed)
               }
             }}
-            placeholder="경로를 붙여 넣고 Enter"
+            placeholder="경로 붙여 넣기"
             aria-label="추가할 폴더"
             autoCapitalize="off"
             autoCorrect="off"

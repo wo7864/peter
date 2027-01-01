@@ -1,0 +1,30 @@
+/* 설정: PC는 왼쪽 목차 + 오른쪽 내용의 창, 휴대폰은 목록에서 하위 화면으로 들어간다. */
+.modal.settings-dialog { display: flex; width: min(920px, 100%); height: min(680px, calc(100dvh - 32px)); padding: 0; overflow: hidden; border: 1px solid var(--border-strong); border-radius: var(--r-card); box-shadow: 0 24px 60px rgb(0 0 0 / 0.45); }
+.settings-nav { flex: none; display: flex; flex-direction: column; gap: 2px; width: 210px; box-sizing: border-box; padding: 18px 10px; border-right: 1px solid var(--border); background: var(--rail); }
+.settings-nav h2 { margin: 0; padding: 0 10px 14px; font-size: calc(16 / 14 * var(--fs)); font-weight: 700; }
+.settings-nav button { display: flex; align-items: center; gap: 10px; height: 36px; padding: 0 10px; border: none; border-radius: 10px; background: none; color: var(--muted); font-size: calc(13.5 / 14 * var(--fs)); font-weight: 600; text-align: left; }
+.settings-nav button:hover { color: var(--text); background: var(--glass-hover); }
+.settings-nav button[aria-current='page'] { background: var(--surface); color: var(--text); }
+.settings-nav button .set-value { margin-left: auto; font-size: calc(11.5 / 14 * var(--fs)); }
+.settings-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.settings-main > header { flex: none; display: flex; align-items: center; height: 56px; padding: 0 14px 0 28px; border-bottom: 1px solid var(--border); }
+.settings-main > header h3 { flex: 1; margin: 0; font-size: calc(15 / 14 * var(--fs)); font-weight: 700; }
+.settings-main > header button { display: grid; place-items: center; width: 32px; height: 32px; padding: 0; border: none; border-radius: 10px; background: none; color: var(--muted); }
+.settings-main > header button:hover { background: var(--glass-hover); color: var(--text); }
+.settings-body { flex: 1; min-height: 0; overflow: auto; padding: 8px 28px 28px; }
+.settings-body .pt-settings { max-width: none; }
+.set-plan { margin-left: 8px; padding: 1px 8px; border: 1px solid var(--border-strong); border-radius: 99px; font-weight: 500; }
+.set-usage .set-row-main { display: flex; align-items: center; gap: 12px; }
+.set-usage .set-row-main > b { flex: none; min-width: 3.5em; }
+.set-bar { flex: 1; height: 5px; overflow: hidden; border-radius: 3px; background: var(--surface); }
+.set-bar > span { display: block; height: 100%; border-radius: 3px; background: var(--text); }
+.set-bar[data-level='warn'] > span { background: var(--wait); }
+.set-bar[data-level='full'] > span { background: var(--error); }
+.ml-connect .ml-pill { padding: 1px 8px; }
+
+/* 휴대폰: iOS 설정식 목록 */
+.more-root, .more-section { padding: 0 16px 32px; }
+.more-root .set-title:first-child, .more-section .set-title:first-child, .more-section .pt-prefs:first-child legend { margin-top: 6px; }
+.more-section .seg button { height: 32px; }
+.set-title:has(+ .pt-device:empty) { display: none; }
+.ml-rules { margin-top: 14px; }
