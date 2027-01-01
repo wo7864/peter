@@ -22,7 +22,7 @@ import { useSidebar } from '../features/workspace/useSidebar'
 import '../features/workspace/workspace.css'
 import { ConfirmHost } from '../shared/ui/ConfirmHost'
 import { ToastHost } from '../shared/ui/Toast'
-import { setAuthToken } from '../shared/api/auth'
+import { onUnauthorized, setAuthToken } from '../shared/api/auth'
 import { clearToken, loadToken, requestToken, saveToken } from '../shared/api/token'
 import { initServerConnection } from '../shared/platform/server'
 import { useNarrowScreen } from '../shared/platform/viewport'
@@ -61,6 +61,12 @@ export function App({ children, waiting = <BootScreen /> }: { children?: ReactNo
     clearToken()
     setState({ token: null, requesting: true })
   }, [])
+
+  // 화면을 연 뒤에 서버가 다시 켜져도(폴링 요청이 401) 토큰을 새로 받는다.
+  useEffect(() => {
+    onUnauthorized(renew)
+    return () => onUnauthorized(null)
+  }, [renew])
 
   // 주소에 토큰 없이 열었거나 Tauri에서 서버 연결 정보를 초기화해야 하면 서버에서 받는다.
   // 서버가 아직 꺼져 있으면 잠시 뒤 다시 묻는다.

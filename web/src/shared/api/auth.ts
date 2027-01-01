@@ -11,3 +11,14 @@ export function setAuthToken(token: string): void {
 export function authToken(): string {
   return current
 }
+
+let unauthorizedHandler: (() => void) | null = null
+
+/** 서버가 다시 켜져 토큰이 바뀐 뒤 어떤 요청이든 401을 받으면 부를 함수를 등록한다. */
+export function onUnauthorized(handler: (() => void) | null): void {
+  unauthorizedHandler = handler
+}
+
+export function reportUnauthorized(): void {
+  unauthorizedHandler?.()
+}

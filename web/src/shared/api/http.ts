@@ -1,5 +1,5 @@
 import { apiUrl } from '../platform/server'
-import { authToken } from './auth'
+import { authToken, reportUnauthorized } from './auth'
 
 export class HttpError extends Error {
   readonly status: number
@@ -21,6 +21,7 @@ async function request(path: string, init: RequestInit = {}): Promise<Response> 
     },
   })
   if (!response.ok) {
+    if (response.status === 401) reportUnauthorized()
     // 서버가 꺼져 개발 프록시가 빈 본문으로 답하면 상태 코드로 알린다.
     const text = await response.text()
     throw new HttpError(
