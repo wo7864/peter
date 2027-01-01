@@ -7,8 +7,6 @@ import { isStandalone, useNarrowScreen } from '../../shared/platform/viewport'
 import type { EditScope } from '../../shared/types/EditScope'
 import type { EventView } from '../../shared/types/EventView'
 import type { ScheduleRun } from '../../shared/types/ScheduleRun'
-import { SideGrip } from '../../shared/ui/SideGrip'
-import { useSideWidth } from '../../shared/ui/sideWidth'
 import { TopBar } from '../../shared/ui/TopBar'
 import { useEdgeSwipeBack } from '../../shared/ui/useEdgeSwipeBack'
 import { calendarApi } from './api'
@@ -16,15 +14,13 @@ import { EventEditor, ScopeDialog, SettingsDialog, type EditorResult } from './D
 import { EventDetail, RunDetail } from './EventDetail'
 import { MobileCalendar } from './MobileCalendar'
 import { CalendarSidebar } from './Sidebar'
+import { CalendarBar, DetailPopover } from './Toolbar'
 import { ListView, MonthView, WeekView } from './Views'
-import { shiftView, todayKey, viewRange, viewTitle, type ViewMode } from './dates'
+import { viewRange, type ViewMode } from './dates'
 import { itemsOf, startDay, type CalendarItem } from './model'
 import { calendarHash, useCalendarRoute } from './route'
 import { useCalendar } from './useCalendar'
 import './calendar.css'
-
-/** 넓은 화면의 보기 선택. 하루 시간표(`day`)는 휴대폰에서만 고른다. */
-const VIEW_LABEL: Record<Exclude<ViewMode, 'day'>, string> = { month: '월', week: '주', list: '목록' }
 
 type Editor = { event: EventView | null; day: string; hour?: number }
 type PendingScope =
@@ -35,7 +31,7 @@ interface Props {
   onOpenSession: (id: string) => void
 }
 
-/** 캘린더 페이지: 왼쪽 목록·작은 달력, 가운데 월·주·목록 보기, 오른쪽 상세. */
+/** 캘린더 페이지: 위 머리줄(이동·거르기·보기), 아래 넓은 월·주·목록 보기. 상세는 누른 일정 옆에 뜬다. */
 export function CalendarPage({ onOpenSession }: Props) {
   const narrow = useNarrowScreen()
   const [route, navigate] = useCalendarRoute()
@@ -48,6 +44,8 @@ export function CalendarPage({ onOpenSession }: Props) {
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [selectedRun, setSelectedRun] = useState<ScheduleRun[] | null>(null)
   const [fetched, setFetched] = useState<EventView | null>(null)
+  // 마지막으로 누른 일정의 자리. 상세를 그 옆에 띄운다.
+  const [anchor, setAnchor] = useState<DOMRect | null>(null)
 
   // 처음 열 때 알림 권한이 미결정이면 요청한다(백그라운드/트레이 비서 알림용).
   // Web Push 기기(아이폰 PWA)는 사용자 탭에서만 권한을 물을 수 있어 사이드바의 "알림 켜기"로 켠다.
@@ -138,12 +136,9 @@ export function CalendarPage({ onOpenSession }: Props) {
 
   const sidebar = (
     <CalendarSidebar
-        date={route.date}
         calendars={data.calendars}
         sync={data.sync}
         showSchedules={data.showSchedules}
-        onAdd={() => setEditor({ event: null, day: route.date })}
-        onPickDate={(day) => go({ date: day })}
         onToggleCalendar={(calendar) => void data.updateCalendar(calendar.id, { visible: !calendar.visible })}
         onToggleSchedules={data.toggleSchedules}
         onSyncNow={() => void data.syncNow()}
@@ -171,73 +166,66 @@ export function CalendarPage({ onOpenSession }: Props) {
           onRefresh={data.reload}
         />
       ) : (
-        <>
-      {sidebar}
-      <section className="cal-main">
-        <div className="bar">
-          <button type="button" onClick={() => go({ date: todayKey() })}>
-            오늘
-          </button>
-          <button type="button" aria-label="이전" onClick={() => go({ date: shiftView(route.view, route.date, -1) })}>
-            ‹
-          </button>
-          <button type="button" aria-label="다음" onClick={() => go({ date: shiftView(route.view, route.date, 1) })}>
-            ›
-          </button>
-          <span className="t">{viewTitle(route.view, route.date)}</span>
-          <div className="seg" role="tablist" aria-label="보기">
-            {(Object.keys(VIEW_LABEL) as (keyof typeof VIEW_LABEL)[]).map((view) => (
-              <button
-                type="button"
-                key={view}
-                role="tab"
-                aria-selected={route.view === view}
-                onClick={() => go({ view })}
-              >
-                {VIEW_LABEL[view]}
-              </button>
-            ))}
-          </div>
-        </div>
-        {errorLine}
-        {(() => {
-          const props = {
-            date: route.date,
-            items,
-            selected: route.event,
-            onSelect: select,
-            onCreate: (day: string, hour?: number) => setEditor({ event: null, day, hour }),
-            onOpenDay: (day: string) => go({ date: day, view: route.view === 'month' ? 'week' : 'list' }),
-          }
-          if (route.view === 'week') return <WeekView {...props} />
-          if (route.view === 'day') return <WeekView {...props} dayCount={1} />
-          if (route.view === 'list') return <ListView {...props} />
-          return <MonthView {...props} />
-        })()}
-      </section>
-        </>
+        <section
+          className="cal-main"
+          onClickCapture={(event) => setAnchor((event.target as Element).closest('button')?.getBoundingClientRect() ?? null)}
+        >
+          <CalendarBar
+            view={route.view}
+            date={route.date}
+            calendars={data.calendars}
+            sync={data.sync}
+            showSchedules={data.showSchedules}
+            onGo={go}
+            onToggleCalendar={(calendar) => void data.updateCalendar(calendar.id, { visible: !calendar.visible })}
+            onToggleSchedules={data.toggleSchedules}
+            onSyncNow={() => void data.syncNow()}
+            onOpenSettings={() => setSettingsOpen(true)}
+            onAdd={() => setEditor({ event: null, day: route.date })}
+          />
+          {errorLine}
+          {(() => {
+            const props = {
+              date: route.date,
+              items,
+              selected: route.event,
+              onSelect: select,
+              onCreate: (day: string, hour?: number) => setEditor({ event: null, day, hour }),
+              onOpenDay: (day: string) => go({ date: day, view: route.view === 'month' ? 'week' : 'list' }),
+            }
+            if (route.view === 'week') return <WeekView {...props} />
+            if (route.view === 'day') return <WeekView {...props} dayCount={1} />
+            if (route.view === 'list') return <ListView {...props} />
+            return <MonthView {...props} />
+          })()}
+        </section>
       )}
-      <DetailSide narrow={narrow}>
-        {selected ? (
-          <DetailScreen narrow={narrow} title="일정" onClose={closeDetail}>
-            <EventDetail
-              event={selected}
-              onEdit={() => setEditor({ event: selected, day: startDay(selected) })}
-              onDelete={() => askDelete(selected)}
-              onOpenSession={onOpenSession}
-              onClose={closeDetail}
-            />
-          </DetailScreen>
+      {(() => {
+        const detail = selected ? (
+          <EventDetail
+            event={selected}
+            onEdit={() => setEditor({ event: selected, day: startDay(selected) })}
+            onDelete={() => askDelete(selected)}
+            onOpenSession={onOpenSession}
+            onClose={closeDetail}
+          />
         ) : selectedRun ? (
-          <DetailScreen narrow={narrow} title="예약 실행" onClose={() => setSelectedRun(null)}>
-            <RunDetail runs={selectedRun} onClose={() => setSelectedRun(null)} />
-          </DetailScreen>
-        ) : (
-          <aside className="cal-det empty">
-            <p className="cal-note">일정을 누르면 여기에 자세한 내용이 보입니다. 빈 칸을 두 번 누르면 일정을 추가합니다.</p>
-          </aside>
-        )}
-      </DetailSide>
+          <RunDetail runs={selectedRun} onClose={() => setSelectedRun(null)} />
+        ) : null
+        if (!detail) return null
+        const onClose = selected ? closeDetail : () => setSelectedRun(null)
+        if (narrow)
+          return (
+            <DetailScreen title={selected ? '일정' : '예약 실행'} onClose={onClose}>
+              {detail}
+            </DetailScreen>
+          )
+        return (
+          <DetailPopover anchor={anchor} onClose={onClose}>
+            {detail}
+          </DetailPopover>
+        )
+      })()}
       {editor && (
         <EventEditor
           event={editor.event}
@@ -277,23 +265,10 @@ export function CalendarPage({ onOpenSession }: Props) {
   )
 }
 
-/** 넓은 화면의 오른쪽 상세 칸. 너비를 끌어 바꾼다. */
-function DetailSide({ narrow, children }: { narrow: boolean; children: ReactNode }) {
-  const resize = useSideWidth('peter.calendar.detail.width', { initial: 280, min: 240, max: 640, rest: 580 })
-  if (narrow) return children
-  return (
-    <div className="cal-det-side" style={resize.style}>
-      <SideGrip side={resize} label="상세" />
-      {children}
-    </div>
-  )
-}
-
 /** 휴대폰에서 상세를 전체 화면으로 띄운다: 상단 바의 ‹ 캘린더, 가장자리 스와이프로 닫힌다. */
-function DetailScreen({ narrow, title, onClose, children }: { narrow: boolean; title: string; onClose: () => void; children: ReactNode }) {
+function DetailScreen({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
   const screen = useRef<HTMLDivElement>(null)
-  useEdgeSwipeBack(screen, narrow && isStandalone() ? onClose : null)
-  if (!narrow) return children
+  useEdgeSwipeBack(screen, isStandalone() ? onClose : null)
   return (
     <div className="cal-m-detail" ref={screen}>
       <TopBar title={title} back={{ label: '캘린더', onBack: onClose }} />

@@ -75,6 +75,7 @@ test('설정 창이 열리고 닫힌다', async ({ page }) => {
   await sidebar(page).getByRole('button', { name: '설정' }).click()
   const dialog = page.locator('.settings-dialog')
   await expect(dialog.getByRole('heading', { name: '화면' })).toBeVisible()
+  await dialog.getByRole('navigation', { name: '설정 구역' }).getByRole('button', { name: '모델' }).click()
   await expect(dialog.getByRole('heading', { name: '모델 선택' })).toBeVisible()
   await page.keyboard.press('Escape')
   await expect(dialog).toHaveCount(0)

@@ -1,14 +1,13 @@
 import { useRef, useState, type CSSProperties, type ReactNode, type TouchEvent } from 'react'
 import { goBack } from '../../shared/navigation/history'
 import { BottomSheet } from '../../shared/ui/BottomSheet'
-import { EmptyState } from '../../shared/ui/EmptyState'
 import { Icon } from '../../shared/ui/icons'
 import { PullToRefresh } from '../../shared/ui/PullToRefresh'
 import { IconButton, TopBar } from '../../shared/ui/TopBar'
-import { WEEKDAYS, addDays, addMonths, formatDay, fromKey, monthWeeks, shiftView, todayKey, viewTitle, type ViewMode } from './dates'
+import { WEEKDAYS, addDays, addMonths, formatDay, formatTime, fromKey, monthWeeks, shiftView, todayKey, viewTitle, type ViewMode } from './dates'
 import { itemKey, itemsByDay, type CalendarItem } from './model'
 import type { CalendarRoute } from './route'
-import { ListRow, ListView, WeekView } from './Views'
+import { ListView, WeekView } from './Views'
 
 /** 휴대폰에서 고르는 보기. 주 7열 시간표는 좁아서 뺀다(주 주소는 월로 보여 준다). */
 const MOBILE_VIEWS: { id: ViewMode; label: string }[] = [
@@ -37,7 +36,9 @@ interface Props {
 export function MobileCalendar({ route, items, error, sidebar, onGo, onSelect, onAdd, onRefresh }: Props) {
   const [settings, setSettings] = useState(false)
   const view: ViewMode = route.view === 'week' ? 'month' : route.view
-  const title = viewTitle(view === 'list' ? 'month' : view, route.date)
+  const full = viewTitle(view === 'list' ? 'month' : view, route.date)
+  // 올해 달은 '12월'처럼 짧게 쓴다.
+  const title = view !== 'day' && route.date.slice(0, 4) === todayKey().slice(0, 4) ? `${Number(route.date.slice(5, 7))}월` : full
   const swipe = useHorizontalSwipe((step) => onGo({ date: view === 'day' ? shiftView('day', route.date, step) : addMonths(route.date, step) }))
 
   return (
@@ -53,10 +54,7 @@ export function MobileCalendar({ route, items, error, sidebar, onGo, onSelect, o
               </button>
             )}
             <IconButton label="캘린더 설정" onClick={() => setSettings(true)}>
-              <Icon name="gear" />
-            </IconButton>
-            <IconButton label="일정 추가" className="accent" onClick={() => onAdd(route.date)}>
-              <Icon name="plus" />
+              <Icon name="gear" size={20} />
             </IconButton>
           </>
         }
@@ -103,6 +101,9 @@ export function MobileCalendar({ route, items, error, sidebar, onGo, onSelect, o
           />
         </div>
       )}
+      <button type="button" className="cal-m-fab" aria-label="일정 추가" onClick={() => onAdd(route.date)}>
+        <Icon name="plus" size={24} />
+      </button>
       {settings && (
         <BottomSheet title="캘린더" onClose={() => setSettings(false)}>
           <div className="cal-m-settings">{sidebar}</div>
@@ -136,6 +137,13 @@ function MonthAgenda({
   const today = todayKey()
   const shown = collapsed ? weeks.filter((week) => week.includes(route.date)) : weeks
   const dayItems = byDay.get(route.date) ?? []
+  // 고른 날 뒤의 일정 몇 개(읽어 둔 기간 안에서).
+  const upcoming = [...byDay.entries()]
+    .filter(([day]) => day > route.date)
+    .sort(([a], [b]) => (a < b ? -1 : 1))
+    .flatMap(([day, list]) => list.map((item) => ({ day, item })))
+    .filter(({ item }, index, all) => all.findIndex((other) => itemKey(other.item) === itemKey(item)) === index)
+    .slice(0, 5)
 
   return (
     <>
@@ -190,26 +198,57 @@ function MonthAgenda({
         </button>
       </div>
       <PullToRefresh className="m-scroll cal-m-agenda" onRefresh={onRefresh}>
-        <h3 className={route.date === today ? 'today' : ''}>{formatDay(fromKey(route.date))}</h3>
+        <h3 className="set-title">
+          {route.date === today ? '오늘 · ' : ''}
+          {formatDay(fromKey(route.date))}
+        </h3>
         {dayItems.length === 0 ? (
-          <EmptyState
-            icon="calendar"
-            title="일정이 없습니다"
-            action={
-              <button type="button" onClick={() => onAdd(route.date)}>
-                일정 추가
-              </button>
-            }
-          />
+          <div className="set-group">
+            <button type="button" className="set-row cal-m-empty" onClick={() => onAdd(route.date)}>
+              <span className="set-row-main">
+                <small>일정이 없어요. 눌러서 추가</small>
+              </span>
+            </button>
+          </div>
         ) : (
-          <div className="cal-list">
+          <div className="set-group">
             {dayItems.map((item) => (
-              <ListRow key={itemKey(item)} item={item} selected={route.event} onSelect={onSelect} />
+              <AgendaRow key={itemKey(item)} item={item} onSelect={onSelect} />
             ))}
           </div>
         )}
+        {upcoming.length > 0 && (
+          <>
+            <h3 className="set-title">다가오는 일정</h3>
+            <div className="set-group">
+              {upcoming.map(({ day, item }) => (
+                <AgendaRow key={itemKey(item)} item={item} day={day} onSelect={onSelect} />
+              ))}
+            </div>
+          </>
+        )}
       </PullToRefresh>
     </>
+  )
+}
+
+/** 아래 목록의 한 줄: 색 점, 제목, 시각·장소. 다가오는 일정은 날짜도 붙인다. */
+function AgendaRow({ item, day, onSelect }: { item: CalendarItem; day?: string; onSelect: (item: CalendarItem) => void }) {
+  const time =
+    item.kind === 'run' ? formatTime(new Date(item.run.at)) : item.event.all_day ? '종일' : formatTime(new Date(item.event.start))
+  const when = day ? `${formatDay(fromKey(day))} ${time}` : time
+  const where = item.kind === 'event' ? [item.event.location, item.event.calendar_name].filter(Boolean).join(' · ') : '예약 실행'
+  return (
+    <button type="button" className="set-row cal-m-row" onClick={() => onSelect(item)}>
+      <span
+        className={item.kind === 'run' ? 'set-dot cal-m-rowdot run' : 'set-dot cal-m-rowdot'}
+        style={item.kind === 'event' ? ({ '--c': item.event.color } as CSSProperties) : undefined}
+      />
+      <span className="set-row-main">
+        <b>{item.kind === 'run' ? item.run.name : item.event.title}</b>
+        <small>{[when, where].filter(Boolean).join(' · ')}</small>
+      </span>
+    </button>
   )
 }
 

@@ -300,29 +300,6 @@
   background: var(--wait);
 }
 
-.settings-dialog {
-  width: min(620px, 94vw);
-}
-
-.settings-body {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  max-height: 72vh;
-  overflow: auto;
-}
-
-.settings-body h3 {
-  margin: 10px 0 2px;
-  color: var(--muted);
-  font-size: calc(12 / 14 * var(--fs));
-  font-weight: 600;
-}
-
-.settings-body h3:first-child {
-  margin-top: 0;
-}
-
 /* 작업 공간: 프로젝트 대화와 붙은 탭 칸 */
 .project-view {
   flex: 1;
@@ -842,50 +819,28 @@
   overflow: auto;
 }
 
-/* 설정 창의 사용량: 공급자마다 한 줄 */
-.settings-body .usage-badge {
-  flex-direction: column;
-  align-items: flex-start;
-  font-size: calc(13 / 14 * var(--fs));
-}
-
-.settings-body .usage-provider {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px 16px;
-}
-
-.settings-body .usage-provider .provider {
-  min-width: 4.5em;
-  color: var(--text);
-  font-weight: 600;
-}
-
-.settings-body .usage-bar {
-  width: 110px;
-}
-
 /* 우클릭 메뉴: 누른 자리에 뜬다. */
 .ctx-menu {
   position: fixed;
   z-index: calc(var(--z-popover) + 1);
   width: max-content;
-  min-width: 150px;
-  padding: 5px;
+  min-width: 170px;
+  padding: 6px;
   border: 1px solid var(--border-strong);
-  border-radius: 10px;
+  border-radius: 14px;
   background: var(--panel);
-  box-shadow: 0 10px 30px rgb(0 0 0 / 22%);
+  box-shadow: 0 16px 40px rgb(0 0 0 / 35%);
   transform-origin: top left;
   animation: mo-menu var(--dur-fast) var(--ease-out);
 }
 
 .ctx-menu .menu-row {
-  height: 32px;
+  height: 34px;
   gap: 10px;
-  padding: 0 16px 0 12px;
+  padding: 0 16px 0 10px;
+  border-radius: 9px;
   color: var(--text);
+  font-size: calc(13.5 / 14 * var(--fs));
 }
 
 .ctx-menu .menu-row .icon {
@@ -893,7 +848,7 @@
 }
 
 .ctx-menu .menu-row[data-danger] {
-  color: var(--danger, #d64545);
+  color: var(--error);
 }
 
 .ctx-menu .menu-row[data-danger] .icon {

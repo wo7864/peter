@@ -78,8 +78,9 @@ test('설정 화면에서 설정 항목이 보인다', async ({ page }) => {
   await openMenu(page)
   await page.getByRole('navigation', { name: '도구' }).getByRole('button', { name: '설정', exact: true }).click()
   await expect(page.getByRole('heading', { name: '화면' })).toBeVisible()
-  await expect(page.getByRole('heading', { name: '모델 선택' })).toBeVisible()
   await expect(page.getByText('예약 실행')).toBeVisible()
+  await page.getByRole('button', { name: /^모델/ }).click()
+  await expect(page.getByRole('heading', { name: '모델 선택' })).toBeVisible()
 })
 
 test('새 프로젝트를 만든다', async ({ page }) => {

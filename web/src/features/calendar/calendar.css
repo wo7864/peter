@@ -5,7 +5,7 @@
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-columns: 220px minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr);
   font-size: calc(13 / 14 * var(--fs));
 }
 
@@ -231,40 +231,127 @@ button.link {
 .cal-main .bar {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 10px 14px;
-  border-bottom: 1px solid var(--border);
+  gap: 6px;
+  padding: 16px 22px 12px 14px;
 }
 
 .cal-main .bar .t {
-  font-size: calc(16 / 14 * var(--fs));
-  font-weight: 600;
-  margin: 0 6px;
+  margin: 0 6px 0 4px;
+  font-size: calc(19 / 14 * var(--fs));
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
-.seg {
-  margin-left: auto;
-  display: flex;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  overflow: hidden;
-}
-
-.calendar-page .seg button {
+.calendar-page .cal-icon-btn {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
   border: none;
-  border-radius: 0;
+  border-radius: 10px;
   background: none;
   color: var(--muted);
 }
 
-.seg button[aria-selected='true'] {
+.calendar-page .cal-icon-btn:hover {
+  background: var(--glass-hover);
+  color: var(--text);
+}
+
+.calendar-page button.btn-sm {
+  height: 30px;
+  padding: 0 12px;
+  border-radius: 10px;
+}
+
+.calendar-page .cal-add-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding-left: 10px;
+}
+
+.cal-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+  margin-left: 10px;
+}
+
+.calendar-page button.cal-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 11px;
+  border: 1px solid transparent;
+  border-radius: 14px;
   background: var(--surface);
   color: var(--text);
+  font-size: calc(12.5 / 14 * var(--fs));
   font-weight: 600;
+  white-space: nowrap;
+}
+
+.calendar-page button.cal-chip[aria-pressed='false'] {
+  border-color: var(--border-strong);
+  background: none;
+  color: var(--muted);
+}
+
+.cal-chip-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--c, var(--muted));
+}
+
+.cal-chip[aria-pressed='false'] .cal-chip-dot {
+  opacity: 0.4;
+}
+
+.cal-bar-space {
+  flex: 1;
+}
+
+.calendar-page button.cal-sync {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 8px;
+  border: none;
+  background: none;
+  color: var(--muted);
+  font-size: calc(12 / 14 * var(--fs));
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.calendar-page button.cal-sync:hover:not(:disabled) {
+  color: var(--text);
+}
+
+.calendar-page button.cal-sync[data-state='error'],
+.calendar-page button.cal-sync[data-state='needs_reconnect'] {
+  color: var(--error);
+}
+
+.calendar-page .bar .seg {
+  margin-left: 4px;
+}
+
+.calendar-page .bar .seg button {
+  height: 26px;
+  padding: 0 12px;
+  border-radius: 8px;
 }
 
 .cal-error {
-  padding: 6px 14px;
+  padding: 0 22px 8px 18px;
 }
 
 .ev {
@@ -283,18 +370,25 @@ button.link {
 
 .calendar-page button.ev {
   height: auto;
-  padding: 1px 5px;
+  padding: 1px 6px;
   border: none;
-  border-radius: 4px;
+  border-radius: 7px;
   background: none;
-  font-size: calc(11 / 14 * var(--fs));
-  font-weight: 400;
+  font-size: calc(12 / 14 * var(--fs));
+  font-weight: 600;
+}
+
+.calendar-page button.ev:hover {
+  background: var(--glass-hover);
 }
 
 .calendar-page button.ev.filled,
 .calendar-page button.ev.block {
-  color: var(--c);
-  background: color-mix(in srgb, var(--c) 13%, transparent);
+  color: var(--text);
+  background: color-mix(in srgb, var(--c) 18%, transparent);
+}
+
+.calendar-page button.ev.block {
   border-left: 3px solid var(--c);
 }
 
@@ -331,8 +425,10 @@ button.link {
 }
 
 .ev-time {
-  margin-right: 4px;
+  margin-right: 5px;
   color: var(--muted);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
 }
 
 .ev-count {
@@ -341,8 +437,12 @@ button.link {
 }
 
 .calendar-page button.ev.sel {
-  outline: 2px solid var(--c);
-  outline-offset: -1px;
+  background: var(--surface);
+}
+
+.calendar-page button.ev.filled.sel,
+.calendar-page button.ev.block.sel {
+  background: color-mix(in srgb, var(--c) 32%, transparent);
 }
 
 /* 월 보기 */
@@ -352,6 +452,10 @@ button.link {
   display: flex;
   flex-direction: column;
   overflow-y: auto;
+  margin: 0 22px 18px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-card);
+  background: var(--panel);
 }
 
 .month-dow {
@@ -361,8 +465,9 @@ button.link {
 }
 
 .month-dow div {
-  padding: 4px 8px;
-  font-size: calc(11 / 14 * var(--fs));
+  padding: 9px 12px;
+  font-size: calc(12 / 14 * var(--fs));
+  font-weight: 600;
   color: var(--muted);
 }
 
@@ -372,14 +477,18 @@ button.link {
   position: relative;
   display: grid;
   grid-template-columns: repeat(7, minmax(0, 1fr));
-  grid-template-rows: 24px repeat(3, 20px) 1fr;
+  grid-template-rows: 32px repeat(3, 23px) 1fr;
   border-bottom: 1px solid var(--border);
+}
+
+.month-week:last-child {
+  border-bottom: 0;
 }
 
 .month-cell {
   grid-row: 1 / -1;
   border-right: 1px solid var(--border);
-  padding: 2px 4px;
+  padding: 5px 6px;
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
@@ -390,24 +499,30 @@ button.link {
 }
 
 .calendar-page .month-cell .n {
-  min-width: 22px;
-  height: 22px;
-  padding: 0 4px;
+  min-width: 24px;
+  height: 24px;
+  padding: 0 5px;
   border: none;
   border-radius: 999px;
   background: none;
-  font-size: calc(11 / 14 * var(--fs));
-  color: var(--muted);
+  font-size: calc(12.5 / 14 * var(--fs));
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--text);
 }
 
-.month-cell.out .n {
-  color: var(--border-strong);
+.calendar-page .month-cell .n:hover {
+  background: var(--glass-hover);
+}
+
+.calendar-page .month-cell.out .n {
+  color: var(--muted);
+  opacity: 0.55;
 }
 
 .calendar-page .month-cell.today .n {
-  background: var(--accent);
-  color: var(--panel);
-  font-weight: 600;
+  background: var(--inverse);
+  color: var(--inverse-text);
 }
 
 .calendar-page .month-cell .more {
@@ -415,7 +530,8 @@ button.link {
   border: none;
   background: none;
   padding: 0 4px;
-  font-size: calc(11 / 14 * var(--fs));
+  font-size: calc(11.5 / 14 * var(--fs));
+  font-weight: 600;
   color: var(--muted);
 }
 
@@ -578,25 +694,32 @@ button.link {
   color: var(--muted);
 }
 
-/* 오른쪽 상세 */
-.cal-det-side {
-  position: relative;
-  display: grid;
-  width: var(--pane-w, 280px);
-  max-width: calc(100vw - 580px);
-  min-width: 240px;
-  min-height: 0;
+/* 일정 상세: PC는 누른 일정 옆 팝오버, 휴대폰은 하위 화면. */
+.cal-pop {
+  position: fixed;
+  z-index: var(--z-popover);
+  max-height: calc(100dvh - 24px);
+  overflow: auto;
   box-sizing: border-box;
+  border: 1px solid var(--border-strong);
+  border-radius: 18px;
+  background: var(--panel);
+  box-shadow: 0 18px 50px rgb(0 0 0 / 0.45);
+  font-size: calc(13 / 14 * var(--fs));
 }
 
 .cal-det {
-  border-left: 1px solid var(--border);
   background: var(--panel);
-  padding: 14px;
+  padding: 16px;
   display: flex;
   flex-direction: column;
   gap: 10px;
   overflow-y: auto;
+}
+
+.cal-pop .cal-det {
+  overflow: visible;
+  background: none;
 }
 
 .det-head {
@@ -607,20 +730,47 @@ button.link {
 }
 
 .det-head .ttl {
-  font-size: calc(15 / 14 * var(--fs));
-  font-weight: 600;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: calc(16 / 14 * var(--fs));
+  font-weight: 700;
+  line-height: 1.35;
+}
+
+.det-head .ttl::before {
+  content: '';
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--c, var(--muted));
+}
+
+.calendar-page .det-head button,
+.cal-pop .det-head button {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: none;
+  border-radius: 9px;
+  background: none;
+  color: var(--muted);
 }
 
 .cal-det .row {
   display: flex;
-  gap: 8px;
-  font-size: calc(12 / 14 * var(--fs));
+  gap: 10px;
+  font-size: calc(13 / 14 * var(--fs));
   align-items: baseline;
 }
 
 .cal-det .row .k {
   color: var(--muted);
-  width: 44px;
+  width: 46px;
   flex: none;
 }
 
@@ -637,10 +787,10 @@ button.link {
 }
 
 .src {
-  background: var(--ag-soft);
-  border: 1px solid color-mix(in srgb, var(--ag) 30%, transparent);
-  border-radius: 8px;
-  padding: 8px 10px;
+  background: var(--surface);
+  border: none;
+  border-radius: 12px;
+  padding: 10px 12px;
   font-size: calc(12 / 14 * var(--fs));
 }
 
@@ -650,7 +800,7 @@ button.link {
 }
 
 .src b {
-  color: var(--ag);
+  color: var(--text);
 }
 
 .src a {
@@ -672,7 +822,17 @@ button.link {
 .cal-det .acts {
   display: flex;
   gap: 6px;
-  margin-top: auto;
+  margin-top: 4px;
+}
+
+.calendar-page .cal-det .acts button,
+.cal-pop .cal-det .acts button {
+  height: 30px;
+  padding: 0 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  background: none;
+  font-weight: 600;
 }
 
 /* 대화상자 */
@@ -691,90 +851,144 @@ button.link {
 .cal-form {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 12px;
 }
 
-.cal-form input:not([type='checkbox']):not([type='radio']),
-.cal-form textarea,
-.cal-form select {
-  box-sizing: border-box;
-  min-height: 32px;
-  padding: 4px 8px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
+/* 일정 추가·수정: 취소 | 제목 | 추가, 아래 묶음 줄들 */
+.modal.cal-editor {
+  width: min(480px, 100%);
+  padding: 0 18px 18px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-card);
+  box-shadow: 0 24px 60px rgb(0 0 0 / 0.45);
+}
+
+.cal-form-head {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  margin: 0 -18px;
+  padding: 14px 18px 10px;
   background: var(--panel);
+}
+
+.cal-form-head h2 {
+  margin: 0;
+  font-size: calc(15 / 14 * var(--fs));
+  font-weight: 700;
+}
+
+.cal-modal .cal-form-cancel {
+  justify-self: start;
+  height: 30px;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.cal-form-head > button:last-child {
+  justify-self: end;
+}
+
+.cal-form .title-input {
+  box-sizing: border-box;
+  height: 44px;
+  padding: 0 14px;
+  border: none;
+  border-radius: 14px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: calc(15 / 14 * var(--fs));
+  font-weight: 600;
+  outline: none;
+}
+
+.cal-form .title-input:focus-visible {
+  box-shadow: inset 0 0 0 1.5px var(--border-strong);
+}
+
+.cal-form .field select,
+.cal-form .repeat-end select,
+.cal-form .repeat-end input {
+  max-width: 60%;
+  height: 30px;
+  padding: 0 8px;
+  border: none;
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: calc(13 / 14 * var(--fs));
+  font-weight: 600;
+}
+
+.cal-form .field input {
+  flex: 1;
+  height: 30px;
+  padding: 0 8px;
+  border: none;
+  border-radius: 8px;
+  background: var(--surface);
   color: var(--text);
   font: inherit;
 }
 
-.cal-form .title-input {
-  font-size: calc(15 / 14 * var(--fs)) !important;
+.cal-form .cal-plain {
+  box-sizing: border-box;
+  display: block;
+  width: 100%;
+  min-height: 46px;
+  padding: 12px 14px;
+  border: none;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-size: calc(13.5 / 14 * var(--fs));
+  resize: vertical;
+  outline: none;
 }
 
-.cal-form .inline {
-  display: flex;
-  align-items: center;
-  gap: 8px;
+.cal-form .cal-plain + .cal-plain {
+  border-top: 1px solid var(--border);
 }
 
-.cal-form .pair {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.cal-form .pair input {
-  flex: 1;
-  min-width: 0;
-}
-
-.cal-form .field {
-  display: grid;
-  grid-template-columns: 56px minmax(0, 1fr);
-  align-items: center;
-  gap: 8px;
-}
-
-.cal-form .field > span {
-  color: var(--muted);
-}
-
-.repeat {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.weekdays {
-  display: flex;
+.cal-modal .weekdays {
   gap: 4px;
-  padding-left: 64px;
+  justify-content: flex-end;
 }
 
 .cal-modal .weekdays button {
   width: 30px;
-  padding: 3px 0;
+  height: 30px;
+  padding: 0;
+  border: none;
   border-radius: 999px;
+  background: var(--surface);
+  color: var(--muted);
+  font-weight: 600;
 }
 
-.weekdays button[aria-pressed='true'] {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: var(--panel);
+.cal-modal .weekdays button[aria-pressed='true'] {
+  background: var(--inverse);
+  color: var(--inverse-text);
 }
 
 .repeat-end {
-  display: flex;
   flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  padding-left: 64px;
+  justify-content: flex-end;
 }
 
 .repeat-end label {
   display: flex;
   align-items: center;
   gap: 6px;
+  margin-right: auto;
   color: var(--muted);
 }
 
@@ -790,9 +1004,9 @@ button.link {
 }
 
 .cal-modal button.primary {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: var(--panel);
+  background: var(--inverse);
+  border-color: var(--inverse);
+  color: var(--inverse-text);
 }
 
 .cal-modal button.danger {
@@ -943,7 +1157,7 @@ button.link {
     font-size: calc(16 / 14 * var(--fs));
   }
 
-  .calendar-page.mobile .m-icon-btn {
+  .calendar-page.mobile .m-icon-btn:not(.m-back) {
     width: var(--m-touch);
     height: var(--m-touch);
     padding: 0;
@@ -1280,44 +1494,35 @@ button.link {
     border: none;
   }
 
-  .cal-form {
-    gap: 14px;
+  /* 일정 추가·수정은 아래에서 올라오는 시트 */
+  .modal-backdrop.cal-editor-backdrop {
+    place-items: end stretch;
   }
 
-  .cal-form input:not([type='checkbox']):not([type='radio']),
-  .cal-form textarea,
-  .cal-form select {
-    min-height: 44px;
-    padding: 8px 12px;
-    border-radius: 10px;
+  .modal.cal-editor {
+    height: auto;
+    max-height: calc(var(--app-height, 100dvh) - 40px);
+    padding: 0 16px calc(16px + env(safe-area-inset-bottom));
+    border: none;
+    border-top: 1px solid var(--border-strong);
+    border-radius: 26px 26px 0 0;
+  }
+
+  .cal-form-head {
+    margin: 0 -16px;
+    padding: 16px 16px 10px;
+  }
+
+  .cal-form-head h2 {
     font-size: calc(16 / 14 * var(--fs));
   }
 
-  .cal-form .title-input {
-    font-size: calc(18 / 14 * var(--fs)) !important;
-  }
-
-  .cal-form .inline {
-    min-height: 32px;
-  }
-
-  .cal-form .inline input {
-    width: 20px;
-    height: 20px;
-  }
-
-  /* 시작·끝은 세로로 쌓아 iOS 날짜·시간 선택기를 넉넉히 쓴다. */
-  .cal-form .pair {
-    flex-direction: column;
-    align-items: stretch;
-  }
-
-  .cal-form .pair > span {
-    display: none;
-  }
-
-  .cal-form .field {
-    grid-template-columns: 64px minmax(0, 1fr);
+  .cal-form .title-input,
+  .cal-form .cal-plain,
+  .cal-form .field select,
+  .cal-form .field input,
+  .cal-form input.time-chip {
+    font-size: 16px;
   }
 
   .cal-modal-actions {
@@ -1371,3 +1576,101 @@ button.link {
   }
 }
 
+.cal-modal button.btn-sm { height: 30px; padding: 0 14px; border-radius: 10px; }
+
+/* 휴대폰 A안: 평평한 월 달력, 아래 오늘·다가오는 일정 묶음, 오른쪽 아래 + */
+@media (max-width: 899px), (max-height: 500px) and (pointer: coarse) {
+  .cal-m-month {
+    border-bottom: none;
+    background: none;
+  }
+
+  .cal-m-weekdays span:first-child {
+    color: var(--muted);
+  }
+
+  .calendar-page button.cal-m-day-cell {
+    font-size: calc(15 / 14 * var(--fs));
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .cal-m-day-cell[data-other='true'] {
+    color: var(--muted);
+    opacity: 0.5;
+  }
+
+  .cal-m-day-cell[data-today='true'] .num {
+    color: var(--text);
+  }
+
+  .cal-m-day-cell[aria-selected='true'] .num {
+    background: var(--surface);
+    color: var(--text);
+  }
+
+  .cal-m-day-cell[data-today='true'] .num,
+  .cal-m-day-cell[aria-selected='true'][data-today='true'] .num {
+    background: var(--inverse);
+    color: var(--inverse-text);
+  }
+
+  .cal-m-agenda {
+    padding: 0 16px 96px;
+  }
+
+  .cal-m-agenda .set-title {
+    margin-top: 16px;
+  }
+
+  .calendar-page .cal-m-agenda button.set-row {
+    min-height: 54px;
+    padding: 9px 14px;
+    border-radius: 0;
+    font-size: calc(15 / 14 * var(--fs));
+  }
+
+  .cal-m-rowdot {
+    width: 9px;
+    height: 9px;
+    background: var(--c, var(--muted));
+  }
+
+  .cal-m-rowdot.run {
+    background: none;
+    box-shadow: inset 0 0 0 1.5px var(--muted);
+  }
+
+  .calendar-page button.cal-m-fab {
+    position: absolute;
+    right: 18px;
+    bottom: calc(22px + env(safe-area-inset-bottom));
+    z-index: 5;
+    display: grid;
+    place-items: center;
+    width: 54px;
+    height: 54px;
+    padding: 0;
+    border: none;
+    border-radius: 50%;
+    background: var(--inverse);
+    color: var(--inverse-text);
+    box-shadow: 0 8px 24px rgb(0 0 0 / 0.35);
+  }
+
+  .calendar-page.mobile {
+    position: relative;
+  }
+
+  /* 뒤로 버튼은 다른 화면과 같은 동그라미. */
+  .calendar-page .m-topbar button.m-back {
+    width: 36px;
+    height: 36px;
+    padding: 0;
+    border-radius: 50%;
+  }
+}
+.cal-layer-dot { width: 10px; height: 10px; background: var(--c, var(--muted)); }
+.cal-m-settings .cal-side .set-title:first-child { margin-top: 0; }
+.cal-m-settings .cal-side button.set-row { min-height: 48px; border-radius: 0; font-size: inherit; }
+.cal-m-settings .cal-side button.btn-sm { min-height: 0; height: 32px; }

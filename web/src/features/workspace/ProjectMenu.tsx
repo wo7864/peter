@@ -37,7 +37,8 @@ export function useProjectMenu(project: Project, onOpen?: () => void) {
   const onContextMenu = (event: MouseEvent) => {
     event.preventDefault()
     event.stopPropagation()
-    setAt({ x: event.clientX, y: event.clientY })
+    // 커서 바로 옆에 띄워 누른 이름을 덮지 않는다.
+    setAt({ x: event.clientX + 6, y: event.clientY + 6 })
   }
 
   const remove = async () => {

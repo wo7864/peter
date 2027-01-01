@@ -143,9 +143,26 @@ export function EventEditor({ event, day, hour, calendars, defaultCalendar, onSu
     if (ok) onClose()
   }
 
+  const title_ = event ? '일정 수정' : '새 일정'
+  const openPicker = (input: HTMLInputElement) => {
+    try {
+      input.showPicker?.()
+    } catch {
+      // 이미 열렸거나 지원하지 않으면 그대로 입력받는다.
+    }
+  }
   return (
-    <CalendarModal title={event ? '일정 수정' : '일정 추가'} onClose={onClose}>
+    <Modal title={title_} onClose={onClose} header={false} className="cal-modal cal-editor" backdropClassName="cal-modal-backdrop cal-editor-backdrop">
       <form className="cal-form" onSubmit={(form) => void submit(form)}>
+        <header className="cal-form-head">
+          <button type="button" className="cal-form-cancel" onClick={onClose}>
+            취소
+          </button>
+          <h2>{title_}</h2>
+          <button type="submit" className="btn-sm btn-pri" disabled={saving}>
+            {saving ? '저장 중…' : event ? '저장' : '추가'}
+          </button>
+        </header>
         <input
           className="title-input"
           placeholder="제목"
@@ -153,82 +170,88 @@ export function EventEditor({ event, day, hour, calendars, defaultCalendar, onSu
           onChange={(input) => setTitle(input.target.value)}
           autoFocus
         />
-        <label className="inline">
-          <input type="checkbox" checked={allDay} onChange={(input) => setAllDay(input.target.checked)} />
-          종일
-        </label>
-        {allDay ? (
-          <div className="pair">
-            <input type="date" value={startDay} onChange={(input) => setStartDay(input.target.value)} aria-label="시작 날짜" />
-            <span>–</span>
-            <input type="date" value={lastDay} onChange={(input) => setLastDay(input.target.value)} aria-label="마지막 날짜" />
-          </div>
-        ) : (
-          <div className="pair">
-            <input
-              type="datetime-local"
-              value={start}
-              onChange={(input) => {
-                // 시작을 옮기면 길이를 지킨다.
-                const length = new Date(end).getTime() - new Date(start).getTime()
-                setStart(input.target.value)
-                const next = new Date(new Date(input.target.value).getTime() + Math.max(length, 0))
-                if (!Number.isNaN(next.getTime())) setEnd(toLocalInput(next))
-              }}
-              aria-label="시작"
-            />
-            <span>–</span>
-            <input type="datetime-local" value={end} onChange={(input) => setEnd(input.target.value)} aria-label="끝" />
-          </div>
-        )}
-        <RepeatEditor form={repeat} day={firstDay} onChange={setRepeat} />
-        <Field label="알림">
-          <select value={reminder} onChange={(input) => setReminder(input.target.value)}>
-            <option value="default">캘린더 기본값</option>
-            <option value="none">없음</option>
-            {REMINDER_CHOICES.map((minutes) => (
-              <option key={minutes} value={minutes}>
-                {formatReminder(minutes)}
-              </option>
-            ))}
-            {reminder === 'keep' && event && (
-              <option value="keep">{event.reminders.map(formatReminder).join(', ')}</option>
-            )}
-          </select>
-        </Field>
-        <Field label="캘린더">
-          <select value={calendarId} onChange={(input) => setCalendarId(input.target.value)} disabled={Boolean(event)}>
-            {(event ? calendars.filter((calendar) => calendar.id === event.calendar_id) : writable).map((calendar) => (
-              <option key={calendar.id} value={calendar.id}>
-                {calendar.source === 'google' ? `Google · ${calendar.name}` : calendar.name}
-              </option>
-            ))}
-          </select>
-        </Field>
-        <Field label="장소">
-          <input value={location} onChange={(input) => setLocation(input.target.value)} />
-        </Field>
-        <Field label="메모">
-          <textarea rows={3} value={notes} onChange={(input) => setNotes(input.target.value)} />
-        </Field>
-        {error && <p className="hint error">{error}</p>}
-        <div className="cal-modal-actions">
-          <button type="button" onClick={onClose}>
-            취소
-          </button>
-          <button type="submit" className="primary" disabled={saving}>
-            {saving ? '저장 중…' : '저장'}
-          </button>
+        <div className="set-group">
+          <label className="set-row">
+            <span className="set-row-main"><b>종일</b></span>
+            <input type="checkbox" className="switch" checked={allDay} onChange={(input) => setAllDay(input.target.checked)} />
+          </label>
+          {allDay ? (
+            <>
+              <div className="set-row">
+                <span className="set-row-main"><b>시작</b></span>
+                <input type="date" className="time-chip" value={startDay} onClick={(e) => openPicker(e.currentTarget)} onChange={(input) => setStartDay(input.target.value)} aria-label="시작 날짜" />
+              </div>
+              <div className="set-row">
+                <span className="set-row-main"><b>끝</b></span>
+                <input type="date" className="time-chip" value={lastDay} onClick={(e) => openPicker(e.currentTarget)} onChange={(input) => setLastDay(input.target.value)} aria-label="마지막 날짜" />
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="set-row">
+                <span className="set-row-main"><b>시작</b></span>
+                <input
+                  type="datetime-local"
+                  className="time-chip"
+                  value={start}
+                  onClick={(e) => openPicker(e.currentTarget)}
+                  onChange={(input) => {
+                    // 시작을 옮기면 길이를 지킨다.
+                    const length = new Date(end).getTime() - new Date(start).getTime()
+                    setStart(input.target.value)
+                    const next = new Date(new Date(input.target.value).getTime() + Math.max(length, 0))
+                    if (!Number.isNaN(next.getTime())) setEnd(toLocalInput(next))
+                  }}
+                  aria-label="시작"
+                />
+              </div>
+              <div className="set-row">
+                <span className="set-row-main"><b>끝</b></span>
+                <input type="datetime-local" className="time-chip" value={end} onClick={(e) => openPicker(e.currentTarget)} onChange={(input) => setEnd(input.target.value)} aria-label="끝" />
+              </div>
+            </>
+          )}
         </div>
+        <div className="set-group">
+          <RepeatEditor form={repeat} day={firstDay} onChange={setRepeat} />
+          <Field label="알림">
+            <select value={reminder} onChange={(input) => setReminder(input.target.value)}>
+              <option value="default">캘린더 기본값</option>
+              <option value="none">없음</option>
+              {REMINDER_CHOICES.map((minutes) => (
+                <option key={minutes} value={minutes}>
+                  {formatReminder(minutes)}
+                </option>
+              ))}
+              {reminder === 'keep' && event && (
+                <option value="keep">{event.reminders.map(formatReminder).join(', ')}</option>
+              )}
+            </select>
+          </Field>
+          <Field label="캘린더">
+            <select value={calendarId} onChange={(input) => setCalendarId(input.target.value)} disabled={Boolean(event)}>
+              {(event ? calendars.filter((calendar) => calendar.id === event.calendar_id) : writable).map((calendar) => (
+                <option key={calendar.id} value={calendar.id}>
+                  {calendar.source === 'google' ? `Google · ${calendar.name}` : calendar.name}
+                </option>
+              ))}
+            </select>
+          </Field>
+        </div>
+        <div className="set-group">
+          <input className="cal-plain" placeholder="장소" aria-label="장소" value={location} onChange={(input) => setLocation(input.target.value)} />
+          <textarea className="cal-plain" rows={3} placeholder="메모" aria-label="메모" value={notes} onChange={(input) => setNotes(input.target.value)} />
+        </div>
+        {error && <p className="set-note error">{error}</p>}
       </form>
-    </CalendarModal>
+    </Modal>
   )
 }
 
 function Field({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <label className="field">
-      <span>{label}</span>
+    <label className="set-row field">
+      <span className="set-row-main"><b>{label}</b></span>
       {children}
     </label>
   )
@@ -246,7 +269,7 @@ function RepeatEditor({ form, day, onChange }: { form: RepeatForm; day: string; 
     ['custom', '사용자 지정(RRULE)'],
   ]
   return (
-    <div className="repeat">
+    <>
       <Field label="반복">
         <select value={form.kind} onChange={(input) => onChange({ ...form, kind: input.target.value as RepeatKind })}>
           {kinds.map(([kind, label]) => (
@@ -257,7 +280,7 @@ function RepeatEditor({ form, day, onChange }: { form: RepeatForm; day: string; 
         </select>
       </Field>
       {form.kind === 'weekly' && (
-        <div className="weekdays" role="group" aria-label="요일">
+        <div className="set-row weekdays" role="group" aria-label="요일">
           {WEEKDAYS.map((name, index) => (
             <button
               type="button"
@@ -287,7 +310,7 @@ function RepeatEditor({ form, day, onChange }: { form: RepeatForm; day: string; 
         </Field>
       )}
       {form.kind !== 'none' && form.kind !== 'custom' && (
-        <div className="repeat-end">
+        <div className="set-row repeat-end">
           <label>
             간격
             <input
@@ -337,7 +360,7 @@ function RepeatEditor({ form, day, onChange }: { form: RepeatForm; day: string; 
           )}
         </div>
       )}
-    </div>
+    </>
   )
 }
 

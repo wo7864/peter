@@ -55,6 +55,7 @@ test('설정에서 읽기 전용 연결과 최근 처리 수를 본다', async (
   await page.goto('/')
   await page.getByRole('button', { name: '설정' }).click()
   const dialog = page.getByRole('dialog', { name: '설정' })
+  await dialog.getByRole('button', { name: '연결' }).click()
   await expect(dialog.getByText('읽기 전용', { exact: true })).toBeVisible()
   await dialog.getByText('배운 규칙 2개').scrollIntoViewIfNeeded()
   await shot(page, 'desktop-settings')
