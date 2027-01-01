@@ -207,7 +207,9 @@ pub fn classify(domain: &str, subject: &str, body: &str, received: NaiveDate) ->
     if fail {
         fields.result = Some(Stage::Fail);
         // 안부 문장에 "아쉽게도"만 있는 면접 일정 변경 같은 메일은 모델에 묻는다.
-        return verdict(Kind::JobResult, fields, pass || (interview && date_time(&text, received).is_some()));
+        // "지원해 주셔서 감사합니다"로 시작하는 접수 확인 메일에도 "아쉽게도" 같은 상투어가 끼므로 결과로 단정하지 않고 모델에 묻는다.
+        let thanks = has(&subject, &["지원해 주셔서", "지원해주셔서", "지원에 감사", "지원 감사"]);
+        return verdict(Kind::JobResult, fields, pass || thanks || (interview && date_time(&text, received).is_some()));
     }
     if interview {
         fields.datetime = date_time(&text, received);
