@@ -11,7 +11,7 @@ use chrono::{DateTime, Datelike, Local, Months, NaiveDate};
 use domain::trace::{Span, SpanKind};
 use gmail::{GmailClient, GmailConfig, Message};
 use google_oauth::Credentials;
-use jobs::{Application, ApplicationChange, JobService, Status};
+use jobs::{Application, ApplicationChange, JobService, Status, company_key};
 use ledger::Ledger;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -467,8 +467,74 @@ impl MailService {
             self.store.count(&stats)?;
             self.trace(started.0, started.1.elapsed(), &stats, result.as_ref().err());
         }
+        if let Err(error) = self.relink() {
+            tracing::warn!(%error, "메일 제안을 지원 기록에 다시 맞추지 못했어요");
+        }
         self.store.prune()?;
         result.map(|()| stats)
+    }
+
+    /// 어느 지원인지 모르던 제안을 지금의 지원 기록으로 다시 맞춘다. 지원을 나중에 더했거나 읽는 방법이 나아졌을 때를 위해 동기화마다 돈다.
+    pub(crate) fn relink(&self) -> Result<usize> {
+        let applications = self.jobs.store().applications()?;
+        let mut all = self.store.suggestions("suggested")?;
+        all.extend(self.store.suggestions("applied")?);
+        // 같은 회사 이름으로 이미 연결된 지원(같은 채용 도구가 보낸 다른 메일).
+        let mut known: std::collections::HashMap<String, Vec<i64>> = std::collections::HashMap::new();
+        let domain_of = |mail: &crate::store::StoredMail| classify::domain_of(&mail.from_addr);
+        for item in all.iter().filter(|item| item.target == "jobs") {
+            if let (Some(id), Some(name)) = (
+                item.target_id,
+                classify::company_from(&domain_of(&item.mail), &item.mail.sender, &item.mail.subject),
+            ) {
+                let ids = known.entry(company_key(&name)).or_default();
+                if !ids.contains(&id) {
+                    ids.push(id);
+                }
+            }
+        }
+        let mut linked = 0;
+        for item in all.iter().filter(|item| item.state == "suggested" && item.target == "jobs") {
+            let mail = &item.mail;
+            let domain = domain_of(mail);
+            let named = classify::company_from(&domain, &mail.sender, &mail.subject);
+            if mail.fields.company.is_none()
+                && let Some(name) = &named
+            {
+                self.store.set_company(&mail.id, name)?;
+            }
+            if item.target_id.is_some() {
+                continue;
+            }
+            let hint = named.clone().unwrap_or_default();
+            let from = format!("{} <{}>", mail.sender, mail.from_addr);
+            let date = NaiveDate::parse_from_str(mail.received_at.get(..10).unwrap_or_default(), "%Y-%m-%d")
+                .unwrap_or_else(|_| Local::now().date_naive());
+            let found = classify::matching(&applications, &from, &format!("{} {hint}", mail.subject), "", date)
+                .map(|(application, reasons)| (application, reasons))
+                .or_else(|| {
+                    let ids = known.get(&company_key(named.as_deref()?))?;
+                    let [id] = ids.as_slice() else { return None };
+                    let application = applications.iter().find(|application| application.id == *id)?;
+                    Some((application, vec!["같은 보낸 이름의 다른 메일이 이 지원에 연결돼 있어요".to_owned()]))
+                });
+            let Some((application, reasons)) = found else { continue };
+            let change = change_for(application, mail.kind, mail.fields.result);
+            let future = mail
+                .fields
+                .datetime
+                .as_deref()
+                .and_then(|at| NaiveDate::parse_from_str(at.get(..10)?, "%Y-%m-%d").ok())
+                .is_some_and(|at| at >= Local::now().date_naive());
+            if change.before == change.after && !(mail.kind == Kind::Interview && future) {
+                // 이미 그렇게 반영된 상태라 물을 것이 없다.
+                self.store.decide(item.id, "dismissed")?;
+            } else {
+                self.store.retarget(item.id, application.id, &change, &reasons)?;
+            }
+            linked += 1;
+        }
+        Ok(linked)
     }
 
     fn trace(&self, start_ms: u64, took: Duration, stats: &Stats, error: Option<&String>) {
@@ -656,10 +722,15 @@ impl MailService {
                 .iter()
                 .find(|item| item.id == picked)
                 .map(|item| (item, vec!["모델이 메일 내용으로 골랐어요".to_owned()])),
-            None => classify::matching(applications, &from, &subject, &body, date),
+            None => {
+                let hint = classify::company_from(&domain, &item.sender, &shown).unwrap_or_default();
+                classify::matching(applications, &from, &format!("{subject} {hint}"), &body, date)
+            }
         };
         if let Some((application, _)) = &matched {
             item.fields.company = Some(application.company.clone());
+        } else if item.fields.company.is_none() {
+            item.fields.company = classify::company_from(&domain, &item.sender, &shown);
         }
         // 이미 반영된 상태(예: 탈락 → 탈락)나 지난 일정만 있는 옛 메일은 답할 것으로 세지 않는다.
         let today = Local::now().date_naive();
@@ -726,6 +797,8 @@ impl MailService {
             } else {
                 format!("{before} → {after}{when}")
             }
+        } else if company.is_some() {
+            "지원 기록에서 못 찾았어요".to_owned()
         } else {
             "어느 지원인지 모름".to_owned()
         };

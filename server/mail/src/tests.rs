@@ -19,7 +19,7 @@ use serde_json::{Value, json};
 use crate::{
     ApplyRequest, CalendarEvent, CalendarPort, Judge, Kind, MailAccess, MailService, OAuthClient,
     Stage, Store,
-    classify::{classify, excerpt, is_candidate, matching, redact},
+    classify::{classify, company_from, excerpt, is_candidate, matching, redact},
 };
 
 fn date(text: &str) -> NaiveDate {
@@ -321,4 +321,25 @@ async fn a_push_notice_sets_up_the_topic_and_wakes_the_sync() {
     assert!(seen.iter().any(|c| c.ends_with(":setIamPolicy")));
     assert!(seen.iter().any(|c| c.contains("subscriptions/peter-gmail-pull:acknowledge")));
     assert!(seen.iter().any(|c| c == "watch \"projects/demo/topics/peter-gmail\""));
+}
+
+#[test]
+fn a_platform_mail_names_the_company_from_its_subject() {
+    let name = |domain: &str, sender: &str, subject: &str| company_from(domain, sender, subject);
+    assert_eq!(name("rememberapp.co.kr", "리멤버", "(주)가나다랩에서 전형 결과 안내드립니다").as_deref(), Some("가나다랩"));
+    assert_eq!(name("saramin.co.kr", "사람인", "[사람인] 에이전트핏- (주)라마소프트에 입사지원을 제안합니다.").as_deref(), Some("라마소프트"));
+    assert_eq!(name("example.ai", "Acme", "[아크미 채용] ○○ 님, 지원해 주셔서 감사합니다.").as_deref(), Some("아크미"));
+    assert_eq!(name("greetinghr.com", "주식회사 바사", "서류 전형 결과 안내").as_deref(), Some("바사"));
+    // 플랫폼 이름이나 개인 이름은 회사가 아니다.
+    assert_eq!(name("rememberapp.co.kr", "리멤버", "전형 결과 안내"), None);
+    assert_eq!(name("corp.example.com", "홍길동", "서류전형 결과 안내"), None);
+}
+
+#[test]
+fn an_application_is_found_by_the_name_in_its_parentheses_too() {
+    let jobs = jobs::Store::in_memory().unwrap_or_else(|error| panic!("{error}"));
+    let id = application(&jobs, "라이너(Liner)", Status::Applied, "PM");
+    let list = jobs.applications().unwrap_or_default();
+    let found = matching(&list, "Liner <hr@greetinghr.com>", "[Liner] 소중한 지원에 감사드립니다.", "", date("2026-12-10"));
+    assert_eq!(found.map(|(item, _)| item.id), Some(id));
 }
