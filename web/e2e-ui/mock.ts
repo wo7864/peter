@@ -345,6 +345,7 @@ export class Backend {
     if (method === 'GET' && item) return this.respond(route, { ...item, events: JOB_EVENTS })
     this.jobCalls.push({ call: `${method} ${path}`, body })
     if (path === '/api/jobs/applications') return body.force ? this.respond(route, JOBS.applications[1]) : this.respond(route, JOBS.applications[5], 409)
+    if (path.startsWith('/api/jobs/asks/')) return this.respond(route, '알겠어요')
     if (path === '/api/jobs/sync') return this.respond(route, [{ site: 'remember', state: 'ok', found: 3, added: ['파하넷'], changed: [], message: null }, JOBS.last_sync[0]])
     if (path.endsWith('/fill')) return this.respond(route, { filled: ['이름', '이메일'], left: ['지원 동기'], checks: 2 })
     return this.respond(route, item ?? null)

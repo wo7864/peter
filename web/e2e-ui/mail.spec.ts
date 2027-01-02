@@ -37,10 +37,11 @@ test('제안 줄에서 읽은 것을 열고 일정과 상태를 함께 반영한
   } else {
     await page.getByRole('navigation', { name: '프로젝트' }).getByRole('button', { name: '구직' }).click()
   }
-  await expect(page.getByRole('heading', { name: '메일에서 찾은 결과 · 확인 2' })).toBeVisible()
-  await expect(page.getByText('+1 대기')).toBeVisible()
+  const card = page.getByRole('article', { name: 'Peter의 질문' })
+  await expect(card).toContainText('사아증권에서 면접 안내가 왔어요. 면접으로 바꾸고 12월 22일 14:00 일정을 넣을까요?')
+  await expect(page.getByText('사람인의 메일이 어느 지원 것인지 모르겠어요. 골라 주세요.')).toBeVisible()
   await shot(page, `${info.project.name}-jobs`)
-  await page.getByRole('button', { name: /사아증권 · Backend Engineer/ }).click()
+  await card.getByRole('button', { name: '메일 보기' }).click()
   const side = narrow ? page.getByRole('dialog', { name: '메일에서 읽은 것' }) : page.getByRole('complementary', { name: '메일에서 읽은 것' })
   await expect(side.getByText('반영하면')).toBeVisible()
   if (process.env.MAIL_SHOTS) await page.waitForTimeout(600)

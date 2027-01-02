@@ -446,6 +446,10 @@ pub async fn start(config: Config) -> anyhow::Result<RunningServer> {
         },
     ));
     let brief_loop = tokio::spawn(Arc::clone(&brief).run(push.clone(), device_windows::idle_ms));
+    let job_sync_loop = {
+        let brief = Arc::clone(&brief);
+        tokio::spawn(jobs_chat::auto_sync(Arc::clone(&jobs), Arc::new(move || brief.quiet_now())))
+    };
     let turn_push_loop = push.clone().map(|push| {
         tokio::spawn(push.run_turn_alerts(
             Arc::clone(&sessions),
@@ -537,6 +541,7 @@ pub async fn start(config: Config) -> anyhow::Result<RunningServer> {
         ledger_loop.abort();
         settle_loop.abort();
         jobs_loop.abort();
+        job_sync_loop.abort();
         brief_loop.abort();
         mail_loop.abort();
         if let Some(label_loop) = label_loop {

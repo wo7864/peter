@@ -80,7 +80,68 @@ button.tk-kpi:hover span { color: var(--text); }
 .jb-actions { display: flex; align-items: center; gap: 8px; }
 .jb-actions .jb-quiet { margin-right: auto; }
 
+
+/* 홈: 왼쪽은 Peter가 묻는 것·한 일·다음 질문, 오른쪽은 진행 중인 지원. 묶음은 둥근 판 하나에 줄을 쌓는다. */
+.jb-page .tk { max-width: 1120px; }
+.jb-head { border-bottom: none; padding-bottom: 8px; flex-wrap: wrap; row-gap: 8px; }
+.jb-back { margin-left: -8px; }
+.jb-chips { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
+.jb-chip { display: inline-flex; align-items: center; gap: 7px; height: 28px; padding: 0 11px; border: none; border-radius: 99px; background: var(--surface); color: var(--muted); font-size: calc(12.5 / 14 * var(--fs)); font-weight: 400; white-space: nowrap; }
+.jb-chip .tk-dot { margin: 0; width: 7px; height: 7px; }
+button.jb-chip:hover { color: var(--text); }
+.jb-home { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); gap: 28px; padding-top: 10px; align-items: start; }
+.jb-col { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.jb-col > section { display: flex; flex-direction: column; gap: 12px; margin-top: 6px; }
+.jb-h { display: flex; align-items: baseline; gap: 8px; margin: 0; padding: 0 4px; color: var(--muted); font-size: calc(12.5 / 14 * var(--fs)); font-weight: 600; }
+.jb-h em { font-style: normal; font-weight: 400; opacity: 0.8; }
+.jb-calm { margin: 0; padding: 18px 20px; border-radius: var(--r-card); background: var(--panel); color: var(--muted); word-break: keep-all; }
+.jb-stack { position: relative; }
+.jb-stack[data-stacked] { padding-bottom: 14px; }
+.jb-stack[data-stacked]::before, .jb-stack[data-stacked]::after { content: ''; position: absolute; left: 16px; right: 16px; bottom: 7px; height: 20px; border-radius: 0 0 18px 18px; background: var(--panel); opacity: 0.6; }
+.jb-stack[data-stacked]::after { left: 32px; right: 32px; bottom: 0; opacity: 0.35; }
+.jb-ask { position: relative; z-index: 1; display: flex; flex-direction: column; gap: 12px; padding: 18px 20px; border-radius: var(--r-card); background: var(--panel); }
+.jb-who { display: flex; align-items: center; gap: 7px; margin: 0; color: var(--muted); font-size: calc(12 / 14 * var(--fs)); }
+.jb-p { display: grid; place-items: center; width: 20px; height: 20px; border-radius: 7px; background: var(--inverse); color: var(--inverse-text); font-size: 11px; font-weight: 800; }
+.jb-ask h3 { margin: 0; font-size: calc(16 / 14 * var(--fs)); font-weight: 600; line-height: 1.45; letter-spacing: -0.01em; word-break: keep-all; }
+.jb-quote { margin: 0; padding: 10px 12px; border-radius: var(--r-item); background: var(--surface); color: var(--muted); font-size: calc(12.5 / 14 * var(--fs)); word-break: keep-all; overflow-wrap: anywhere; }
+.jb-ask textarea { width: 100%; box-sizing: border-box; padding: 10px 12px; border: 1px solid var(--border-strong); border-radius: var(--r-item); background: none; color: var(--text); font: inherit; resize: vertical; }
+.jb-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.jb-acts > button { height: 34px; padding: 0 14px; border: none; border-radius: 99px; background: var(--surface); font-weight: 600; font-size: calc(13 / 14 * var(--fs)); }
+.jb-acts > button.jb-primary { background: var(--inverse); color: var(--inverse-text); }
+.jb-acts > button.jb-quiet { background: none; color: var(--muted); padding: 0 8px; }
+.jb-acts .jb-end { margin-left: auto; text-decoration: underline; text-underline-offset: 3px; font-weight: 400; }
+.jb-acts .ml-pick { height: 34px; border-radius: 99px; }
+.jb-group { margin: 0; padding: 0; list-style: none; overflow: hidden; border-radius: var(--r-card); background: var(--panel); }
+.jb-group > li + li { border-top: 1px solid var(--border); }
+.jb-row { display: flex; align-items: center; gap: 12px; width: 100%; box-sizing: border-box; min-height: 46px; padding: 11px 16px; border: none; border-radius: 0; background: none; color: var(--text); font-weight: 400; font-size: calc(13.5 / 14 * var(--fs)); text-align: left; }
+button.jb-row:hover { background: var(--surface); }
+.jb-group > li.jb-row + li.jb-row { border-top: 1px solid var(--border); }
+.jb-row .tk-dot { margin: 0; }
+.jb-row p { flex: 1; min-width: 0; margin: 0; word-break: keep-all; }
+.jb-row p b { font-weight: 600; }
+.jb-row p i { color: var(--muted); font-style: normal; font-size: calc(12.5 / 14 * var(--fs)); }
+.jb-row small { flex: none; color: var(--muted); font-size: calc(12.5 / 14 * var(--fs)); }
+.jb-more { color: var(--muted); }
+.jb-all p { color: var(--muted); }
+.jb-undo { flex: none; height: auto; padding: 0; border: none; background: none; color: var(--muted); font-weight: 400; font-size: calc(12 / 14 * var(--fs)); text-decoration: underline; text-underline-offset: 3px; }
+.jb-undo:hover { color: var(--text); }
+.jb-tag { flex: none; padding: 1px 9px; border: 1px solid var(--border-strong); border-radius: 99px; color: var(--muted); font-size: calc(11.5 / 14 * var(--fs)); }
+.jb-tag[data-tone='ok'] { color: var(--ok); }
+.jb-tag[data-tone='wait'] { color: var(--wait); }
+.jb-pipe { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.jb-pipe button { height: auto; padding: 12px 14px; border: none; border-radius: 18px; background: var(--panel); text-align: left; font-weight: 400; }
+.jb-pipe button:hover { background: var(--surface); }
+.jb-pipe span { display: block; color: var(--muted); font-size: calc(12 / 14 * var(--fs)); }
+.jb-pipe strong { display: block; margin-top: 2px; font-size: calc(22 / 14 * var(--fs)); font-weight: 700; }
+.jb-pipe [data-zero] strong { color: var(--muted); opacity: 0.6; }
+
 @media (max-width: 899px), (max-height: 500px) and (pointer: coarse) {
+  .jb-home { grid-template-columns: 1fr; gap: 16px; }
+  .jb-page .jb-head { flex-wrap: nowrap; align-items: flex-start; }
+  .jb-head .jb-chips { flex: 1; }
+  .jb-head .tk-actions { flex: none; }
+  .jb-acts > button { height: 40px; }
+  .jb-row { min-height: 50px; }
   .jb-page .tk-head { flex-wrap: wrap; }
   .jb-sync { width: 40px; height: 40px; justify-content: center; padding: 0; border: none; color: var(--muted); }
   .jb-sync span { display: none; }

@@ -324,6 +324,11 @@ impl JobService {
         failure.map_or(Ok(last), Err)
     }
 
+    /// 내장 브라우저에 지금 열린 주소. 브라우저가 없으면 `None`.
+    pub async fn page_url(&self) -> Option<String> {
+        self.reader.as_deref()?.url().await.ok()
+    }
+
     async fn go_back(&self, reader: &dyn PageReader, back: Option<String>) {
         let url = back
             .filter(|url| url.starts_with("http"))
@@ -360,6 +365,9 @@ impl JobService {
         }
         let text = serde_json::to_string(&results).map_err(|error| error.to_string())?;
         self.store.set_meta("last_sync", &text)?;
+        if let Err(error) = self.store.tidy() {
+            tracing::warn!(%error, "failed to fill resume versions after sync");
+        }
         Ok(results)
     }
 

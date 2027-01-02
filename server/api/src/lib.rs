@@ -262,6 +262,7 @@ pub fn router(guard: GuardConfig, services: Services) -> Router {
         .route("/api/jobs/applications/{id}/open", post(jobs::open))
         .route("/api/jobs/applications/{id}/fill", post(jobs::fill))
         .route("/api/jobs/sync", post(jobs::sync))
+        .route("/api/jobs/asks/{key}", post(jobs::answer))
         .route("/api/jobs/sites/{site}/login", post(jobs::login))
         .route("/api/jobs/sites/{site}/resume", axum::routing::put(jobs::set_site_resume))
         .route("/api/jobs/resumes/scan", post(jobs::scan_resumes))

@@ -116,6 +116,41 @@ export interface Overview {
   }
   synced_at: string | null
   last_sync: SiteSync[] | null
+  /** Peter가 지금 묻는 것. */
+  asks: Ask[]
+  /** Peter가 다음에 물을 것. */
+  upcoming: Ask[]
+  /** Peter가 최근에 알아서 한 일. */
+  done: DoneItem[]
+}
+
+export interface AskChoice {
+  id: string
+  label: string
+  primary: boolean
+}
+
+/** Peter가 규칙으로 만든 질문(`server/jobs/src/asks.rs`). */
+export interface Ask {
+  key: string
+  kind: 'login' | 'deadline' | 'silent' | 'note' | 'site' | 'insight'
+  title: string
+  body: string | null
+  choices: AskChoice[]
+  application_id: number | null
+  site: Site | null
+  /** 다음에 물을 시각 `YYYY-MM-DD HH:MM`. */
+  when: string | null
+  draft: string | null
+}
+
+export interface DoneItem {
+  at: string
+  actor: 'sync' | 'gmail' | 'peter'
+  text: string
+  application_id: number | null
+  company: string | null
+  undo: boolean
 }
 
 /** 지원 화면에서 채운 칸과 사람이 할 일. */
@@ -156,9 +191,27 @@ export type Tab = 'status' | 'list' | 'resume'
 
 export const TABS: { id: Tab; label: string }[] = [
   { id: 'status', label: '현황' },
-  { id: 'list', label: '지원' },
+  { id: 'list', label: '전체 지원' },
   { id: 'resume', label: '이력서' },
 ]
+
+/** `2026-12-14 21:00` → 오늘이면 `21:00`, 내일이면 `내일 21:00`, 아니면 `12/16 21:00`. */
+export function whenLabel(at: string | null, today: string): string {
+  if (!at) return ''
+  const time = at.slice(11, 16)
+  const date = at.slice(0, 10)
+  if (date === today) return time
+  const next = new Date(Date.parse(today) + 86_400_000).toISOString().slice(0, 10)
+  if (date === next) return `내일 ${time}`
+  return `${day(date, today) ?? date} ${time}`.trim()
+}
+
+/** 마지막으로 맞춘 지 하루가 넘었는지(PC가 꺼져 있었을 때). */
+export function staleSync(syncedAt: string | null, now: Date = new Date()): boolean {
+  if (!syncedAt) return false
+  const at = Date.parse(syncedAt.replace(' ', 'T'))
+  return Number.isFinite(at) && now.getTime() - at > 24 * 3_600_000
+}
 
 /** 마지막 구직 대화를 기억하는 localStorage 열쇠. 위젯도 같은 대화를 쓴다. */
 export const TALK_KEY = 'peter.jobsTalk'

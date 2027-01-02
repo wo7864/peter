@@ -195,6 +195,7 @@ async fn from_consent_to_applying_a_suggestion() {
         mail("m2", "no-reply@saramin.co.kr", "전형 결과 안내", "아쉽게도 모시지 못하게 되었습니다"),
         mail("m3", "친구 <f@b.example>", "주말에 뭐 해", "놀자"),
         mail("m4", "no-reply@greetinghr.com", "전형 결과 안내", "페이지에서 확인해 주세요"),
+        mail("m5", "그리팅 <no-reply@greetinghr.com>", "[모래소프트] 서류 전형 결과 안내", "서류 전형에 합격하셨습니다."),
     ])
     .await;
     let jobs = Arc::new(
@@ -202,6 +203,7 @@ async fn from_consent_to_applying_a_suggestion() {
             .unwrap_or_else(|e| panic!("{e}")),
     );
     let id = application(jobs.store(), "해늘랩", Status::Passed, "Backend");
+    let sure = application(jobs.store(), "모래소프트", Status::Applied, "Frontend");
     let calendar = Arc::new(Calendar::default());
     let model = Arc::new(Model::default());
     let store = Arc::new(Store::in_memory().unwrap_or_else(|e| panic!("{e}")));
@@ -233,7 +235,12 @@ async fn from_consent_to_applying_a_suggestion() {
     assert_eq!(service.connected(state, "code").await.ok().as_deref(), Some("me@example.com"));
 
     let stats = service.sync().await.unwrap_or_else(|e| panic!("{e}"));
-    assert_eq!((stats.fetched, stats.model_calls), (4, 1));
+    assert_eq!((stats.fetched, stats.model_calls), (5, 1));
+    // 규칙으로 확실한 서류 결과는 묻지 않고 반영하고, 되돌릴 수 있게 남긴다.
+    assert_eq!(jobs.store().application(sure).map(|item| item.status).ok(), Some(Status::Passed));
+    let done = jobs.store().done_recent().unwrap_or_default();
+    assert!(done.iter().any(|item| item.application_id == Some(sure) && item.actor == "gmail" && item.undo));
+    assert!(jobs.store().meta(jobs::SYNC_SOON).is_some());
     let prompts = model.0.lock().map(|list| list.clone()).unwrap_or_default();
     assert!(prompts[0].contains("해늘랩"));
 

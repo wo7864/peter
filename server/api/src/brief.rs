@@ -361,6 +361,11 @@ impl Brief {
         pick(&settings.rules) == When::Now && !settings.is_quiet(Local::now().time())
     }
 
+    /// 지금이 조용한 시간인지. 자동으로 사이트를 읽는 일도 이때는 쉰다.
+    pub fn quiet_now(&self) -> bool {
+        self.settings().is_quiet(Local::now().time())
+    }
+
     /// 하루 정산을 쓰자마자 알릴지.
     pub fn ledger_now(&self) -> bool {
         self.now(|rules| rules.ledger)
@@ -767,6 +772,26 @@ impl Brief {
                         "/#jobs".into(),
                     );
                     found.push((key, message));
+                }
+            }
+        }
+        // 구직: 로그인이 풀린 사이트(하루 한 번), 메일로 자동 반영한 통과·면접 소식.
+        if let Ok(jobs) = self.sources.jobs.store().overview() {
+            let today = day(Local::now().date_naive());
+            if self.now(|rules| rules.ask) {
+                for ask in jobs.asks.iter().filter(|ask| ask.kind == "login") {
+                    let key = format!("{}:{today}", ask.key);
+                    found.push((key.clone(), push("구직 사이트 로그인".into(), &ask.title, key, "/#jobs".into())));
+                }
+            }
+            if self.now(|rules| rules.mail) {
+                for done in jobs.done.iter().filter(|done| {
+                    done.actor != "peter" && (done.text.ends_with("→ 서류통과") || done.text.ends_with("→ 면접"))
+                }) {
+                    let company = done.company.clone().unwrap_or_default();
+                    let key = format!("jobs-done:{}:{}", done.application_id.unwrap_or_default(), done.text);
+                    let title = if done.text.ends_with("→ 면접") { "면접으로 바꿨어요" } else { "서류 통과로 바꿨어요" };
+                    found.push((key.clone(), push(format!("{title} · {company}"), "Peter가 지원 기록에 반영했어요", key, "/#jobs".into())));
                 }
             }
         }

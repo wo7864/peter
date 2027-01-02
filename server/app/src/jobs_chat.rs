@@ -98,8 +98,79 @@ pub async fn run(jobs: Arc<JobService>, sessions: Arc<SessionManager>, import: P
             Ok(added) => tracing::info!(added, "new resume versions"),
             Err(error) => tracing::warn!(%error, "failed to scan resumes"),
         }
+        if let Err(error) = jobs.store().tidy() {
+            tracing::warn!(%error, "failed to fill resume versions");
+        }
         review(&jobs, &sessions).await;
         tokio::time::sleep(CHECK).await;
+    }
+}
+
+/// 자동 동기화를 살피는 간격.
+const AUTO_TICK: Duration = Duration::from_secs(5 * 60);
+/// 자동 동기화 사이 간격(생활 시간 안에서).
+const AUTO_EVERY: chrono::Duration = chrono::Duration::hours(3);
+/// 살피는 간격보다 이만큼 더 비면 PC가 잠들었다 깬 것으로 본다.
+const WAKE_GAP: chrono::Duration = chrono::Duration::minutes(20);
+/// 마지막 자동 동기화 시각.
+const AUTO_AT: &str = "auto_sync_at";
+
+fn stamp(at: chrono::DateTime<Local>) -> String {
+    at.format("%Y-%m-%d %H:%M").to_string()
+}
+
+fn job_site(url: &str) -> bool {
+    ["wanted.co.kr", "rememberapp.co.kr", "saramin.co.kr", "jobkorea.co.kr"]
+        .iter()
+        .any(|host| url.contains(host))
+}
+
+/// 사용자가 누르지 않아도 네 사이트의 지원 현황을 맞춘다. 끝나지 않는다.
+/// 서버가 뜬 뒤, PC가 깬 뒤, 마지막으로 맞춘 지 3시간이 지났을 때, 채용 메일이 온 10분 뒤에 맞춘다.
+/// `quiet()`가 참인 조용한 시간에는 맞추지 않는다. 브라우저를 누가 쓰는 중이면(열린 주소가 바뀌는 중) 다음 차례로 미룬다.
+pub async fn auto_sync(jobs: Arc<JobService>, quiet: Arc<dyn Fn() -> bool + Send + Sync>) {
+    // 격리 시험 서버가 실제 사이트를 읽지 않게 끌 수 있다.
+    if std::env::var("PETER_JOBS_AUTO_SYNC").is_ok_and(|value| value == "0") {
+        return;
+    }
+    tokio::time::sleep(Duration::from_secs(120)).await;
+    let mut due = true;
+    let mut last_tick = Local::now();
+    let mut seen: Option<String> = None;
+    loop {
+        let now = Local::now();
+        if now - last_tick > chrono::Duration::from_std(AUTO_TICK).unwrap_or_default() + WAKE_GAP {
+            due = true;
+        }
+        last_tick = now;
+        let store = jobs.store();
+        let text = stamp(now);
+        let every = store
+            .meta(AUTO_AT)
+            .and_then(|at| chrono::NaiveDateTime::parse_from_str(&at, "%Y-%m-%d %H:%M").ok())
+            .is_none_or(|at| now.naive_local() - at >= AUTO_EVERY);
+        let soon = store.meta(jobs::SYNC_SOON).is_some_and(|at| !at.is_empty() && at <= text);
+        if (due || every || soon) && !quiet() {
+            let url = jobs.page_url().await.unwrap_or_default();
+            let free = url.is_empty() || url == "about:blank" || job_site(&url) || seen.as_deref() == Some(url.as_str());
+            if free {
+                seen = None;
+                match jobs.sync(None).await {
+                    Ok(results) => {
+                        let bad: Vec<&str> = results.iter().filter(|result| result.state != "ok").map(|result| result.site.id()).collect();
+                        tracing::info!(?bad, "auto job sync finished");
+                    }
+                    Err(error) => tracing::warn!(%error, "auto job sync failed"),
+                }
+                let _ = store.set_meta(AUTO_AT, &stamp(Local::now()));
+                let _ = store.set_meta(jobs::SYNC_SOON, "");
+                due = false;
+            } else {
+                // 사용자가 브라우저로 다른 일을 하는 중일 수 있다. 다음 차례에 같은 주소면 맞춘다.
+                seen = Some(url);
+            }
+        }
+        tokio::time::sleep(AUTO_TICK).await;
     }
 }
 

@@ -52,8 +52,7 @@ test.describe('데스크톱', () => {
   test('구직 화면', async ({ page }) => {
     await page.goto('/')
     await page.getByRole('navigation', { name: '프로젝트' }).getByRole('button', { name: '구직' }).click()
-    await page.getByRole('row', { name: /가나랩/ }).click()
-    await expect(page.getByRole('complementary', { name: '가나랩 상세' }).getByText('후보로 추가')).toBeVisible()
+    await expect(page.getByRole('article', { name: 'Peter의 질문' })).toBeVisible()
     await settle(page)
     await expect(page).toHaveScreenshot('jobs.png')
   })
@@ -122,7 +121,7 @@ test.describe('모바일', () => {
     await page.goto('/')
     await page.getByRole('button', { name: '메뉴 열기' }).click()
     await page.getByRole('navigation').getByRole('button', { name: '구직', exact: true }).click()
-    await expect(page.getByRole('row', { name: /가나랩/ })).toBeVisible()
+    await expect(page.getByRole('article', { name: 'Peter의 질문' })).toBeVisible()
     await settle(page)
     await expect(page).toHaveScreenshot('jobs.png')
   })

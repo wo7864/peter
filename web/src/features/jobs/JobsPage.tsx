@@ -1,19 +1,19 @@
-import { useCallback, useMemo, useState, type ReactNode } from 'react'
+import { useCallback, useMemo, useState } from 'react'
 import { patchJson, postJson, putJson } from '../../shared/api/http'
 import { usePolled } from '../../shared/api/usePolled'
 import { useNarrowScreen } from '../../shared/platform/viewport'
 import { Icon } from '../../shared/ui/icons'
 import { SideRow } from '../../shared/ui/SideRow'
 import { showToast } from '../../shared/ui/toastStore'
-import { JobsMail } from '../mail/JobsMail'
 import { MailSide } from '../mail/MailSide'
-import { waiting, type Suggestion } from '../mail/model'
+import type { Suggestion } from '../mail/model'
 import { PageTalk, type TalkKind } from '../talk/PageTalk'
 import { usePaneHistory } from '../talk/usePaneHistory'
 import '../tokens/tokens.css'
 import { AddDialog } from './AddDialog'
 import { BrowserSide } from './BrowserSide'
 import { DetailSide } from './DetailSide'
+import { JobsHome } from './JobsHome'
 import {
   STATUSES,
   TABS,
@@ -23,6 +23,8 @@ import {
   resumeName,
   siteLabel,
   splitContext,
+  staleSync,
+  whenLabel,
   statusLabel,
   syncSummary,
   withContext,
@@ -85,6 +87,7 @@ export function JobsPage() {
   const [request, setRequest] = useState<string | null>(null)
   const [syncing, setSyncing] = useState(false)
   const [adding, setAdding] = useState(false)
+  const [menu, setMenu] = useState(false)
   const closeTalk = useCallback(() => setTalking(false), [])
   const closeAll = useCallback(() => {
     setDetail(null)
@@ -146,10 +149,10 @@ export function JobsPage() {
     return ok
   }
 
-  const sync = async () => {
+  const sync = async (site: Site | null = null) => {
     setSyncing(true)
     await run(async () => {
-      const results = (await postJson<SiteSync[]>('/api/jobs/sync', {})) ?? []
+      const results = (await postJson<SiteSync[]>('/api/jobs/sync', site ? { site } : {})) ?? []
       showToast(syncSummary(results))
     })
     setSyncing(false)
@@ -177,23 +180,49 @@ export function JobsPage() {
   return (
     <SideRow className="tk-page jb-page">
       <div className="tk panes-main">
-        <header className="tk-head">
-          <h1>구직</h1>
-          <div className="tk-seg" role="group" aria-label="보기">
-            {TABS.map((item) => (
-              <button key={item.id} type="button" aria-pressed={item.id === tab} onClick={() => go(item.id)}>
-                {item.label}
+        <header className="tk-head jb-head">
+          {tab === 'status' ? (
+            <h1>구직</h1>
+          ) : (
+            <>
+              <button type="button" className="tk-icon jb-back" aria-label="구직 홈으로" title="구직 홈으로" onClick={() => go('status')}>
+                <Icon name="back" size={18} />
               </button>
-            ))}
-          </div>
+              <h1>{TABS.find((item) => item.id === tab)?.label}</h1>
+            </>
+          )}
+          {data && tab === 'status' && <SyncLine data={data} syncing={syncing} onLogin={login} />}
           <div className="tk-actions">
-            <button type="button" className="jb-sync" aria-label="지금 상태 동기화" disabled={syncing} onClick={() => void sync()} title={data?.synced_at ? `마지막 동기화 ${data.synced_at}` : '아직 동기화하지 않음'}>
-              <Icon name="rotate" size={15} />
-              <span>{syncing ? '읽는 중…' : '지금 상태 동기화'}</span>
-            </button>
             <button type="button" className="tk-icon" aria-label="공고 추가" title="공고 추가" onClick={() => setAdding(true)}>
               <Icon name="plus" size={18} />
             </button>
+            <div className="tk-menu">
+              <button type="button" className="tk-icon" aria-label="더 보기" title="더 보기" aria-expanded={menu} onClick={() => setMenu(!menu)}>
+                <Icon name="more" size={18} />
+              </button>
+              {menu && (
+                <div role="menu">
+                  <button
+                    type="button"
+                    role="menuitem"
+                    disabled={syncing}
+                    onClick={() => {
+                      setMenu(false)
+                      void sync()
+                    }}
+                  >
+                    지금 사이트와 맞추기
+                    <i>{data?.synced_at ? `마지막 ${data.synced_at.slice(5)} · Peter가 3시간마다 맞춰요` : 'Peter가 3시간마다 맞춰요'}</i>
+                  </button>
+                  <button type="button" role="menuitem" onClick={() => (setMenu(false), go('list'))}>
+                    전체 지원
+                  </button>
+                  <button type="button" role="menuitem" onClick={() => (setMenu(false), go('resume'))}>
+                    이력서
+                  </button>
+                </div>
+              )}
+            </div>
             <button type="button" className="tk-icon tk-talk-toggle" aria-label="구직 대화" title="구직 대화" aria-pressed={talking} onClick={() => (talking ? closeTalk() : openTalk())}>
               <Icon name="chat" size={18} />
             </button>
@@ -203,9 +232,7 @@ export function JobsPage() {
         <div className="tk-body">
           {!data && !view.error && <p className="tk-empty">불러오는 중…</p>}
           {data && tab === 'status' && (
-            <StatusTab data={data} onGo={go} onOpen={open} onLogin={login} pending={waiting(suggestions)}>
-              <JobsMail suggestions={suggestions} applied={applied} applications={data.applications} selected={shownMail?.id ?? null} run={runMail} onOpen={openMail} />
-            </StatusTab>
+            <JobsHome data={data} mail={suggestions} run={run} runMail={runMail} onGo={go} onOpen={open} onOpenMail={openMail} onLogin={login} onApply={openPosting} />
           )}
           {data && tab === 'list' && <ListTab data={data} filter={filter} onFilter={setFilter} selected={shown?.id ?? null} onOpen={open} />}
           {data && tab === 'resume' && <ResumeTab data={data} run={run} />}
@@ -217,7 +244,7 @@ export function JobsPage() {
           </button>
         )}
       </div>
-      {browsing && <BrowserSide site={browsing.site} item={find(browsing.id)} syncing={syncing} onSync={() => void sync().then(() => setBrowsing(null))} run={run} onClose={() => setBrowsing(null)} />}
+      {browsing && <BrowserSide site={browsing.site} item={find(browsing.id)} syncing={syncing} onSync={() => void sync(browsing.id === null ? browsing.site : null).then(() => setBrowsing(null))} run={run} onClose={() => setBrowsing(null)} />}
       {shown && data && (
         <DetailSide key={shown.id} item={shown} data={data} run={run} onAsk={ask} onApply={() => openPosting(shown)} onClose={() => setDetail(null)} />
       )}
@@ -228,146 +255,40 @@ export function JobsPage() {
   )
 }
 
-// ── 현황 ──
-
-interface StatusProps {
-  data: Overview
-  onGo: (tab: Tab, status?: Status | null) => void
-  onOpen: (item: Application) => void
-  onLogin: (site: Site) => void
-  /** 메일에서 찾아 반영을 기다리는 수. */
-  pending: Partial<Record<Status, number>>
-  children: ReactNode
-}
-
-function StatusTab({ data, onGo, onOpen, onLogin, pending, children }: StatusProps) {
-  const by = new Map(data.applications.map((item) => [item.id, item]))
-  const closing = data.closing.map((id) => by.get(id)).filter((item): item is Application => item !== undefined)
-  const names = (ids: number[]) => {
-    const list = ids.map((id) => by.get(id)?.company).filter(Boolean)
-    return list.length > 4 ? `${list.slice(0, 4).join(', ')} 외 ${list.length - 4}곳` : list.join(', ')
-  }
-  const trouble = (data.last_sync ?? []).filter((result) => result.state !== 'ok')
-  const open = data.insights.filter((item) => item.state === 'open')
-  const quiet = data.silent.length + data.soon_silent.length + trouble.length + open.length === 0 && data.synced_at !== null
-  return (
-    <>
-      <div className="tk-kpis jb-kpis">
-        {STATUSES.map((item) => (
-          <button key={item.id} type="button" className="tk-kpi" data-zero={data.counts[item.id] === 0 || undefined} onClick={() => onGo('list', item.id)}>
-            <span>{item.label}</span>
-            <strong>{data.counts[item.id]}</strong>
-            {pending[item.id] ? <em className="ml-waiting">+{pending[item.id]} 대기</em> : null}
-          </button>
-        ))}
-      </div>
-
-      {children}
-
-      <section className="tk-sec">
-        <h2>지금 볼 것</h2>
-        {quiet && <p className="jb-none">지금 챙길 것이 없습니다.</p>}
-        <div className="tk-insights">
-          {data.synced_at === null && trouble.length === 0 && <Note text="아직 사이트와 맞춰 보지 않았습니다" detail="네 사이트에 로그인해 두고 위의 동기화를 누르면 지원일과 상태가 채워집니다" />}
-          {trouble.map((result) => (
-            <Note key={result.site} text={`${siteLabel(result.site)}: ${result.message ?? '읽지 못했습니다'}`}>
-              {result.state === 'login' && (
-                <button type="button" className="tk-ask-chip" onClick={() => onLogin(result.site)}>
-                  로그인 열기
-                </button>
-              )}
-            </Note>
-          ))}
-          {data.silent.length > 0 && (
-            <Note text={`${data.silent.length}곳이 2주 넘게 답이 없습니다`} detail={names(data.silent)}>
-              <button type="button" className="tk-ask-chip" onClick={() => onGo('list', 'applied')}>
-                보기
-              </button>
-            </Note>
-          )}
-          {data.soon_silent.length > 0 && (
-            <Note text={`${data.soon_silent.length}곳이 사흘 안에 응답 없이 2주가 됩니다`} detail={names(data.soon_silent)}>
-              <button type="button" className="tk-ask-chip" onClick={() => onGo('list', 'applied')}>
-                보기
-              </button>
-            </Note>
-          )}
-          {open.map((item) => (
-            <Note key={item.id} tone="ok" text={item.suggestion} detail={item.body}>
-              <button type="button" className="tk-ask-chip" onClick={() => onGo('resume')}>
-                보기
-              </button>
-            </Note>
-          ))}
-        </div>
-      </section>
-
-      <section className="tk-sec">
-        <h2>마감이 가까운 후보</h2>
-        {closing.length === 0 ? (
-          <p className="jb-none">2주 안에 마감하는 후보가 없습니다.</p>
-        ) : (
-          <table className="tk-table">
-            <tbody>
-              {closing.map((item) => (
-                <tr key={item.id} onClick={() => onOpen(item)}>
-                  <td>
-                    <button type="button" className="tk-name">
-                      {item.company}
-                    </button>
-                  </td>
-                  <td className="tk-left tk-muted tk-hide-p">{item.title ?? ''}</td>
-                  <td className="tk-left tk-muted">{siteLabel(item.site)}</td>
-                  <td className="tk-muted">{item.fit === null ? '' : `적합 ${item.fit}`}</td>
-                  <td>
-                    <Due item={item} today={data.today} />
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
-      </section>
-
-      <section className="tk-sec">
-        <h2>
-          사이트별 이력서<span>기준: {resumeName(data.resumes.find((item) => item.current), data.today) ?? '없음'}</span>
-        </h2>
-        <table className="tk-table">
-          <tbody>
-            {data.sites.map((row) => (
-              <tr key={row.site} onClick={() => onGo('resume')}>
-                <td>{siteLabel(row.site)}</td>
-                <td className="tk-left">{resumeName(data.resumes.find((item) => item.id === row.resume), data.today) ?? <span className="tk-muted">버전 확인 전</span>}</td>
-                <td className="tk-muted">{row.modified_at ? `수정 ${day(row.modified_at, data.today)}` : ''}</td>
-                <td className={row.state === 'stale' ? 'tk-warn' : 'tk-muted'}>{row.state === 'ok' ? '최신' : row.state === 'stale' ? '갱신 필요' : ''}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </section>
-    </>
-  )
-}
-
-function Note({ text, detail, tone = 'wait', children }: { text: string; detail?: string; tone?: string; children?: ReactNode }) {
-  return (
-    <div className="tk-ins">
-      <span className="tk-dot" data-tone={tone} aria-hidden="true" />
-      <p>
-        {text}
-        {detail && <small>{detail}</small>}
-      </p>
-      {children}
-    </div>
-  )
-}
-
 function Due({ item, today }: { item: Application; today: string }) {
   const left = daysLeft(item.deadline, today)
   if (item.draft) return <span className="tk-muted">임시저장</span>
   if (left === null) return <span className="tk-muted">상시</span>
   return <span className={left <= 3 ? 'tk-warn' : undefined}>{leftLabel(left)}</span>
+}
+
+/** 마지막으로 맞춘 때와 멈춘 사이트. 못 맞춘 지 하루가 넘으면 그렇게 말한다. */
+function SyncLine({ data, syncing, onLogin }: { data: Overview; syncing: boolean; onLogin: (site: Site) => void }) {
+  const sync = data.last_sync ?? []
+  const stuck = sync.filter((result) => result.state === 'login')
+  const at = data.synced_at
+  const text = syncing
+    ? '사이트와 맞추는 중…'
+    : !at
+      ? '곧 사이트와 맞춰요'
+      : staleSync(at)
+        ? `${whenLabel(at, data.today)} 이후 못 맞췄어요`
+        : `${whenLabel(at, data.today)}에 맞춤`
+  return (
+    <div className="jb-chips">
+      <span className="jb-chip" title="Peter가 생활 시간에 3시간마다, PC가 깨면, 채용 메일이 오면 맞춰요">
+        <span className="tk-dot" data-tone={syncing ? undefined : at && !staleSync(at) ? 'ok' : 'wait'} aria-hidden="true" />
+        {text}
+      </span>
+      {!syncing &&
+        stuck.map((result) => (
+          <button key={result.site} type="button" className="jb-chip" onClick={() => onLogin(result.site)}>
+            <span className="tk-dot" data-tone="wait" aria-hidden="true" />
+            {siteLabel(result.site)} 로그인 필요
+          </button>
+        ))}
+    </div>
+  )
 }
 
 // ── 지원 ──
@@ -417,11 +338,11 @@ function ListTab({ data, filter, onFilter, selected, onOpen }: ListProps) {
                   </button>
                 </td>
                 <td className="tk-left tk-muted tk-hide-p">
-                  <span className="jb-title">{item.title ?? '확인 전'}</span>
+                  <span className="jb-title">{item.title ?? ''}</span>
                 </td>
                 <td className="tk-left tk-muted">{siteLabel(item.site)}</td>
                 <td className="tk-left">{statusLabel(item.status)}</td>
-                <td>{item.status === 'candidate' ? <Due item={item} today={data.today} /> : (day(item.applied_at, data.today) ?? <span className="tk-muted">확인 전</span>)}</td>
+                <td>{item.status === 'candidate' ? <Due item={item} today={data.today} /> : day(item.applied_at, data.today)}</td>
               </tr>
             ))}
           </tbody>
@@ -462,7 +383,7 @@ function ResumeTab({ data, run }: { data: Overview; run: (job: () => Promise<unk
               onChange={(event) => void run(() => putJson(`/api/jobs/sites/${row.site}/resume`, { resume: Number(event.target.value) }), `${siteLabel(row.site)} 이력서를 적었습니다`)}
             >
               <option value="" disabled>
-                확인 전
+                모름
               </option>
               {data.resumes.map((item) => (
                 <option key={item.id} value={item.id}>

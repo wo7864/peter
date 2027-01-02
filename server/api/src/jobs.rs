@@ -280,3 +280,15 @@ pub async fn set_model(State(state): State<AppState>, Json(input): Json<ModelCho
         Err(message) => (StatusCode::BAD_REQUEST, message).into_response(),
     }
 }
+
+#[derive(Deserialize)]
+pub struct AnswerRequest {
+    choice: String,
+    /// 고쳐 쓴 바뀐 점처럼 함께 보내는 글.
+    text: Option<String>,
+}
+
+/// Peter가 물은 것에 답한다. 화면에 띄울 한 줄을 돌려준다.
+pub async fn answer(State(state): State<AppState>, Path(key): Path<String>, Json(input): Json<AnswerRequest>) -> Response {
+    reply(state.jobs.store().answer(&key, &input.choice, input.text.as_deref()))
+}

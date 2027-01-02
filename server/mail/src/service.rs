@@ -476,6 +476,11 @@ impl MailService {
         if let Err(error) = self.relink() {
             tracing::warn!(%error, "메일 제안을 지원 기록에 다시 맞추지 못했어요");
         }
+        match self.apply_sure() {
+            Ok(0) => {}
+            Ok(applied) => tracing::info!(applied, "applied sure job results from mail"),
+            Err(error) => tracing::warn!(%error, "메일 결과를 자동으로 반영하지 못했어요"),
+        }
         self.store.prune()?;
         result.map(|()| stats)
     }
@@ -551,6 +556,35 @@ impl MailService {
             linked += 1;
         }
         Ok(linked)
+    }
+
+    /// 규칙만으로 확실한 서류 결과(통과·탈락)는 묻지 않고 반영한다. 지원 기록에 `gmail`로 남아 되돌릴 수 있다.
+    /// 면접(캘린더를 건드림), 모델이 고른 것, 사람이 고른 것, 뒤로 가는 변화는 그대로 묻는다.
+    pub(crate) fn apply_sure(&self) -> Result<usize> {
+        let jobs = self.jobs.store();
+        let mut applied = 0;
+        for suggestion in self.store.sure_job_suggestions()? {
+            let Some(id) = suggestion.target_id else { continue };
+            if suggestion.mail.kind != Kind::JobResult
+                || suggestion.reasons.iter().any(|reason| reason.contains("직접") || reason.contains("모델"))
+            {
+                continue;
+            }
+            let Ok(item) = jobs.application(id) else { continue };
+            let next = next_status(item.status, suggestion.mail.kind, suggestion.mail.fields.result);
+            if next == item.status {
+                continue;
+            }
+            self.store.decide(suggestion.id, "applied")?;
+            match self.write(id, &suggestion, ApplyRequest::default()) {
+                Ok(()) => applied += 1,
+                Err(error) => {
+                    self.store.reopen(suggestion.id)?;
+                    tracing::warn!(%error, "메일 결과 자동 반영 실패");
+                }
+            }
+        }
+        Ok(applied)
     }
 
     /// 지원 기록에 없는 회사의 결과 메일이면 메일로 새 기록을 만든다. 같은 회사가 이미 있으면 만들지 않는다.
@@ -806,6 +840,11 @@ impl MailService {
             ),
             None => (None, Change::default(), Vec::new()),
         };
+        // 결과 메일이 오면 사이트 지원 현황도 곧 바뀌므로 구직 동기화를 앞당긴다.
+        let soon = (Local::now() + chrono::Duration::minutes(10)).format("%Y-%m-%d %H:%M").to_string();
+        if let Err(error) = self.jobs.store().set_meta(jobs::SYNC_SOON, &soon) {
+            tracing::warn!(%error, "failed to schedule a job sync");
+        }
         self.store.suggest(id, "jobs", target, &change, judged.confidence, &reasons)
     }
 

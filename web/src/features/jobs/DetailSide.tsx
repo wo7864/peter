@@ -49,7 +49,7 @@ export function DetailSide({ item, data, run, onAsk, onApply, onClose }: Props) 
       </div>
       <div className="lt-body">
         <p className="jb-sub">
-          {item.title ?? '직무 확인 전'} · {siteLabel(item.site)}
+          {item.title ? `${item.title} · ` : ''}{siteLabel(item.site)}
           {item.draft && ' · 임시저장'}
         </p>
         <dl className="jb-kv">
@@ -79,13 +79,17 @@ export function DetailSide({ item, data, run, onAsk, onApply, onClose }: Props) 
               </dd>
             </>
           )}
-          <dt>규모</dt>
-          <dd>{item.size ?? <span className="tk-muted">확인 전</span>}</dd>
+          {item.size && (
+            <>
+              <dt>규모</dt>
+              <dd>{item.size}</dd>
+            </>
+          )}
           <dt>이력서</dt>
           <dd>
             <select aria-label="이력서" value={item.resume ?? ''} onChange={(event) => void change({ resume: Number(event.target.value) })}>
               <option value="" disabled>
-                확인 전
+                모름
               </option>
               {data.resumes.map((resume) => (
                 <option key={resume.id} value={resume.id}>

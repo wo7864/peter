@@ -252,6 +252,12 @@ pub struct Overview {
     pub stats: Stats,
     pub synced_at: Option<String>,
     pub last_sync: Option<serde_json::Value>,
+    /// Peter가 지금 묻는 것.
+    pub asks: Vec<crate::asks::Ask>,
+    /// Peter가 다음에 물을 것.
+    pub upcoming: Vec<crate::asks::Ask>,
+    /// Peter가 최근에 알아서 한 일.
+    pub done: Vec<crate::asks::Done>,
 }
 
 /// 이력서 폴더를 적어 두는 열쇠.
@@ -261,7 +267,7 @@ pub struct Store {
     conn: Mutex<Connection>,
 }
 
-fn db(error: rusqlite::Error) -> String {
+pub(crate) fn db(error: rusqlite::Error) -> String {
     format!("구직 DB 오류: {error}")
 }
 
@@ -322,7 +328,7 @@ fn date(text: &str) -> Result<Option<String>> {
         .map_err(|_| format!("날짜는 YYYY-MM-DD로 적어 주세요: {text}"))
 }
 
-fn days_since(text: &str, today: NaiveDate) -> Option<i64> {
+pub(crate) fn days_since(text: &str, today: NaiveDate) -> Option<i64> {
     let day = NaiveDate::parse_from_str(text.get(..10)?, "%Y-%m-%d").ok()?;
     Some((today - day).num_days())
 }
@@ -482,7 +488,11 @@ CREATE TABLE IF NOT EXISTS site_use (
     raw_tokens INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (day, site, action)
 );
-CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);";
+CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+-- Peter가 물은 것에 사용자가 답했거나 미룬 것. `until`이 지나면 다시 묻는다.
+CREATE TABLE IF NOT EXISTS ask_state (key TEXT PRIMARY KEY, state TEXT NOT NULL, until TEXT, at TEXT NOT NULL);
+-- 지원 기록 밖에서 Peter가 알아서 한 일(이력서 버전 맞추기 등).
+CREATE TABLE IF NOT EXISTS activity (id INTEGER PRIMARY KEY, at TEXT NOT NULL, text TEXT NOT NULL);";
 
 impl Store {
     pub fn open(path: &Path) -> Result<Self> {
@@ -501,7 +511,7 @@ impl Store {
         })
     }
 
-    fn conn(&self) -> MutexGuard<'_, Connection> {
+    pub(crate) fn conn(&self) -> MutexGuard<'_, Connection> {
         self.conn
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -990,7 +1000,7 @@ impl Store {
             .map_err(db)
     }
 
-    fn site_resumes(&self, resumes: &[Resume]) -> Result<Vec<SiteResume>> {
+    pub(crate) fn site_resumes(&self, resumes: &[Resume]) -> Result<Vec<SiteResume>> {
         type Found = (Option<i64>, Option<String>, Option<String>);
         let conn = self.conn();
         let current = resumes
@@ -1213,7 +1223,7 @@ impl Store {
             }
         }
         let resumes = self.resumes()?;
-        Ok(Overview {
+        let mut overview = Overview {
             today: today.format("%Y-%m-%d").to_string(),
             counts,
             closing,
@@ -1229,11 +1239,16 @@ impl Store {
                 .meta("last_sync")
                 .and_then(|text| serde_json::from_str(&text).ok()),
             applications,
-        })
+            asks: Vec::new(),
+            upcoming: Vec::new(),
+            done: self.done_recent()?,
+        };
+        (overview.asks, overview.upcoming) = self.asks(&overview);
+        Ok(overview)
     }
 }
 
-fn is_silent(item: &Application, today: NaiveDate) -> bool {
+pub(crate) fn is_silent(item: &Application, today: NaiveDate) -> bool {
     item.status == Status::Applied
         && item
             .applied_at

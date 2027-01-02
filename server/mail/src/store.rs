@@ -357,6 +357,19 @@ impl Store {
         rows.collect::<rusqlite::Result<_>>().map_err(db)
     }
 
+    /// 규칙만으로 확실하게 읽고 지원 하나에 이어 둔, 아직 묻고 있는 구직 제안.
+    pub fn sure_job_suggestions(&self) -> Result<Vec<Suggestion>> {
+        let conn = self.conn();
+        let mut query = conn
+            .prepare(&format!(
+                "{SELECT} WHERE s.state = 'suggested' AND s.target = 'jobs' AND s.target_id IS NOT NULL
+                 AND m.judged_by = 'rule' AND s.confidence >= 0.9 ORDER BY m.received_at"
+            ))
+            .map_err(db)?;
+        let rows = query.query_map([], suggestion).map_err(db)?;
+        rows.collect::<rusqlite::Result<_>>().map_err(db)
+    }
+
     pub fn suggestion(&self, id: i64) -> Result<Suggestion> {
         self.conn()
             .query_row(&format!("{SELECT} WHERE s.id = ?1"), [id], suggestion)

@@ -39,6 +39,19 @@ export const JOBS = {
     { site: 'wanted', state: 'login', found: 0, added: [], changed: [], message: '로그인이 필요합니다' },
     { site: 'remember', state: 'ok', found: 2, added: [], changed: [], message: null },
   ],
+  asks: [
+    { key: 'login:wanted', kind: 'login', title: '원티드 로그인이 풀렸어요. 로그인하면 바로 다시 맞출게요.', body: null, choices: [{ id: 'login', label: '로그인 열기', primary: true }, { id: 'later', label: '나중에', primary: false }], application_id: null, site: 'wanted', when: null, draft: null },
+    { key: 'deadline:1', kind: 'deadline', title: '가나랩 공고가 모레 마감돼요. 적합도 82. 지원할까요?', body: '풀스택 엔지니어', choices: [{ id: 'apply', label: '지원 화면 열기', primary: true }, { id: 'skip', label: '이번엔 넘길게요', primary: false }, { id: 'later', label: '나중에', primary: false }], application_id: 1, site: null, when: null, draft: null },
+    { key: 'note:2', kind: 'note', title: '이력서 AI Application 12-04가 새로 생겼어요. 바뀐 점을 이렇게 적어 둘까요?', body: '추가: “LLM 서빙 파이프라인” 외 2줄', choices: [{ id: 'save', label: '이렇게 적기', primary: true }, { id: 'edit', label: '고쳐 쓰기', primary: false }, { id: 'skip', label: '안 적을게요', primary: false }], application_id: null, site: null, when: null, draft: '추가: “LLM 서빙 파이프라인” 외 2줄' },
+  ],
+  upcoming: [
+    { key: 'silent:5', kind: 'silent', title: '자차모빌리티가 11일째 답이 없어요. 더 기다릴까요, 정리할까요?', body: null, choices: [], application_id: 5, site: null, when: '2026-12-17 12:00', draft: null },
+  ],
+  done: [
+    { at: '2026-12-14 09:12', actor: 'gmail', text: '지원함 → 탈락', application_id: 6, company: '카타연구원', undo: true },
+    { at: '2026-12-13 09:10', actor: 'sync', text: '파하넷 지원일 2026-12-12', application_id: 7, company: '파하넷', undo: false },
+    { at: '2026-12-13 09:10', actor: 'peter', text: '리멤버에 올린 이력서를 Fullstack 12-10(으)로 맞춤', application_id: null, company: null, undo: false },
+  ],
 }
 
 export const JOB_EVENTS = [{ at: '2026-12-13 10:00', actor: 'talk', text: '후보로 추가' }]
