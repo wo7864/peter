@@ -37,31 +37,15 @@ export function CalendarBar(props: BarProps) {
       <button type="button" className="btn-sm" onClick={() => props.onGo({ date: todayKey() })}>
         오늘
       </button>
-      <div className="cal-chips" role="group" aria-label="보이는 캘린더">
-        {shown.map((calendar) => (
-          <button
-            key={calendar.id}
-            type="button"
-            className="cal-chip"
-            aria-pressed={calendar.visible}
-            style={{ '--c': calendar.color } as CSSProperties}
-            title={calendar.read_only ? `${calendar.name} · 읽기 전용` : calendar.name}
-            onClick={() => props.onToggleCalendar(calendar)}
-          >
-            <span className="cal-chip-dot" aria-hidden="true" />
-            {calendar.name}
-          </button>
-        ))}
-        <button type="button" className="cal-chip" aria-pressed={props.showSchedules} onClick={props.onToggleSchedules}>
-          <Icon name="clock" size={13} />
-          예약 실행
-        </button>
-      </div>
       <span className="cal-bar-space" />
+      <CalendarMenu
+        calendars={shown}
+        showSchedules={props.showSchedules}
+        onToggleCalendar={props.onToggleCalendar}
+        onToggleSchedules={props.onToggleSchedules}
+        onOpenSettings={props.onOpenSettings}
+      />
       <SyncButton sync={sync} onSyncNow={props.onSyncNow} />
-      <button type="button" className="cal-icon-btn" aria-label="캘린더 설정" onClick={props.onOpenSettings}>
-        <Icon name="gear" size={17} />
-      </button>
       <div className="seg" role="tablist" aria-label="보기">
         {(Object.keys(VIEW_LABEL) as (keyof typeof VIEW_LABEL)[]).map((option) => (
           <button type="button" key={option} role="tab" aria-selected={view === option} onClick={() => props.onGo({ view: option })}>
@@ -73,6 +57,97 @@ export function CalendarBar(props: BarProps) {
         <Icon name="plus" size={15} />
         일정
       </button>
+    </div>
+  )
+}
+
+/**
+ * 보이는 캘린더 고르기. 캘린더가 늘어도 머리줄은 한 줄이 되도록 단추 하나로 접는다.
+ * 단추에는 켜진 캘린더 색 점만 보이고, 누르면 캘린더별 스위치·예약 실행·캘린더 설정이 뜬다.
+ */
+function CalendarMenu(props: {
+  calendars: CalendarView[]
+  showSchedules: boolean
+  onToggleCalendar: (calendar: CalendarView) => void
+  onToggleSchedules: () => void
+  onOpenSettings: () => void
+}) {
+  const [open, setOpen] = useState(false)
+  const root = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!open) return
+    const onDown = (event: PointerEvent) => {
+      if (!root.current?.contains(event.target as Node)) setOpen(false)
+    }
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setOpen(false)
+    }
+    window.addEventListener('pointerdown', onDown, true)
+    window.addEventListener('keydown', onKey)
+    return () => {
+      window.removeEventListener('pointerdown', onDown, true)
+      window.removeEventListener('keydown', onKey)
+    }
+  }, [open])
+  const visible = props.calendars.filter((calendar) => calendar.visible)
+  const hidden = props.calendars.length - visible.length
+  return (
+    <div className="cal-menu" ref={root}>
+      <button
+        type="button"
+        className="cal-menu-btn"
+        aria-haspopup="true"
+        aria-expanded={open}
+        title={hidden ? `캘린더 ${hidden}개 숨김` : '보이는 캘린더'}
+        onClick={() => setOpen((value) => !value)}
+      >
+        <span className="cal-menu-dots" aria-hidden="true">
+          {visible.slice(0, 4).map((calendar) => (
+            <span key={calendar.id} style={{ '--c': calendar.color } as CSSProperties} />
+          ))}
+        </span>
+        캘린더
+        {hidden > 0 && <span className="cal-menu-hidden">{hidden}개 숨김</span>}
+        <Icon name="chevron" size={14} />
+      </button>
+      {open && (
+        <div className="cal-menu-pop" role="group" aria-label="보이는 캘린더">
+          <ul className="set-group">
+            {props.calendars.map((calendar) => (
+              <li key={calendar.id}>
+                <label className="set-row">
+                  <span className="cal-chip-dot" style={{ '--c': calendar.color } as CSSProperties} aria-hidden="true" />
+                  <span className="set-row-main">
+                    <b title={calendar.name}>{calendar.name}</b>
+                    {calendar.read_only && <small>읽기 전용</small>}
+                  </span>
+                  <input type="checkbox" className="switch" checked={calendar.visible} onChange={() => props.onToggleCalendar(calendar)} />
+                </label>
+              </li>
+            ))}
+          </ul>
+          <ul className="set-group">
+            <li>
+              <label className="set-row">
+                <Icon name="clock" size={15} />
+                <span className="set-row-main"><b>예약 실행 겹쳐 보기</b></span>
+                <input type="checkbox" className="switch" checked={props.showSchedules} onChange={props.onToggleSchedules} />
+              </label>
+            </li>
+          </ul>
+          <button
+            type="button"
+            className="cal-menu-settings"
+            onClick={() => {
+              setOpen(false)
+              props.onOpenSettings()
+            }}
+          >
+            <Icon name="gear" size={15} />
+            캘린더 설정
+          </button>
+        </div>
+      )}
     </div>
   )
 }
@@ -91,12 +166,13 @@ function SyncButton({ sync, onSyncNow }: { sync: SyncStatus | null; onSyncNow: (
       type="button"
       className="cal-sync"
       data-state={sync.state}
-      title={sync.message ?? '지금 동기화'}
+      title={sync.message ?? `${text} · 지금 동기화`}
+      aria-label={text}
       disabled={sync.state === 'syncing'}
       onClick={onSyncNow}
     >
       <Icon name="rotate" size={13} />
-      {text}
+      <span className="cal-sync-text">{text}</span>
     </button>
   )
 }

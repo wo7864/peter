@@ -273,35 +273,6 @@ button.link {
   padding-left: 10px;
 }
 
-.cal-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  min-width: 0;
-  margin-left: 10px;
-}
-
-.calendar-page button.cal-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 28px;
-  padding: 0 11px;
-  border: 1px solid transparent;
-  border-radius: 14px;
-  background: var(--surface);
-  color: var(--text);
-  font-size: calc(12.5 / 14 * var(--fs));
-  font-weight: 600;
-  white-space: nowrap;
-}
-
-.calendar-page button.cal-chip[aria-pressed='false'] {
-  border-color: var(--border-strong);
-  background: none;
-  color: var(--muted);
-}
-
 .cal-chip-dot {
   width: 8px;
   height: 8px;
@@ -309,8 +280,133 @@ button.link {
   background: var(--c, var(--muted));
 }
 
-.cal-chip[aria-pressed='false'] .cal-chip-dot {
-  opacity: 0.4;
+.cal-chip-dot {
+  flex: none;
+}
+
+/* 보이는 캘린더: 머리줄에는 단추 하나, 누르면 아래로 목록. */
+.cal-menu {
+  position: relative;
+  flex: none;
+}
+
+.calendar-page button.cal-menu-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 30px;
+  padding: 0 8px 0 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  background: none;
+  color: var(--text);
+  font-size: calc(13 / 14 * var(--fs));
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.calendar-page button.cal-menu-btn:hover,
+.calendar-page button.cal-menu-btn[aria-expanded='true'] {
+  background: var(--glass-hover);
+}
+
+.cal-menu-btn .icon:last-child {
+  color: var(--muted);
+  transform: rotate(90deg);
+}
+
+.cal-menu-dots {
+  display: inline-flex;
+}
+
+.cal-menu-dots span {
+  width: 9px;
+  height: 9px;
+  border: 1.5px solid var(--bg);
+  border-radius: 50%;
+  background: var(--c);
+}
+
+.cal-menu-dots span + span {
+  margin-left: -4px;
+}
+
+.cal-menu-hidden {
+  color: var(--muted);
+  font-size: calc(12 / 14 * var(--fs));
+  font-weight: 500;
+}
+
+.cal-menu-pop {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: var(--z-popover);
+  width: 300px;
+  max-height: min(70vh, 560px);
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: 16px;
+  background: var(--panel);
+  box-shadow: 0 16px 40px rgb(0 0 0 / 35%);
+  animation: mo-menu var(--dur-fast) var(--ease-out);
+}
+
+.cal-menu-pop .set-group {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.cal-menu-pop .set-row {
+  min-height: 42px;
+  gap: 10px;
+}
+
+.cal-menu-pop .set-row-main b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.calendar-page button.cal-menu-settings {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  padding: 0 12px;
+  border: none;
+  border-radius: 10px;
+  background: none;
+  color: var(--muted);
+  font-size: calc(13 / 14 * var(--fs));
+  font-weight: 600;
+}
+
+.calendar-page button.cal-menu-settings:hover {
+  background: var(--glass-hover);
+  color: var(--text);
+}
+
+/* 머리줄은 늘 한 줄: 제목은 줄바꿈 없이, 좁으면 동기화 글자를 접고 아이콘만 남긴다. */
+.calendar-page .bar {
+  flex-wrap: nowrap;
+  container-type: inline-size;
+}
+
+.calendar-page .bar h1 {
+  white-space: nowrap;
+}
+
+@container (max-width: 760px) {
+  .cal-sync-text,
+  .cal-menu-hidden {
+    display: none;
+  }
 }
 
 .cal-bar-space {
